@@ -432,6 +432,8 @@ interactively:
   multi-component arrays probe their first component, and VTX (`*.bp`) files
   report their single latest step instead of inventing times.
 
+![Field probe dialog sampling a temporal XDMF node with values across the exported times](images/field-probe.png)
+
 Probing needs the same **meshio** or **h5py** (XDMF/VTKHDF) or ADIOS2-capable
 **vtk** (VTX) environment as the conversion below.
 

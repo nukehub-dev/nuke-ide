@@ -115,6 +115,8 @@ The **Coverage** panel below the mesh editors summarizes every surface, volume, 
 
 The summary lines read like `12 surfaces · 9 covered · 1 no-flux · 2 unassigned` and `4 volumes · 4 materials`. Click a row (or its status chip) to focus the owning card: a covered surface opens its first boundary condition, a covered volume opens its material, and an unassigned surface or missing-material volume opens the Mesh subdomain card. **Fix** uses the same target.
 
+![FESTIM Mesh Coverage panel with two covered surfaces, a bound volume, and the coverage summary](images/festim-coverage.png)
+
 **Show in CAD** selects the mapped body in the CAD document the mesh came from. It is enabled only when the project carries a CAD source (`cadSource`), the file still exists, and nuke-cad’s internal region-selection command is available in the build; otherwise the action stays disabled with a tooltip explaining whether to open the source CAD document or that CAD is not part of the build. A selector selects a body when it maps directly or through a CAD surface that names its parent volume, so the selection is body-level, never a face-level highlight. A row with no CAD selector keeps the action disabled, and a facet-only selector with no body mapping is reported as unresolved instead of being guessed. If CAD cannot select the region, the dashboard shows the reason and stays usable.
 
 ---
@@ -400,6 +402,8 @@ The **NukeAI changes** panel shows each pending finding fix with its scope, matc
 
 **Review & Run** in the Run panel opens a preflight sheet before the solver starts. It projects the selected environment and package health, mesh kind/dimension/coordinates and tagged subdomains, material count with missing `D_0`/`E_D` or thermal values, species counts and discontinuous restrictions, boundary-condition coverage of surface subdomains, source and initial-condition counts, temperature plus heat/coupled presence, solver settings and PETSc preset, MPI processes/hosts with the parallel guards, export kinds and field formats, and the first three validation findings. Each section carries a Ready/Warning/Error chip; **Fix** closes the sheet, switches to the owning tab, and focuses the affected card or field, while **Change environment**, **Install packages**, and **Run serially** reuse the existing environment and run-configuration actions. Finding rows also offer **Explain** and **Fix with AI**; both close the sheet first so the read-only dialog or NukeAI chat is not hidden behind it. The footer offers **Validate**, **Cancel**, and **Save & Run**: Save & Run is disabled only while an error section exists, so warnings such as an uncovered surface or a truncated parallel profile never block a run. When local schema validation reports errors, the Results **Save & Run** button opens this sheet instead of starting the run; the toolbar and Command Palette keep their direct path.
 
+![FESTIM Review & Run sheet with the environment, mesh, materials, species, boundary, and settings sections](images/festim-review.png)
+
 ### Run and stop
 
 The Run panel starts with an **Execution** section: **Processes** (1–128, persisted in the project) and an optional **MPI hosts** disclosure for `mpirun --host a,b`. The summary reads **Serial (1 MPI process)** with the serial banner, or **N MPI processes** with the host list. Above 1 process the preflight uses the backend's parallel guards: a `Profile1D` export warns that parallel profiles are silently truncated, derived CSVs note that per-rank rows fold to one canonical file, and interior manifolds block the run with the `initialise()` explanation plus **Run serially** and **Review manifolds** actions. The settings survive save/reopen; `N > 1` launches `mpirun -np N`, `1` keeps the plain Python launch.
@@ -409,6 +413,8 @@ The Run panel holds **Validate**, **Review & Run**, **Save & Run** / **Run Simul
 ### Run monitor
 
 Above the Run log, the **Run monitor** reports the live values the solver prints: the current phase (generate, run, collect, or validate), step and step total, simulated time and final time, timestep (`dt`), Newton iteration and cap, residual, nonlinear-solver status, elapsed time, ETA, and the process count. The values come from the log tail, and fields the solver does not print stay blank; the monitor never invents a residual or iteration. The ETA appears only when the log supplies a step or time fraction, and the existing progress bar still falls back from step to time. **Jump to first error** clears an active log filter and scrolls to the first error, failure, exception, or traceback line; it is disabled when the log has no failure line. Jumping pauses auto-scroll so the line stays in view; scroll to the bottom or use **Follow** to resume. **Cancel** in the monitor uses the same cancel path as **Stop**. The log remains the source of truth for every value.
+
+![FESTIM Results Run monitor in the idle state above the Run log and the Queue controls](images/festim-run-monitor.png)
 
 ### Run queue
 

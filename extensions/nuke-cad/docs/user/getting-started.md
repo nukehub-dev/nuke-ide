@@ -242,6 +242,8 @@ When the geometry service runs a script build it writes several files beside
 
 **Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
 
+![Mesh for FESTIM options dialog with document units, global and per-volume sizes, and the element-order picker](images/mesh-for-festim.png)
+
 The dialog fields are:
 
 - **Target size** — global characteristic element length. Leave blank for the backend default.
@@ -252,6 +254,8 @@ The dialog fields are:
 All sizes are in the CAD document's model units (the document unit is shown beside each field); FESTIM receives the mesh in metres through the existing length scale, so a `cm` document is converted automatically. The last values are kept for the rest of the viewport session, not saved into the document.
 
 After the build, a **Mesh Quality** dialog reports element and node counts, block and sideset counts, and min/max dihedral plus min/max/mean aspect ratio. Quality is advisory: minimum dihedral below 10° or maximum aspect ratio above 50 adds a warning and the primary action becomes **Mesh anyway**, because a coarse but valid mesh may still converge. A mesh with zero volume elements cannot be handed off. The handoff manifest carries the same quality summary and its `<stem>.mesh.report.json` path, plus CAD material tags and surface roles keyed by the emitted tag names.
+
+![Mesh Quality dialog with element and node counts, blocks, sidesets, and element metrics](images/mesh-quality.png)
 
 The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
 

@@ -103,6 +103,32 @@ async function selectCadEnvironment(page: Page): Promise<void> {
     await expect(status).toContainText(name, { timeout: 60_000 });
 }
 
+/**
+ * Select the FESTIM interpreter before the preflight capture. A missing
+ * environment does not fail the capture: Review & Run still renders every
+ * section and reports the environment state.
+ */
+async function selectFestimEnvironment(page: Page): Promise<string | undefined> {
+    const name = process.env.NUKE_FESTIM_RUN_ENV ?? 'festim-test';
+    const status = page.locator('[id="status-bar-nuke-core.environment"]');
+    await expect(status).toBeVisible({ timeout: 30_000 });
+    if (((await status.textContent()) ?? '').includes(name)) {
+        return name;
+    }
+    await status.click();
+    const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
+    try {
+        await expect(row).toBeVisible({ timeout: 120_000 });
+    } catch {
+        await page.keyboard.press('Escape');
+        console.warn(`FESTIM environment '${name}' is not available; the Review & Run capture keeps the environment state.`);
+        return undefined;
+    }
+    await row.click();
+    await expect(status).toContainText(name, { timeout: 60_000 });
+    return name;
+}
+
 /** Wait for fonts and two rendered frames so transitions cannot leak into a capture. */
 async function waitForStable(page: Page): Promise<void> {
     await page.evaluate(async () => {
@@ -136,6 +162,10 @@ async function clipAboveStatusBar(page: Page): Promise<{ x: number; y: number; w
  */
 interface CaptureOptions {
     mask?: Locator[];
+}
+
+function wantsCapture(id: string): boolean {
+    return CAPTURE_ONLY.length === 0 || CAPTURE_ONLY.includes(id);
 }
 
 async function capture(page: Page, id: string, target?: Locator, options?: CaptureOptions): Promise<void> {
@@ -508,6 +538,8 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
     const errors = collectErrors(page);
     const meshDirectory = path.resolve('festim-meshes', 'cad-component-3d');
     const existedBefore = fs.existsSync(meshDirectory);
+    const settingsFile = path.resolve('.nuke-ide', 'settings.json');
+    const settingsBefore = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, 'utf8') : undefined;
     try {
         await openWorkbench(page);
         await runCommand(page, 'FESTIM/View: Open FESTIM Dashboard');
@@ -534,6 +566,34 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
         await expect(dashboard.locator('input[aria-label^="Vertex"]').first()).toBeVisible({ timeout: 30_000 });
         await capture(page, 'festim-dashboard', dashboard);
 
+        // The Coverage panel tracks every surface and volume without the guide.
+        if (wantsCapture('festim-coverage')) {
+            await dashboard.getByRole('button', { name: 'Hide the quick start guide' }).click();
+            const coverage = dashboard.locator('.festim-coverage-panel');
+            await expect(coverage).toBeVisible();
+            await expect(coverage.locator('.festim-coverage-summary')).toContainText('2 surfaces · 2 covered · 0 no-flux · 0 unassigned');
+            await expect(coverage.locator('.festim-coverage-summary')).toContainText('1 volumes · 1 materials');
+            await expect(coverage.locator('.festim-coverage-row.is-covered')).toHaveCount(3);
+            // The whole panel must fit the dashboard so the element screenshot
+            // keeps its title, summary, rows, and link audit together.
+            await page.setViewportSize({ width: 1440, height: 1500 });
+            await coverage.scrollIntoViewIfNeeded();
+            await capture(page, 'festim-coverage', coverage);
+            await page.setViewportSize({ width: 1440, height: 900 });
+        }
+
+        // Display units keep the SI storage note next to the five pickers.
+        if (wantsCapture('festim-units')) {
+            const settingsTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Settings' });
+            await settingsTab.click();
+            await expect(settingsTab).toHaveClass(/is-active/);
+            const units = dashboard.locator('.festim-units-panel');
+            await expect(units).toContainText('Values stay stored in SI');
+            await expect(units.getByRole('combobox', { name: /^Display unit for/ })).toHaveCount(5);
+            await units.scrollIntoViewIfNeeded();
+            await capture(page, 'festim-units', units);
+        }
+
         // Results keeps the environment card, checklist, and run controls together.
         const resultsTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Results' });
         await page.setViewportSize({ width: 1440, height: 1100 });
@@ -546,7 +606,55 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
             element.scrollTop = 0;
         });
         await capture(page, 'festim-results', dashboard);
+
+        // Review & Run opens the preflight sheet with every section. Select the
+        // FESTIM interpreter so the capture shows the ready state when the
+        // environment is available; a missing environment still renders the
+        // sections and is reported as such.
+        if (wantsCapture('festim-review')) {
+            const environment = await selectFestimEnvironment(page);
+            if (environment !== undefined) {
+                await expect(dashboard.locator('.festim-environment-card .readiness-pill')).toContainText('FESTIM environment ready', {
+                    timeout: 180_000
+                });
+            }
+            const reviewTrigger = dashboard.locator('.festim-run-actions button.festim-run-review-button');
+            await expect(reviewTrigger).toBeEnabled();
+            await reviewTrigger.click();
+            const review = page.locator('.festim-run-review-dialog');
+            await expect(review).toBeVisible({ timeout: 30_000 });
+            await expect(review.locator('.festim-run-review-section')).toHaveCount(11);
+            if (environment !== undefined) {
+                await expect(review.locator('.festim-run-review-banner')).toContainText(/Ready to run|warnings?/);
+                // Collapse the environment details so the image shows the ready
+                // summary and the physics sections without a machine path.
+                await review.locator('[data-run-review-section="environment"] summary').click();
+                await expect(review.locator('[data-run-review-section="environment"]')).not.toHaveAttribute('open', '');
+            }
+            await capture(page, 'festim-review', review);
+            await page.keyboard.press('Escape');
+            await expect(review).toBeHidden();
+        }
         await page.setViewportSize({ width: 1440, height: 900 });
+
+        // The idle Run monitor sits directly above the Queue and sweep entry points.
+        if (wantsCapture('festim-run-monitor')) {
+            await page.setViewportSize({ width: 1440, height: 1100 });
+            // Closing Review & Run returns focus to its trigger, whose tooltip
+            // would otherwise stay open over the workbench header.
+            await page.mouse.move(10, 10);
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            const monitor = dashboard.locator('.festim-run-monitor');
+            await expect(monitor).toBeVisible();
+            await expect(monitor.locator('.festim-run-monitor-phase')).toHaveText('Idle');
+            await expect(monitor).toContainText('Run monitor');
+            await monitor.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+            const sweep = dashboard.locator('.festim-run-queue-actions button.festim-run-sweep-open');
+            await expect(sweep).toBeEnabled();
+            await expect(sweep).toBeInViewport();
+            await capture(page, 'festim-run-monitor', dashboard);
+            await page.setViewportSize({ width: 1440, height: 900 });
+        }
 
         // The bundled 3D starter shows CAD ingestion with tagged subdomains.
         // Skip this unrelated, slower creation when a targeted capture does not
@@ -589,7 +697,140 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
                 fs.rmdirSync(parent);
             }
         }
+        // Selecting the FESTIM interpreter persists a workspace preference;
+        // keep the capture side-effect free.
+        if (settingsBefore !== undefined) {
+            fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+            fs.writeFileSync(settingsFile, settingsBefore, 'utf8');
+        } else {
+            fs.rmSync(settingsFile, { force: true });
+        }
     }
+});
+
+test('CAD Mesh for FESTIM options and quality', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    const wantsOptions = wantsCapture('cad-mesh-for-festim');
+    const wantsQuality = wantsCapture('cad-mesh-quality');
+    test.skip(!wantsOptions && !wantsQuality, 'targeted docs capture does not include the CAD mesh images');
+    test.setTimeout(900_000);
+    const errors = collectErrors(page);
+    const workDir = path.resolve('festim-cad-mesh-options-docs');
+    const stem = 'named-surfaces-tile';
+    const cadSource = path.resolve('tests/ui/fixtures/cad-named-surfaces.nuke-cad');
+    const regionsSource = path.resolve('tests/ui/fixtures/cad-named-surfaces.regions.json');
+    const settingsFile = path.resolve('.nuke-ide', 'settings.json');
+    const settingsBefore = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, 'utf8') : undefined;
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.copyFileSync(cadSource, path.join(workDir, `${stem}.nuke-cad`));
+    fs.copyFileSync(regionsSource, path.join(workDir, `${stem}.regions.json`));
+    try {
+        await openWorkbench(page);
+        // The dashboard claims the Nuke Core status-bar entry used to pick the
+        // CAD interpreter; closing it keeps the selected environment.
+        await runCommand(page, 'FESTIM/View: Open FESTIM Dashboard');
+        const dashboard = page.locator('.festim-widget');
+        await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        await selectCadEnvironment(page);
+        await warmQuickOpen(page);
+        await closeAllEditors(page);
+        await openFileByQuickOpen(page, `${stem}.nuke-cad`);
+
+        const viewport = page.locator('.cad-viewport').first();
+        await expect(viewport).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator('.nuke-loading-overlay')).toHaveCount(0, { timeout: 240_000 });
+        const errorBanner = viewport.locator('.cad-viewport-error-banner');
+        if (await errorBanner.isVisible().catch(() => false)) {
+            test.skip(true, `CAD backend unavailable: ${((await errorBanner.textContent()) ?? '').trim().slice(0, 200)}`);
+        }
+
+        await runCommand(page, 'Mesh for FESTIM (XDMF)');
+        const options = page.locator('.cad-mesh-for-festim-dialog');
+        await expect(options).toBeVisible({ timeout: 30_000 });
+        await expect(options).toContainText('Sizes are in cm');
+        await expect(options.getByLabel('Target size', { exact: true })).toBeVisible();
+        await expect(options.getByLabel('Mesh size for first_wall_tile')).toBeVisible();
+        await options.getByLabel('Target size', { exact: true }).fill('2.5');
+        await options.getByLabel('Mesh size for first_wall_tile').fill('1.5');
+        await capture(page, 'cad-mesh-for-festim', options);
+
+        if (!wantsQuality) {
+            await options.getByRole('button', { name: 'Cancel' }).click();
+            await expect(options).toBeHidden();
+        } else {
+            await options.getByRole('button', { name: 'Mesh', exact: true }).click();
+            await expect(options).toBeHidden();
+            const quality = page.locator('.cad-mesh-quality-dialog');
+            await expect(quality).toBeVisible({ timeout: 300_000 });
+            for (const label of ['Elements', 'Nodes', 'Blocks', 'Sidesets', 'Min dihedral', 'Max aspect ratio']) {
+                await expect(quality).toContainText(label);
+            }
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await capture(page, 'cad-mesh-quality', quality);
+
+            // Cancel the handoff; the capture only needs the review dialog.
+            await quality.getByRole('button', { name: 'Cancel' }).click();
+            await expect(quality).toBeHidden();
+        }
+    } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+        for (const file of fs.readdirSync('.')) {
+            if (file.startsWith(`${stem}-`) && file.endsWith('.nuke-festim')) {
+                fs.rmSync(file, { force: true });
+            }
+        }
+        if (settingsBefore !== undefined) {
+            fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+            fs.writeFileSync(settingsFile, settingsBefore, 'utf8');
+        } else {
+            fs.rmSync(settingsFile, { force: true });
+        }
+    }
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
+test('Visualizer field probe dialog', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    test.skip(!wantsCapture('visualizer-field-probe'), 'targeted docs capture does not include the field probe');
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await warmQuickOpen(page);
+    await closeAllEditors(page);
+    await openFileByQuickOpen(page, 'field-series.xdmf');
+
+    const viewer = page.locator('.openmc-output-viewer-container').first();
+    await expect(viewer).toBeVisible({ timeout: 60_000 });
+    const canvas = viewer.locator('.openmc-output-viewer-viewarea canvas');
+    const conversionError = viewer.locator('.openmc-output-viewer-status.error');
+    await expect(canvas.or(conversionError)).toBeVisible({ timeout: 120_000 });
+    if (await conversionError.isVisible()) {
+        test.skip(true, `field-series backend unavailable: ${((await conversionError.textContent()) ?? '').trim().slice(0, 240)}`);
+    }
+
+    const probe = viewer.getByRole('button', { name: 'Probe field values' });
+    await expect(probe).toBeVisible({ timeout: 120_000 });
+    await probe.click();
+    const dialog = viewer.locator('.field-probe-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('Field probe', { exact: true })).toBeVisible();
+
+    // Probe a known node so the table shows full-resolution values at every
+    // exported time instead of an empty form.
+    await dialog.locator('.field-probe-x').fill('1');
+    await dialog.locator('.field-probe-y').fill('0');
+    await dialog.locator('.field-probe-z').fill('0');
+    await dialog.getByRole('button', { name: 'Run probe' }).click();
+    const table = dialog.locator('.field-probe-table');
+    await expect(table).toBeVisible({ timeout: 120_000 });
+    await expect(table.locator('tbody tr').first()).toContainText('0.2');
+    await expect(table.getByText('t=0.5', { exact: true })).toBeVisible();
+    await capture(page, 'visualizer-field-probe', dialog);
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
 test.afterAll(() => {

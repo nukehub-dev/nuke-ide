@@ -46,7 +46,7 @@ The six starter templates open already validated (the 1D cases are pinned to the
 
 The **First-wall tile benchmark** card builds the 0.5 mm W over 1.5 mm EUROFER97 slab, initializes `1e20 H/m³` uniformly, holds both faces at zero concentration, and runs a 20 s transient with a fixed 0.5 s step. It exports the armour inventory (`benchmark_armour_inventory.csv`) and the front-surface flux (`benchmark_front_flux.csv`). The reference inventory curve is committed with the extension tests and compared by the opt-in full-profile benchmark run at **2% relative tolerance per sample** (absolute floor `1e3` atoms); the reference environment is FESTIM 2.2 (`festim-dev/FESTIM@01f90bb2`), DOLFINx 0.11, P1 elements, `atol = 100`, `rtol = 1e-10`, and a serial run. The two benchmark materials use scaled diffusion coefficients chosen to keep the transient inside 20 s on the bundled mesh; they are benchmark inputs, not material data.
 
-![FESTIM New Project dialog with the blank card and the validated starter templates](images/festim-templates.png)
+![FESTIM New Project dialog with the blank card, six validated starters, and the Benchmark badge on the first-wall tile](images/festim-templates.png)
 
 ---
 

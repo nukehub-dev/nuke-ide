@@ -8,6 +8,8 @@ The FESTIM workbench stores every project value in its canonical unit and always
 
 Open **Settings → Display units** and pick a unit for length, concentration, energy, pressure, and time. The note under the section and every changed field repeat the same rule: **values stay stored in SI; this only changes display**. **Reset to SI** returns all five pickers to the canonical setting.
 
+![FESTIM Settings Display units panel with the SI storage note and the five unit pickers](images/festim-units.png)
+
 | Quantity      | Canonical/stored unit | Display choices    | Conversion                                                 |
 | ------------- | --------------------- | ------------------ | ---------------------------------------------------------- |
 | Length        | m                     | m, mm, cm          | `mm → ×0.001`, `cm → ×0.01`                                |

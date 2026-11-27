@@ -105,16 +105,34 @@
       "description": "Built pincell with the Feature Tree and an open feature parameter dialog."
     },
     {
+      "id": "cad-mesh-for-festim",
+      "file": "extensions/nuke-cad/docs/user/images/mesh-for-festim.png",
+      "title": "Mesh for FESTIM options",
+      "description": "Mesh options with document units, global and per-volume sizes, and linear/quadratic elements."
+    },
+    {
+      "id": "cad-mesh-quality",
+      "file": "extensions/nuke-cad/docs/user/images/mesh-quality.png",
+      "title": "Mesh for FESTIM quality review",
+      "description": "Mesh Quality dialog with element and node counts, blocks, sidesets, and element metrics."
+    },
+    {
       "id": "visualizer-comparison",
       "file": "extensions/nuke-visualizer/docs/user/images/comparison-workspace.png",
       "title": "Visualizer comparison workspace",
       "description": "Four-pane A/B/C/D comparison with linked cameras and shared color range."
     },
     {
+      "id": "visualizer-field-probe",
+      "file": "extensions/nuke-visualizer/docs/user/images/field-probe.png",
+      "title": "Visualizer field probe",
+      "description": "Field probe dialog sampling a temporal XDMF node with values across the exported times."
+    },
+    {
       "id": "festim-templates",
       "file": "extensions/festim-studio/docs/user/images/festim-templates.png",
       "title": "FESTIM project templates",
-      "description": "New Project dialog with the blank card and the validated starter templates, 1D TDS selected."
+      "description": "New Project dialog with the blank card, six validated starters, and the benchmark badge, 1D TDS selected."
     },
     {
       "id": "festim-dashboard",
@@ -133,6 +151,30 @@
       "file": "extensions/festim-studio/docs/user/images/festim-cad-mesh.png",
       "title": "FESTIM CAD mesh ingestion",
       "description": "3D layered component with From CAD actions and project-relative XDMF volume/facet files."
+    },
+    {
+      "id": "festim-coverage",
+      "file": "extensions/festim-studio/docs/user/images/festim-coverage.png",
+      "title": "FESTIM Mesh Coverage panel",
+      "description": "1D TDS case with covered surfaces, a bound material, and the coverage summary."
+    },
+    {
+      "id": "festim-review",
+      "file": "extensions/festim-studio/docs/user/images/festim-review.png",
+      "title": "FESTIM Review & Run preflight",
+      "description": "Review & Run sheet with the environment, mesh, materials, species, boundary, and settings sections."
+    },
+    {
+      "id": "festim-run-monitor",
+      "file": "extensions/festim-studio/docs/user/images/festim-run-monitor.png",
+      "title": "FESTIM Results run monitor and queue",
+      "description": "Idle Run monitor above the Run log, with the Queue and Scalar sweep controls."
+    },
+    {
+      "id": "festim-units",
+      "file": "extensions/festim-studio/docs/user/images/festim-units.png",
+      "title": "FESTIM display units",
+      "description": "Settings Display units panel with the SI storage note and the five unit pickers."
     }
   ]
 }
