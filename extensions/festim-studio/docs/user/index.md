@@ -10,6 +10,7 @@ Welcome! This section explains what the FESTIM workbench can do: build 1D and mu
 | [Simulation Dashboard](simulation-dashboard.md)  | Walk through all thirteen tabs and the Results run/preview loop                                                                           |
 | [Display Units and Coordinate Systems](units.md) | Read and enter engineering units while state and codegen stay canonical; use the coordinate-system and CAD-unit guidance                  |
 | [OpenMC Handoff](openmc-handoff.md)              | Import OpenMC tallies and checkpoint temperatures as a previewed, one-shot source/temperature update                                      |
+| [Accessibility](accessibility.md)                | Keyboard navigation, focus and dialog behavior, screen-reader live regions, reduced motion, and audited limits                            |
 | [Coverage and Limitations](coverage.md)          | The source of truth for FESTIM coverage: every FESTIM class and its status, with boundary notes for what is limited or outside the schema |
 
 ## Status

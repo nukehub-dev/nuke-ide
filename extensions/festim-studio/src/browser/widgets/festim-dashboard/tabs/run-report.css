@@ -51,24 +51,24 @@
 }
 
 .festim-dashboard .festim-conservation-status.status-checked {
-    color: var(--theia-inputValidation-infoBorder);
+    color: var(--festim-info-text);
     border-color: var(--theia-inputValidation-infoBorder);
     background: var(--theia-inputValidation-infoBackground);
 }
 
 .festim-dashboard .festim-conservation-status.status-partial {
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
     border-color: var(--theia-inputValidation-warningBorder);
     background: var(--theia-inputValidation-warningBackground);
 }
 
 .festim-dashboard .festim-conservation-status.status-unavailable {
-    color: var(--theia-descriptionForeground);
-    background: var(--theia-badge-background);
+    color: var(--theia-foreground);
+    background: var(--theia-list-hoverBackground);
 }
 
 .festim-dashboard .festim-conservation-status.is-warning {
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
     border-color: var(--theia-inputValidation-warningBorder);
     background: var(--theia-inputValidation-warningBackground);
 }
@@ -177,12 +177,12 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
     font-size: 12px;
 }
 
 .festim-dashboard .festim-conservation-findings.is-data > strong {
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-conservation-findings.is-note > strong {

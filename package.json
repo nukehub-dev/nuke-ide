@@ -48,6 +48,7 @@
     "package:electron:all": "yarn build:electron:prod && yarn --cwd applications/electron dist -mwl"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.49.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

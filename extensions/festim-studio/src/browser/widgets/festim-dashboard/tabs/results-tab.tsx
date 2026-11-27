@@ -1751,12 +1751,12 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 <div className="festim-environment-card">
                     <div className="festim-environment-main">
                         {environmentStatus.checking === true ? (
-                            <span className="status-running">
+                            <span className="status-running" role="status">
                                 <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
                                 Checking environment…
                             </span>
                         ) : (
-                            <span className={`readiness-pill ${environmentStatus.ready ? 'ready' : 'not-ready'}`}>
+                            <span className={`readiness-pill ${environmentStatus.ready ? 'ready' : 'not-ready'}`} role="status">
                                 <i
                                     className={`codicon codicon-${environmentStatus.ready ? 'pass-filled' : 'warning'}`}
                                     aria-hidden="true"
@@ -1785,13 +1785,15 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             )}
                         </p>
                         {environmentStatus.missingPackages.length > 0 && (
-                            <p className="festim-warning">
+                            <p className="festim-warning" role="status">
                                 Missing packages: {environmentStatus.missingPackages.join(', ')}. Install them or choose another
                                 environment.
                             </p>
                         )}
                         {environmentStatus.error !== undefined && !environmentStatus.ready && (
-                            <p className="festim-warning">{environmentStatus.error}</p>
+                            <p className="festim-warning" role="alert">
+                                {environmentStatus.error}
+                            </p>
                         )}
                     </div>
                     <div className="festim-inline-controls festim-environment-actions">
@@ -1842,12 +1844,12 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             {configuredCount} / {checklist.length} configured
                         </span>
                         {isRunning ? (
-                            <span className="status-running">
+                            <span className="status-running" role="status">
                                 <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
                                 Running — elapsed {formatElapsed(elapsedSeconds)}
                             </span>
                         ) : isValidating ? (
-                            <span className="status-running">
+                            <span className="status-running" role="status">
                                 <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
                                 Validating…
                             </span>
@@ -1856,7 +1858,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 <i className="codicon codicon-error" aria-hidden="true" /> Validation failed
                             </span>
                         ) : environmentStatus.checking === true ? (
-                            <span className="status-running">
+                            <span className="status-running" role="status">
                                 <i className="codicon codicon-sync codicon-spin" aria-hidden="true" /> Checking environment…
                             </span>
                         ) : !environmentStatus.ready ? (
@@ -2402,6 +2404,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                         </span>
                         <span
                             className={`festim-run-monitor-phase phase-${monitorPhaseKind}${isRunning ? ' is-active' : ''}`}
+                            role="status"
                             aria-live="polite"
                         >
                             <i
@@ -2549,6 +2552,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     <div
                         className="console-content"
                         ref={consoleContentRef}
+                        tabIndex={0}
                         onScroll={(event) => {
                             const target = event.currentTarget;
                             const nearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 24;
@@ -2902,7 +2906,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 </button>
                             </Tooltip>
                         </div>
-                        <p className="festim-conservation-formula">
+                        <p className="festim-conservation-formula" tabIndex={0}>
                             <code>{conservation.formula}</code>
                         </p>
                         <p className="festim-hint">{conservation.signConvention}</p>
@@ -3390,7 +3394,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             </button>
                         </Tooltip>
                     </div>
-                    <pre aria-label="Generated model.py" className="festim-code-preview">
+                    <pre aria-label="Generated model.py" className="festim-code-preview" tabIndex={0}>
                         {modelPy}
                     </pre>
                 </NukeSection>
@@ -3569,11 +3573,15 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             }}
                         />
                     </NukeFormRow>
-                    {restartErrors.map((error) => (
-                        <p key={error} className="festim-error">
-                            {error}
-                        </p>
-                    ))}
+                    {restartErrors.length > 0 && (
+                        <div className="festim-restart-errors" role="alert">
+                            {restartErrors.map((error) => (
+                                <p key={error} className="festim-error">
+                                    {error}
+                                </p>
+                            ))}
+                        </div>
+                    )}
                 </NukeDialog>
             )}
 
@@ -3690,24 +3698,28 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             <i className="codicon codicon-graph-line" aria-hidden="true" /> Preview
                         </h4>
                         {sweepPlan.errors.length > 0 && (
-                            <ul className="festim-sweep-errors" aria-label="Sweep errors">
-                                {sweepPlan.errors.map((error, index) => (
-                                    <li key={`${index}-${error}`}>
-                                        <i className="codicon codicon-error" aria-hidden="true" />
-                                        {error}
-                                    </li>
-                                ))}
-                            </ul>
+                            <div role="alert">
+                                <ul className="festim-sweep-errors" aria-label="Sweep errors">
+                                    {sweepPlan.errors.map((error, index) => (
+                                        <li key={`${index}-${error}`}>
+                                            <i className="codicon codicon-error" aria-hidden="true" />
+                                            {error}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
                         )}
                         {sweepPlan.warnings.length > 0 && (
-                            <ul className="festim-sweep-warnings" aria-label="Sweep warnings">
-                                {sweepPlan.warnings.map((warning, index) => (
-                                    <li key={`${index}-${warning}`}>
-                                        <i className="codicon codicon-warning" aria-hidden="true" />
-                                        {warning}
-                                    </li>
-                                ))}
-                            </ul>
+                            <div role="status">
+                                <ul className="festim-sweep-warnings" aria-label="Sweep warnings">
+                                    {sweepPlan.warnings.map((warning, index) => (
+                                        <li key={`${index}-${warning}`}>
+                                            <i className="codicon codicon-warning" aria-hidden="true" />
+                                            {warning}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
                         )}
                         {sweepPlan.runs.length > 0 && (
                             <div className="festim-sweep-runs" role="list" aria-label="Sweep preview">
@@ -3719,7 +3731,11 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 ))}
                             </div>
                         )}
-                        {sweepError !== undefined && <p className="festim-error">{sweepError}</p>}
+                        {sweepError !== undefined && (
+                            <p className="festim-error" role="alert">
+                                {sweepError}
+                            </p>
+                        )}
                         <p className="festim-hint">
                             Each run writes into <code>sweep-runs/&lt;plan&gt;-&lt;timestamp&gt;/&lt;run&gt;/</code>, so outputs do not
                             overwrite each other. Completed runs record the existing export summary in run history under their value label.

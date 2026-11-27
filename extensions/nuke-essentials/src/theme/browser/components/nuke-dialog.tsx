@@ -26,6 +26,7 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
+import { useDialogFocusTrap } from './dialog-focus';
 import { Tooltip } from './tooltip';
 
 export interface NukeDialogProps {
@@ -69,7 +70,8 @@ export interface NukeDialogProps {
  * content behind it, a header with title and close button, a scrollable
  * body, and an optional footer for actions. The backdrop is positioned
  * absolutely, so the nearest positioned ancestor (e.g. a widget root with
- * `position: relative`) bounds the modal.
+ * `position: relative`) bounds the modal. Modal dialogs trap Tab, focus the
+ * first control, close on Escape, and return focus to the trigger.
  */
 export const NukeDialog: React.FC<NukeDialogProps> = ({
     title,
@@ -85,8 +87,15 @@ export const NukeDialog: React.FC<NukeDialogProps> = ({
     bodyClassName,
     children
 }) => {
+    const titleId = React.useId();
+    const { ref: rootRef, ...restRootProps } = rootProps ?? {};
+    const dialogRef = useDialogFocusTrap<HTMLDivElement>({
+        enabled: modal,
+        onEscape: closeOnEscape ? onClose : undefined
+    });
+
     React.useEffect(() => {
-        if (!closeOnEscape || onClose === undefined) {
+        if (modal || !closeOnEscape || onClose === undefined) {
             return undefined;
         }
         const onKeyDown = (e: KeyboardEvent) => {
@@ -99,7 +108,16 @@ export const NukeDialog: React.FC<NukeDialogProps> = ({
         };
         document.addEventListener('keydown', onKeyDown, true);
         return () => document.removeEventListener('keydown', onKeyDown, true);
-    }, [closeOnEscape, onClose]);
+    }, [modal, closeOnEscape, onClose]);
+
+    const assignDialogRef = (node: HTMLDivElement | null): void => {
+        dialogRef.current = node;
+        if (typeof rootRef === 'function') {
+            rootRef(node);
+        } else if (rootRef !== null && rootRef !== undefined) {
+            (rootRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+        }
+    };
 
     const onBackdropMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
         if (closeOnBackdrop && onClose !== undefined && e.target === e.currentTarget) {
@@ -110,14 +128,19 @@ export const NukeDialog: React.FC<NukeDialogProps> = ({
     return (
         <div className={`nuke-dialog-backdrop${modal ? '' : ' non-modal'}`} onMouseDown={onBackdropMouseDown}>
             <div
+                ref={assignDialogRef}
                 className={`nuke-dialog${className ? ` ${className}` : ''}`}
                 style={maxWidth !== undefined || style !== undefined ? { maxWidth, ...style } : undefined}
-                {...rootProps}
+                tabIndex={-1}
+                {...restRootProps}
                 role="dialog"
-                aria-modal="true"
+                aria-modal={modal ? 'true' : undefined}
+                aria-labelledby={titleId}
             >
                 <div className="nuke-dialog-header">
-                    <div className="nuke-dialog-title">{title}</div>
+                    <div className="nuke-dialog-title" id={titleId}>
+                        {title}
+                    </div>
                     {onClose !== undefined && (
                         <Tooltip content="Close" position="left">
                             <button type="button" className="theia-button secondary nuke-dialog-close" onClick={onClose} aria-label="Close">

@@ -39,15 +39,14 @@
     border: 1px solid var(--theia-panel-border);
     border-left-width: 3px;
     border-radius: 6px;
-    cursor: pointer;
 }
 
 .festim-dashboard .festim-coverage-row:hover {
     background: var(--theia-list-hoverBackground);
 }
 
-.festim-dashboard .festim-coverage-row:focus-visible {
-    outline: 1px solid var(--theia-focusBorder);
+.festim-dashboard .festim-coverage-row:focus-within {
+    outline: 2px solid var(--theia-focusBorder);
     outline-offset: 1px;
 }
 
@@ -70,6 +69,17 @@
     gap: 8px;
     min-width: 0;
     flex: 1 1 260px;
+}
+
+.festim-dashboard .festim-coverage-main-button {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
 }
 
 .festim-dashboard .festim-coverage-text {
@@ -135,7 +145,7 @@
 .festim-dashboard .festim-coverage-chip.is-unassigned,
 .festim-dashboard .festim-coverage-chip.is-missing-material {
     background: var(--theia-inputValidation-warningBackground);
-    color: var(--theia-editorWarning-foreground);
+    color: var(--festim-warning-text);
     border-color: var(--theia-inputValidation-warningBorder);
 }
 
@@ -172,7 +182,7 @@
 
 .festim-dashboard .festim-coverage-issue {
     margin: 2px 0 0;
-    color: var(--theia-editorWarning-foreground);
+    color: var(--festim-warning-text);
     font-size: var(--theia-ui-font-size1);
 }
 

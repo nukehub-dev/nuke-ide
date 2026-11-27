@@ -37,7 +37,7 @@
  */
 
 import * as React from '@theia/core/shared/react';
-import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { Tooltip, useDialogFocusTrap } from 'nuke-essentials/lib/theme/browser/components';
 import {
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FestimProjectTemplateParameter,
@@ -158,6 +158,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
     const [name, setName] = React.useState(defaultProjectName(BLANK_TEMPLATE));
     const [parameters, setParameters] = React.useState<Record<string, number>>({});
     const cardRefs = React.useRef<Array<HTMLDivElement | null>>([]);
+    const dialogRef = useDialogFocusTrap<HTMLDivElement>({ onEscape: onCancel });
 
     const selected = TEMPLATE_CARDS.find((template) => template.id === selectedId) ?? BLANK_TEMPLATE;
 
@@ -166,17 +167,6 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
         const index = TEMPLATE_CARDS.findIndex((template) => template.id === selected.id);
         window.setTimeout(() => cardRefs.current[index]?.focus(), 0);
     }, [selected.id]);
-
-    React.useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                onCancel();
-            }
-        };
-        document.addEventListener('keydown', onKeyDown);
-        return () => document.removeEventListener('keydown', onKeyDown);
-    }, [onCancel]);
 
     const selectTemplate = (template: TemplateCard): void => {
         setSelectedId(template.id);
@@ -211,7 +201,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
                 }
             }}
         >
-            <div className="new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="festim-new-project-title">
+            <div ref={dialogRef} className="new-project-dialog" role="dialog" aria-modal="true" aria-labelledby="festim-new-project-title">
                 <div className="new-project-header">
                     <div>
                         <h2 id="festim-new-project-title">New FESTIM Project</h2>
@@ -249,6 +239,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
                                 aria-checked={isSelected}
                                 aria-label={`${template.name}. ${template.description}`}
                                 tabIndex={isSelected ? 0 : -1}
+                                data-nuke-dialog-initial-focus={isSelected ? 'true' : undefined}
                                 onClick={() => selectTemplate(template)}
                                 onKeyDown={(event) => {
                                     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {

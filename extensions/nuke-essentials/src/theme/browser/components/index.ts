@@ -46,6 +46,8 @@ export { SearchableMultiSelect } from './searchable-multi-select';
 export type { SearchableMultiSelectProps, SearchableMultiSelectOption } from './searchable-multi-select';
 export { NukeDialog } from './nuke-dialog';
 export type { NukeDialogProps } from './nuke-dialog';
+export { focusWrapIndex, focusableElements, isFocusableElement, useDialogFocusTrap } from './dialog-focus';
+export type { DialogFocusTrapOptions } from './dialog-focus';
 export { NukeToolbar, NukeToolbarGroup } from './nuke-toolbar';
 export type { NukeToolbarProps, NukeToolbarGroupProps } from './nuke-toolbar';
 export { NukeActionMenu } from './nuke-action-menu';

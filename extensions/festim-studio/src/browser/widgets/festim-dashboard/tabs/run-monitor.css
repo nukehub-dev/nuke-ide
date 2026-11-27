@@ -37,8 +37,8 @@
     padding: 2px 8px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 10px;
-    background: var(--theia-badge-background);
-    color: var(--theia-descriptionForeground);
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
     font-size: 11px;
     font-weight: 500;
 }
@@ -46,7 +46,7 @@
 .festim-dashboard .festim-run-monitor-phase.is-active {
     border-color: var(--theia-inputValidation-warningBorder);
     background: var(--theia-inputValidation-warningBackground);
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-run-monitor-cancel {
@@ -126,25 +126,25 @@
     gap: 4px;
     padding: 2px 7px;
     border-radius: 10px;
-    background: var(--theia-badge-background);
-    color: var(--theia-descriptionForeground);
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
     font-size: 11px;
     font-weight: 600;
 }
 
 .festim-dashboard .festim-run-queue-state.state-running {
     background: var(--theia-inputValidation-warningBackground);
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-run-queue-state.state-succeeded {
     background: var(--theia-inputValidation-infoBackground);
-    color: var(--theia-inputValidation-infoBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .festim-run-queue-state.state-failed {
     background: var(--theia-inputValidation-errorBackground);
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-run-queue-label {
@@ -178,7 +178,7 @@
 
 .festim-dashboard .festim-run-queue-error {
     flex: 1 1 100%;
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
     font-size: 11px;
     overflow-wrap: anywhere;
 }
@@ -264,14 +264,14 @@
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-sweep-warnings li {
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-sweep-runs {

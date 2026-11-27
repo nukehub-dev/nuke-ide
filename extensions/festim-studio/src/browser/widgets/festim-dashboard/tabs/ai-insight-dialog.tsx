@@ -79,7 +79,11 @@ function InsightSection(props: { section: FestimAiInsightSection }): React.React
                     ))}
                 </ul>
             )}
-            {props.section.code !== undefined && <pre className="festim-ai-insight-code">{props.section.code}</pre>}
+            {props.section.code !== undefined && (
+                <pre className="festim-ai-insight-code" tabIndex={0}>
+                    {props.section.code}
+                </pre>
+            )}
         </section>
     );
 }

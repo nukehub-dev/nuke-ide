@@ -83,11 +83,11 @@
     font: inherit;
 }
 
-.festim-dashboard .new-project-name input:focus,
-.festim-dashboard .new-project-parameter input:focus,
+.festim-dashboard .new-project-name input:focus-visible,
+.festim-dashboard .new-project-parameter input:focus-visible,
 .festim-dashboard .new-project-card:focus-visible {
-    outline: 1px solid var(--theia-focusBorder);
-    outline-offset: 1px;
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
 }
 
 .festim-dashboard .new-project-cards {
@@ -134,7 +134,7 @@
     width: 18px;
     height: 18px;
     font-size: 16px;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .new-project-card-name {
@@ -145,9 +145,10 @@
 .festim-dashboard .new-project-card-badge {
     margin-left: auto;
     padding: 1px 7px;
-    border: 1px solid var(--theia-focusBorder);
+    border: 1px solid var(--theia-inputValidation-infoBorder);
     border-radius: 999px;
-    color: var(--theia-focusBorder);
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--festim-info-text);
     font-size: 0.72em;
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -248,7 +249,7 @@
 
 .festim-dashboard .new-project-preview-label {
     font-weight: 600;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .new-project-requirement {
@@ -293,5 +294,11 @@
 
     .festim-dashboard .new-project-footer .theia-button {
         flex: 1 1 130px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .festim-dashboard .new-project-card {
+        transition: none;
     }
 }

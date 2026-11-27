@@ -57,6 +57,9 @@ describe('viewer chrome accessibility', () => {
             </NukeDialog>
         );
         expect(dialog).toContain('aria-label="Close"');
+        expect(dialog).toContain('role="dialog"');
+        expect(dialog).toContain('aria-modal="true"');
+        expect(dialog).toContain('aria-labelledby=');
         expect(dialog).not.toContain('title=');
 
         const panel = renderToStaticMarkup(

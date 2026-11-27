@@ -103,7 +103,7 @@
     border: 1px solid var(--theia-inputValidation-errorBorder, transparent);
     border-radius: 9px;
     background: var(--theia-inputValidation-errorBackground);
-    color: var(--theia-errorForeground, #c00);
+    color: var(--festim-error-text);
     font-size: 10px;
     font-weight: 700;
     line-height: 1;
@@ -113,7 +113,7 @@
 .festim-dashboard .festim-tab-badge.warning {
     border-color: var(--theia-inputValidation-warningBorder, transparent);
     background: var(--theia-inputValidation-warningBackground);
-    color: var(--theia-warningForeground);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-tab-content {
@@ -237,7 +237,7 @@
 
 .festim-dashboard .festim-error {
     font-size: 12px;
-    color: var(--theia-errorForeground);
+    color: var(--festim-error-text);
     margin: 4px 0 0;
 }
 
@@ -249,7 +249,7 @@
 
 .festim-dashboard .festim-warning {
     font-size: 12px;
-    color: var(--theia-editorWarning-foreground, var(--theia-foreground));
+    color: var(--festim-warning-text);
     margin: 4px 0;
     padding: 6px 8px;
     border-left: 2px solid var(--theia-errorForeground);
@@ -533,7 +533,7 @@
 .festim-dashboard .openmc-header .stat-value {
     font-size: 20px;
     font-weight: 700;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
     font-family: var(--theia-code-font-family);
 }
 
@@ -545,7 +545,7 @@
 }
 
 .festim-dashboard .openmc-header .dirty-dot {
-    color: var(--theia-warningForeground);
+    color: var(--festim-warning-text);
     font-size: 12px;
 }
 
@@ -578,6 +578,18 @@
 
 .festim-dashboard .festim-tab-bar .tab-button.is-active::after {
     width: 100%;
+}
+
+.festim-dashboard .festim-tab:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.festim-dashboard button:focus-visible,
+.festim-dashboard a:focus-visible,
+.festim-dashboard [tabindex]:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
 }
 
 @container (max-width: 940px) {
@@ -721,8 +733,9 @@
 }
 
 .festim-dashboard .category-header .count-badge {
-    color: var(--theia-badge-foreground);
-    background: var(--theia-badge-background);
+    color: var(--festim-info-text);
+    background: var(--theia-inputValidation-infoBackground);
+    border: 1px solid var(--theia-inputValidation-infoBorder);
     font-size: 10px;
     font-weight: 600;
     padding: 1px 6px;
@@ -765,7 +778,7 @@
 }
 
 .festim-dashboard .checklist-chip.done i {
-    color: var(--theia-inputValidation-infoBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .checklist-chip.partial {
@@ -773,7 +786,7 @@
 }
 
 .festim-dashboard .checklist-chip.partial i {
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .checklist-chip.missing {
@@ -781,7 +794,7 @@
 }
 
 .festim-dashboard .checklist-chip.missing i {
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .checklist-chip.optional i {
@@ -806,7 +819,7 @@
 }
 
 .festim-dashboard .first-missing i {
-    color: var(--theia-inputValidation-errorBorder);
+    color: var(--festim-error-text);
 }
 
 /* Readiness pill and run status: icon plus text, never colour alone. */
@@ -823,13 +836,13 @@
 .festim-dashboard .readiness-pill.ready {
     background: var(--theia-inputValidation-infoBackground);
     border: 1px solid var(--theia-inputValidation-infoBorder);
-    color: var(--theia-inputValidation-infoBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .readiness-pill.not-ready {
     background: var(--theia-inputValidation-warningBackground);
     border: 1px solid var(--theia-inputValidation-warningBorder);
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .status-running {
@@ -841,7 +854,7 @@
     font-size: 12px;
     font-weight: 500;
     background: linear-gradient(135deg, var(--theia-inputValidation-warningBackground) 0%, var(--theia-editorWidget-background) 100%);
-    color: var(--theia-inputValidation-warningBorder);
+    color: var(--festim-warning-text);
     border: 1px solid var(--theia-inputValidation-warningBorder);
     animation: festim-status-pulse 2s infinite;
 }
@@ -1160,14 +1173,14 @@
 
 .festim-dashboard .festim-info-banner > .codicon {
     font-size: 20px;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
     flex: 0 0 auto;
     margin-top: 2px;
 }
 
 .festim-dashboard .festim-info-banner strong {
     font-size: 14px;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .festim-info-banner p {
@@ -1201,8 +1214,8 @@
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    background: var(--theia-focusBorder);
-    color: var(--theia-button-foreground, #fff);
+    background: var(--festim-info-text);
+    color: var(--theia-editor-background);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1223,7 +1236,7 @@
 
 .festim-dashboard .festim-warn-banner > .codicon {
     font-size: 18px;
-    color: var(--theia-errorForeground, #c00);
+    color: var(--festim-error-text);
     flex: 0 0 auto;
     margin-top: 2px;
 }
@@ -1252,7 +1265,7 @@
 
 .festim-dashboard .festim-quick-start-head > .codicon {
     font-size: 20px;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
     flex: 0 0 auto;
     margin-top: 2px;
 }
@@ -1260,7 +1273,7 @@
 .festim-dashboard .festim-quick-start-head strong {
     display: block;
     font-size: 14px;
-    color: var(--theia-focusBorder);
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .festim-quick-start-head p {
@@ -1390,9 +1403,10 @@
     justify-self: start;
     margin-top: 4px;
     padding: 3px 10px;
+    border: 1px solid var(--theia-inputValidation-infoBorder);
     border-radius: 12px;
-    background: var(--theia-button-background);
-    color: var(--theia-button-foreground);
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--festim-info-text);
     font-size: 11px;
     font-weight: 600;
 }
@@ -1535,7 +1549,7 @@
     border: 1px solid var(--theia-focusBorder);
     border-radius: 999px;
     background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
-    color: var(--theia-focusBorder);
+    color: var(--festim-warning-text);
     font-size: 12px;
     font-weight: 600;
 }
@@ -1644,11 +1658,11 @@
 }
 
 .festim-dashboard .festim-validation-head > .codicon {
-    color: var(--theia-successForeground, var(--theia-focusBorder));
+    color: var(--festim-info-text);
 }
 
 .festim-dashboard .festim-validation-summary.invalid .festim-validation-head > .codicon {
-    color: var(--theia-errorForeground, #c00);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-validation-head span {
@@ -1749,12 +1763,12 @@
 
 .festim-dashboard .festim-validation-list li.error .festim-validation-severity {
     background: var(--theia-inputValidation-errorBackground);
-    color: var(--theia-errorForeground, #c00);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-validation-list li.warning .festim-validation-severity {
     background: var(--theia-inputValidation-warningBackground);
-    color: var(--theia-warningForeground);
+    color: var(--festim-warning-text);
 }
 
 @container (max-width: 720px) {
@@ -1850,8 +1864,9 @@
 .festim-dashboard .readiness-title-row .count-badge {
     padding: 2px 8px;
     border-radius: 10px;
-    background: var(--theia-badge-background);
-    color: var(--theia-badge-foreground);
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--festim-info-text);
+    border: 1px solid var(--theia-inputValidation-infoBorder);
     font-size: 11px;
     font-weight: 600;
 }
@@ -1878,7 +1893,7 @@
 
 .festim-dashboard .festim-run-failure > .codicon,
 .festim-dashboard .festim-run-failure strong {
-    color: var(--theia-errorForeground, #c00);
+    color: var(--festim-error-text);
 }
 
 /* Quick start and validation live inside the tab content, after the tab header. */
@@ -2351,7 +2366,7 @@
 }
 
 .festim-dashboard .festim-run-comparison-warning {
-    color: var(--theia-warningForeground, #cca700);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-run-comparison-warning > .codicon {
@@ -2686,11 +2701,11 @@
 }
 
 .festim-dashboard .festim-handoff-severity.severity-error {
-    color: var(--theia-errorForeground);
+    color: var(--festim-error-text);
 }
 
 .festim-dashboard .festim-handoff-severity.severity-warning {
-    color: var(--theia-editorWarning-foreground);
+    color: var(--festim-warning-text);
 }
 
 .festim-dashboard .festim-handoff-code {

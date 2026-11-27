@@ -84,3 +84,24 @@
     padding: var(--nuke-space-3) var(--nuke-space-4);
     border-top: 1px solid var(--theia-panel-border);
 }
+
+/* Dialog controls keep a clear keyboard ring; the global button rule drops it. */
+.nuke-dialog button:focus-visible,
+.nuke-dialog a:focus-visible,
+.nuke-dialog [tabindex]:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.nuke-dialog:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-dialog,
+    .nuke-dialog * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

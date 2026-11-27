@@ -163,6 +163,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Review & Run (`tabs/run-review.ts`, `tabs/run-review-dialog.tsx`) projects the Setup Checklist, validation findings, environment status,
   and parallel guards into the preflight sheet. Section Fix actions reuse the navigation model, warnings never block Save & Run, and the
   in-panel Results Save & Run opens the sheet only when local schema errors exist; see `docs/user/simulation-dashboard.md`.
+- Accessibility contract: dashboard tabs use the WAI-ARIA pattern (unique ids, `aria-controls`/`aria-labelledby`, roving `tabIndex`,
+  Left/Right/Home/End, Enter/Space) with one `role=tabpanel`; shared `NukeDialog` traps and returns focus and labels its title. FESTIM
+  surfaces keep `role=status`/`alert` live regions, `prefers-reduced-motion`, and contrast-blended tokens; `tests/ui/a11y-festim.spec.ts`
+  fails on serious/critical axe findings. See `docs/user/accessibility.md`.
 - Dashboard tabs (`src/browser/widgets/festim-dashboard/tabs/`) own the full-physics UI: `tab-registry.ts`
   exports the `DashboardTabContribution` symbol, the sorted registry, and static tab metadata (Mesh, Materials,
   Species & Reactions, Sources & ICs, Boundary Conditions, Drift, Temperature & Heat, Enclosures, Interfaces,
@@ -276,6 +280,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 ```bash
 npx lerna run build --scope festim-studio
 npx vitest run extensions/festim-studio
+npx playwright test tests/ui/a11y-festim.spec.ts
 ```
 
 ## Child NAD Index

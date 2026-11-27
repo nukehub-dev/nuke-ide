@@ -42,6 +42,18 @@
     overflow: hidden;
     background: var(--theia-editorWidget-background);
     color: var(--theia-foreground);
+    /*
+     * FESTIM-owned contrast tokens. The theme's muted description color is
+     * below 4.5:1 on the light editor surface, so FESTIM surfaces blend it
+     * toward the foreground while keeping the same visual hierarchy. Status
+     * text keeps its hue but mixes toward the foreground so it passes on both
+     * the tinted status backgrounds and the editor surface.
+     */
+    --festim-description: color-mix(in srgb, var(--theia-foreground) 75%, transparent);
+    --festim-error-text: color-mix(in srgb, var(--theia-errorForeground, #c00) 80%, var(--theia-foreground));
+    --festim-warning-text: color-mix(in srgb, var(--theia-focusBorder) 50%, var(--theia-foreground));
+    --festim-info-text: color-mix(in srgb, var(--theia-inputValidation-infoBorder) 50%, var(--theia-foreground));
+    --theia-descriptionForeground: var(--festim-description);
 }
 
 .festim-widget .festim-header {
@@ -124,14 +136,14 @@
 }
 
 .festim-widget .theia-button.primary {
-    background: var(--theia-button-background);
+    background-color: color-mix(in srgb, var(--theia-button-background) 70%, #000000);
     color: var(--theia-button-foreground);
     border-color: var(--theia-button-border);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 100%);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 100%);
 }
 
 .festim-widget .theia-button.primary:hover:not(:disabled) {
-    background: var(--theia-button-hoverBackground);
+    background-color: color-mix(in srgb, var(--theia-button-hoverBackground) 60%, #000000);
     transform: translateY(-1px);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
@@ -168,9 +180,11 @@
 
 .festim-widget button:focus-visible,
 .festim-widget input:focus-visible,
-.festim-widget textarea:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(243, 117, 36, 0.25);
+.festim-widget textarea:focus-visible,
+.festim-widget select:focus-visible,
+.festim-widget [tabindex]:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
 }
 
 .festim-widget .form-hint {
@@ -181,7 +195,7 @@
 }
 
 .festim-widget .form-hint.warning-text {
-    color: var(--theia-warningForeground);
+    color: var(--festim-warning-text);
 }
 
 .festim-widget .form-hint.warning-text .codicon {
@@ -240,7 +254,7 @@
 }
 
 .festim-widget .section-status-message.warning {
-    border-left-color: var(--theia-warningForeground);
+    border-left-color: var(--festim-warning-text);
     background: var(--theia-inputValidation-warningBackground);
 }
 
@@ -297,5 +311,23 @@
     .festim-widget .festim-header-actions {
         margin-left: 0;
         width: 100%;
+    }
+}
+
+/* Reduced motion: status pulses, spinners, progress sweeps, and slide-ins
+   become static; the indeterminate bar keeps a readable fixed fill. */
+@media (prefers-reduced-motion: reduce) {
+    .festim-widget *,
+    .festim-widget *::before,
+    .festim-widget *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+
+    .festim-widget .progress-bar.indeterminate {
+        width: 100% !important;
+        transform: none !important;
+        opacity: 0.55;
     }
 }

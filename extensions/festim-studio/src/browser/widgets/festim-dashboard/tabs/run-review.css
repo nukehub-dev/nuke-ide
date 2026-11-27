@@ -52,9 +52,9 @@
     background: var(--theia-inputValidation-infoBackground);
 }
 
-.festim-run-review-banner.status-ready > .codicon,
-.festim-run-review-banner.status-ready strong {
-    color: var(--theia-inputValidation-infoBorder);
+.festim-dashboard .festim-run-review-banner.status-ready > .codicon,
+.festim-dashboard .festim-run-review-banner.status-ready strong {
+    color: var(--festim-info-text);
 }
 
 .festim-run-review-banner.status-warning {
@@ -62,9 +62,9 @@
     background: var(--theia-inputValidation-warningBackground);
 }
 
-.festim-run-review-banner.status-warning > .codicon,
-.festim-run-review-banner.status-warning strong {
-    color: var(--theia-inputValidation-warningBorder);
+.festim-dashboard .festim-run-review-banner.status-warning > .codicon,
+.festim-dashboard .festim-run-review-banner.status-warning strong {
+    color: var(--festim-warning-text);
 }
 
 .festim-run-review-banner.status-error {
@@ -72,9 +72,9 @@
     background: var(--theia-inputValidation-errorBackground);
 }
 
-.festim-run-review-banner.status-error > .codicon,
-.festim-run-review-banner.status-error strong {
-    color: var(--theia-inputValidation-errorBorder);
+.festim-dashboard .festim-run-review-banner.status-error > .codicon,
+.festim-dashboard .festim-run-review-banner.status-error strong {
+    color: var(--festim-error-text);
 }
 
 .festim-run-review-sections {
@@ -147,20 +147,20 @@
     white-space: nowrap;
 }
 
-.festim-run-review-chip.status-ready {
-    color: var(--theia-inputValidation-infoBorder);
+.festim-dashboard .festim-run-review-chip.status-ready {
+    color: var(--festim-info-text);
     border-color: var(--theia-inputValidation-infoBorder);
     background: var(--theia-inputValidation-infoBackground);
 }
 
-.festim-run-review-chip.status-warning {
-    color: var(--theia-inputValidation-warningBorder);
+.festim-dashboard .festim-run-review-chip.status-warning {
+    color: var(--festim-warning-text);
     border-color: var(--theia-inputValidation-warningBorder);
     background: var(--theia-inputValidation-warningBackground);
 }
 
-.festim-run-review-chip.status-error {
-    color: var(--theia-inputValidation-errorBorder);
+.festim-dashboard .festim-run-review-chip.status-error {
+    color: var(--festim-error-text);
     border-color: var(--theia-inputValidation-errorBorder);
     background: var(--theia-inputValidation-errorBackground);
 }
@@ -238,12 +238,12 @@
     color: var(--theia-descriptionForeground);
 }
 
-.festim-run-review-finding-severity.severity-error {
-    color: var(--theia-inputValidation-errorBorder);
+.festim-dashboard .festim-run-review-finding-severity.severity-error {
+    color: var(--festim-error-text);
 }
 
-.festim-run-review-finding-severity.severity-warning {
-    color: var(--theia-inputValidation-warningBorder);
+.festim-dashboard .festim-run-review-finding-severity.severity-warning {
+    color: var(--festim-warning-text);
 }
 
 .festim-run-review-finding-message {

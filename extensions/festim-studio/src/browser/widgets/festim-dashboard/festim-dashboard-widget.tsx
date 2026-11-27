@@ -143,6 +143,13 @@ function tabBadgeTooltip(label: string, counts: FestimTabBadgeCount): string {
     return summary.length > 0 ? `${label} — ${summary}` : label;
 }
 
+/** Unique id prefix per dashboard instance so tab/tabpanel ids never collide. */
+let dashboardDomIdCounter = 0;
+function nextDashboardDomIdPrefix(): string {
+    dashboardDomIdCounter += 1;
+    return `festim-dashboard-${dashboardDomIdCounter}`;
+}
+
 @injectable()
 export class FestimDashboardWidget extends ReactWidget {
     static readonly ID = 'festim-studio-dashboard';
@@ -215,6 +222,8 @@ export class FestimDashboardWidget extends ReactWidget {
     private dismissedFindingsSignature?: string;
     /** Scroll container for tab content; switching tabs resets it to the top. */
     private readonly tabContentRef = React.createRef<HTMLDivElement>();
+    /** Unique DOM id prefix for the WAI-ARIA tablist/tabpanel wiring. */
+    private readonly domIdPrefix = nextDashboardDomIdPrefix();
     /** Results tab handle used by the tab-bar toolbar commands. */
     private readonly resultsRef = React.createRef<ResultsTabHandle>();
     /** Finding target applied after the next render; cleared once focus lands. */
@@ -509,6 +518,65 @@ export class FestimDashboardWidget extends ReactWidget {
         this.activeTab = tabId;
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /** DOM id of one tab button. */
+    private tabDomId(tabId: FestimDashboardTabId): string {
+        return `${this.domIdPrefix}-tab-${tabId}`;
+    }
+
+    /** DOM id of the single panel that renders the active tab. */
+    private tabPanelDomId(): string {
+        return `${this.domIdPrefix}-tabpanel`;
+    }
+
+    /** Move keyboard focus onto a tab without touching the panel. */
+    private focusTab(tabId: FestimDashboardTabId): void {
+        document.getElementById(this.tabDomId(tabId))?.focus();
+    }
+
+    /**
+     * WAI-ARIA tablist keyboard support: Left/Right wrap, Home/End jump, and
+     * Enter/Space activate the focused tab. Activation keeps focus on the tab.
+     */
+    private handleTabBarKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+        const count: number = FESTIM_DASHBOARD_TABS.length;
+        if (count === 0) {
+            return;
+        }
+        const currentIndex = Math.max(
+            0,
+            FESTIM_DASHBOARD_TABS.findIndex((tab) => tab.id === this.activeTab)
+        );
+        let nextIndex: number | undefined;
+        switch (event.key) {
+            case 'ArrowRight':
+                nextIndex = (currentIndex + 1) % count;
+                break;
+            case 'ArrowLeft':
+                nextIndex = (currentIndex - 1 + count) % count;
+                break;
+            case 'Home':
+                nextIndex = 0;
+                break;
+            case 'End':
+                nextIndex = count - 1;
+                break;
+            case 'Enter':
+            case ' ':
+                event.preventDefault();
+                this.showTab(this.activeTab);
+                this.focusTab(this.activeTab);
+                return;
+            default:
+                return;
+        }
+        event.preventDefault();
+        const next = nextIndex !== undefined ? FESTIM_DASHBOARD_TABS[nextIndex] : undefined;
+        if (next !== undefined) {
+            this.showTab(next.id);
+            this.focusTab(next.id);
+        }
     }
 
     /**
@@ -1201,7 +1269,13 @@ export class FestimDashboardWidget extends ReactWidget {
                     </div>
                 ) : (
                     <React.Fragment>
-                        <div className="festim-tab-bar" role="tablist" aria-label="FESTIM dashboard tabs">
+                        <div
+                            className="festim-tab-bar"
+                            role="tablist"
+                            aria-label="FESTIM dashboard tabs"
+                            aria-orientation="horizontal"
+                            onKeyDown={(event) => this.handleTabBarKeyDown(event)}
+                        >
                             {FESTIM_DASHBOARD_TABS.map((tab) => {
                                 const counts = tabBadges[tab.id];
                                 const badgeCount = counts.errors > 0 ? counts.errors : counts.warnings;
@@ -1209,9 +1283,12 @@ export class FestimDashboardWidget extends ReactWidget {
                                     <Tooltip key={tab.id} content={tabBadgeTooltip(tab.label, counts)} position="bottom">
                                         <button
                                             type="button"
+                                            id={this.tabDomId(tab.id)}
                                             role="tab"
                                             aria-selected={this.activeTab === tab.id}
+                                            aria-controls={this.tabPanelDomId()}
                                             aria-label={tabAccessibleLabel(tab.label, counts)}
+                                            tabIndex={this.activeTab === tab.id ? 0 : -1}
                                             className={`festim-tab tab-button${this.activeTab === tab.id ? ' is-active' : ''}`}
                                             onClick={() => this.showTab(tab.id)}
                                         >
@@ -1232,6 +1309,9 @@ export class FestimDashboardWidget extends ReactWidget {
                         </div>
                         <div
                             className="festim-content festim-tab-content"
+                            id={this.tabPanelDomId()}
+                            role="tabpanel"
+                            aria-labelledby={this.tabDomId(this.activeTab)}
                             key={state.metadata.created ?? state.metadata.name}
                             ref={this.tabContentRef}
                         >

@@ -121,7 +121,7 @@ function DescriptorTable(props: { preview: OpenMcHandoffPreviewResult }): React.
         return <p className="festim-hint">The preview mapped no source descriptors.</p>;
     }
     return (
-        <div className="festim-handoff-table-wrap">
+        <div className="festim-handoff-table-wrap" tabIndex={0}>
             <table className="festim-handoff-table" aria-label="OpenMC handoff source descriptors">
                 <thead>
                     <tr>
@@ -262,7 +262,7 @@ function SpatialSummary(props: { preview: OpenMcHandoffPreviewResult }): React.R
                         </dd>
                     </dl>
                     {(field.preview?.length ?? 0) > 0 && (
-                        <div className="festim-handoff-table-wrap">
+                        <div className="festim-handoff-table-wrap" tabIndex={0}>
                             <table className="festim-handoff-table" aria-label="Spatial field preview rows">
                                 <thead>
                                     <tr>
@@ -1002,7 +1002,7 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                         </React.Fragment>
                     )}
                     <h4>model.py patch</h4>
-                    <pre className="festim-handoff-patch" aria-label="OpenMC handoff patch">
+                    <pre className="festim-handoff-patch" aria-label="OpenMC handoff patch" tabIndex={0}>
                         {preview.modelPyPatch}
                     </pre>
                 </div>

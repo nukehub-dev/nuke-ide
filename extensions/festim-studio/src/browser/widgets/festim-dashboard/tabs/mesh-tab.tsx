@@ -576,20 +576,12 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         props.onNavigateToFinding?.(target);
     };
 
-    /** Keyboard/click activation for a whole coverage row. */
-    const coverageRowProps = (target: FestimCoverageTarget): React.HTMLAttributes<HTMLDivElement> => ({
-        role: 'button',
-        tabIndex: 0,
+    /** Keyboard/click activation for the coverage row's main area. */
+    const coverageRowButtonProps = (target: FestimCoverageTarget, label: string): React.ButtonHTMLAttributes<HTMLButtonElement> => ({
+        type: 'button',
+        className: 'festim-coverage-main festim-coverage-main-button',
         onClick: () => activateCoverage(target),
-        onKeyDown: (event) => {
-            if (event.target !== event.currentTarget) {
-                return;
-            }
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                activateCoverage(target);
-            }
-        }
+        'aria-label': `Focus ${label} in the dashboard`
     });
 
     /** Fix button that uses the same target as the row. */
@@ -682,10 +674,10 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
             <div
                 className={`festim-coverage-row is-${surface.status}`}
                 key={`coverage-surface-${surface.id}`}
-                {...coverageRowProps(target)}
+                role="group"
                 aria-label={`${title}: ${SURFACE_STATUS_LABEL[surface.status]}`}
             >
-                <div className="festim-coverage-main">
+                <button {...coverageRowButtonProps(target, title)}>
                     {renderCoverageChip(surface.status, SURFACE_STATUS_LABEL[surface.status], surface.detail)}
                     <div className="festim-coverage-text">
                         <span className="festim-coverage-title">
@@ -694,8 +686,8 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                         <span className="festim-coverage-meta">{surface.detail}</span>
                         <span className="festim-coverage-meta">{meta.join(' · ')}</span>
                     </div>
-                </div>
-                <div className="festim-coverage-actions" onClick={(event) => event.stopPropagation()}>
+                </button>
+                <div className="festim-coverage-actions">
                     {surface.status === 'unassigned' && renderFixButton(target, 'this surface')}
                     {renderCadButton(`surface ${surface.id}`, surface.selector)}
                 </div>
@@ -715,10 +707,10 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
             <div
                 className={`festim-coverage-row is-${volume.status}`}
                 key={`coverage-volume-${volume.id}`}
-                {...coverageRowProps(target)}
+                role="group"
                 aria-label={`${title}: ${VOLUME_STATUS_LABEL[volume.status]}`}
             >
-                <div className="festim-coverage-main">
+                <button {...coverageRowButtonProps(target, title)}>
                     {renderCoverageChip(volume.status, VOLUME_STATUS_LABEL[volume.status], volume.detail)}
                     <div className="festim-coverage-text">
                         <span className="festim-coverage-title">
@@ -727,8 +719,8 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                         <span className="festim-coverage-meta">{volume.detail}</span>
                         <span className="festim-coverage-meta">{meta.join(' · ')}</span>
                     </div>
-                </div>
-                <div className="festim-coverage-actions" onClick={(event) => event.stopPropagation()}>
+                </button>
+                <div className="festim-coverage-actions">
                     {volume.status === 'missing-material' && renderFixButton(target, 'this volume')}
                     {renderCadButton(`volume ${volume.id}`, volume.selector)}
                 </div>
