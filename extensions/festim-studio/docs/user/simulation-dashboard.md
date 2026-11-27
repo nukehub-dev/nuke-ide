@@ -44,7 +44,7 @@ The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable 
 | **Manifolds**           | Codim-1 manifold volumes, codim-1 point manifolds on 1D meshes, codim-2 boundaries, bulk↔manifold exchange builder                                                                                                 |
 | **Settings**            | Problem family (continuous/discontinuous), constant/time-dependent tolerances, transient time, element degrees, convergence criterion, full adaptive stepsize, milestones, export-time matching, PETSc passthrough |
 | **Exports**             | Full derived suite, custom quantities/fields, reaction rates, field files with export times, 1D profile (GasPressure disabled)                                                                                     |
-| **Results**             | Execution controls (MPI processes and hosts), export inventory (read-only), run/stop, log tail, CSV/profile chart, `model.py` preview                                                                              |
+| **Results**             | Execution controls (MPI processes and hosts), export inventory (read-only), export summary, run/stop, log tail, CSV/profile chart, `model.py` preview                                                              |
 
 ### Narrow Panels
 
@@ -88,7 +88,7 @@ The **Mesh source** pick also covers 2D/3D meshes; **Mesh dimension** and the **
 | **MeshFromXDMF**   | `volume_file` + `facet_file` (project-relative or absolute), tag-name toggle **Grid (meshio)** vs **mesh / mesh_tags (XDMFFile)**, `mesh_name` / `volume_meshtags_name` / `surface_meshtags_name` fields. Subdomain `id` values must equal the meshtag values; no locators needed.                                                                                 |
 | **DOLFINx `Mesh`** | External mesh variable name, plus a **Locators** editor per subdomain: `x <= value`, `x >= value`, `x == value`, `min <= x <= max`, `isclose(x, value)`, or a custom predicate over `x`. Without a locator, a **single** bare volume/surface claims every cell/exterior facet; with several, the solver refuses ("locator mandatory") — the tab shows the finding. |
 
-The **Region links** audit lists the persisted CAD selector → subdomain `id` links (deterministic sorted-selector ids, remesh-stability note) with findings for unsorted order or unknown ids.
+The **Region links** audit lists the persisted CAD selector → subdomain `id` links (deterministic sorted-selector ids, remesh-stability note) with findings for unsorted order or unknown ids. A surface link also shows the CAD surface role (for example `front → surface id 2 (plasma)`) so the boundary-condition intent stays visible after the mesh import.
 
 ### From CAD
 
@@ -97,7 +97,9 @@ The **From CAD** section is the one-click handoff:
 - **Mesh active CAD document** runs nuke-cad’s **Mesh for FESTIM (XDMF)** action, builds the FEM volume/facet pair, and opens the result here as a new project.
 - **Import CAD mesh…** reads a `<stem>.festim-mesh.json` manifest written beside a previous XDMF pair (also available as **Tools → FESTIM Studio → Import CAD Mesh…**).
 
-Either path creates a **scaffold**: the `MeshFromXDMF` source, one volume subdomain per volume tag, one surface subdomain per facet tag, region links, a mobile `H` species, a 573 K constant temperature, zero initial concentration per volume, and `hydrogen.vtkhdf` plus `hydrogen_inventory.csv` exports. Assign materials, boundary conditions, and sources, then run; the artifact chip opens the field in the native VTK viewer. Named CAD surfaces become surface subdomains, so a front surface and a back surface take independent boundary conditions (for example a fixed concentration on the plasma side and a particle flux on the coolant side); the region links keep the CAD selector names next to each subdomain id. When the CAD manifest names none, the mesh carries one `exterior` surface subdomain covering every boundary face, so a boundary condition is always authorable; `exterior` is never mixed with named surfaces. A declared surface the mesher did not emit is reported as a warning instead of disappearing from the scaffold. The **3D layered component** starter uses the same path with a bundled mesh and a complete two-material permeation case.
+Either path creates a **scaffold**: the `MeshFromXDMF` source, one volume subdomain per volume tag, one surface subdomain per facet tag, region links, one named material per unique CAD material name bound to its volume, a mobile `H` species, a 573 K constant temperature, zero initial concentration per volume, and `hydrogen.vtkhdf` plus `hydrogen_inventory.csv` exports. Review the imported materials, assign boundary conditions and sources, then run; the artifact chip opens the field in the native VTK viewer. Named CAD surfaces become surface subdomains, so a front surface and a back surface take independent boundary conditions (for example a fixed concentration on the plasma side and a particle flux on the coolant side); the region links keep the CAD selector names and surface roles next to each subdomain id. When the CAD manifest names none, the mesh carries one `exterior` surface subdomain covering every boundary face, so a boundary condition is always authorable; `exterior` is never mixed with named surfaces. A declared surface the mesher did not emit is reported as a warning instead of disappearing from the scaffold. The **3D layered component** starter uses the same path with a bundled mesh and a complete two-material permeation case.
+
+CAD material names create **name-only** materials: `D_0`/`E_D` stay empty, the scaffold warns that the values still need `D0/ED` or a fusion-library pick, and the validation/readiness report stays incomplete until they are filled. An exact case-insensitive match against a fusion-library name records only the library/citation marker for traceability; it never copies the library numbers into the project.
 
 ![FESTIM Mesh tab for the 3D layered component with the From CAD actions and project-relative XDMF volume and facet files](images/festim-cad-mesh.png)
 
@@ -111,7 +113,7 @@ Each material is Arrhenius: `D_0` (m²/s) and `E_D` (eV) give `D = D_0 exp(-E_D/
 
 > A Sievert solubility cannot be converted to a Henry solubility by a constant factor — the law plus the dissolved species travel with every library value.
 
-Materials author as single-species floats or per-species dict maps (keyed by species name; paired maps must share keys exactly). The **thermal triple** (`thermal_conductivity` W/m/K, `density` kg/m³, `heat_capacity` J/kg/K) feeds the heat problem. The **Fusion library** dialog lists tungsten, EUROFER97, beryllium, PbLi, and SiC, each with its law/units citation and starting values; uncurated imports stay user-owned. A direct `D: fem.Function` override stays outside the schema vocabulary (disabled boundary note; hand-edit `model.py` if needed).
+Materials author as single-species floats or per-species dict maps (keyed by species name; paired maps must share keys exactly). The **thermal triple** (`thermal_conductivity` W/m/K, `density` kg/m³, `heat_capacity` J/kg/K) feeds the heat problem. The **Fusion library** dialog lists tungsten, EUROFER97, beryllium, PbLi, and SiC, each with its law/units citation and starting values; uncurated imports stay user-owned. A CAD-imported name-only material is visibly incomplete: set `D_0`/`E_D` or add a fusion-library material, because the CAD name alone never supplies Arrhenius numbers. An exact library-name match on import shows only the library/citation marker. A direct `D: fem.Function` override stays outside the schema vocabulary (disabled boundary note; hand-edit `model.py` if needed).
 
 ---
 
@@ -181,6 +183,8 @@ Every condition sits on a surface subdomain; untagged boundaries are no-flux (ze
 | **SievertsBC**           | `S_0`/`E_S`, pressure dispatch (constant, callable over `x`/`t`/`T`, or a live `GasSpecies`); `c = S P^1/2`, stoichiometry 2 |
 | **SurfaceReactionBC**    | Reactants, `k_r0`/`E_kr`/`k_d0`/`E_kd`, gas pressure (float, `t`-only, or live `GasSpecies`); `2H ⇌ H₂` flux is `2K`         |
 | **OutflowBC**            | No value; cancels the divergence-form boundary term (no-op without drift)                                                    |
+
+A CAD-imported surface can carry a **role**, shown next to its name in the surface picker (for example `Surface 2 — front (plasma)`). When the role suggests a class, the card offers **Use suggested FixedConcentrationBC** or **Use suggested ParticleFluxBC**: `plasma`/`plasma-facing`/`gas`/`front` suggest a fixed concentration, and `coolant`/`back`/`vacuum`/`far-field` suggest a particle flux. The action changes only the class after you click it and preserves the selected surface and species; nothing is applied automatically. `symmetry` shows the intentional natural no-flux hint, while `wall`, `boundary`, and unknown roles stay inert.
 
 A value picks **Constant**, **Time-dependent (t-only)**, **Spatial (x/T, ufl)**, or **Conditional step (ufl)**. Time-only expressions are functions of `t` only (for example `1e20 if t < 100 else 0`) and must return a number; any `x` or `T` reference is rejected inline because spatial expressions need `ufl` operators. Weak enforcement needs an explicit dimensionless penalty (~10–100); weak without a penalty fails at solve time. `GasSpecies` pressures are live enclosure pressures (one global DOF in a real function space): couple them weakly with a penalty, and spatial enclosed values (`x`/`T` callable pressures) stay refused — pick the gas-species name in the Enclosures tab.
 
@@ -342,7 +346,7 @@ uses `atol=lambda t: ...`.
 | **SurfaceFlux**                                                                 | Surface flux CSV (`t(s),value`); the one derived quantity allowed outside Cartesian |
 | **CustomQuantity**                                                              | Callable kwargs A/B/n/T/D/`D_<species>`/x/t → CSV                                   |
 
-Derived filenames must end `.csv`/`.txt` with a `t(s)` header. **CustomQuantity** also takes a **CSV title** (`title=...`); the other derived titles come from the class. On cylindrical or spherical meshes every derived quantity except **SurfaceFlux** is refused with the FESTIM explanation (derived integration is Cartesian-only); profile and field exports stay available.
+Derived filenames must end `.csv`/`.txt` with a `t(s)` header. **CustomQuantity** also takes a **CSV title** (`title=...`); the other derived titles come from the class. On cylindrical or spherical meshes every derived quantity except **SurfaceFlux** is refused with the FESTIM explanation (derived integration is Cartesian-only); profile and field exports stay available. After a run, Results maps each derived CSV to its export and shows the latest value, finite range, sample count, units, and surface/volume target in the **Export summary** (see [Results Tab](#results-tab)).
 
 ### Field exports and profile
 
@@ -371,6 +375,21 @@ The **Environment** card checks only the Nuke Core–selected interpreter. It sh
 The Run panel starts with an **Execution** section: **Processes** (1–128, persisted in the project) and an optional **MPI hosts** disclosure for `mpirun --host a,b`. The summary reads **Serial (1 MPI process)** with the serial banner, or **N MPI processes** with the host list. Above 1 process the preflight uses the backend's parallel guards: a `Profile1D` export warns that parallel profiles are silently truncated, derived CSVs note that per-rank rows fold to one canonical file, and interior manifolds block the run with the `initialise()` explanation plus **Run serially** and **Review manifolds** actions. The settings survive save/reopen; `N > 1` launches `mpirun -np N`, `1` keeps the plain Python launch.
 
 The Run panel holds **Validate**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally, streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
+
+### Export summary
+
+The **Export summary** panel above the chart lists one row per CSV export that matches an authored export:
+
+| Field      | Meaning                                                                                                                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Export** | The export name when authored, otherwise the kind label; the raw kind stays visible beside it.                                                                                                              |
+| **Target** | Surface or volume subdomain name resolved from the export's `surfaceId` / `volumeId` / `subdomainId`. When the target has no authored name, the CSV filename is shown instead; `GasPressure` has no target. |
+| **Latest** | Last finite value in the file, with the kind's unit.                                                                                                                                                        |
+| **Range**  | Smallest–largest finite value and the number of data rows that carry at least one finite value.                                                                                                             |
+
+Units by kind: **SurfaceFlux** particles/m²/s; **TotalVolume** atoms; **AverageVolume** / **MaximumVolume** / **MinimumVolume** atoms/m³; **TotalSurface** `atoms (surface integral)` because it integrates the surface field over the surface (a dimension-safe label, not a per-area density); **AverageSurface** / **MaximumSurface** / **MinimumSurface** atoms/m² as surface densities; **GasPressure** Pa. **CustomQuantity** and **ReactionRateExport** omit the unit because their authored expression or rate convention does not map to one fixed display unit. **Profile1D** stays in the chart and is not duplicated in the summary.
+
+The panel reads each run CSV once per artifact change and tolerates variable column counts, repeated headers, blank cells, malformed rows, and non-finite values, so a partially written or hand-edited CSV never breaks Results. Editing an export name or a subdomain label re-labels the existing rows without re-reading the files. The filename chip opens the artifact through the standard opener chain; CSVs open in the editor and field files route to the native VTK viewer.
 
 ### Chart and preview
 

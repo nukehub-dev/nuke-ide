@@ -124,6 +124,9 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     if (request.meshOrder !== undefined) {
         args.push('--mesh-order', String(request.meshOrder));
     }
+    if (request.regionMeshSizes !== undefined && Object.keys(request.regionMeshSizes).length > 0) {
+        args.push('--region-mesh-sizes', JSON.stringify(request.regionMeshSizes));
+    }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));
     }
@@ -184,6 +187,9 @@ export function buildDocumentArgs(request: BuildDocumentRequest, scriptPath: str
     }
     if (request.meshOrder !== undefined) {
         args.push('--mesh-order', String(request.meshOrder));
+    }
+    if (request.regionMeshSizes !== undefined && Object.keys(request.regionMeshSizes).length > 0) {
+        args.push('--region-mesh-sizes', JSON.stringify(request.regionMeshSizes));
     }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));

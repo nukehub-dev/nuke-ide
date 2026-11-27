@@ -381,6 +381,63 @@ def test_per_region_mesh_size_changes_element_count(tmp_path: Path) -> None:
     assert fine["report"]["elementCount"] > coarse["report"]["elementCount"]
 
 
+def test_global_size_and_order_change_element_count_and_types(tmp_path: Path) -> None:
+    """Target size drives element count and order=2 writes quadratic tets."""
+    _requires_full_profile()
+
+    script = tmp_path / "box.py"
+    script.write_text("from build123d import *\nmodel = Box(10, 10, 10)\n")
+    service_result = geometry_service.build_geometry(
+        str(script),
+        output_dir=str(tmp_path),
+        export_dagmc=False,
+        export_mesh=False,
+    )
+    assert service_result["success"] is True, service_result.get("error", "")
+
+    coarse = mesh_service.mesh_step(
+        service_result["stepPath"],
+        output_dir=str(tmp_path / "coarse"),
+        output_stem="coarse",
+        mesh_size=8.0,
+        min_size=4.0,
+        order=1,
+    )
+    assert coarse["success"] is True, coarse.get("error", "")
+    fine_quadratic = mesh_service.mesh_step(
+        service_result["stepPath"],
+        output_dir=str(tmp_path / "fine"),
+        output_stem="fine",
+        mesh_size=2.0,
+        min_size=1.0,
+        max_size=3.0,
+        order=2,
+    )
+    assert fine_quadratic["success"] is True, fine_quadratic.get("error", "")
+
+    fine_report = fine_quadratic["report"]
+    assert fine_report["elementCount"] > coarse["report"]["elementCount"]
+    assert fine_report["elementTypes"] == {"tetra10": fine_report["elementCount"]}
+    assert fine_report["nodeCount"] > fine_report["elementCount"]
+    for key in (
+        "minDihedralDeg",
+        "maxDihedralDeg",
+        "minAspectRatio",
+        "maxAspectRatio",
+        "meanAspectRatio",
+    ):
+        assert math.isfinite(fine_report["quality"][key])
+
+    # The pass-through command line exposes the same knobs.
+    script_path = Path(__file__).resolve().parents[2] / "python" / "mesh_service.py"
+    proc = __import__("subprocess").run(
+        [sys.executable, str(script_path), "--help"], capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    for flag in ("--mesh-size", "--min-size", "--max-size", "--order"):
+        assert flag in proc.stdout
+
+
 def test_no_mesh_export_skips_files(tmp_path: Path) -> None:
     """With export_mesh=False no mesh artifacts are produced."""
     _requires_full_profile()

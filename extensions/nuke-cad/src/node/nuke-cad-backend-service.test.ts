@@ -136,6 +136,13 @@ describe('buildGeometryArgs', () => {
             '0.01'
         ]);
     });
+
+    it('passes per-region mesh size overrides as JSON', () => {
+        const request: GeometryBuildRequest = { scriptPath: PY_PATH, regionMeshSizes: { armour: 1.5 } };
+        const args = buildGeometryArgs(request, SCRIPT_PATH);
+        expect(args[args.indexOf('--region-mesh-sizes') + 1]).toBe('{"armour":1.5}');
+        expect(buildGeometryArgs({ scriptPath: PY_PATH, regionMeshSizes: {} }, SCRIPT_PATH)).not.toContain('--region-mesh-sizes');
+    });
 });
 
 describe('buildDocumentArgs', () => {
@@ -213,6 +220,12 @@ describe('buildDocumentArgs', () => {
         const request: BuildDocumentRequest = { scriptPath: '/tmp/preview.nuke-cad', useCache: false };
         const args = buildDocumentArgs(request, SCRIPT_PATH);
         expect(args).not.toContain('--cache-dir');
+    });
+
+    it('passes per-region mesh size overrides as JSON', () => {
+        const request: BuildDocumentRequest = { scriptPath: MODEL_PATH, regionMeshSizes: { tile: 0.4 } };
+        const args = buildDocumentArgs(request, SCRIPT_PATH);
+        expect(args[args.indexOf('--region-mesh-sizes') + 1]).toBe('{"tile":0.4}');
     });
 });
 

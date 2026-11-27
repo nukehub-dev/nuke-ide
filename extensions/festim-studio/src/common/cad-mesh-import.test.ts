@@ -33,6 +33,7 @@ import { describe, expect, it } from 'vitest';
 import { NUKE_MESH_HANDOFF_VERSION, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { buildFestimCadMeshProject } from './cad-mesh-import';
 import { validateFestimState } from './festim-state-schema';
+import { FUSION_LIBRARY } from './fusion-library';
 
 const HANDOFF: NukeCadMeshHandoff = {
     version: NUKE_MESH_HANDOFF_VERSION,
@@ -163,5 +164,124 @@ describe('buildFestimCadMeshProject', () => {
             warnings: ["The CAD region manifest declares surface 'back', but the mesher did not emit it."]
         });
         expect(warnings[0]).toContain("declares surface 'back'");
+    });
+
+    it('adds one advisory warning for a poor-quality mesh and never blocks the scaffold', () => {
+        const { state, warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            quality: {
+                elementCount: 120,
+                nodeCount: 48,
+                minDihedralDeg: 6.5,
+                maxDihedralDeg: 158,
+                minAspectRatio: 1.2,
+                maxAspectRatio: 72,
+                meanAspectRatio: 4.5
+            }
+        });
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('low quality');
+        expect(warnings[0]).toContain('6.5°');
+        expect(warnings[0]).toContain('72.0');
+        expect(state.mesh).toHaveLength(1);
+        expect(state.subdomains.length).toBeGreaterThan(0);
+    });
+
+    it('does not warn for a healthy quality summary', () => {
+        const { warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            quality: {
+                elementCount: 120,
+                nodeCount: 48,
+                minDihedralDeg: 25,
+                maxDihedralDeg: 140,
+                minAspectRatio: 1.2,
+                maxAspectRatio: 4,
+                meanAspectRatio: 2.2
+            }
+        });
+        expect(warnings).toEqual([]);
+    });
+
+    it('creates one named material per unique CAD material, dedupes case variants, and binds volumes', () => {
+        const tungstenCitation = FUSION_LIBRARY.find((entry) => entry.id === 'tungsten')?.citation;
+        const euroferCitation = FUSION_LIBRARY.find((entry) => entry.id === 'eurofer97')?.citation;
+        const { state, warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { first_wall: 2, blanket: 1, shield: 3 },
+            regionMaterials: { first_wall: 'Tungsten', blanket: 'tungsten', shield: 'EUROFER97' }
+        });
+
+        expect(state.materials).toEqual([
+            { id: 1, name: 'EUROFER97', library: 'eurofer97', citation: euroferCitation },
+            { id: 2, name: 'Tungsten', library: 'tungsten', citation: tungstenCitation }
+        ]);
+        expect(state.subdomains.filter((entry) => entry.kind === 'volume')).toEqual([
+            { id: 1, kind: 'volume', name: 'blanket', materialId: 2, material: 'Tungsten' },
+            { id: 2, kind: 'volume', name: 'first_wall', materialId: 2, material: 'Tungsten' },
+            { id: 3, kind: 'volume', name: 'shield', materialId: 1, material: 'EUROFER97' }
+        ]);
+        expect(state.regionLinks).toEqual([
+            { selector: 'blanket', id: 1, kind: 'volume', materialId: 2 },
+            { selector: 'first_wall', id: 2, kind: 'volume', materialId: 2 },
+            { selector: 'inlet', id: 1, kind: 'surface' },
+            { selector: 'outlet', id: 2, kind: 'surface' },
+            { selector: 'shield', id: 3, kind: 'volume', materialId: 1 }
+        ]);
+        expect(warnings).toContain(
+            'Imported material names from CAD: EUROFER97, Tungsten. Assign D0/ED or pick a fusion-library entry before running.'
+        );
+    });
+
+    it('never invents Arrhenius values and only marks exact fusion-library names', () => {
+        const tungstenCitation = FUSION_LIBRARY.find((entry) => entry.id === 'tungsten')?.citation;
+        const { state } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { tile: 1 },
+            facetTags: { front: 1 },
+            regionMaterials: { tile: ' tUnGsTeN ' }
+        });
+        const material = state.materials[0];
+        expect(material).toEqual({ id: 1, name: 'tUnGsTeN', library: 'tungsten', citation: tungstenCitation });
+        expect(material.d0).toBeUndefined();
+        expect(material.eD).toBeUndefined();
+        expect(material.kS0).toBeUndefined();
+        expect(material.eKS).toBeUndefined();
+        expect(material.solubilityLaw).toBeUndefined();
+        expect(material.thermalConductivity).toBeUndefined();
+        expect(validateFestimState(state).issues.some((issue) => issue.code === 'missing-diffusion')).toBe(true);
+
+        const uncurated = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { tile: 1 },
+            facetTags: { front: 1 },
+            regionMaterials: { tile: 'Inconel 718' }
+        });
+        expect(uncurated.state.materials).toEqual([{ id: 1, name: 'Inconel 718' }]);
+    });
+
+    it('copies surface roles by emitted tag name and tolerates blank roles', () => {
+        const { state, warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { tile: 1 },
+            facetTags: { front: 2, back: 1, outlet: 3 },
+            surfaceRoles: { front: 'plasma', back: 'coolant', outlet: '   ' }
+        });
+
+        expect(state.regionLinks).toEqual([
+            { selector: 'back', id: 1, kind: 'surface', role: 'coolant' },
+            { selector: 'front', id: 2, kind: 'surface', role: 'plasma' },
+            { selector: 'outlet', id: 3, kind: 'surface' },
+            { selector: 'tile', id: 1, kind: 'volume' }
+        ]);
+        expect(warnings).toEqual([]);
+    });
+
+    it('warns when a surface role names no emitted facet tag instead of dropping it silently', () => {
+        const { warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            surfaceRoles: { ghost: 'symmetry' }
+        });
+        expect(warnings.some((warning) => warning.includes("selector 'ghost'") && warning.includes('not attached'))).toBe(true);
     });
 });

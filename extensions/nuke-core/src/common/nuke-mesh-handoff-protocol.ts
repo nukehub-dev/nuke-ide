@@ -55,6 +55,29 @@ export const NUKE_CAD_MESH_FOR_FESTIM_COMMAND = 'nuke.cad.meshForFestim';
 /** One tagged region from the CAD mesh report (block or sideset name to id). */
 export type NukeMeshTagMap = Readonly<Record<string, number>>;
 
+/** Advisory mesh-quality threshold: warn below this minimum dihedral angle (degrees). */
+export const NUKE_MESH_QUALITY_MIN_DIHEDRAL_DEG = 10;
+
+/** Advisory mesh-quality threshold: warn above this maximum edge-aspect ratio. */
+export const NUKE_MESH_QUALITY_MAX_ASPECT_RATIO = 50;
+
+/**
+ * Summary of the CAD mesher's quality report.
+ *
+ * Counts let a receiver judge cost before running; the metrics are advisory.
+ * A poor mesh is still handed off — the receiving solver decides whether it
+ * converges.
+ */
+export interface NukeCadMeshQuality {
+    readonly elementCount: number;
+    readonly nodeCount: number;
+    readonly minDihedralDeg: number;
+    readonly maxDihedralDeg: number;
+    readonly minAspectRatio: number;
+    readonly maxAspectRatio: number;
+    readonly meanAspectRatio: number;
+}
+
 /**
  * Payload handed from nuke-cad to FESTIM Studio after a FEM mesh build.
  *
@@ -87,6 +110,14 @@ export interface NukeCadMeshHandoff {
     readonly meshDimension?: 2 | 3;
     /** Coordinate system declared by the mesher. */
     readonly coordinateSystem?: 'cartesian' | 'cylindrical' | 'spherical';
+    /** Mesh quality summary from `<stem>.mesh.report.json` (advisory, never a gate). */
+    readonly quality?: NukeCadMeshQuality;
+    /** Absolute path to the `<stem>.mesh.report.json` quality report. */
+    readonly qualityReportPath?: string;
+    /** Volume tag name → CAD material tag (only tagged manifest volumes with an emitted block). */
+    readonly regionMaterials?: Readonly<Record<string, string>>;
+    /** Facet tag name → CAD surface role (only tagged manifest surfaces with an emitted sideset). */
+    readonly surfaceRoles?: Readonly<Record<string, string>>;
 }
 
 /** Validate a tag map: non-empty names, positive integer ids, and unique ids. */
@@ -118,6 +149,43 @@ function isWarningList(value: unknown): value is readonly string[] {
     return value.every((warning) => typeof warning === 'string' && warning.trim().length > 0);
 }
 
+/** Validate an optional flat map of non-empty string values. */
+function isStringMap(value: unknown): value is Readonly<Record<string, string>> {
+    if (value === undefined) {
+        return true;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    return Object.entries(value as Record<string, unknown>).every(
+        ([name, entry]) => name.trim().length > 0 && typeof entry === 'string' && entry.trim().length > 0
+    );
+}
+
+/** Validate the optional quality summary: finite counts and metrics only. */
+function isQualitySummary(value: unknown): value is NukeCadMeshQuality {
+    if (value === undefined) {
+        return true;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    const candidate = value as Record<string, unknown>;
+    for (const key of ['elementCount', 'nodeCount'] as const) {
+        const count = candidate[key];
+        if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+            return false;
+        }
+    }
+    for (const key of ['minDihedralDeg', 'maxDihedralDeg', 'minAspectRatio', 'maxAspectRatio', 'meanAspectRatio'] as const) {
+        const metric = candidate[key];
+        if (typeof metric !== 'number' || !Number.isFinite(metric)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** Whether a parsed manifest is a supported CAD → FESTIM handoff payload. */
 export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandoff {
     if (typeof value !== 'object' || value === null) {
@@ -136,6 +204,12 @@ export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandof
         return false;
     }
     if (
+        candidate.qualityReportPath !== undefined &&
+        (typeof candidate.qualityReportPath !== 'string' || candidate.qualityReportPath.trim().length === 0)
+    ) {
+        return false;
+    }
+    if (
         candidate.coordinateSystem !== undefined &&
         candidate.coordinateSystem !== 'cartesian' &&
         candidate.coordinateSystem !== 'cylindrical' &&
@@ -146,5 +220,12 @@ export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandof
     if (candidate.meshDimension !== undefined && candidate.meshDimension !== 2 && candidate.meshDimension !== 3) {
         return false;
     }
-    return isTagMap(candidate.volumeTags) && isTagMap(candidate.facetTags) && isWarningList(candidate.warnings);
+    return (
+        isTagMap(candidate.volumeTags) &&
+        isTagMap(candidate.facetTags) &&
+        isWarningList(candidate.warnings) &&
+        isQualitySummary(candidate.quality) &&
+        isStringMap(candidate.regionMaterials) &&
+        isStringMap(candidate.surfaceRoles)
+    );
 }

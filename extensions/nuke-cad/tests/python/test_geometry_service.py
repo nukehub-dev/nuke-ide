@@ -6,6 +6,7 @@ from pathlib import Path
 
 import geometry_service
 import pytest
+from region_manifest import RegionManifest
 
 
 def _require_cadquery():
@@ -1240,3 +1241,102 @@ def test_validate_document_refs_gates_overlap_check_boolean() -> None:
     null_error = geometry_service._validate_document_refs({**base, "overlapCheck": None}, source)
     assert null_error is not None
     assert "overlapCheck" in null_error["error"]
+
+
+def test_apply_region_mesh_sizes_matches_name_then_selector() -> None:
+    """Export-time refinement matches a volume by name first, then selector."""
+    manifest = RegionManifest.from_dict(
+        {
+            "version": 1,
+            "volumes": [
+                {"selector": "armour-selector", "name": "armour", "material": "W"},
+                {"selector": "substrate-selector", "name": "substrate"},
+            ],
+        }
+    )
+    warnings: list[str] = []
+    applied = geometry_service._apply_region_mesh_sizes(
+        manifest, {"substrate-selector": 2.5, "armour": 0.8}, warnings
+    )
+    assert warnings == []
+    assert applied is not None
+    sizes = {
+        entry.get("name") or entry["selector"]: entry.get("meshSize") for entry in applied.volumes
+    }
+    assert sizes == {"armour": 0.8, "substrate": 2.5}
+
+
+def test_apply_region_mesh_sizes_warns_instead_of_falling_back_silently() -> None:
+    """Unknown keys and invalid sizes warn; no key silently uses the global size."""
+    manifest = RegionManifest.from_dict(
+        {"version": 1, "volumes": [{"selector": "tile", "name": "tile", "meshSize": 1.0}]}
+    )
+    warnings: list[str] = []
+    applied = geometry_service._apply_region_mesh_sizes(
+        manifest, {"tile": 0.5, "missing": 1.0, "tile-bad": 0}, warnings
+    )
+    assert applied is not None
+    assert applied.volumes[0]["meshSize"] == 0.5
+    assert any("does not match" in warning for warning in warnings)
+    assert any("not a positive number" in warning for warning in warnings)
+
+
+def test_apply_region_mesh_sizes_without_manifest_warns() -> None:
+    """A request with refinement but no manifest cannot apply anything."""
+    warnings: list[str] = []
+    assert geometry_service._apply_region_mesh_sizes(None, {"tile": 0.5}, warnings) is None
+    assert any("no volumes" in warning for warning in warnings)
+    empty_warnings: list[str] = []
+    assert geometry_service._apply_region_mesh_sizes(None, None, empty_warnings) is None
+    assert empty_warnings == []
+
+
+def test_parse_region_mesh_sizes_accepts_json_and_rejects_bad_values() -> None:
+    """The CLI accepts a positive JSON object and refuses malformed input."""
+    assert geometry_service._parse_region_mesh_sizes(None) is None
+    assert geometry_service._parse_region_mesh_sizes('{"tile": 0.5}') == {"tile": 0.5}
+    with pytest.raises(ValueError, match="valid JSON"):
+        geometry_service._parse_region_mesh_sizes("not-json")
+    with pytest.raises(ValueError, match="JSON object"):
+        geometry_service._parse_region_mesh_sizes("[1, 2]")
+    with pytest.raises(ValueError, match="positive number"):
+        geometry_service._parse_region_mesh_sizes('{"tile": 0}')
+    with pytest.raises(ValueError, match="non-empty"):
+        geometry_service._parse_region_mesh_sizes('{" ": 1}')
+
+
+def test_build_geometry_passes_region_mesh_sizes_to_the_mesher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request-level refinement reaches the manifest consumed by mesh_step."""
+    script = tmp_path / "box.py"
+    script.write_text("model = object()\n")
+    monkeypatch.setattr(
+        geometry_service,
+        "_execute_script_isolated",
+        lambda *args, **kwargs: (object(), {}, None),
+    )
+    monkeypatch.setattr(
+        geometry_service,
+        "_load_manifest",
+        lambda path: (
+            RegionManifest.from_dict(
+                {"version": 1, "volumes": [{"selector": "tile", "name": "tile"}]}
+            ),
+            [],
+        ),
+    )
+    captured: dict[str, object] = {}
+
+    def _fake_process(shape, source_file, out_dir, stem, **kwargs):
+        captured["manifest"] = kwargs.get("manifest")
+        return {"success": True, "warnings": []}
+
+    monkeypatch.setattr(geometry_service, "_process_shape", _fake_process)
+    result = geometry_service.build_geometry(
+        str(script), output_dir=str(tmp_path), region_mesh_sizes={"tile": 0.5}
+    )
+    assert result["success"] is True
+    captured_manifest = captured["manifest"]
+    assert isinstance(captured_manifest, RegionManifest)
+    assert captured_manifest.volumes[0]["meshSize"] == 0.5

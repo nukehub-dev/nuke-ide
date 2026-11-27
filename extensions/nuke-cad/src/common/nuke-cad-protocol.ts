@@ -508,6 +508,12 @@ export interface GeometryBuildRequest {
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
     /**
+     * Per-region target element size overrides keyed by region-manifest volume
+     * name (or selector when the entry has no name). Values are in model units;
+     * an unmatched key is reported as a build warning, never applied globally.
+     */
+    readonly regionMeshSizes?: Readonly<Record<string, number>>;
+    /**
      * Add an ``exterior`` side set over every boundary face when the region
      * manifest declares no surfaces. The FESTIM handoff passes true so the
      * facet XDMF always carries readable triangle cells.
@@ -557,6 +563,12 @@ export interface BuildDocumentRequest {
     readonly meshMaxSize?: number;
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
+    /**
+     * Per-region target element size overrides keyed by region-manifest volume
+     * name (or selector when the entry has no name). Values are in model units;
+     * an unmatched key is reported as a build warning, never applied globally.
+     */
+    readonly regionMeshSizes?: Readonly<Record<string, number>>;
     /**
      * Add an ``exterior`` side set over every boundary face when the region
      * manifest declares no surfaces. The FESTIM handoff passes true so the

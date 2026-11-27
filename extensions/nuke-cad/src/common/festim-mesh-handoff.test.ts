@@ -30,6 +30,7 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
+import { isNukeCadMeshHandoff } from 'nuke-core/lib/common';
 import type { GeometryBuildResult, MeshQualityReport } from './nuke-cad-protocol';
 import { buildFestimMeshHandoff, festimLengthScale } from './festim-mesh-handoff';
 
@@ -82,8 +83,86 @@ describe('buildFestimMeshHandoff', () => {
             volumeTags: { armour: 1, substrate: 2 },
             facetTags: { inlet: 1, outlet: 2 },
             meshDimension: 3,
+            quality: {
+                elementCount: 128,
+                nodeCount: 64,
+                minDihedralDeg: 20,
+                maxDihedralDeg: 140,
+                minAspectRatio: 1.1,
+                maxAspectRatio: 4.2,
+                meanAspectRatio: 2.1
+            },
             coordinateSystem: 'cartesian'
         });
+        expect(isNukeCadMeshHandoff(result.handoff)).toBe(true);
+    });
+
+    it('carries the quality report path and region annotations keyed by tag name', () => {
+        const result = buildFestimMeshHandoff('/work/tile.nuke-cad', {
+            ...BUILD,
+            meshReportPath: '/work/component.mesh.report.json',
+            meshReport: { ...REPORT, volumeTags: { armour: 3, substrate: 1 }, facetTags: { outlet: 2, inlet: 1 } },
+            regionManifest: {
+                version: 1,
+                volumes: [
+                    { selector: 'armour.bodies', name: 'armour', material: 'tungsten' },
+                    { selector: 'substrate', material: 'eurofer97' }
+                ],
+                surfaces: [
+                    { selector: 'inlet.faces', name: 'inlet', role: 'coolant' },
+                    { selector: 'outlet', role: 'boundary' }
+                ]
+            }
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.handoff?.qualityReportPath).toBe('/work/component.mesh.report.json');
+        expect(result.handoff?.regionMaterials).toEqual({ armour: 'tungsten', substrate: 'eurofer97' });
+        expect(result.handoff?.surfaceRoles).toEqual({ inlet: 'coolant', outlet: 'boundary' });
+        expect(Object.keys(result.handoff?.regionMaterials ?? {})).toEqual(['armour', 'substrate']);
+        expect(Object.keys(result.handoff?.surfaceRoles ?? {})).toEqual(['inlet', 'outlet']);
+        expect(isNukeCadMeshHandoff(result.handoff)).toBe(true);
+    });
+
+    it('omits empty and unresolved region annotations instead of writing blank values', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            regionManifest: {
+                version: 1,
+                volumes: [
+                    { selector: 'armour', name: 'armour', material: '   ' },
+                    { selector: 'substrate', name: 'substrate' }
+                ],
+                surfaces: [{ selector: 'inlet', name: 'inlet' }]
+            }
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.handoff?.regionMaterials).toBeUndefined();
+        expect(result.handoff?.surfaceRoles).toBeUndefined();
+    });
+
+    it('keys surface roles by the emitted facet tags only, never the ignored exterior fallback', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            meshReport: { ...REPORT, facetTags: { exterior: 1, front: 2 } },
+            regionManifest: {
+                version: 1,
+                volumes: [],
+                surfaces: [
+                    { selector: 'front', name: 'front', role: 'boundary' },
+                    { selector: 'exterior', name: 'exterior', role: 'boundary' }
+                ]
+            }
+        });
+        expect(result.handoff?.facetTags).toEqual({ front: 2 });
+        expect(result.handoff?.surfaceRoles).toEqual({ front: 'boundary' });
+    });
+
+    it('omits a quality summary with non-finite metrics rather than writing an invalid manifest', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            meshReport: { ...REPORT, quality: { ...REPORT.quality, maxAspectRatio: Number.NaN } }
+        });
+        expect(result.handoff?.quality).toBeUndefined();
     });
 
     it('keeps 1-based ids and sorts two named surfaces by name', () => {

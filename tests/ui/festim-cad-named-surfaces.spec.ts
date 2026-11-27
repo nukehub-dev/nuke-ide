@@ -1,7 +1,16 @@
 import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench, warmQuickOpen } from './helpers';
+import {
+    acceptFestimMeshQuality,
+    collectErrors,
+    confirmMeshForFestimOptions,
+    openFileByQuickOpen,
+    runCommand,
+    selectEnvironmentFromStatusBar,
+    waitForWorkbench,
+    warmQuickOpen
+} from './helpers';
 
 /**
  * Named CAD surfaces become distinct FESTIM boundary-condition targets.
@@ -83,6 +92,8 @@ test.describe('FESTIM boundary conditions on named CAD surfaces', () => {
         await runCommand(page, 'Mesh for FESTIM (XDMF)');
         const handoffPath = path.join(WORK_DIR, `${PROJECT_STEM}.festim-mesh.json`);
         try {
+            await confirmMeshForFestimOptions(page);
+            await acceptFestimMeshQuality(page);
             await expect(dashboard.locator('.festim-tab-bar')).toBeVisible({ timeout: 240_000 });
             await expect.poll(() => fs.existsSync(handoffPath), { timeout: 240_000 }).toBe(true);
         } catch {
@@ -96,25 +107,38 @@ test.describe('FESTIM boundary conditions on named CAD surfaces', () => {
             facetTags?: Record<string, number>;
             volumeTags?: Record<string, number>;
             warnings?: string[];
+            quality?: { elementCount: number; nodeCount: number };
+            qualityReportPath?: string;
+            regionMaterials?: Record<string, string>;
+            surfaceRoles?: Record<string, string>;
         };
         expect(handoff.volumeTags).toEqual({ first_wall_tile: 1 });
         expect(handoff.facetTags).toEqual({ back: 1, front: 2 });
         expect(Object.keys(handoff.facetTags ?? {})).not.toContain('exterior');
         expect((handoff.warnings ?? []).join('\n')).not.toContain('did not emit');
+        expect(handoff.quality?.elementCount ?? 0).toBeGreaterThan(0);
+        expect(handoff.quality?.nodeCount ?? 0).toBeGreaterThan(0);
+        expect(handoff.qualityReportPath).toMatch(/\.mesh\.report\.json$/);
+        expect(handoff.regionMaterials).toEqual({ first_wall_tile: 'tungsten' });
+        expect(handoff.surfaceRoles).toEqual({ back: 'boundary', front: 'boundary' });
 
-        // The scaffold has two surface subdomains (fresh, sorted ids) and the
-        // region-link audit keeps their CAD selector names.
+        // The scaffold has two surface subdomains (fresh, sorted ids), the CAD
+        // material is bound to its volume, and the region-link audit keeps the
+        // selector names plus the manifest surface roles.
         await expect(dashboard).toContainText(PROJECT_STEM);
         await expect(dashboard.locator('.festim-tab', { hasText: 'Mesh' })).toBeVisible();
         await expect(dashboard).toContainText('first_wall_tile');
-        await expect(dashboard).toContainText('front → surface id 2');
-        await expect(dashboard).toContainText('back → surface id 1');
+        await expect(dashboard).toContainText('tungsten');
+        await expect(dashboard).toContainText('front → surface id 2 (boundary)');
+        await expect(dashboard).toContainText('back → surface id 1 (boundary)');
 
         // One boundary condition per named surface, with different classes and
         // values so the generated script cannot accidentally reuse one target.
         await openTab(dashboard, 'Boundary Conditions');
         await dashboard.getByRole('button', { name: 'FixedConcentrationBC' }).click();
         await chooseSelectOption(page, 'Surface for boundary condition 1', /Surface 2/);
+        // The surface selector carries the CAD surface name and role.
+        await expect(page.getByRole('combobox', { name: 'Surface for boundary condition 1' })).toContainText(/front \(boundary\)/);
         await page.getByLabel('Concentration (atoms/m^3) constant').fill('0');
         await page.getByLabel('Concentration (atoms/m^3) constant').blur();
 
@@ -134,32 +158,12 @@ test.describe('FESTIM boundary conditions on named CAD surfaces', () => {
         await expect(preview).toContainText(/FixedConcentrationBC\(subdomain=surface_2, value=0, species=species_1\)/);
         await expect(preview).toContainText(/ParticleFluxBC\(subdomain=surface_1, value=3, species=species_1\)/);
         await expect(preview).toContainText('volume=volume_1');
+        await expect(preview).toContainText('volume_1.material = material_1');
 
         const severe = errors.filter((error) => !error.includes('l10n') && !error.includes('localization bundles'));
         expect(severe, `console/page errors:\n${severe.join('\n')}`).toEqual([]);
     });
 });
-
-/** Pick a Nuke Core environment from the status bar (no-op when already active). */
-async function selectEnvironmentFromStatusBar(page: Page, name: string): Promise<void> {
-    const status = page.locator('[id="status-bar-nuke-core.environment"]');
-    await expect(status).toBeVisible({ timeout: 30_000 });
-    if (((await status.textContent()) ?? '').includes(name)) {
-        return;
-    }
-    await status.click();
-    const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
-    try {
-        // The first environment listing scans conda and the workspace on a cold
-        // server; give it room before deciding the environment is absent.
-        await expect(row).toBeVisible({ timeout: 180_000 });
-    } catch {
-        const rows = await page.locator('.quick-input-widget .monaco-list-row').allTextContents();
-        test.skip(true, `CAD environment '${name}' is not available. Picker rows: ${rows.join(' | ')}`);
-    }
-    await row.click();
-    await expect(status).toContainText(name, { timeout: 60_000 });
-}
 
 /** Click a dashboard tab by its visible label. */
 async function openTab(dashboard: ReturnType<Page['locator']>, label: string): Promise<void> {

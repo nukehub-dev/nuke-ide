@@ -2389,6 +2389,153 @@
     font-size: var(--theia-ui-font-size0);
 }
 
+/* “Mesh for FESTIM” options + quality dialogs (shell from NukeDialog) */
+
+.cad-mesh-for-festim-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow: hidden;
+}
+
+.cad-mesh-for-festim-subtitle {
+    overflow: hidden;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 400;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cad-mesh-for-festim-dialog,
+.cad-mesh-quality-dialog {
+    width: 100%;
+}
+
+.cad-mesh-for-festim-dialog .nuke-dialog-body,
+.cad-mesh-quality-dialog .nuke-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cad-mesh-for-festim-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.4;
+}
+
+.cad-mesh-for-festim-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 8px;
+}
+
+.nuke-form-row-control input.cad-mesh-for-festim-input {
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid var(--theia-input-border);
+    border-radius: 2px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+}
+
+.nuke-form-row-control input.cad-mesh-for-festim-input:focus {
+    outline: 1px solid var(--theia-focusBorder);
+}
+
+.cad-mesh-for-festim-regions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.cad-mesh-for-festim-regions legend {
+    margin-bottom: 4px;
+    padding: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-mesh-for-festim-region-hint {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-mesh-for-festim-region-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 120px;
+    align-items: center;
+    gap: 8px;
+}
+
+.cad-mesh-for-festim-region-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cad-mesh-for-festim-summary {
+    margin-right: auto;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-mesh-for-festim-error {
+    color: var(--theia-editorError-foreground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-mesh-quality-summary {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+}
+
+.cad-mesh-quality-summary.is-poor {
+    color: var(--theia-editorWarning-foreground);
+}
+
+.cad-mesh-quality-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 6px 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 2px;
+}
+
+.cad-mesh-quality-metric {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cad-mesh-quality-metric-label {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.cad-mesh-quality-metric-value {
+    font-variant-numeric: tabular-nums;
+}
+
+.cad-mesh-quality-warnings {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--theia-editorWarning-foreground);
+    font-size: var(--theia-ui-font-size0);
+}
+
 /* “Create W7-X Coil Study…” dialog */
 .cad-w7x-study-title {
     display: flex;

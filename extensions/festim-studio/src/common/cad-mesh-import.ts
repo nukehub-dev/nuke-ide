@@ -41,8 +41,20 @@
  * @module festim-studio/common
  */
 
-import type { NukeCadMeshHandoff } from 'nuke-core/lib/common';
-import { createDefaultFestimState, type FestimRegionLink, type FestimState, type FestimSubdomain } from './festim-state-schema';
+import {
+    NUKE_MESH_QUALITY_MAX_ASPECT_RATIO,
+    NUKE_MESH_QUALITY_MIN_DIHEDRAL_DEG,
+    type NukeCadMeshHandoff,
+    type NukeCadMeshQuality
+} from 'nuke-core/lib/common';
+import {
+    createDefaultFestimState,
+    type FestimMaterial,
+    type FestimRegionLink,
+    type FestimState,
+    type FestimSubdomain
+} from './festim-state-schema';
+import { FUSION_LIBRARY } from './fusion-library';
 
 /** Result of turning a CAD mesh handoff into a FESTIM project state. */
 export interface FestimCadMeshProject {
@@ -84,6 +96,95 @@ function uniqueTags(tags: Readonly<Record<string, number>> | undefined): {
     return { entries, duplicates, invalid };
 }
 
+/** Deterministic case-insensitive name order (code-point tie-break for case variants). */
+function compareMaterialNames(left: string, right: string): number {
+    const a = left.toLowerCase();
+    const b = right.toLowerCase();
+    if (a !== b) {
+        return a < b ? -1 : 1;
+    }
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Unique non-empty CAD material names, deduplicated case-insensitively.
+ *
+ * A case variant maps to one material rather than creating a second card: the
+ * codepoint-smallest spelling wins so the result is stable across runs.
+ */
+function uniqueRegionMaterialNames(regionMaterials: Readonly<Record<string, string>> | undefined): string[] {
+    const byKey = new Map<string, string>();
+    for (const value of Object.values(regionMaterials ?? {})) {
+        if (typeof value !== 'string') {
+            continue;
+        }
+        const name = value.trim();
+        if (name.length === 0) {
+            continue;
+        }
+        const key = name.toLowerCase();
+        const existing = byKey.get(key);
+        if (existing === undefined || name < existing) {
+            byKey.set(key, name);
+        }
+    }
+    return [...byKey.values()].sort(compareMaterialNames);
+}
+
+/** Trimmed non-empty CAD material names keyed by emitted volume tag name. */
+function regionMaterialByVolumeTag(regionMaterials: Readonly<Record<string, string>> | undefined): Map<string, string> {
+    const byTag = new Map<string, string>();
+    for (const [tag, value] of Object.entries(regionMaterials ?? {})) {
+        if (typeof value !== 'string') {
+            continue;
+        }
+        const name = value.trim();
+        if (name.length > 0) {
+            byTag.set(tag, name);
+        }
+    }
+    return byTag;
+}
+
+/** Trimmed non-empty CAD surface roles keyed by emitted facet tag name. */
+function surfaceRoleByTag(surfaceRoles: Readonly<Record<string, string>> | undefined): Map<string, string> {
+    const byTag = new Map<string, string>();
+    for (const [tag, value] of Object.entries(surfaceRoles ?? {})) {
+        if (typeof value !== 'string') {
+            continue;
+        }
+        const role = value.trim();
+        if (role.length > 0) {
+            byTag.set(tag.trim(), role);
+        }
+    }
+    return byTag;
+}
+
+/**
+ * Short advisory when the CAD mesh has poor elements.
+ *
+ * Quality never blocks importing the scaffold: FESTIM may still converge, and
+ * the user can remesh with a smaller target size. The message names the
+ * crossed threshold so the reminder is actionable.
+ */
+export function cadMeshQualityWarning(quality: NukeCadMeshQuality | undefined): string | undefined {
+    if (quality === undefined) {
+        return undefined;
+    }
+    const issues: string[] = [];
+    if (quality.minDihedralDeg < NUKE_MESH_QUALITY_MIN_DIHEDRAL_DEG) {
+        issues.push(`minimum dihedral angle ${quality.minDihedralDeg.toFixed(1)}° (below ${NUKE_MESH_QUALITY_MIN_DIHEDRAL_DEG}°)`);
+    }
+    if (quality.maxAspectRatio > NUKE_MESH_QUALITY_MAX_ASPECT_RATIO) {
+        issues.push(`maximum aspect ratio ${quality.maxAspectRatio.toFixed(1)} (above ${NUKE_MESH_QUALITY_MAX_ASPECT_RATIO})`);
+    }
+    if (issues.length === 0) {
+        return undefined;
+    }
+    return `The CAD mesh is low quality (${issues.join('; ')}); thin or distorted elements can slow or prevent solver convergence. Remesh with a smaller target size or check the CAD geometry.`;
+}
+
 /**
  * Build the FESTIM scaffold for an imported CAD mesh.
  *
@@ -92,11 +193,39 @@ function uniqueTags(tags: Readonly<Record<string, number>> | undefined): {
 export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCadMeshProject {
     const state = createDefaultFestimState();
     const warnings: string[] = [...(handoff.warnings ?? [])];
+    const qualityWarning = cadMeshQualityWarning(handoff.quality);
+    if (qualityWarning !== undefined) {
+        warnings.push(qualityWarning);
+    }
+    const materialNames = uniqueRegionMaterialNames(handoff.regionMaterials);
+    const materials: FestimMaterial[] = materialNames.map((name, index) => {
+        // A fusion-library name is a traceability marker only: the scaffold must
+        // never claim library values the user has not confirmed.
+        const libraryEntry = FUSION_LIBRARY.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+        return {
+            id: index + 1,
+            name,
+            ...(libraryEntry !== undefined ? { library: libraryEntry.id, citation: libraryEntry.citation } : {})
+        };
+    });
+    state.materials = materials;
+    const materialIdByName = new Map(materials.map((material) => [material.name.toLowerCase(), material.id] as const));
+    const materialNameById = new Map(materials.map((material) => [material.id, material.name] as const));
+    const materialByVolumeTag = regionMaterialByVolumeTag(handoff.regionMaterials);
+    const materialIdForVolume = (tag: string): number | undefined => {
+        const name = materialByVolumeTag.get(tag);
+        return name !== undefined ? materialIdByName.get(name.toLowerCase()) : undefined;
+    };
+    if (materials.length > 0) {
+        warnings.push(
+            `Imported material names from CAD: ${materials.map((material) => material.name).join(', ')}. Assign D0/ED or pick a fusion-library entry before running.`
+        );
+    }
     const meshDimension = handoff.meshDimension ?? 3;
     state.metadata.name = projectName(handoff);
     state.metadata.description = handoff.sourceDocument
-        ? `Imported from ${handoff.sourceDocument.split(/[\\/]/).pop()}. Assign materials and boundary conditions, then run.`
-        : 'Imported CAD mesh. Assign materials and boundary conditions, then run.';
+        ? `Imported from ${handoff.sourceDocument.split(/[\\/]/).pop()}. Review the imported materials and assign boundary conditions, then run.`
+        : 'Imported CAD mesh. Review the imported materials and assign boundary conditions, then run.';
     state.mesh = [
         {
             id: 1,
@@ -150,16 +279,44 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
     if (reportedFacetTags.invalid.length > 0) {
         warnings.push(`Skipped invalid facet tags: ${reportedFacetTags.invalid.join(', ')}.`);
     }
+    const rolesByTag = surfaceRoleByTag(handoff.surfaceRoles);
+    const emittedFacetNames = new Set(facetEntries.map((entry) => entry.name));
+    for (const tag of rolesByTag.keys()) {
+        if (!emittedFacetNames.has(tag)) {
+            warnings.push(
+                `Surface role for CAD selector '${tag}' was not attached because the mesh has no emitted surface tag with that selector.`
+            );
+        }
+    }
 
     const subdomains: FestimSubdomain[] = [
-        ...volumeTags.entries.map(({ name, id }) => ({ id, kind: 'volume' as const, name })),
+        ...volumeTags.entries.map(({ name, id }) => {
+            const materialId = materialIdForVolume(name);
+            const material = materialId !== undefined ? materialNameById.get(materialId) : undefined;
+            return {
+                id,
+                kind: 'volume' as const,
+                name,
+                ...(materialId !== undefined && material !== undefined ? { materialId, material } : {})
+            };
+        }),
         ...facetEntries.map(({ name, id }) => ({ id, kind: 'surface' as const, name }))
     ];
     state.subdomains = subdomains;
 
     const regionLinks: FestimRegionLink[] = [
-        ...(hasReportedVolumes ? volumeTags.entries.map(({ name, id }) => ({ selector: name, id, kind: 'volume' as const })) : []),
-        ...(hasReportedSurfaces ? facetEntries.map(({ name, id }) => ({ selector: name, id, kind: 'surface' as const })) : [])
+        ...(hasReportedVolumes
+            ? volumeTags.entries.map(({ name, id }) => {
+                  const materialId = materialIdForVolume(name);
+                  return { selector: name, id, kind: 'volume' as const, ...(materialId !== undefined ? { materialId } : {}) };
+              })
+            : []),
+        ...(hasReportedSurfaces
+            ? facetEntries.map(({ name, id }) => {
+                  const role = rolesByTag.get(name);
+                  return { selector: name, id, kind: 'surface' as const, ...(role !== undefined ? { role } : {}) };
+              })
+            : [])
     ].sort((left, right) => left.selector.localeCompare(right.selector));
     if (regionLinks.length > 0) {
         state.regionLinks = regionLinks;

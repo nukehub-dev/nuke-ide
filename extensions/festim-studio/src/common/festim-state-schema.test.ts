@@ -42,6 +42,7 @@ import {
     supportsFestimMilestones,
     validateFestimState
 } from './festim-state-schema';
+import { normalizeProjectFile } from './festim-state-migration';
 
 /** Build a minimal valid populated 1D case covering the new fields. */
 function createValidState() {
@@ -943,6 +944,24 @@ describe('FESTIM state schema', () => {
             { selector: 'a', id: 2, kind: 'volume' }
         ];
         expect(validateFestimState(duplicate).issues.some((issue) => issue.code === 'duplicate-region-link')).toBe(true);
+    });
+
+    it('round-trips an optional surface role on region links without changing validation', () => {
+        const state = createValidState();
+        state.regionLinks = [{ selector: 'front', id: 1, kind: 'surface', role: 'plasma' }];
+        const result = validateFestimState(state);
+        expect(result.valid).toBe(true);
+        expect(result.issues.filter((issue) => issue.category === 'mesh')).toEqual([]);
+
+        const normalized = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state });
+        expect(normalized.project.state.regionLinks).toEqual([{ selector: 'front', id: 1, kind: 'surface', role: 'plasma' }]);
+
+        const withoutRole = createValidState();
+        withoutRole.regionLinks = [{ selector: 'front', id: 1, kind: 'surface' }];
+        expect(validateFestimState(withoutRole).valid).toBe(true);
+        expect(normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: withoutRole }).project.state.regionLinks).toEqual([
+            { selector: 'front', id: 1, kind: 'surface' }
+        ]);
     });
 
     it('validates drift terms with uniform and zero-velocity warnings', () => {

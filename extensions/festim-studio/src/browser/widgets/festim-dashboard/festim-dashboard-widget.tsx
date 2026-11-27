@@ -542,9 +542,12 @@ export class FestimDashboardWidget extends ReactWidget {
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
         const volumeName = handoff.volumeFile.split(/[\\/]/).pop() ?? handoff.volumeFile;
-        void this.messageService.info(`Opened a FESTIM project from ${volumeName}. Assign materials and boundary conditions.`, {
-            timeout: 5000
-        });
+        void this.messageService.info(
+            `Opened a FESTIM project from ${volumeName}. Review the imported materials and assign boundary conditions.`,
+            {
+                timeout: 5000
+            }
+        );
         for (const warning of warnings) {
             void this.messageService.warn(warning, { timeout: 6000 });
         }

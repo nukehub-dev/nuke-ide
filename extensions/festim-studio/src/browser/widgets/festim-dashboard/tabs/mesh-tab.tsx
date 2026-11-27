@@ -938,7 +938,9 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                         <div className="festim-check-list">
                             {regionLinks.map((link, index) => (
                                 <span className="festim-placeholder-value" key={`${link.selector}-${link.id}-${index}`}>
-                                    {link.selector} → {link.kind !== undefined ? `${link.kind} ` : ''}id {link.id}
+                                    {`${link.selector} → ${link.kind !== undefined ? `${link.kind} ` : ''}id ${link.id}${
+                                        link.role !== undefined ? ` (${link.role})` : ''
+                                    }`}
                                 </span>
                             ))}
                         </div>

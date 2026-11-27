@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-ai: preview and apply OpenMC→FESTIM handoffs; preview is MCP read-only, apply is confirmed and never MCP
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
+- nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
+- festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
+- festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
 
 ### Changed
 

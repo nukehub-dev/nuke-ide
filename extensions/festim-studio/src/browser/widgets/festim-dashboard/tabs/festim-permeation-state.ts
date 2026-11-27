@@ -367,11 +367,8 @@ export type FestimValueDescriptorExt =
     | { kind: 'spatial'; expr: string }
     | { kind: 'conditional'; expr: string };
 
-/** Material integration fields (library traceability; dict maps and thermal fields are native). */
-export interface FestimMaterialExt extends FestimMaterial {
-    library?: string;
-    citation?: string;
-}
+/** Material integration alias (library/citation traceability and dict maps are native fields). */
+export type FestimMaterialExt = FestimMaterial;
 
 /** Reaction integration alias (all four reaction classes, `arg_to_species`). */
 export type FestimReactionExt = FestimReaction;
@@ -487,82 +484,8 @@ export const TRITIUM_HALF_LIFE_SECONDS = 3.888e8;
 export const GAS_SPECIES_REFUSED_HINT =
     'GasSpecies pressures are live enclosure pressures (one global DOF). Couple them weakly with a penalty; space/time-dependent enclosed values stay refused. Key: enforceWeakly + penalty.';
 
-/** Curated fusion material library entry (starting values, each with law/units citation). */
-export interface FusionLibraryEntry {
-    id: string;
-    name: string;
-    solubilityLaw: 'sievert' | 'henry' | 'none';
-    d0: number;
-    eD: number;
-    kS0: number;
-    eKS: number;
-    thermalConductivity: number;
-    citation: string;
-}
-
-/**
- * Curated fusion materials. Numbers are literature starting values for the
- * Sievert form (`P = (c/K_S)^2`, `K_S_0` in m^-3 Pa^-0.5); the citation
- * records the law and units. Uncurated imports stay user-owned: this list is
- * a starting point, never a substitute for measured data.
- */
-export const FUSION_LIBRARY: readonly FusionLibraryEntry[] = [
-    {
-        id: 'tungsten',
-        name: 'Tungsten',
-        solubilityLaw: 'sievert',
-        d0: 1.1e-7,
-        eD: 1.01,
-        kS0: 1.0e24,
-        eKS: 0.4,
-        thermalConductivity: 173,
-        citation: 'Sievert law; K_S_0 in m^-3 Pa^-0.5 (atoms). Starting values — replace with your measured data.'
-    },
-    {
-        id: 'eurofer97',
-        name: 'EUROFER97',
-        solubilityLaw: 'sievert',
-        d0: 4.5e-7,
-        eD: 0.98,
-        kS0: 2.0e24,
-        eKS: 0.35,
-        thermalConductivity: 30,
-        citation: 'Sievert law; K_S_0 in m^-3 Pa^-0.5 (atoms). Starting values — replace with your measured data.'
-    },
-    {
-        id: 'beryllium',
-        name: 'Beryllium',
-        solubilityLaw: 'henry',
-        d0: 6.5e-7,
-        eD: 0.93,
-        kS0: 1.0e23,
-        eKS: 0.3,
-        thermalConductivity: 200,
-        citation: 'Henry law; K_H in m^-3 Pa^-1 (molecules). Starting values — replace with your measured data.'
-    },
-    {
-        id: 'pbli',
-        name: 'PbLi',
-        solubilityLaw: 'sievert',
-        d0: 1.0e-6,
-        eD: 1.1,
-        kS0: 5.0e23,
-        eKS: 0.45,
-        thermalConductivity: 16,
-        citation: 'Sievert law; K_S_0 in m^-3 Pa^-0.5 (atoms). Starting values — replace with your measured data.'
-    },
-    {
-        id: 'sic',
-        name: 'SiC',
-        solubilityLaw: 'sievert',
-        d0: 8.0e-8,
-        eD: 1.28,
-        kS0: 8.0e23,
-        eKS: 0.55,
-        thermalConductivity: 120,
-        citation: 'Sievert law; K_S_0 in m^-3 Pa^-0.5 (atoms). Starting values — replace with your measured data.'
-    }
-];
+/** Curated fusion material library (data lives in `common/fusion-library.ts`). */
+export { FUSION_LIBRARY, type FusionLibraryEntry } from '../../../../common/fusion-library';
 
 /** Derived export classes (volume + surface + custom + reaction rate). */
 export const DERIVED_EXPORT_KINDS = [
@@ -1540,6 +1463,78 @@ export function regionLinksAudit(state: FestimState): string[] {
 /** Region-links remesh-stability note. */
 export const REGION_LINKS_STABILITY_NOTE =
     'Region links map CAD selectors to subdomain `id` values in deterministic sorted-selector order, so a remesh never silently rebinds physics.';
+
+// ============================================================================
+// Surface-role boundary-condition hints
+// ============================================================================
+
+/** Boundary-condition suggestion derived from a CAD surface role. */
+export type FestimSurfaceRoleHint = {
+    kind: FestimBoundaryCondition['kind'];
+    label: string;
+    reason: string;
+};
+
+/**
+ * Normalize a CAD surface role: case-insensitive, with `-`/`_`/spaces treated
+ * as one separator (`Plasma Facing` → `plasma-facing`).
+ */
+export function normalizeSurfaceRole(role: string | undefined): string | undefined {
+    if (typeof role !== 'string') {
+        return undefined;
+    }
+    const normalized = role
+        .trim()
+        .toLowerCase()
+        .replace(/[\s_]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+    return normalized.length > 0 ? normalized : undefined;
+}
+
+const GAS_SIDE_ROLE_HINT: FestimSurfaceRoleHint = {
+    kind: 'fixed-concentration',
+    label: 'FixedConcentrationBC',
+    reason: 'gas-side surface with a known mobile concentration'
+};
+
+const FLUX_SIDE_ROLE_HINT: FestimSurfaceRoleHint = {
+    kind: 'particle-flux',
+    label: 'ParticleFluxBC',
+    reason: 'imposed permeation flux / vacuum side'
+};
+
+const SURFACE_ROLE_HINTS: Readonly<Record<string, FestimSurfaceRoleHint>> = {
+    plasma: GAS_SIDE_ROLE_HINT,
+    'plasma-facing': GAS_SIDE_ROLE_HINT,
+    gas: GAS_SIDE_ROLE_HINT,
+    front: GAS_SIDE_ROLE_HINT,
+    coolant: FLUX_SIDE_ROLE_HINT,
+    back: FLUX_SIDE_ROLE_HINT,
+    vacuum: FLUX_SIDE_ROLE_HINT,
+    'far-field': FLUX_SIDE_ROLE_HINT
+};
+
+/** Symmetry surfaces are natural no-flux boundaries; no BC is needed. */
+export const SYMMETRY_SURFACE_HINT =
+    'Symmetry surfaces are natural no-flux (zero-flux) boundaries; they need no boundary condition unless the physics changes.';
+
+/** Whether a role selects the intentional natural no-flux boundary (`symmetry`). */
+export function isSymmetrySurfaceRole(role: string | undefined): boolean {
+    return normalizeSurfaceRole(role) === 'symmetry';
+}
+
+/**
+ * Suggest a boundary-condition class for a CAD surface role.
+ *
+ * Only the documented gas-side/flux-side aliases map to a class; `symmetry`,
+ * `wall`, `boundary`, and unknown roles stay inert and return `undefined`.
+ * The caller applies a suggestion only after the user confirms it.
+ */
+export function suggestBoundaryConditionForRole(role: string | undefined): FestimSurfaceRoleHint | undefined {
+    const normalized = normalizeSurfaceRole(role);
+    return normalized !== undefined ? SURFACE_ROLE_HINTS[normalized] : undefined;
+}
 
 /** Validate an interface entry (exactly two subdomains; method on LTE; rates on reaction mode). */
 export function validateInterface(entry: FestimInterfaceExt): string | undefined {

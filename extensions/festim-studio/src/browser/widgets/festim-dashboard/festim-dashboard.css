@@ -1903,6 +1903,175 @@
     font-style: italic;
 }
 
+/* Per-export summary above the chart. */
+.festim-dashboard .festim-export-summary {
+    display: grid;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-export-summary-row {
+    display: grid;
+    grid-template-columns: minmax(180px, 1.6fr) minmax(120px, auto) minmax(150px, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-export-summary-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-export-summary-title strong {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-export-summary-kind {
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 8px;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-export-summary-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-export-summary-target > .codicon {
+    flex: 0 0 auto;
+    color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-export-summary-latest {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-export-summary-value {
+    font-family: var(--theia-code-font-family);
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.festim-dashboard .festim-export-summary-unit {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-export-summary-range {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.festim-dashboard .festim-export-summary-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.festim-dashboard .festim-export-summary-file-cell {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.festim-dashboard .festim-export-summary-file-cell > span {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.festim-dashboard .festim-export-summary-open > .codicon {
+    flex: 0 0 auto;
+}
+
+.festim-dashboard .festim-export-summary-open .festim-export-summary-file,
+.festim-dashboard .festim-export-summary-row > .festim-export-summary-file {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-export-summary-empty {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 10px 12px;
+    gap: 4px;
+}
+
+.festim-dashboard .festim-export-summary-empty .nuke-empty-state-icon {
+    margin: 0;
+    font-size: 20px;
+    opacity: 0.6;
+}
+
+.festim-dashboard .festim-export-summary-empty .nuke-empty-state-title {
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-export-summary-empty .nuke-empty-state-message {
+    font-size: 11px;
+}
+
+@container (max-width: 720px) {
+    .festim-dashboard .festim-export-summary-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .festim-dashboard .festim-export-summary-range,
+    .festim-dashboard .festim-export-summary-file-cell,
+    .festim-dashboard .festim-export-summary-row > .festim-export-summary-file {
+        grid-column: 1 / -1;
+        justify-self: start;
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-dashboard .festim-export-summary-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-dashboard .festim-export-summary-latest,
+    .festim-dashboard .festim-export-summary-range,
+    .festim-dashboard .festim-export-summary-file-cell,
+    .festim-dashboard .festim-export-summary-row > .festim-export-summary-file {
+        grid-column: 1;
+    }
+}
+
 .festim-dashboard .festim-chart-grid {
     stroke: var(--theia-panel-border);
     stroke-width: 1;

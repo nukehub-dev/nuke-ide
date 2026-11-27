@@ -1,7 +1,16 @@
 import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench, warmQuickOpen } from './helpers';
+import {
+    acceptFestimMeshQuality,
+    collectErrors,
+    confirmMeshForFestimOptions,
+    openFileByQuickOpen,
+    runCommand,
+    selectEnvironmentFromStatusBar,
+    waitForWorkbench,
+    warmQuickOpen
+} from './helpers';
 
 /**
  * End-to-end FESTIM 3D case built from a nuke-cad component.
@@ -106,6 +115,8 @@ test.describe('FESTIM 3D from a CAD component', () => {
 
         await runCommand(page, 'Mesh for FESTIM (XDMF)');
         try {
+            await confirmMeshForFestimOptions(page);
+            await acceptFestimMeshQuality(page);
             await expect(dashboard.locator('.festim-tab-bar')).toBeVisible({ timeout: 240_000 });
         } catch {
             const notices = await page.locator('.theia-notifications-overlay .theia-notification-message').allTextContents();
@@ -119,9 +130,11 @@ test.describe('FESTIM 3D from a CAD component', () => {
         const handoff = JSON.parse(fs.readFileSync(handoffPath, 'utf8')) as {
             facetTags?: Record<string, number>;
             volumeTags?: Record<string, number>;
+            quality?: { elementCount: number };
         };
         expect(handoff.volumeTags).toEqual({ tungsten_tile: 1 });
         expect(handoff.facetTags).toEqual({ exterior: 1 });
+        expect(handoff.quality?.elementCount ?? 0).toBeGreaterThan(0);
 
         await expect(dashboard).toContainText(PROJECT_STEM);
         await expect(dashboard.locator('.festim-tab', { hasText: 'Mesh' })).toBeVisible();
@@ -131,11 +144,13 @@ test.describe('FESTIM 3D from a CAD component', () => {
         // Complete the scaffold: material, initial concentration, exterior
         // fixed-concentration BC, and a short transient so the run is quick.
         await openTab(dashboard, 'Materials');
-        await dashboard.getByRole('button', { name: 'Add material' }).first().click();
-        await expect(dashboard).toContainText('Material-1');
+        // The CAD material name is prefilled by the scaffold; fill its transport values.
+        await expect(dashboard).toContainText('tungsten');
+        await dashboard.getByLabel('Material 1 D0').fill('1.1e-7');
+        await dashboard.getByLabel('Material 1 ED').fill('1.01');
 
         await openTab(dashboard, 'Mesh');
-        await chooseSelectOption(page, 'Material for volume 1', /Material-1/);
+        await expect(dashboard.getByRole('combobox', { name: 'Material for volume 1' })).toContainText('tungsten');
 
         await openTab(dashboard, 'Sources & ICs');
         await page.getByLabel('IC 1 value').fill('1e20');
@@ -200,39 +215,10 @@ test.describe('FESTIM 3D from a CAD component', () => {
     });
 });
 
-/** Pick a Nuke Core environment from the status bar (no-op when already active). */
-async function selectEnvironmentFromStatusBar(page: Page, name: string): Promise<void> {
-    const status = page.locator('[id="status-bar-nuke-core.environment"]');
-    await expect(status).toBeVisible({ timeout: 30_000 });
-    if (((await status.textContent()) ?? '').includes(name)) {
-        return;
-    }
-    await status.click();
-    const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
-    try {
-        // The first environment listing scans conda and the workspace on a cold
-        // server; give it room before deciding the environment is absent.
-        await expect(row).toBeVisible({ timeout: 180_000 });
-    } catch {
-        const rows = await page.locator('.quick-input-widget .monaco-list-row').allTextContents();
-        test.skip(true, `CAD environment '${name}' is not available. Picker rows: ${rows.join(' | ')}`);
-    }
-    await row.click();
-    await expect(status).toContainText(name, { timeout: 60_000 });
-}
-
 /** Click a dashboard tab by its visible label. */
 async function openTab(dashboard: ReturnType<Page['locator']>, label: string): Promise<void> {
     const tab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: label });
     await expect(tab).toBeVisible();
     await tab.click();
     await expect(tab).toHaveClass(/is-active/);
-}
-
-/** Drive a NukeSelect trigger and click the matching portal option. */
-async function chooseSelectOption(page: Page, ariaLabel: string, option: RegExp): Promise<void> {
-    await page.getByRole('combobox', { name: ariaLabel }).click();
-    const list = page.locator('.nuke-select-list');
-    await expect(list).toBeVisible();
-    await list.getByRole('option', { name: option }).click();
 }

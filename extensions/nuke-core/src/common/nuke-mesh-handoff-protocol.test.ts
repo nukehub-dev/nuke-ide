@@ -78,4 +78,37 @@ describe('isNukeCadMeshHandoff', () => {
         expect(isNukeCadMeshHandoff({ ...VALID, warnings: 'back missing' })).toBe(false);
         expect(isNukeCadMeshHandoff({ ...VALID, warnings: [''] })).toBe(false);
     });
+
+    it('accepts the optional quality summary and report path', () => {
+        const enriched = {
+            ...VALID,
+            quality: {
+                elementCount: 128,
+                nodeCount: 64,
+                minDihedralDeg: 20,
+                maxDihedralDeg: 140,
+                minAspectRatio: 1.1,
+                maxAspectRatio: 4.2,
+                meanAspectRatio: 2.1
+            },
+            qualityReportPath: '/workspace/tokamak.mesh.report.json'
+        };
+        expect(isNukeCadMeshHandoff(enriched)).toBe(true);
+        expect(isNukeCadMeshHandoff({ ...enriched, quality: { ...enriched.quality, elementCount: 1.5 } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...enriched, quality: { ...enriched.quality, maxAspectRatio: 'wide' } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...enriched, qualityReportPath: '  ' })).toBe(false);
+    });
+
+    it('accepts region material and surface role maps keyed by tag name', () => {
+        expect(
+            isNukeCadMeshHandoff({
+                ...VALID,
+                regionMaterials: { first_wall: 'tungsten', outboard_blanket: 'Li4SiO4' },
+                surfaceRoles: { inlet: 'coolant', outlet: 'coolant' }
+            })
+        ).toBe(true);
+        expect(isNukeCadMeshHandoff({ ...VALID, regionMaterials: { first_wall: '' } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...VALID, surfaceRoles: { '': 'boundary' } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...VALID, surfaceRoles: { inlet: 2 } })).toBe(false);
+    });
 });

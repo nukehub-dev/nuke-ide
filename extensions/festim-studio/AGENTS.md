@@ -43,13 +43,16 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   Quick Start guide (inside tab content; Results has its own run guide). See `docs/user/getting-started.md`.
 - CAD mesh handoff: `nuke.festim.importCadMesh` receives nuke-core's neutral payload and `nuke.festim.importCadMeshFile`
   opens a `.festim-mesh.json`; `src/common/cad-mesh-import.ts` builds the scaffold (MeshFromXDMF, tagged subdomains,
-  region links, H, 573 K, zero initial concentration, VTKHDF and TotalVolume exports). Named facet tags become distinct
-  surface subdomains, so `front`/`back` CAD surfaces take separate boundary conditions; `exterior` is used only when the
-  facet map is empty (and is ignored if a payload mixes it with named tags), zero/duplicate ids are skipped with warnings,
-  and payload `warnings` from the CAD mesher are surfaced. Mesh → **From CAD** offers both, plus a button that
-  runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in `src/common/cad-component-3d-mesh.ts`
-  (generated from `resources/cad-component-3d/`) and materializes it with `FileService`, so it works before an
-  environment is selected.
+  region links, name-only materials from `regionMaterials`, H, 573 K, zero initial concentration, VTKHDF and TotalVolume
+  exports). Materials never invent Arrhenius values: the scaffold warns to assign D0/ED or pick a fusion-library entry,
+  and an exact name match records only the `library`/`citation` marker. `surfaceRoles` become region-link `role` hints.
+  Named facet tags become distinct surface subdomains, so `front`/`back` CAD surfaces take separate boundary conditions;
+  `exterior` is used only when the facet map is empty (and is ignored if a payload mixes it with named tags), zero/duplicate
+  ids are skipped with warnings, and payload `warnings` from the CAD mesher are surfaced. A payload `quality` summary that
+  crosses the CAD thresholds adds one advisory low-quality warning without blocking the scaffold. Mesh → **From CAD** offers
+  both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in
+  `src/common/cad-component-3d-mesh.ts` (generated from `resources/cad-component-3d/`) and materializes it with `FileService`,
+  so it works before an environment is selected.
 - The Results Run panel renders `festim.validation` / `festim.run` actions from nuke-core's neutral context-action registry;
   nuke-ai contributes Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run. Missing NukeAI commands hide the
   groups. The active case is published as `hasFestimCase` / `activeFestimCase` for action preconditions and `#nukeContext`.
@@ -101,6 +104,9 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   See `docs/dev/state-model.md`.
 - Artifact collection filters by modification time from the run start, so unrelated files never appear in Results; failed
   runs map onto the troubleshooting playbook (`diagnoseRunFailure` over `FESTIM_TROUBLESHOOTING`).
+- Results export summary (`tabs/results-summary.ts`) is pure over run CSV artifacts and authored exports: latest,
+  finite min/max, sample count, kind unit, and the surface/volume name resolved from `state.subdomains` (filename
+  fallback); `Profile1D` stays in the chart; malformed/non-finite cells are skipped and reads memoize per artifact change.
 - Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version. `petscOptions` keeps the
   curated slice and refuses SNES keys. `atol`/`rtol` are positive constants or `t`-only callables; the full `Stepsize`
   surface (growth, cutback, target iterations, max step, milestones, tolerance) is authored, validated, and emitted by both
@@ -136,7 +142,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `petscOptions` (validated JSON, SNES keys rejected), `showProgressBar`, and a `logLevel` (`INFO`/`DEBUG`)
   picker; `ExportsTab` edits the derived suite and field formats; `ResultsTab`
   puts the Execution controls and Run panel first and drives validate / Save & Run / run / cancel through
-  `FestimFrontendService` with an inline validation report, CSV chart, log tail, and `model.py` preview
+  `FestimFrontendService` with an inline validation report, export summary, CSV chart, log tail, and `model.py` preview
   (Copy/Download). See `docs/dev/state-model.md`.
 - Discontinuous authoring: Settings' **Problem family** pick (`NukeSelect`) and the shared
   `ProblemFamilyNotice` on Enclosures/Interfaces/Manifolds switch to the discontinuous family and fill only
@@ -165,15 +171,17 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `SpeciesReactionsTab` edits mobile/immobile/implicit species, each species' volume-subdomain restriction in
   the discontinuous family, the `Trap` triplet builder, and all four reaction classes (Stoichiometry via duplicate reactants, `argToSpecies` guard); `SourcesIcsTab` edits particle/
   heat sources (implantation Gaussian, species-dependent values, heat `T` rejection) and initial conditions;
-  `BoundaryConditionsTab` edits all eight BC classes (pressure dispatch with `GasSpecies` refused, weak penalty);
+  `BoundaryConditionsTab` edits all eight BC classes (pressure dispatch with `GasSpecies` refused, weak penalty) and
+  offers CAD-role suggestions as a click-only class change that preserves surface/species; symmetry shows the no-flux hint;
   `TemperatureHeatTab` edits analytic presets, the standalone heat problem, steady handoff, and coupled transient
   (equal `finalTime`, `dt = min(...)`); `ExportsTab` edits the derived suite (`.csv`/`.txt`), custom
   quantities/fields, reaction rates, and field formats (`GasPressure` disabled); `ResultsTab` runs/previews only
   (export authoring lives in Exports). See `docs/dev/state-model.md`.
 - Full-physics state integration lives in `tabs/festim-permeation-state.ts` as `Festim*Ext` interfaces plus pure
   validators (`validatePairedDictKeys`, `validateArgToSpecies`, `validateArrheniusBackward`,
-  `validateDerivedFilename`, `TRITIUM_HALF_LIFE_SECONDS = 3.888e8`, `FUSION_LIBRARY`, `FIELD_FORMATS`); the
-  dashboard authors FESTIM-faithful field names and codegen never silently drops skipped sections.
+  `validateDerivedFilename`, `suggestBoundaryConditionForRole`, `TRITIUM_HALF_LIFE_SECONDS = 3.888e8`, `FIELD_FORMATS`);
+  the `FUSION_LIBRARY` data lives in `src/common/fusion-library.ts` and is re-exported here. The dashboard authors
+  FESTIM-faithful field names and codegen never silently drops skipped sections.
 - Enclosures tab (`EnclosuresTab`) authors `FestimEnclosureExt` (`volume`, `species[]`, `gasConstant` `k_B_SI|R`,
   `temperature` constant/`tCallable`, dict/list `surfaces`, `openings[]` positive-in with exactly-2 connection species);
   the steady lone-`PrescribedFlowRate` guard, area-measurability, and dolfinx ≥ 0.11 probe banner live in
@@ -194,9 +202,9 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `Pe = |v|h/D` advisory, zero-velocity warnings, `OutflowBC` outlet hint through the shared dialog builder).
 - Mesh tab ingestion (`MeshTab`): `MeshFromXDMF` panel (volume/facet files, `Grid` vs `mesh`/`mesh_tags` tag toggle, subdomain `id`
   must equal tag values, no-locator note) and DOLFINx `Mesh` panel (external variable, locator vocabulary `x-le`/`x-ge`/`x-eq`/`x-between`/
-  `isclose` with the single-bare-claims-all fallback, `regionLinks` sorted-selector audit, disconnected `Mesh1D` blocks with gap-coupling
-  pointer); `coordinate_system` and mesh dimension on every mesh kind. Panel-width container queries collapse tab and action labels to
-  icon-only (tooltips keep labels).
+  `isclose` with the single-bare-claims-all fallback, `regionLinks` sorted-selector audit with CAD role display, disconnected `Mesh1D`
+  blocks with gap-coupling pointer); `coordinate_system` and mesh dimension on every mesh kind. Panel-width container queries collapse
+  tab and action labels to icon-only (tooltips keep labels).
 - Scoped AI authoring (`nuke.festim.preview*Change`/`apply*Change` plus the generic `previewFestimChange`/`applyFestimChange`)
   stores `FestimChangeProposalService` proposals (materials, species, boundaryConditions, settings, mesh, enclosures),
   validates with `validateFestimState` over the candidate, rejects stale snapshots and cross-domain proposals, applies only the

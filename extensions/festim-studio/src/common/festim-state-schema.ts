@@ -193,6 +193,8 @@ export interface FestimRegionLink {
     kind?: 'volume' | 'surface';
     /** Linked material id for traceability (physics numbers live in the FESTIM schema, not the CAD cards). */
     materialId?: number;
+    /** CAD surface role copied from the mesh handoff (surface links only; advisory, never physics). */
+    role?: string;
 }
 
 /**
@@ -294,6 +296,10 @@ export interface FestimMaterial {
     eKS?: number | Record<string, number>;
     /** Solubility law. */
     solubilityLaw?: 'sievert' | 'henry' | 'none';
+    /** Curated fusion-library entry id this material was started from (traceability marker, not physics values). */
+    library?: string;
+    /** Law/units citation for the library entry (display only; values stay user-owned). */
+    citation?: string;
     /** Thermal conductivity `lambda` (W/m/K, constant or callable of `T`). */
     thermalConductivity?: number | FestimCallableValue;
     /** Density `rho` (kg/m^3, constant or callable of `T`). */

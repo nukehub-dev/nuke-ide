@@ -143,10 +143,12 @@ Notes:
 - `yarn test:mcp` runs the opt-in MCP enable → real-client → disable smoke (`NUKE_MCP_E2E=1`). It changes local IDE user settings, so it is not part of `yarn test:ui`.
 - `NUKE_FESTIM_E2E=1 npx playwright test tests/ui/festim-cad-3d-run.spec.ts` runs the opt-in CAD → FESTIM 3D case: a
   CAD component is meshed for FESTIM, completed, run, and opened in the field viewer. `tests/ui/festim-cad-named-surfaces.spec.ts`
-  covers the named-surface companion (two facet tags, two surface subdomains, distinct front/back boundary conditions).
-  Both need a CAD env (default `nuke`, `NUKE_FESTIM_CAD_ENV`); the 3D case also runs in a FESTIM env (default `festim-test`,
+  covers the named-surface companion (two facet tags, two surface subdomains, distinct front/back boundary conditions), and
+  `tests/ui/festim-cad-mesh-options.spec.ts` covers the mesh-options dialog (units, per-volume refinement, range validation),
+  the post-build quality review, and the handoff's quality/region annotations.
+  All need a CAD env (default `nuke`, `NUKE_FESTIM_CAD_ENV`); the 3D case also runs in a FESTIM env (default `festim-test`,
   `NUKE_FESTIM_RUN_ENV`). They switch environments through the UI and restore `.nuke-ide/settings.json` plus run artifacts afterwards.
-  Run the two CAD specs with `--workers=1` when combined; they share the CAD tessellation cache.
+  Run the CAD specs with `--workers=1` when combined; they share the CAD tessellation cache.
 - CI runs it weekly via `.github/workflows/ui-smoke.yml` (build → boot → tests → artifact on failure); it is not part of per-PR CI because the browser bundle is heavy.
 
 ## CI/CD

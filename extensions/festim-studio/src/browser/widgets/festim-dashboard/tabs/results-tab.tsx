@@ -35,10 +35,12 @@
  * the OpenMC simulation tab: a setup checklist with a readiness pill, a
  * progress section, and a filterable/maximizable log console. Export authoring
  * lives in the Exports tab; this tab shows the export inventory read-only and
- * charts inventory CSVs from the files the run writes. Field files (`.vtkhdf`
- * / `.vtx` / `.xdmf`) appear in the artifact chips; clicking one opens the
- * native VTK viewer, which converts the latest step and exposes its point
- * arrays for colour-by.
+ * charts inventory CSVs from the files the run writes. An export summary above
+ * the chart reads every run CSV once and lists the latest value, finite range,
+ * sample count, units, and surface/volume target per authored export. Field
+ * files (`.vtkhdf` / `.vtx` / `.xdmf`) appear in the artifact chips; clicking
+ * one opens the native VTK viewer, which converts the latest step and exposes
+ * its point arrays for colour-by.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -60,6 +62,7 @@ import type { FestimEnvironmentService, FestimEnvironmentStatus } from '../../..
 import { FestimPythonExporter } from '../../../script-generator/python-exporter';
 import { buildFestimNukeAiGroups } from '../nuke-ai-actions';
 import { isCsvFileName, parseDerivedCsv, parseProfileCsv } from './festim-permeation-state';
+import { buildFestimExportSummary, formatSummaryNumber, FestimSummaryCsvSource } from './results-summary';
 import { FestimGuide } from './festim-guide';
 import { FESTIM_DASHBOARD_TABS } from './tab-registry';
 
@@ -266,6 +269,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [chartRows, setChartRows] = React.useState<Array<{ t: number; value: number }>>([]);
     const [chartTitle, setChartTitle] = React.useState<string>('');
     const [isProfile, setIsProfile] = React.useState(false);
+    const [summarySources, setSummarySources] = React.useState<FestimSummaryCsvSource[]>([]);
     const [copied, setCopied] = React.useState(false);
     const [logFilter, setLogFilter] = React.useState('');
     const [consoleMaximized, setConsoleMaximized] = React.useState(false);
@@ -291,6 +295,41 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setValidationError(undefined);
         setRunFailure(undefined);
     }, [state]);
+
+    const summaryRequestRef = React.useRef(0);
+    /**
+     * Read every CSV artifact once per run. The summary rows are rebuilt from
+     * these cached texts when exports or subdomain names change, so a rename
+     * never re-reads the files.
+     */
+    const loadExportSummarySources = React.useCallback(
+        async (files: string[]): Promise<void> => {
+            const request = summaryRequestRef.current + 1;
+            summaryRequestRef.current = request;
+            const csvFiles = files.filter((file) => isCsvFileName(file));
+            const sources = await Promise.all(
+                csvFiles.map(async (file): Promise<FestimSummaryCsvSource | undefined> => {
+                    try {
+                        const content = await props.fileService.readFile(new URI(file));
+                        return { path: file, csv: content.value.toString() };
+                    } catch {
+                        // Unreadable files never block the summary.
+                        return undefined;
+                    }
+                })
+            );
+            if (summaryRequestRef.current !== request) {
+                return;
+            }
+            setSummarySources(sources.filter((source): source is FestimSummaryCsvSource => source !== undefined));
+        },
+        [props.fileService]
+    );
+    React.useEffect(() => {
+        void loadExportSummarySources(outputFiles);
+    }, [loadExportSummarySources, outputFiles]);
+    const exportSummaryRows = React.useMemo(() => buildFestimExportSummary(state, summarySources), [state, summarySources]);
+
     const pollIntervalRef = React.useRef<number | undefined>(undefined);
     const elapsedIntervalRef = React.useRef<number | undefined>(undefined);
     const runStartedAtRef = React.useRef<number>(0);
@@ -681,7 +720,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     'Validate the case, then fix any error findings shown below.',
                     'Save & Run writes the project and model.py, then launches the solver (1 MPI process by default).',
                     'Set Processes above 1 for mpirun -np N; review the parallel hazards before running.',
-                    'Watch the run log and inspect the inventory or profile chart when the run completes.'
+                    'Watch the run log and inspect the Export summary and CSV chart when the run completes.'
                 ]}
             >
                 FESTIM runs locally in the selected Python environment. This tab owns the run, validation, log, and results chart; authoring
@@ -1308,6 +1347,73 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             </div>
                         );
                     })}
+                </NukeSection>
+            </NukePanel>
+
+            <NukePanel title="Export summary">
+                <NukeSection title="CSV exports" icon="table">
+                    <p className="festim-hint">
+                        Latest values from this run&apos;s CSV exports. Units follow the export kind, and surface or volume names resolve
+                        from the authored subdomains. Profiles stay in the chart below.
+                    </p>
+                    {exportSummaryRows.length > 0 ? (
+                        <div className="festim-export-summary" role="list" aria-label="CSV export summary">
+                            {exportSummaryRows.map((row) => {
+                                const fileLabel = row.filename ?? row.path ?? row.label;
+                                const artifactPath = row.path;
+                                const sampleLabel = `${row.rows} sample${row.rows === 1 ? '' : 's'}`;
+                                return (
+                                    <div
+                                        className="festim-export-summary-row"
+                                        role="listitem"
+                                        key={`${row.exportId}-${row.path ?? row.filename ?? row.kind}`}
+                                    >
+                                        <div className="festim-export-summary-title">
+                                            <strong>{row.label}</strong>
+                                            <span className="festim-export-summary-kind">{row.kind}</span>
+                                            {row.target !== undefined && (
+                                                <span className="festim-export-summary-target">
+                                                    <i className="codicon codicon-symbol-structure" aria-hidden="true" />
+                                                    {row.target}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="festim-export-summary-latest">
+                                            <span className="festim-export-summary-value">{formatSummaryNumber(row.latest)}</span>
+                                            {row.unit !== undefined && <span className="festim-export-summary-unit">{row.unit}</span>}
+                                        </div>
+                                        <div className="festim-export-summary-range">
+                                            {formatSummaryNumber(row.min)}–{formatSummaryNumber(row.max)} · {sampleLabel}
+                                        </div>
+                                        {props.onOpenArtifact !== undefined && artifactPath !== undefined ? (
+                                            <div className="festim-export-summary-file-cell">
+                                                <Tooltip content={artifactPath} position="top">
+                                                    <button
+                                                        type="button"
+                                                        className="theia-button secondary small festim-export-summary-open"
+                                                        onClick={() => props.onOpenArtifact?.(artifactPath)}
+                                                        aria-label={`Open ${fileLabel}`}
+                                                    >
+                                                        <i className="codicon codicon-file" aria-hidden="true" />
+                                                        <span className="festim-export-summary-file">{fileLabel}</span>
+                                                    </button>
+                                                </Tooltip>
+                                            </div>
+                                        ) : (
+                                            <span className="festim-export-summary-file">{fileLabel}</span>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <NukeEmptyState
+                            className="festim-export-summary-empty"
+                            icon="table"
+                            title="No CSV export summary yet"
+                            message="Run the case to read its CSV exports. Each row shows the latest value, range, sample count, and target."
+                        />
+                    )}
                 </NukeSection>
             </NukePanel>
 

@@ -32,10 +32,13 @@ import {
     driftClassName,
     formatExportTimesInput,
     formatVertexValue,
+    isSymmetrySurfaceRole,
     nextFacetId,
+    normalizeSurfaceRole,
     parseExportTimesInput,
     problemKindOf,
     speciesSubdomainDefaults,
+    suggestBoundaryConditionForRole,
     uniformDriftWarning,
     validateDriftTerm,
     zeroVelocityWarning
@@ -170,6 +173,44 @@ describe('stress drift helpers', () => {
                 hydrostaticStress: { kind: 'tCallable', expr: '-1e8 * t' }
             })
         ).toBeUndefined();
+    });
+});
+
+describe('surface-role boundary-condition suggestions', () => {
+    it('normalizes case and -/_/space separators', () => {
+        expect(normalizeSurfaceRole(' Plasma Facing ')).toBe('plasma-facing');
+        expect(normalizeSurfaceRole('far_field')).toBe('far-field');
+        expect(normalizeSurfaceRole('  ')).toBeUndefined();
+        expect(normalizeSurfaceRole(undefined)).toBeUndefined();
+    });
+
+    it('maps gas-side aliases to a fixed-concentration hint', () => {
+        for (const role of ['plasma', 'PLASMA', 'plasma-facing', 'plasma_facing', 'gas', 'front']) {
+            const hint = suggestBoundaryConditionForRole(role);
+            expect(hint?.kind, role).toBe('fixed-concentration');
+            expect(hint?.label, role).toBe('FixedConcentrationBC');
+            expect(hint?.reason, role).toContain('gas-side');
+        }
+    });
+
+    it('maps coolant/back/vacuum/far-field aliases to a particle-flux hint', () => {
+        for (const role of ['coolant', 'Coolant', 'back', 'vacuum', 'far-field', 'far_field']) {
+            const hint = suggestBoundaryConditionForRole(role);
+            expect(hint?.kind, role).toBe('particle-flux');
+            expect(hint?.label, role).toBe('ParticleFluxBC');
+            expect(hint?.reason, role).toContain('permeation flux');
+        }
+    });
+
+    it('keeps symmetry, wall, boundary, and unknown roles inert', () => {
+        expect(suggestBoundaryConditionForRole('symmetry')).toBeUndefined();
+        expect(isSymmetrySurfaceRole('symmetry')).toBe(true);
+        expect(isSymmetrySurfaceRole('Symmetry')).toBe(true);
+        expect(suggestBoundaryConditionForRole('wall')).toBeUndefined();
+        expect(suggestBoundaryConditionForRole('boundary')).toBeUndefined();
+        expect(suggestBoundaryConditionForRole('first-wall')).toBeUndefined();
+        expect(suggestBoundaryConditionForRole(undefined)).toBeUndefined();
+        expect(isSymmetrySurfaceRole('boundary')).toBe(false);
     });
 });
 

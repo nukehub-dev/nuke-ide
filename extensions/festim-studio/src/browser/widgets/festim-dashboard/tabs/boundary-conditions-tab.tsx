@@ -57,9 +57,12 @@ import {
     callableExpressionOf,
     ENCLOSED_VALUE_REFUSED_HINT,
     gasSpeciesNamesOf,
+    isSymmetrySurfaceRole,
     nextId,
     numberInputValue,
     parseNumberInput,
+    suggestBoundaryConditionForRole,
+    SYMMETRY_SURFACE_HINT,
     validateEnclosureCoupledBc,
     valueKindOf,
     WEAK_GAS_COUPLING_HINT,
@@ -94,9 +97,24 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
         props.onChange(next);
     };
 
+    const surfaceRoleOf = (surfaceId: number | undefined): string | undefined => {
+        if (surfaceId === undefined) {
+            return undefined;
+        }
+        const link = (state.regionLinks ?? []).find((entry) => entry.kind === 'surface' && entry.id === surfaceId);
+        const role = link?.role?.trim();
+        return role !== undefined && role.length > 0 ? role : undefined;
+    };
     const surfaceOptions = state.subdomains
         .filter((entry) => entry.kind === 'surface')
-        .map((entry) => ({ value: String(entry.id), label: `Surface ${entry.id}` }));
+        .map((entry) => {
+            const role = surfaceRoleOf(entry.id);
+            const name = entry.name?.trim();
+            return {
+                value: String(entry.id),
+                label: `Surface ${entry.id}${name !== undefined && name.length > 0 ? ` — ${name}` : ''}${role !== undefined ? ` (${role})` : ''}`
+            };
+        });
     const speciesOptions = state.species.map((entry) => ({ value: String(entry.id), label: entry.name }));
     const gasSpeciesNames = gasSpeciesNamesOf(state);
 
@@ -189,6 +207,9 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
                     const bc = asBoundaryConditionExt(entry);
                     const pressureKind = valueKindOf(bc.pressure);
                     const gasPressureKind = valueKindOf(bc.gasPressure);
+                    const selectedRole = surfaceRoleOf(bc.subdomainId);
+                    const surfaceHint = suggestBoundaryConditionForRole(selectedRole);
+                    const symmetry = isSymmetrySurfaceRole(selectedRole);
                     return (
                         <NukeSection key={entry.id} title={`BC ${entry.id}`} icon="symbol-miscellaneous">
                             <div className="festim-card-header">
@@ -229,6 +250,25 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
                                     }
                                 />
                             </NukeFormRow>
+                            {surfaceHint !== undefined && surfaceHint.kind !== entry.kind && (
+                                <div className="festim-inline-controls">
+                                    <Tooltip
+                                        content={`Suggested from the CAD role '${selectedRole}': ${surfaceHint.reason}.`}
+                                        position="bottom"
+                                    >
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-action-button"
+                                            aria-label={`Use suggested boundary condition ${surfaceHint.label} for ${entry.id}`}
+                                            onClick={() => updateBoundaryCondition(entry.id, { kind: surfaceHint.kind })}
+                                        >
+                                            <i className="codicon codicon-lightbulb" aria-hidden="true" />
+                                            <span className="festim-action-label">Use suggested {surfaceHint.label}</span>
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                            )}
+                            {symmetry && <p className="festim-hint">{SYMMETRY_SURFACE_HINT}</p>}
                             {(entry.kind === 'fixed-concentration' ||
                                 entry.kind === 'particle-flux' ||
                                 entry.kind === 'henry' ||

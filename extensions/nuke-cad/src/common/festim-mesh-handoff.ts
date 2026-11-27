@@ -35,9 +35,9 @@
  * @module nuke-cad/common
  */
 
-import { NUKE_MESH_HANDOFF_VERSION, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
+import { NUKE_MESH_HANDOFF_VERSION, type NukeCadMeshHandoff, type NukeCadMeshQuality } from 'nuke-core/lib/common';
 import type { DocumentUnits } from './cad-document';
-import type { GeometryBuildResult } from './nuke-cad-protocol';
+import type { GeometryBuildResult, RegionManifestData, RegionManifestSurface, RegionManifestVolume } from './nuke-cad-protocol';
 
 /** Result of converting a CAD build result into a handoff payload. */
 export interface FestimMeshHandoffResult {
@@ -51,6 +51,67 @@ export interface FestimMeshHandoffResult {
 interface TagMapResult {
     readonly tags?: Record<string, number>;
     readonly error?: string;
+}
+
+/** Resolve one manifest volume by display name, then by selector. */
+function resolveVolume(manifest: RegionManifestData | undefined, name: string): RegionManifestVolume | undefined {
+    const volumes = manifest?.volumes ?? [];
+    return volumes.find((volume) => volume.name?.trim() === name) ?? volumes.find((volume) => volume.selector === name);
+}
+
+/** Resolve one manifest surface by display name, then by selector. */
+function resolveSurface(manifest: RegionManifestData | undefined, name: string): RegionManifestSurface | undefined {
+    const surfaces = manifest?.surfaces ?? [];
+    return surfaces.find((surface) => surface.name?.trim() === name) ?? surfaces.find((surface) => surface.selector === name);
+}
+
+/**
+ * Map emitted tag names to a manifest annotation, sorted by tag name.
+ *
+ * Only emitted tags appear, so a map never names a region the mesh lacks.
+ * Empty annotations (untagged bodies/surfaces) and unresolved names are
+ * omitted rather than written as blanks.
+ */
+function annotationByTag(
+    tags: Readonly<Record<string, number>> | undefined,
+    read: (name: string) => string | undefined
+): Readonly<Record<string, string>> | undefined {
+    const entries: Array<[string, string]> = [];
+    for (const name of Object.keys(tags ?? {}).sort((left, right) => left.localeCompare(right))) {
+        const value = read(name)?.trim();
+        if (value !== undefined && value.length > 0) {
+            entries.push([name, value]);
+        }
+    }
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/** Quality summary from the mesh report, when the backend produced one. */
+function qualitySummary(result: GeometryBuildResult): NukeCadMeshQuality | undefined {
+    const report = result.meshReport;
+    const quality = report?.quality;
+    if (report?.elementCount === undefined || report.nodeCount === undefined || quality === undefined) {
+        return undefined;
+    }
+    const metrics = [
+        quality.minDihedralDeg,
+        quality.maxDihedralDeg,
+        quality.minAspectRatio,
+        quality.maxAspectRatio,
+        quality.meanAspectRatio
+    ];
+    if (!metrics.every((metric) => Number.isFinite(metric))) {
+        return undefined;
+    }
+    return {
+        elementCount: report.elementCount,
+        nodeCount: report.nodeCount,
+        minDihedralDeg: quality.minDihedralDeg,
+        maxDihedralDeg: quality.maxDihedralDeg,
+        minAspectRatio: quality.minAspectRatio,
+        maxAspectRatio: quality.maxAspectRatio,
+        meanAspectRatio: quality.meanAspectRatio
+    };
 }
 
 /**
@@ -158,6 +219,11 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
     }
     const blockDimension = result.meshReport?.blocks.find((block) => block.dimension === 2 || block.dimension === 3)?.dimension;
     const meshDimension = blockDimension === 2 || blockDimension === 3 ? blockDimension : undefined;
+    const manifest = result.regionManifest;
+    const regionMaterials = annotationByTag(volumes.tags, (name) => resolveVolume(manifest, name)?.material);
+    const surfaceRoles = annotationByTag(facetTags, (name) => resolveSurface(manifest, name)?.role);
+    const quality = qualitySummary(result);
+    const qualityReportPath = result.meshReportPath?.trim();
     return {
         handoff: {
             version: NUKE_MESH_HANDOFF_VERSION,
@@ -171,6 +237,10 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
             ...(facetTags !== undefined && Object.keys(facetTags).length > 0 ? { facetTags } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
             ...(meshDimension !== undefined ? { meshDimension } : {}),
+            ...(quality !== undefined ? { quality } : {}),
+            ...(qualityReportPath !== undefined && qualityReportPath.length > 0 ? { qualityReportPath } : {}),
+            ...(regionMaterials !== undefined ? { regionMaterials } : {}),
+            ...(surfaceRoles !== undefined ? { surfaceRoles } : {}),
             coordinateSystem: 'cartesian'
         },
         ...(warnings.length > 0 ? { warnings } : {})

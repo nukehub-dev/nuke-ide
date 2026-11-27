@@ -217,17 +217,18 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
   (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
   (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
-- **Mesh for FESTIM** (`nuke.cad.meshForFestim` → `CadViewportWidget.exportFestimMesh`) runs a full export
-  build with FEM meshing + XDMF + `includeExteriorSideset`, writes `<stem>.festim-mesh.json` beside the volume file,
-  and invokes FESTIM's neutral handoff command. Region-manifest surface entries name boundary targets; a `side`
-  (`+x`/`-x`/`+y`/`-y`/`+z`/`-z`) turns a body selector into that body's outer planar faces, so a GUI tile exposes
-  distinct `front`/`back` sidesets. A model with no declared surfaces gets one `exterior` sideset over all boundary
-  faces, so the facet XDMF is always readable and FESTIM can author boundary conditions; `exterior` is never mixed
-  with named surfaces, and a declared surface the mesher did not emit becomes a warning. The command/menu/Nuke
-  Tools row is hidden when the FESTIM handoff command is absent (FESTIM Studio excluded from the build). The manifest
-  shape/version/command ids live in `nuke-core/src/common/nuke-mesh-handoff-protocol.ts`; the pure build-result →
-  payload mapping is `src/common/festim-mesh-handoff.ts`. Tags are the 1-based sorted block/sideset maps with unique
-  ids; the handoff refuses zero/duplicate ids and carries optional `warnings`.
+- **Mesh for FESTIM** (`nuke.cad.meshForFestim` → `exportFestimMesh`) opens a mesh-options dialog (target/min/max size,
+  element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF, reviews element/node/block/sideset
+  counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command. Quality is advisory
+  (`minDihedralDeg < 10` or `maxAspectRatio > 50` warns; only zero elements blocks). See `docs/dev/fem-mesh-foam.md`.
+- Handoff tags are sorted 1-based block/sideset maps; the payload carries optional `warnings`, `quality`/`qualityReportPath`,
+  and `regionMaterials`/`surfaceRoles` keyed by emitted tag names. FESTIM Studio turns them into name-only materials bound to
+  volumes and surface-role boundary-condition hints; it never invents Arrhenius values. The contract lives in nuke-core; the
+  command/menu row hides when FESTIM Studio (the receiving command) is absent. Export-time `regionMeshSizes` override manifest
+  `meshSize` without rewriting the sidecar; unmatched keys warn.
+- Named manifest surfaces become sidesets; `side` (`+x`…`-z`) binds a GUI body's outer planar faces, so a tile exposes
+  front/back. A surface-less model gets one `exterior` sideset, never mixed with named ones, and a declared-but-unemitted
+  surface warns.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
   pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored fixture
@@ -260,6 +261,7 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 npx lerna run build --scope nuke-cad
 npx vitest run extensions/nuke-cad/src/common/cad-feature-edit.test.ts \
   extensions/nuke-cad/src/common/festim-mesh-handoff.test.ts \
+  extensions/nuke-cad/src/common/festim-mesh-quality.test.ts \
   extensions/nuke-cad/src/common/cad-topology-edit.test.ts \
   extensions/nuke-cad/src/common/topology-impact.test.ts \
   extensions/nuke-cad/src/common/cad-assembly-edit.test.ts \
