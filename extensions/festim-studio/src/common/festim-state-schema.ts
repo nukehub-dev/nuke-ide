@@ -672,6 +672,9 @@ export interface FestimSettings {
 /** Maximum local MPI process count accepted by the project run configuration. */
 export const FESTIM_MAX_MPI_PROCESSES = 128;
 
+/** Maximum number of recorded run summaries kept in a project (oldest entries drop first). */
+export const FESTIM_MAX_RUN_HISTORY = 20;
+
 /**
  * Project-level run configuration (orchestration metadata, never FESTIM
  * `Settings`). `processes: 1` is a plain Python launch; `processes > 1`
@@ -722,6 +725,54 @@ export function normalizeFestimRunConfig(value: unknown): FestimRunConfig {
     }
     const hosts = normalizeFestimHosts(record['hosts']);
     return hosts.length > 0 ? { processes, hosts } : { processes };
+}
+
+/**
+ * One export summary row recorded from a successful run. This is the durable
+ * comparison snapshot: values, units, sample counts, and resolved targets, but
+ * never artifact paths or raw field data.
+ */
+export interface FestimRunHistoryRow {
+    /** Authoring export id the row was built from. */
+    exportId: number;
+    /** Export kind as authored (`SurfaceFlux`, `TotalVolume`, ...). */
+    kind: string;
+    /** Human-readable row title: the export name, otherwise the kind label. */
+    label: string;
+    /** Value unit for the kind, when the kind has a known unit. */
+    unit?: string;
+    /** CSV basename written by the run (never a path). */
+    filename?: string;
+    /** Last finite value in the file. */
+    latest?: number;
+    /** Smallest finite value in the file. */
+    min?: number;
+    /** Largest finite value in the file. */
+    max?: number;
+    /** Number of data rows that carry at least one finite value. */
+    rows: number;
+    /** Resolved surface/volume name, or the filename fallback for an unnamed target. */
+    target?: string;
+}
+
+/**
+ * One recorded run summary. Entries are append-only within a session, capped at
+ * {@link FESTIM_MAX_RUN_HISTORY}, and carry an optional human label (for example
+ * `coarse`, `medium`, `fine`) for manual mesh-convergence comparison.
+ */
+export interface FestimRunHistoryEntry {
+    /** Unique positive id within the history. */
+    id: number;
+    /** Record timestamp (ISO 8601). */
+    recordedAt: string;
+    /** User label for the mesh/run (for example `coarse`). */
+    label?: string;
+    /** Hydrogen-problem final time at record time (s). */
+    finalTime?: number;
+    /** MPI process count used by the run. */
+    processes?: number;
+    /** Export summary rows captured after the run. */
+    rows: FestimRunHistoryRow[];
 }
 
 /**
@@ -1190,6 +1241,8 @@ export interface FestimState {
     settings: FestimSettings;
     /** Project-level run configuration (MPI processes and optional hosts; orchestration metadata, not FESTIM `Settings`). */
     run?: FestimRunConfig;
+    /** Recorded run summaries for manual mesh-convergence comparison (no paths or raw fields; capped at 20). */
+    runHistory?: FestimRunHistoryEntry[];
     /** Exports and post-processing. */
     exports: FestimExport[];
     /** Hydrogen problem kind authored in Settings: continuous by default, or discontinuous with per-subdomain spaces and enclosures. */
@@ -1316,6 +1369,112 @@ export const FESTIM_DEFAULT_PETSC_OPTIONS: Readonly<Record<string, string | numb
     snes_error_if_not_converged: true,
     ksp_error_if_not_converged: true
 });
+
+/** Curated PETSc solver presets. Selecting one replaces `settings.petscOptions`; the JSON editor still accepts overrides. */
+export type FestimPetscPresetId = 'default' | '3d-amg' | 'coupled-fieldsplit';
+
+/** One curated PETSc preset: a stable id, display label, purpose, and the emitted options body. */
+export interface FestimPetscPreset {
+    /** Stable preset id persisted only through its options (there is no preset schema field). */
+    id: FestimPetscPresetId;
+    /** Display label for the Settings picker. */
+    label: string;
+    /** One-sentence purpose shown under the picker. */
+    purpose: string;
+    /** PETSc option keys and values passed to `F.HydrogenTransportProblem(petsc_options=...)`. */
+    options: Readonly<Record<string, string | number | boolean>>;
+}
+
+/**
+ * Curated PETSc presets for the Settings tab. The default matches
+ * {@link FESTIM_DEFAULT_PETSC_OPTIONS}; the 3D preset uses GAMG (boomeramg in
+ * hypre builds); the coupled preset uses a Schur fieldsplit with one
+ * boomeramg block per heat/hydrogen field. No preset carries SNES tolerance
+ * keys, which always come from `Settings`.
+ */
+export const FESTIM_PETSC_PRESETS: Readonly<Record<FestimPetscPresetId, FestimPetscPreset>> = Object.freeze({
+    default: Object.freeze({
+        id: 'default',
+        label: 'Default (direct LU)',
+        purpose: 'Small and steady cases: Newton with a direct LU solve and no adaptive line search.',
+        options: FESTIM_DEFAULT_PETSC_OPTIONS
+    }),
+    '3d-amg': Object.freeze({
+        id: '3d-amg',
+        label: '3D AMG (GAMG)',
+        purpose: 'Large 3D meshes: GMRES with an algebraic multigrid preconditioner and Chebyshev smoothing.',
+        options: Object.freeze({
+            snes_type: 'newtonls',
+            snes_linesearch_type: 'bt',
+            snes_stol: 1.4901161193847656e-10,
+            snes_divergence_tolerance: 'PETSC_UNLIMITED',
+            snes_error_if_not_converged: true,
+            ksp_type: 'gmres',
+            ksp_rtol: 1e-8,
+            ksp_max_it: 200,
+            ksp_error_if_not_converged: true,
+            pc_type: 'gamg',
+            pc_gamg_type: 'agg',
+            pc_gamg_agg_nsmooths: 1,
+            pc_gamg_threshold: 0.02,
+            mg_levels_ksp_type: 'chebyshev',
+            mg_levels_ksp_max_it: 3,
+            mg_levels_pc_type: 'jacobi'
+        })
+    }),
+    'coupled-fieldsplit': Object.freeze({
+        id: 'coupled-fieldsplit',
+        label: 'Coupled fieldsplit (Schur)',
+        purpose: 'Coupled heat + hydrogen blocks: a two-block Schur fieldsplit, each block preconditioned with boomeramg.',
+        options: Object.freeze({
+            snes_type: 'newtonls',
+            snes_linesearch_type: 'bt',
+            snes_stol: 1.4901161193847656e-10,
+            snes_divergence_tolerance: 'PETSC_UNLIMITED',
+            snes_error_if_not_converged: true,
+            ksp_type: 'fgmres',
+            ksp_rtol: 1e-8,
+            ksp_max_it: 200,
+            ksp_error_if_not_converged: true,
+            pc_type: 'fieldsplit',
+            pc_fieldsplit_type: 'schur',
+            pc_fieldsplit_schur_fact_type: 'full',
+            pc_fieldsplit_schur_precondition: 'selfp',
+            fieldsplit_0_ksp_type: 'preonly',
+            fieldsplit_0_pc_type: 'hypre',
+            fieldsplit_0_pc_hypre_type: 'boomeramg',
+            fieldsplit_0_pc_hypre_boomeramg_strong_threshold: 0.7,
+            fieldsplit_1_ksp_type: 'preonly',
+            fieldsplit_1_pc_type: 'hypre',
+            fieldsplit_1_pc_hypre_type: 'boomeramg',
+            fieldsplit_1_pc_hypre_boomeramg_strong_threshold: 0.7
+        })
+    })
+});
+
+/** Clone a curated preset's options body for `settings.petscOptions`. */
+export function festimPetscPresetOptions(id: FestimPetscPresetId): Record<string, string | number | boolean> {
+    return { ...FESTIM_PETSC_PRESETS[id].options };
+}
+
+/** Whether an authored PETSc options body is exactly one of the curated presets. */
+export function matchFestimPetscPreset(
+    options: Readonly<Record<string, string | number | boolean>> | undefined
+): FestimPetscPresetId | 'custom' {
+    if (options === undefined) {
+        return 'custom';
+    }
+    for (const preset of Object.values(FESTIM_PETSC_PRESETS)) {
+        const keys = Object.keys(preset.options);
+        if (keys.length !== Object.keys(options).length) {
+            continue;
+        }
+        if (keys.every((key) => options[key] === preset.options[key])) {
+            return preset.id;
+        }
+    }
+    return 'custom';
+}
 
 /**
  * Normalize an immobile-element choice to the canonical solver spelling.
@@ -2593,6 +2752,236 @@ function validateRunConfig(run: unknown, issues: FestimValidationIssue[]): void 
             }
         }
     }
+}
+
+/** Whether an optional string field is a non-empty string when present. */
+function optionalNonEmptyString(value: unknown): boolean {
+    return value === undefined || (typeof value === 'string' && value.trim().length > 0);
+}
+
+/** Validate one recorded export summary row (finite values, positive ids, basename filenames). */
+function validateRunHistoryRow(row: unknown, path: string, issues: FestimValidationIssue[]): void {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history-row',
+            message: `${path} must be an export summary row.`,
+            path,
+            suggestion: 'Record the row from a successful run export summary.'
+        });
+        return;
+    }
+    const record = row as Record<string, unknown>;
+    const exportId = record['exportId'];
+    if (typeof exportId !== 'number' || !Number.isInteger(exportId) || exportId < 1) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history-export-id',
+            message: `${path}.exportId must be a positive integer.`,
+            path: `${path}.exportId`,
+            suggestion: 'Use the positive id of the authored export.'
+        });
+    }
+    if (typeof record['kind'] !== 'string' || (record['kind'] as string).trim().length === 0) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history-kind',
+            message: `${path}.kind must be a non-empty export kind.`,
+            path: `${path}.kind`,
+            suggestion: 'Use the authored export kind (for example SurfaceFlux).'
+        });
+    }
+    if (typeof record['label'] !== 'string' || (record['label'] as string).trim().length === 0) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history-label',
+            message: `${path}.label must be a non-empty row label.`,
+            path: `${path}.label`,
+            suggestion: 'Use the export name or the kind label recorded with the summary.'
+        });
+    }
+    for (const key of ['unit', 'target'] as const) {
+        if (!optionalNonEmptyString(record[key])) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-row',
+                message: `${path}.${key} must be a non-empty string when set.`,
+                path: `${path}.${key}`,
+                suggestion: 'Remove the field or provide its display text.'
+            });
+        }
+    }
+    const filename = record['filename'];
+    if (filename !== undefined) {
+        if (typeof filename !== 'string' || filename.trim().length === 0) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-row',
+                message: `${path}.filename must be a non-empty basename when set.`,
+                path: `${path}.filename`,
+                suggestion: 'Store only the CSV basename; run history never keeps artifact paths.'
+            });
+        } else if (/[\\/]/.test(filename) || /^[a-zA-Z]:/.test(filename)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'run-history-path-not-allowed',
+                message: `${path}.filename stores a path instead of a basename.`,
+                path: `${path}.filename`,
+                suggestion: 'Keep only the file name so the project survives moving the run directory.'
+            });
+        }
+    }
+    for (const key of ['latest', 'min', 'max'] as const) {
+        const value = record[key];
+        if (value !== undefined && !isFiniteNumber(value)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-value',
+                message: `${path}.${key} must be a finite number when set.`,
+                path: `${path}.${key}`,
+                suggestion: 'Record only finite summary values; malformed CSV cells are skipped.'
+            });
+        }
+    }
+    const sampleRows = record['rows'];
+    if (typeof sampleRows !== 'number' || !Number.isInteger(sampleRows) || sampleRows < 0) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history-rows',
+            message: `${path}.rows must be a non-negative integer sample count.`,
+            path: `${path}.rows`,
+            suggestion: 'Record the number of CSV data rows that carry a finite value.'
+        });
+    }
+}
+
+/**
+ * Validate the recorded run history: an optional array capped at
+ * {@link FESTIM_MAX_RUN_HISTORY} with positive unique entry ids, parseable
+ * timestamps, and finite summary values. Artifact paths are refused.
+ */
+function validateRunHistory(history: unknown, issues: FestimValidationIssue[]): void {
+    if (!Array.isArray(history)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-history',
+            message: 'runHistory must be a list of recorded run summaries.',
+            path: 'runHistory',
+            suggestion: 'Remove the section or keep the recorded run list.'
+        });
+        return;
+    }
+    if (history.length > FESTIM_MAX_RUN_HISTORY) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'run-history-too-long',
+            message: `runHistory holds ${history.length} runs; at most ${FESTIM_MAX_RUN_HISTORY} are kept.`,
+            path: 'runHistory',
+            suggestion: 'Clear the history or remove the oldest runs; new recordings drop the oldest entry.'
+        });
+    }
+    checkIds(
+        history.filter((entry): entry is { id?: number } => typeof entry === 'object' && entry !== null && !Array.isArray(entry)),
+        'runHistory',
+        'run',
+        issues
+    );
+    history.forEach((entry, index) => {
+        const path = `runHistory.${(entry as FestimRunHistoryEntry)?.id ?? index}`;
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history',
+                message: `${path} must be a recorded run summary.`,
+                path,
+                suggestion: 'Remove the malformed entry.'
+            });
+            return;
+        }
+        const record = entry as Record<string, unknown>;
+        if (typeof record['id'] === 'number' && Number.isInteger(record['id']) && (record['id'] as number) < 0) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-id',
+                message: `${path} has a negative run id.`,
+                path: `${path}.id`,
+                suggestion: 'Use a positive integer id; ids are unique within the run history.'
+            });
+        }
+        const recordedAt = record['recordedAt'];
+        if (typeof recordedAt !== 'string' || recordedAt.trim().length === 0 || !Number.isFinite(Date.parse(recordedAt))) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-timestamp',
+                message: `${path}.recordedAt must be an ISO timestamp.`,
+                path: `${path}.recordedAt`,
+                suggestion: 'Record the run with new Date().toISOString().'
+            });
+        }
+        const label = record['label'];
+        if (label !== undefined && typeof label !== 'string') {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-label',
+                message: `${path}.label must be a string when set.`,
+                path: `${path}.label`,
+                suggestion: 'Use a short mesh or run label such as coarse, medium, or fine.'
+            });
+        }
+        const finalTime = record['finalTime'];
+        if (finalTime !== undefined && (!isFiniteNumber(finalTime) || finalTime < 0)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-final-time',
+                message: `${path}.finalTime must be a finite number >= 0 when set.`,
+                path: `${path}.finalTime`,
+                suggestion: 'Record the hydrogen-problem final time used by the run.'
+            });
+        }
+        const processes = record['processes'];
+        if (
+            processes !== undefined &&
+            (typeof processes !== 'number' || !Number.isInteger(processes) || processes < 1 || processes > FESTIM_MAX_MPI_PROCESSES)
+        ) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-processes',
+                message: `${path}.processes must be an integer between 1 and ${FESTIM_MAX_MPI_PROCESSES}.`,
+                path: `${path}.processes`,
+                suggestion: 'Record the MPI process count used by the run.'
+            });
+        }
+        const rows = record['rows'];
+        if (!Array.isArray(rows)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-history-rows',
+                message: `${path}.rows must be a list of export summary rows.`,
+                path: `${path}.rows`,
+                suggestion: 'Record the export summary rows built after the run.'
+            });
+            return;
+        }
+        rows.forEach((row, rowIndex) => validateRunHistoryRow(row, `${path}.rows.${rowIndex}`, issues));
+    });
 }
 
 /** Validate volume and surface subdomains (1D helpers or locator predicates on hand-built meshes). */
@@ -6374,6 +6763,9 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
     }
     if (state.run !== undefined) {
         validateRunConfig(state.run, issues);
+    }
+    if (state.runHistory !== undefined) {
+        validateRunHistory(state.runHistory, issues);
     }
 
     for (const section of ['mesh', 'temperature', 'heatProblem', 'coupledProblem', 'discontinuousProblem'] as const) {

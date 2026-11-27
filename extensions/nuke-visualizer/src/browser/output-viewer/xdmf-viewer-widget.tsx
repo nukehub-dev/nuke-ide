@@ -33,6 +33,9 @@ import URI from '@theia/core/lib/common/uri';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NativeVtkViewerWidget } from '../plugins/openmc/widgets/native-vtk-viewer-widget';
 import { ExodusTimeSliderWidget } from '../plugins/openmc/widgets/exodus-series/exodus-time-slider-widget';
+import { boundingBoxFromPositions } from '../viewer-core/clip-plane';
+import { FieldProbeDialog, type FieldProbeRunRequest } from './field-probe-dialog';
+import type { FieldProbeResult } from '../../common/base-visualizer-protocol';
 
 /** Series probe state for the XDMF field viewer. */
 type FieldSeriesProbeState = 'idle' | 'probing' | 'available' | 'single' | 'error';
@@ -66,6 +69,13 @@ export class XdmfViewerWidget extends NativeVtkViewerWidget {
     protected openingSeries = false;
     private seriesProbeToken = 0;
 
+    /** Field probe dialog state (full-resolution nearest-node samples). */
+    protected fieldProbeOpen = false;
+    protected fieldProbeRunning = false;
+    protected fieldProbeError: string | undefined;
+    protected fieldProbeResult: FieldProbeResult | undefined;
+    private fieldProbeToken = 0;
+
     /** Bind the widget to its source field export (badge, title, series probe). */
     setSource(uri: URI): void {
         this.fileUri = uri;
@@ -74,6 +84,11 @@ export class XdmfViewerWidget extends NativeVtkViewerWidget {
         this.seriesState = 'idle';
         this.seriesError = undefined;
         this.openingSeries = false;
+        this.fieldProbeToken++;
+        this.fieldProbeOpen = false;
+        this.fieldProbeRunning = false;
+        this.fieldProbeError = undefined;
+        this.fieldProbeResult = undefined;
         this.id = `${XdmfViewerWidget.ID}:${uri.path.toString()}`;
         this.title.label = `${XdmfViewerWidget.LABEL}: ${uri.path.base}`;
         this.title.caption = `${XdmfViewerWidget.LABEL}: ${uri.path.toString()}`;
@@ -148,19 +163,140 @@ export class XdmfViewerWidget extends NativeVtkViewerWidget {
         }
     }
 
+    /** Open the field probe dialog for the loaded dataset. */
+    protected openFieldProbe(): void {
+        if (this.model === undefined) {
+            return;
+        }
+        this.fieldProbeOpen = true;
+        this.update();
+    }
+
+    /** Close the dialog; an in-flight probe result is discarded. */
+    protected closeFieldProbe(): void {
+        if (!this.fieldProbeOpen) {
+            return;
+        }
+        this.fieldProbeToken++;
+        this.fieldProbeOpen = false;
+        this.fieldProbeRunning = false;
+        this.update();
+    }
+
+    /** Drop the last probe result and its error (dialog Clear). */
+    protected clearFieldProbe(): void {
+        this.fieldProbeResult = undefined;
+        this.fieldProbeError = undefined;
+        this.update();
+    }
+
+    /**
+     * Run `base.xdmf-probe` for the dialog's points. Errors stay in the dialog
+     * (the native dataset is never replaced); a newer run or a closed dialog
+     * discards the stale response.
+     */
+    protected async runFieldProbe(request: FieldProbeRunRequest): Promise<void> {
+        const source = this.seriesSource;
+        if (!source || this.fieldProbeRunning) {
+            return;
+        }
+        const token = ++this.fieldProbeToken;
+        this.fieldProbeRunning = true;
+        this.fieldProbeError = undefined;
+        this.update();
+        try {
+            const result = await this.visualizerBackend.getFieldProbe(source.path.toString(), request.points, request.arrays);
+            if (token !== this.fieldProbeToken || this.isDisposed) {
+                return;
+            }
+            this.fieldProbeResult = result;
+        } catch (error) {
+            if (token !== this.fieldProbeToken || this.isDisposed) {
+                return;
+            }
+            this.fieldProbeResult = undefined;
+            this.fieldProbeError = error instanceof Error ? error.message : String(error);
+        } finally {
+            if (token === this.fieldProbeToken && !this.isDisposed) {
+                this.fieldProbeRunning = false;
+                this.update();
+            }
+        }
+    }
+
+    /** Props-only probe dialog; the host owns the backend call and result. */
+    protected renderFieldProbe(): React.ReactNode {
+        if (!this.fieldProbeOpen || this.seriesSource === undefined) {
+            return undefined;
+        }
+        const arrays = this.model?.pointArrays.map((array) => array.name) ?? [];
+        return (
+            <FieldProbeDialog
+                fileName={this.seriesSource.path.base}
+                arrays={arrays}
+                bounds={this.model ? boundingBoxFromPositions(this.model.positions) : undefined}
+                running={this.fieldProbeRunning}
+                error={this.fieldProbeError}
+                result={this.fieldProbeResult}
+                onRun={(request) => void this.runFieldProbe(request)}
+                onClear={() => this.clearFieldProbe()}
+                onClose={() => this.closeFieldProbe()}
+            />
+        );
+    }
+
     override dispose(): void {
         this.seriesProbeToken++;
+        this.fieldProbeToken++;
         super.dispose();
     }
 
+    protected override render(): React.ReactNode {
+        return (
+            <div className="openmc-output-viewer-container xdmf-field-viewer">
+                {this.renderHeader()}
+                {this.error ? this.renderError() : this.renderContent()}
+                {this.renderFieldProbe()}
+            </div>
+        );
+    }
+
     protected override renderHeader(): React.ReactNode {
-        if (this.seriesState === 'available') {
-            return (
-                <div className="openmc-output-viewer-header">
+        const hasDataset = this.seriesSource !== undefined && this.model !== undefined;
+        if (!hasDataset && this.seriesState !== 'error') {
+            return undefined;
+        }
+        return (
+            <div className="openmc-output-viewer-header">
+                {this.seriesState === 'available' && (
                     <span className="openmc-output-viewer-file">
                         <i className={codicon('history')}></i>
                         Time series
                     </span>
+                )}
+                {this.seriesState === 'error' && (
+                    <span className="openmc-output-viewer-notice" role="status">
+                        <i className={codicon('warning')}></i>
+                        Time-series playback unavailable: {this.seriesError}
+                    </span>
+                )}
+                {hasDataset && (
+                    <Tooltip
+                        content="Sample the full-resolution field at a point or along a line for every exported time"
+                        position="bottom"
+                    >
+                        <button
+                            className="theia-button secondary field-probe-open"
+                            aria-label="Probe field values"
+                            onClick={() => this.openFieldProbe()}
+                            disabled={this.isLoading}
+                        >
+                            <i className={codicon('pulse')}></i>
+                            Field probe
+                        </button>
+                    </Tooltip>
+                )}
+                {this.seriesState === 'available' && (
                     <Tooltip
                         content="Step through every exported time in the time-series viewer; the current view stays at the latest step"
                         position="bottom"
@@ -175,19 +311,8 @@ export class XdmfViewerWidget extends NativeVtkViewerWidget {
                             Playback
                         </button>
                     </Tooltip>
-                </div>
-            );
-        }
-        if (this.seriesState === 'error') {
-            return (
-                <div className="openmc-output-viewer-header">
-                    <span className="openmc-output-viewer-notice" role="status">
-                        <i className={codicon('warning')}></i>
-                        Time-series playback unavailable: {this.seriesError}
-                    </span>
-                </div>
-            );
-        }
-        return undefined;
+                )}
+            </div>
+        );
     }
 }

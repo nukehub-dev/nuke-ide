@@ -7383,6 +7383,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                     )
         heat_lines.append("")
         heat_lines.append("# Heat problem")
+        heat_lines.append(
+            "# HeatTransferProblem has no petsc_options argument in the supported 2.2 line."
+        )
         heat_lines.append("heat_model = F.HeatTransferProblem(")
         heat_lines.append(f"    mesh={mesh_arg},")
         heat_lines.append(f"    subdomains=[{', '.join(subdomain_vars)}],")
@@ -7391,8 +7394,6 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         if heat_temp_ics:
             heat_lines.append("    initial_condition=heat_initial_condition,")
         heat_lines.append("    settings=heat_settings,")
-        if petsc_options_line is not None:
-            heat_lines.append(petsc_options_line)
         heat_lines.append(")")
         heat_lines.append(f"heat_model.show_progress_bar = {show_progress_bar!r}")
         heat_lines.append("heat_model.initialise()")
@@ -7474,14 +7475,15 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             f"{export_times_text})"
         )
         coupled_lines.append("# Hydrogen problem reuses mesh/subdomains/materials above")
+        coupled_lines.append(
+            "# HeatTransferProblem has no petsc_options argument in the supported 2.2 line."
+        )
         coupled_lines.append("heat_model = F.HeatTransferProblem(")
         coupled_lines.append(f"    mesh={mesh_arg},")
         coupled_lines.append(f"    subdomains=[{', '.join(subdomain_vars)}],")
         coupled_lines.append("    sources=heat_sources,")
         coupled_lines.append("    boundary_conditions=heat_boundary_conditions,")
         coupled_lines.append("    settings=heat_settings,")
-        if petsc_options_line is not None:
-            coupled_lines.append(petsc_options_line)
         coupled_lines.append(")")
         coupled_lines.append(f"heat_model.show_progress_bar = {show_progress_bar!r}")
         coupled_lines.append("hydrogen_model = F.HydrogenTransportProblem(")

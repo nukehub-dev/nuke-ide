@@ -2072,6 +2072,278 @@
     }
 }
 
+/* Run comparison: recorded runs, baseline/candidate picks, and per-export deltas. */
+.festim-dashboard .festim-run-history-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.festim-dashboard .festim-run-history-head h4 {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-run-history {
+    display: grid;
+    gap: 6px;
+}
+
+.festim-dashboard .festim-run-history-row {
+    display: grid;
+    grid-template-columns: auto minmax(120px, 240px) minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-run-history-id {
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.festim-dashboard .festim-run-history-label {
+    width: 100%;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-run-history-meta {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.festim-dashboard .festim-run-comparison-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 4px;
+}
+
+.festim-dashboard .festim-run-comparison-alert {
+    margin: 4px 0 0;
+    padding: 10px 12px;
+}
+
+.festim-dashboard .festim-run-comparison-alert strong {
+    font-size: 13px;
+}
+
+.festim-dashboard .festim-run-comparison-alert p {
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-run-comparison {
+    display: grid;
+    gap: 6px;
+}
+
+.festim-dashboard .festim-run-comparison-head,
+.festim-dashboard .festim-run-comparison-row {
+    display: grid;
+    grid-template-columns:
+        minmax(150px, 1.6fr) minmax(92px, 1fr) minmax(92px, 1fr) minmax(76px, 0.7fr)
+        minmax(64px, 0.6fr);
+    align-items: center;
+    gap: 6px 12px;
+}
+
+.festim-dashboard .festim-run-comparison-head {
+    padding: 0 10px;
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.festim-dashboard .festim-run-comparison-row {
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-run-comparison-row.exceeds {
+    border-left: 3px solid var(--theia-warningForeground, #cca700);
+}
+
+.festim-dashboard .festim-run-comparison-row.missing {
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-dashboard .festim-run-comparison-export {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 8px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-run-comparison-export strong {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-run-comparison-kind {
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 8px;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-run-comparison-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-run-comparison-target > .codicon {
+    flex: 0 0 auto;
+    color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-run-comparison-value,
+.festim-dashboard .festim-run-comparison-delta,
+.festim-dashboard .festim-run-comparison-relative {
+    min-width: 0;
+    font-family: var(--theia-code-font-family);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-run-comparison-unit {
+    margin-left: 4px;
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+}
+
+.festim-dashboard .festim-run-comparison-relative {
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-run-comparison-warning,
+.festim-dashboard .festim-run-comparison-missing-note {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    grid-column: 1 / -1;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.festim-dashboard .festim-run-comparison-warning {
+    color: var(--theia-warningForeground, #cca700);
+}
+
+.festim-dashboard .festim-run-comparison-warning > .codicon {
+    flex: 0 0 auto;
+}
+
+.festim-dashboard .festim-run-comparison-missing-note {
+    font-style: italic;
+}
+
+.festim-dashboard .festim-run-comparison-empty {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 10px 12px;
+    gap: 4px;
+}
+
+.festim-dashboard .festim-run-comparison-empty .nuke-empty-state-icon {
+    margin: 0;
+    font-size: 20px;
+    opacity: 0.6;
+}
+
+.festim-dashboard .festim-run-comparison-empty .nuke-empty-state-title {
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-run-comparison-empty .nuke-empty-state-message {
+    font-size: 11px;
+}
+
+@container (max-width: 720px) {
+    .festim-dashboard .festim-run-comparison-controls {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-dashboard .festim-run-history-row {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .festim-dashboard .festim-run-history-meta {
+        grid-column: 1 / -1;
+    }
+
+    .festim-dashboard .festim-run-comparison-head {
+        display: none;
+    }
+
+    .festim-dashboard .festim-run-comparison-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .festim-dashboard .festim-run-comparison-export,
+    .festim-dashboard .festim-run-comparison-warning,
+    .festim-dashboard .festim-run-comparison-missing-note {
+        grid-column: 1 / -1;
+    }
+
+    .festim-dashboard .festim-run-comparison-value::before,
+    .festim-dashboard .festim-run-comparison-delta::before,
+    .festim-dashboard .festim-run-comparison-relative::before {
+        content: attr(data-label);
+        display: block;
+        color: var(--theia-descriptionForeground);
+        font-family: var(--theia-ui-font-family);
+        font-size: 10px;
+        font-weight: 400;
+        text-transform: uppercase;
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-dashboard .festim-run-comparison-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-dashboard .festim-run-comparison-value,
+    .festim-dashboard .festim-run-comparison-delta,
+    .festim-dashboard .festim-run-comparison-relative,
+    .festim-dashboard .festim-run-comparison-warning,
+    .festim-dashboard .festim-run-comparison-missing-note {
+        grid-column: 1;
+    }
+}
+
 .festim-dashboard .festim-chart-grid {
     stroke: var(--theia-panel-border);
     stroke-width: 1;
@@ -2432,6 +2704,19 @@
     border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
     border-radius: var(--nuke-radius-md);
     background: var(--theia-editorWidget-background, transparent);
+}
+
+/* Restart dialog: keep the form readable and scrollable in a narrow docked panel. */
+.festim-dashboard .festim-restart-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.festim-dashboard .festim-restart-body .festim-hint,
+.festim-dashboard .festim-restart-body .festim-warning,
+.festim-dashboard .festim-restart-body .festim-error {
+    margin: 0;
 }
 
 .festim-dashboard .festim-checkpoint-advanced {

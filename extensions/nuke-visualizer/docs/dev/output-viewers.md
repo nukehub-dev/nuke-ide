@@ -87,6 +87,16 @@ lands. More than one step adds a **Playback** header action; clicking it extract
 action, and a failed probe leaves the native viewer untouched with an inline header notice. The series payload is
 the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`), so color-by, global ranges, and the
 animation export are reused unchanged. Conversion failure lands in the tab’s error panel (`failPendingLoad`).
+
+Every loaded field export also shows **Field probe** in the same header. The props-only `FieldProbeDialog`
+(`output-viewer/field-probe-dialog.tsx` + `field-probe-model.ts`) edits a point or line (default 20 samples,
+2–256), picks one/all point arrays from the latest-step model, and calls
+`VisualizerBackendService.getFieldProbe` → `base.xdmf-probe`. `probe_xdmf_field` reuses the series readers to
+obtain **full-resolution** point arrays per step, resolves each point to its nearest mesh node once, and samples
+that node at every step (cell arrays are skipped with a `findings` note; multi-component arrays probe component 0;
+VTX reports one latest step instead of inventing times). The table lists points against time columns (a step
+selector above 8 steps) with per-array tabs; **Export CSV** writes `probe_<file>.csv`
+(`point,x,y,z,time,array,value`). Errors stay in the dialog; the 3D view and Playback path are never replaced.
 Checkpoints (`.bp`/`.h5` restart inputs) stay outside this viewer: `.h5` is refused by suffix in the converter with
 the restart-input explanation. VTKHDF cell types from io4dolfinx are written as Lagrange ids (68-74) and
 normalized to legacy fixed-cell ids; `vtkCellArray` uses `ImportLegacyFormat`, since VTK 9.6 removed the
@@ -275,6 +285,8 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
 | XDMF viewer contribution   | `src/browser/contributions/xdmf-viewer-contribution.ts`                                         |
 | XDMF viewer widget         | `src/browser/output-viewer/xdmf-viewer-widget.tsx`                                              |
 | XDMF converter (Python)    | `python/plugins/base/lib/xdmf.py`, `commands/xdmf.py` (`base.convert-xdmf`, `base.xdmf-series`) |
+| XDMF probe command         | `python/plugins/base/lib/xdmf.py` (`probe_xdmf_field`), `commands/xdmf.py` (`base.xdmf-probe`)  |
+| XDMF field probe dialog    | `src/browser/output-viewer/field-probe-dialog.tsx`, `field-probe-model.ts`                      |
 | Entropy convergence        | `python/plugins/openmc/commands/statepoint.py`, `widgets/statepoint/entropy-convergence*`       |
 | Depletion analysis         | `python/plugins/openmc/lib/depletion_analysis.py`, `widgets/depletion/depletion-analysis.ts`    |
 | Dose-coefficient reference | `python/plugins/openmc/commands/nuclear_data.py`, `widgets/nuclear-data/dose-*`                 |

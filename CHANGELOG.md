@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
 - festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
 - festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
+- festim-studio: Results records successful-run export summaries and compares labeled runs with deltas and a 5% mesh-convergence warning
+- nuke-visualizer: XDMF/VTKHDF/VTX field viewers probe point/line values across every exported time with CSV export
+- festim-studio: PETSc presets tune large 3D and coupled heat/hydrogen solves from Settings
+- festim-studio: Results restarts a case from a checkpoint into a new unsaved project without touching the original
 
 ### Changed
 
@@ -87,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
 - festim-studio: MPI runs fold per-rank derived CSV rows into one canonical profile even when the writer emits a single header
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
+- festim-studio: heat and coupled model generation no longer sends PETSc options to the heat problem
 
 ## [0.4.0] - 2026-11-07
 

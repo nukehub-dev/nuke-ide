@@ -1502,6 +1502,40 @@ def test_generate_model_py_petsc_and_progress_bar() -> None:
     assert "element_immobile='CG'" in model_py
 
 
+def test_generate_heat_model_keeps_petsc_options_on_hydrogen_only() -> None:
+    """HeatTransferProblem has no petsc_options argument on the supported 2.2 line."""
+    state = _permeation_state()
+    state["settings"] = dict(
+        state["settings"],
+        transient=True,
+        finalTime=1.0,
+        stepsize={"initialValue": 0.1},
+        petscOptions={"snes_type": "newtonls", "pc_type": "gamg"},
+    )
+    state["materials"] = [
+        {
+            "id": 1,
+            "name": "W",
+            "d0": 1.0,
+            "eD": 0.0,
+            "thermalConductivity": 1.0,
+            "density": 1.0,
+            "heatCapacity": 1.0,
+        }
+    ]
+    state["heatProblem"] = [{"id": 1, "name": "heat"}]
+    state["sources"] = [{"id": 1, "kind": "heat", "volumeId": 1, "value": 1}]
+    state["boundaryConditions"] = [
+        {"id": 1, "kind": "fixed-temperature", "subdomainId": 2, "value": 500}
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    heat_py = str(result.get("heatModelPy", ""))
+    assert "heat_model = F.HeatTransferProblem(" in heat_py
+    assert "petsc_options=" not in heat_py
+    assert "petsc_options={'snes_type': 'newtonls', 'pc_type': 'gamg'}" in str(result["modelPy"])
+
+
 def test_fold_duplicate_csv_rows() -> None:
     """Repeated identical blocks fold to the first copy."""
     block = "t(s),Total\n0,1\n1,2\n"

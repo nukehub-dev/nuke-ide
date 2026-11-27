@@ -369,6 +369,24 @@ export class FestimDashboardWidget extends ReactWidget {
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
     }
 
+    /**
+     * Adopt a checkpoint restart as a new unsaved case. The current project
+     * file is not written; the cloned state replaces the in-memory case and
+     * opens Sources & ICs so the imported fields can be reviewed before a run.
+     */
+    private startCheckpointRestart(state: FestimState): void {
+        this.activeCase.clear();
+        this.stateManager.startProject(state);
+        this.activeTab = 'sources-ics';
+        this.quickStartDismissed = false;
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        void this.messageService.info(
+            'Opened a restart case from the checkpoint. Review the imported initial conditions, then run from Results when ready.',
+            { timeout: 6000 }
+        );
+    }
+
     /** Whether a FESTIM job is active; drives tab-bar toolbar enablement. */
     get isSimulationRunning(): boolean {
         return this.runActive;
@@ -1065,6 +1083,8 @@ export class FestimDashboardWidget extends ReactWidget {
                                             this.update();
                                         }}
                                         onOpenArtifact={(file) => void this.openArtifact(file)}
+                                        onBrowseCheckpoint={() => this.browseCheckpointFile()}
+                                        onStartRestartProject={(next) => this.startCheckpointRestart(next)}
                                         frontendService={this.frontendService}
                                         fileService={this.fileService}
                                         messageService={this.messageService}

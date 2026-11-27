@@ -27,7 +27,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { FestimPythonExporter } from './python-exporter';
-import { createDefaultFestimState } from '../../common/festim-state-schema';
+import { FESTIM_PETSC_PRESETS, createDefaultFestimState, festimPetscPresetOptions } from '../../common/festim-state-schema';
 import { FESTIM_PROJECT_TEMPLATE_DEFINITIONS, buildFestimProjectTemplate } from '../../common/project-templates';
 
 /** Build a populated valid case for codegen checks. */
@@ -232,6 +232,34 @@ describe('FESTIM Python exporter', () => {
         const output = exporter.generate(callable);
         expect(output).toContain('atol=lambda t: (1e10 if t < 100 else 1e8)');
         expect(output).toContain('rtol=lambda t: (1e-10)');
+    });
+
+    it('emits PETSc presets through the validated petsc_options passthrough', () => {
+        const defaultOutput = exporter.generate(createPopulatedState());
+        expect(defaultOutput).toContain('petsc_options={');
+        expect(defaultOutput).toContain('"snes_type": "newtonls"');
+        expect(defaultOutput).toContain('"pc_type": "lu"');
+        expect(defaultOutput).toContain('"snes_error_if_not_converged": True');
+        expect(defaultOutput).not.toContain('"snes_atol"');
+
+        const amg = createPopulatedState();
+        amg.settings.petscOptions = festimPetscPresetOptions('3d-amg');
+        const amgOutput = exporter.generate(amg);
+        expect(amgOutput).toContain('"pc_type": "gamg"');
+        expect(amgOutput).toContain('"mg_levels_ksp_type": "chebyshev"');
+        expect(amgOutput).toContain('"pc_gamg_threshold": 0.02');
+
+        const coupled = createPopulatedState();
+        coupled.settings.petscOptions = festimPetscPresetOptions('coupled-fieldsplit');
+        expect(exporter.generate(coupled)).toContain('"pc_type": "fieldsplit"');
+        expect(exporter.generate(coupled)).toContain('"pc_fieldsplit_type": "schur"');
+        expect(exporter.generate(coupled)).toContain('"fieldsplit_0_pc_hypre_type": "boomeramg"');
+
+        const heat = createPopulatedState();
+        heat.heatProblem.push({ id: 1, transient: true, finalTime: 10 });
+        const heatOutput = exporter.generateHeatModel(heat);
+        expect(heatOutput).not.toContain('petsc_options=');
+        expect(FESTIM_PETSC_PRESETS['3d-amg'].options['pc_type']).toBe('gamg');
     });
 
     it('emits reactions and traps but not drift, enclosures, interfaces, or XDMF', () => {

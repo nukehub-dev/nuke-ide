@@ -38,6 +38,8 @@ import {
     VisualizerClient,
     DagmcModelInfo,
     ExodusSeries,
+    FieldProbePoint,
+    FieldProbeResult,
     FieldSeries,
     BASE_VISUALIZER_REQUIREMENTS,
     EXODUS_REQUIREMENTS,
@@ -463,7 +465,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         if (execResult.status !== 0) {
             // Base-plugin commands report errors as a single JSON object on
             // stderr (never a traceback); surface that message when present.
-            const message = this.seriesErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Exodus');
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Exodus');
             this.errorLog(`[Exodus Series] FAILED with status ${execResult.status}. Output: ${message}`);
             throw new Error(message);
         }
@@ -501,7 +503,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
 
         const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
         if (execResult.status !== 0) {
-            const message = this.seriesErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field');
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field');
             this.errorLog(`[Field Series] FAILED with status ${execResult.status}. Output: ${message}`);
             throw new Error(message);
         }
@@ -517,11 +519,51 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
     }
 
     /**
-     * Best-effort error text for a failed series run: the stderr JSON
+     * Probe full-resolution point-data arrays at explicit 3D points across
+     * every exported time. Mirrors {@link getFieldSeries}: same Python
+     * detection/requirements and stdout-first JSON contract, but the command
+     * samples the full-resolution arrays instead of the decimated playback
+     * series.
+     */
+    async getFieldProbe(filePath: string, points: FieldProbePoint[], arrays?: string[]): Promise<FieldProbeResult> {
+        this.log(`Probing field values: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[Field Probe] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.xdmf-probe', '--file', filePath, '--points', JSON.stringify(points)];
+        if (arrays !== undefined && arrays.length > 0) {
+            args.push('--arrays', arrays.join(','));
+        }
+        this.log(`[Field Probe] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, {
+            requirements: XDMF_REQUIREMENTS,
+            maxBuffer: 64 * 1024 * 1024
+        });
+        if (execResult.status !== 0) {
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field probe');
+            this.errorLog(`[Field Probe] FAILED with status ${execResult.status}. Output: ${message}`);
+            throw new Error(message);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as FieldProbeResult & { error?: string };
+
+        if (result.error) {
+            this.errorLog(`[Field Probe] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        return result;
+    }
+
+    /**
+     * Best-effort error text for a failed headless command: the stderr JSON
      * payload's `error` when the command honored the base-plugin contract,
      * else the combined output, else a bare status line.
      */
-    private seriesErrorMessage(stdout: string, stderr: string, status: number | null, label: string): string {
+    private commandErrorMessage(stdout: string, stderr: string, status: number | null, label: string): string {
         for (const output of [stderr, stdout]) {
             try {
                 const payload = this.parseJsonFromMixedOutput(output) as { error?: unknown };
@@ -533,7 +575,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
             }
         }
         const combined = `${stdout || ''}${stderr || ''}`.trim();
-        return combined || `${label} series extraction failed with status ${status}`;
+        return combined || `${label} extraction failed with status ${status}`;
     }
 
     async checkEnvironment(config?: PythonConfig): Promise<EnvironmentInfo> {

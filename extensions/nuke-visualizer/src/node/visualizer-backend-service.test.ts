@@ -34,7 +34,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { VisualizerBackendServiceImpl } from './visualizer-backend-service';
-import { EXODUS_REQUIREMENTS, FieldSeries, XDMF_REQUIREMENTS } from '../common/base-visualizer-protocol';
+import { EXODUS_REQUIREMENTS, FieldProbeResult, FieldSeries, XDMF_REQUIREMENTS } from '../common/base-visualizer-protocol';
 
 interface ExecResult {
     status: number | null;
@@ -77,8 +77,22 @@ function seriesPayload(): FieldSeries {
     };
 }
 
+function fieldProbePayload(): FieldProbeResult {
+    return {
+        sourceFile: '/tmp/field.xdmf',
+        points: [[1, 0, 0]],
+        arrays: ['H', 'T'],
+        findings: [],
+        steps: [
+            { time: 0.5, values: { H: [0.2], T: [310] } },
+            { time: 1, values: { H: [0.4], T: [360] } },
+            { time: 2, values: { H: [0.6], T: [420] } }
+        ]
+    };
+}
+
 function serviceWith(result: ExecResult): { service: VisualizerBackendServiceImpl; fake: FakePython } {
-    // Bypass DI: the series methods only touch pythonHelper and the logger.
+    // Bypass DI: the command methods only touch pythonHelper and the logger.
     const service = Object.create(VisualizerBackendServiceImpl.prototype) as VisualizerBackendServiceImpl;
     const fake: FakePython = { calls: [], detectCalls: [] };
     (service as unknown as { pythonHelper: unknown }).pythonHelper = {
@@ -137,5 +151,55 @@ describe('VisualizerBackendServiceImpl field series RPC', () => {
         expect(fake.detectCalls).toEqual([EXODUS_REQUIREMENTS]);
         expect(fake.calls[0].args).toEqual(['base.exodus-series', '--file', '/tmp/series.e', '--max-steps', '3']);
         expect(fake.calls[0].options?.requirements).toBe(EXODUS_REQUIREMENTS);
+    });
+});
+
+describe('VisualizerBackendServiceImpl field probe RPC', () => {
+    it('runs base.xdmf-probe with points and comma-joined arrays', async () => {
+        const payload = fieldProbePayload();
+        const { service, fake } = serviceWith({ status: 0, stdout: JSON.stringify(payload), stderr: '' });
+
+        const result = await service.getFieldProbe('/tmp/field.xdmf', [[1, 0, 0]], ['H', 'T']);
+
+        expect(result).toEqual(payload);
+        expect(fake.detectCalls).toEqual([XDMF_REQUIREMENTS]);
+        expect(fake.calls).toHaveLength(1);
+        expect(fake.calls[0].script).toBe('/python/server.py');
+        expect(fake.calls[0].args).toEqual(['base.xdmf-probe', '--file', '/tmp/field.xdmf', '--points', '[[1,0,0]]', '--arrays', 'H,T']);
+        expect(fake.calls[0].options?.requirements).toBe(XDMF_REQUIREMENTS);
+    });
+
+    it('omits --arrays when every point array should be probed', async () => {
+        const { service, fake } = serviceWith({ status: 0, stdout: JSON.stringify(fieldProbePayload()), stderr: '' });
+
+        await service.getFieldProbe('/tmp/field.xdmf', [
+            [0, 0, 0],
+            [1, 0, 0]
+        ]);
+        await service.getFieldProbe('/tmp/field.xdmf', [[0, 0, 0]], []);
+
+        expect(fake.calls[0].args).toEqual(['base.xdmf-probe', '--file', '/tmp/field.xdmf', '--points', '[[0,0,0],[1,0,0]]']);
+        expect(fake.calls[1].args).toEqual(['base.xdmf-probe', '--file', '/tmp/field.xdmf', '--points', '[[0,0,0]]']);
+    });
+
+    it('surfaces the command JSON error text for a failed probe', async () => {
+        const { service } = serviceWith({
+            status: 1,
+            stdout: '',
+            stderr: '{"error": "probe points must contain 1-256 [x, y, z] triples (got 0)"}'
+        });
+
+        await expect(service.getFieldProbe('/tmp/field.xdmf', [[0, 0, 0]])).rejects.toThrow('1-256');
+    });
+
+    it('parses the stdout payload even when the command echoed log lines', async () => {
+        const payload = fieldProbePayload();
+        const { service } = serviceWith({
+            status: 0,
+            stdout: `[XDMF] reading\n${JSON.stringify(payload)}`,
+            stderr: ''
+        });
+
+        await expect(service.getFieldProbe('/tmp/field.xdmf', [[1, 0, 0]])).resolves.toEqual(payload);
     });
 });

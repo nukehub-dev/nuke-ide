@@ -1,0 +1,209 @@
+/* ============================================================================
+   XDMF field probe dialog
+   ============================================================================ */
+
+/* The NukeDialog backdrop is absolute; the XDMF viewer root anchors it. */
+.xdmf-field-viewer {
+    position: relative;
+}
+
+/* Narrow-safe: the dialog box never exceeds the viewer width. */
+.field-probe-dialog {
+    width: min(600px, 100%);
+}
+
+.field-probe-body {
+    gap: var(--nuke-space-3);
+}
+
+.field-probe-mode,
+.field-probe-array-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+}
+
+.field-probe-mode .theia-button,
+.field-probe-array-tabs .theia-button {
+    margin: 0;
+    min-width: 0;
+}
+
+.field-probe-mode .theia-button.active,
+.field-probe-array-tabs .theia-button.active {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    border-color: var(--theia-button-background);
+}
+
+.field-probe-field {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+}
+
+.field-probe-label {
+    flex: 0 0 auto;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
+.field-probe-field .nuke-select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.field-probe-coordinates,
+.field-probe-endpoints {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.field-probe-endpoints {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field-probe-coordinate,
+.field-probe-endpoint,
+.field-probe-samples-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.field-probe-samples-field {
+    width: 108px;
+}
+
+.field-probe-coordinate input,
+.field-probe-endpoint input,
+.field-probe-samples-field input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 3px;
+    padding: 4px 6px;
+    font-size: 12px;
+    outline: none;
+}
+
+.field-probe-coordinate input:focus,
+.field-probe-endpoint input:focus,
+.field-probe-samples-field input:focus {
+    border-color: var(--theia-focusBorder);
+}
+
+.field-probe-coordinate input:disabled,
+.field-probe-endpoint input:disabled,
+.field-probe-samples-field input:disabled {
+    opacity: 0.6;
+}
+
+.field-probe-hint {
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.field-probe-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--theia-errorForeground);
+    font-size: 12px;
+}
+
+.field-probe-error span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.field-probe-result {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+}
+
+.field-probe-result-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+}
+
+.field-probe-summary {
+    margin-right: auto;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+
+.field-probe-findings {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.field-probe-step-picker {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+}
+
+.field-probe-step-picker .nuke-select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.field-probe-table-wrap {
+    max-height: 260px;
+    overflow: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 3px;
+}
+
+.field-probe-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.field-probe-table th,
+.field-probe-table td {
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.field-probe-table th:first-child,
+.field-probe-table td:first-child {
+    text-align: left;
+}
+
+.field-probe-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-descriptionForeground);
+    font-weight: 600;
+}
+
+.field-probe-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.field-probe-row-note {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}

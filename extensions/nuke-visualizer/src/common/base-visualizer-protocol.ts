@@ -181,6 +181,39 @@ export interface FieldSeries {
     steps: FieldSeriesStep[];
 }
 
+/** One probe point as an xyz triple. */
+export type FieldProbePoint = [number, number, number];
+
+/** Request payload for a full-resolution field probe (`base.xdmf-probe`). */
+export interface FieldProbeRequest {
+    /** Field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`). */
+    filePath: string;
+    /** Points to sample (1-256); each maps to its nearest mesh node. */
+    points: FieldProbePoint[];
+    /** Point-data arrays to sample; omitted means every point-data array. */
+    arrays?: string[];
+}
+
+/** One probed time step: values per array, one entry per requested point. */
+export interface FieldProbeStep {
+    time: number;
+    /** Array name → value per point; `null` marks a missing/non-finite sample. */
+    values: Record<string, (number | null)[]>;
+}
+
+/**
+ * Full `base.xdmf-probe` payload: full-resolution node samples at every
+ * exported time. `findings` explains skipped cell-centered arrays, probed
+ * multi-component components, and the VTX latest-step limitation.
+ */
+export interface FieldProbeResult {
+    sourceFile: string;
+    points: FieldProbePoint[];
+    arrays: string[];
+    findings: string[];
+    steps: FieldProbeStep[];
+}
+
 /**
  * Backend RPC service for the base 3D mesh/DAGMC visualizer.
  *
@@ -281,6 +314,20 @@ export interface VisualizerBackendService {
      * @returns Shared series payload (per-step mesh snapshots + value summaries)
      */
     getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries>;
+
+    /**
+     * Probe full-resolution point-data arrays at 3D points for every exported
+     * time (no server). Runs `python server.py base.xdmf-probe` via
+     * meshio/h5py or the VTK ADIOS2 reader. Each point maps to its nearest
+     * mesh node once; cell-centered arrays are skipped with a finding. VTX
+     * (`.bp`) reports its single latest step instead of inventing times.
+     *
+     * @param filePath Path to the field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`)
+     * @param points 1-256 `[x, y, z]` probe points
+     * @param arrays Optional point-data array names (default: all)
+     * @returns Probe payload (`sourceFile`, `points`, `arrays`, `findings`, `steps`)
+     */
+    getFieldProbe(filePath: string, points: FieldProbePoint[], arrays?: string[]): Promise<FieldProbeResult>;
 
     /**
      * Run a whitelisted base-plugin headless command (`base.export`,

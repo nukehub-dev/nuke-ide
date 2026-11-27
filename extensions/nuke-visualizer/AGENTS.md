@@ -90,6 +90,9 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Field playback: `XdmfViewerWidget` keeps the full-resolution latest step, probes `getFieldSeries`, and shows a
   **Playback** header action for >1 step (opens the time-series widget); probe failure keeps the viewer open with an
   inline notice. Static files never show the action.
+- Field probes: every loaded field shows **Field probe**; `getFieldProbe` runs `base.xdmf-probe` (`probe_xdmf_field`,
+  full-resolution nearest-node samples at every step) and the props-only `FieldProbeDialog` owns the point/line form,
+  temporal table, and CSV (`point,x,y,z,time,array,value`). Cell arrays skip with a finding; VTX reports one step.
 - Headless geometry (`geometry_viz.py::extract_csg_mesh`, `slice_viz.py` via `openmc.geometry-mesh` /
   `openmc.geometry-slice-vtk` into `widgets/geometry-native/` and `widgets/tally-native/`); see `docs/dev/python-backends.md`.
 - Tally series (`openmc.tally-series` in `commands/tally_series.py` + `lib/tally_series.py`) reads sibling

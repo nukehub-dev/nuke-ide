@@ -44,7 +44,7 @@ The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable 
 | **Manifolds**           | Codim-1 manifold volumes, codim-1 point manifolds on 1D meshes, codim-2 boundaries, bulk↔manifold exchange builder                                                                                                 |
 | **Settings**            | Problem family (continuous/discontinuous), constant/time-dependent tolerances, transient time, element degrees, convergence criterion, full adaptive stepsize, milestones, export-time matching, PETSc passthrough |
 | **Exports**             | Full derived suite, custom quantities/fields, reaction rates, field files with export times, 1D profile (GasPressure disabled)                                                                                     |
-| **Results**             | Execution controls (MPI processes and hosts), export inventory (read-only), export summary, run/stop, log tail, CSV/profile chart, `model.py` preview                                                              |
+| **Results**             | Execution controls (MPI processes and hosts), export inventory (read-only), export summary, run comparison, checkpoint restart, run/stop, log tail, CSV/profile chart, `model.py` preview                          |
 
 ### Narrow Panels
 
@@ -286,25 +286,26 @@ notice offers **Switch to discontinuous** while the case is continuous.
 
 ## Settings Tab
 
-| Setting                      | Meaning                                                                                                                                          |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Problem family**           | `Continuous (HydrogenTransportProblem)` or `Discontinuous (HydrogenTransportProblemDiscontinuous)`.                                              |
-| **atol** / **rtol**          | Absolute/relative tolerances as a constant or **Time-dependent (t-only)** expression. `1e10`/`1e-10` is a common starting point.                 |
-| **maxIterations**            | Maximum nonlinear iterations per step.                                                                                                           |
-| **Transient / Final time**   | Transient problems require a final time (s).                                                                                                     |
-| **Stepsize initial value**   | First timestep (s).                                                                                                                              |
-| **Growth factor**            | Adaptive growth factor; must be greater than 1.                                                                                                  |
-| **Cutback factor**           | Adaptive cutback factor; must satisfy 0 < value < 1.                                                                                             |
-| **Target Newton iterations** | Newton iterations the controller aims for; above it cuts back, below it grows.                                                                   |
-| **Maximum stepsize**         | Optional upper bound: enable **Limit maximum stepsize**, then set a constant (>= the initial value) or a **Time-dependent (t-only)** expression. |
-| **Milestones**               | Comma-separated positive times, sorted and deduplicated. Adaptive export `times` are added automatically without duplicates.                     |
-| **Milestone tolerance**      | `numpy.isclose` relative tolerance for hitting milestones (`> 0`, default `1e-5`); tighten it when export times matter.                          |
-| **Element degree**           | Finite-element degree (1 by default).                                                                                                            |
-| **Immobile element**         | Immobile-species element (`CG` default, `DG` / `P→CG` supported).                                                                                |
-| **Convergence criterion**    | SNES test (`residual` default, `incremental` supported).                                                                                         |
-| **Export time matching**     | `export_time_atol` (s) / `export_time_rtol` for matching export `times`; `atol + rtol*\|t\|`, defaults `0` / `1e-5`.                             |
-| **Show progress bar**        | Maps to `show_progress_bar`; streams the run log tail in Results while the job runs.                                                             |
-| **PETSc options**            | Validated JSON passthrough (string/number/boolean values). Empty means curated defaults.                                                         |
+| Setting                      | Meaning                                                                                                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Problem family**           | `Continuous (HydrogenTransportProblem)` or `Discontinuous (HydrogenTransportProblemDiscontinuous)`.                                                             |
+| **atol** / **rtol**          | Absolute/relative tolerances as a constant or **Time-dependent (t-only)** expression. `1e10`/`1e-10` is a common starting point.                                |
+| **maxIterations**            | Maximum nonlinear iterations per step.                                                                                                                          |
+| **Transient / Final time**   | Transient problems require a final time (s).                                                                                                                    |
+| **Stepsize initial value**   | First timestep (s).                                                                                                                                             |
+| **Growth factor**            | Adaptive growth factor; must be greater than 1.                                                                                                                 |
+| **Cutback factor**           | Adaptive cutback factor; must satisfy 0 < value < 1.                                                                                                            |
+| **Target Newton iterations** | Newton iterations the controller aims for; above it cuts back, below it grows.                                                                                  |
+| **Maximum stepsize**         | Optional upper bound: enable **Limit maximum stepsize**, then set a constant (>= the initial value) or a **Time-dependent (t-only)** expression.                |
+| **Milestones**               | Comma-separated positive times, sorted and deduplicated. Adaptive export `times` are added automatically without duplicates.                                    |
+| **Milestone tolerance**      | `numpy.isclose` relative tolerance for hitting milestones (`> 0`, default `1e-5`); tighten it when export times matter.                                         |
+| **Element degree**           | Finite-element degree (1 by default).                                                                                                                           |
+| **Immobile element**         | Immobile-species element (`CG` default, `DG` / `P→CG` supported).                                                                                               |
+| **Convergence criterion**    | SNES test (`residual` default, `incremental` supported).                                                                                                        |
+| **Export time matching**     | `export_time_atol` (s) / `export_time_rtol` for matching export `times`; `atol + rtol*\|t\|`, defaults `0` / `1e-5`.                                            |
+| **Show progress bar**        | Maps to `show_progress_bar`; streams the run log tail in Results while the job runs.                                                                            |
+| **3D solver preset**         | Replaces the PETSc passthrough with **Default (direct LU)**, **3D AMG (GAMG)**, or **Coupled fieldsplit (Schur)**; selecting **Custom** keeps hand-edited JSON. |
+| **PETSc options**            | Validated JSON passthrough (string/number/boolean values). Empty means curated defaults.                                                                        |
 
 The **Problem family** pick is the first Settings section. Switching to
 discontinuous fills every empty species/implicit-species subdomain list with
@@ -332,6 +333,8 @@ the initial value show inline errors. `atol`/`rtol` as **Time-dependent
 uses `atol=lambda t: ...`.
 
 `snes_atol` / `snes_rtol` / `snes_max_it` are always taken from Settings; duplicates in the passthrough are rejected inline.
+
+The **3D solver preset** pick is the quick path for large cases: **Default (direct LU)** keeps the curated Newton/direct solve, **3D AMG (GAMG)** switches to GMRES with an algebraic multigrid preconditioner, and **Coupled fieldsplit (Schur)** splits the linearized heat/hydrogen block into two boomeramg-preconditioned fields. Picking a preset replaces `petsc_options`; the JSON editor stays below it for overrides, and editing the JSON switches the pick to **Custom (edit JSON)** without discarding your options. A 3D or coupled case shows a hint when the matching preset is not selected. Both generators emit the selected body as `petsc_options=...` on the hydrogen problem; SNES tolerances still come from Settings.
 
 ---
 
@@ -376,6 +379,12 @@ The Run panel starts with an **Execution** section: **Processes** (1–128, pers
 
 The Run panel holds **Validate**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally, streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
 
+### Restart from checkpoint
+
+**Restart from checkpoint…** in the Run panel builds a **new unsaved case** from a checkpoint field; the original project and its file stay untouched, and nothing runs automatically. After a run that wrote a `.bp`/`.h5` checkpoint export, the dialog preselects those artifacts; a saved project can also browse for any checkpoint file. Confirm the stored function name (defaults to the first species name), the stored timestamp, the inferred backend, and the current mesh, then set the new end time, keep or reset the adaptive stepsize, and name the case (default `<project>-restart-<time>`).
+
+Applying the restart replaces every concentration initial condition with a `read_function_from_file` import for each species and authored volume, keeps materials, boundary conditions, sources, temperature, exports, enclosures, interfaces, and drift terms, sets the problem transient at the new end time, and clears the new case's run history. The dashboard opens **Sources & ICs** so the imported conditions can be reviewed; run from Results when ready. FESTIM starts the restarted run at `t = 0` and reads the stored function at the confirmed timestamp, so the end time is the duration integrated from the checkpoint state. Visualisation files (`.vtkhdf`/`.vtx`/`.xdmf`) are refused because they store mesh-node values, not a dofmap.
+
 ### Export summary
 
 The **Export summary** panel above the chart lists one row per CSV export that matches an authored export:
@@ -390,6 +399,23 @@ The **Export summary** panel above the chart lists one row per CSV export that m
 Units by kind: **SurfaceFlux** particles/m²/s; **TotalVolume** atoms; **AverageVolume** / **MaximumVolume** / **MinimumVolume** atoms/m³; **TotalSurface** `atoms (surface integral)` because it integrates the surface field over the surface (a dimension-safe label, not a per-area density); **AverageSurface** / **MaximumSurface** / **MinimumSurface** atoms/m² as surface densities; **GasPressure** Pa. **CustomQuantity** and **ReactionRateExport** omit the unit because their authored expression or rate convention does not map to one fixed display unit. **Profile1D** stays in the chart and is not duplicated in the summary.
 
 The panel reads each run CSV once per artifact change and tolerates variable column counts, repeated headers, blank cells, malformed rows, and non-finite values, so a partially written or hand-edited CSV never breaks Results. Editing an export name or a subdomain label re-labels the existing rows without re-reading the files. The filename chip opens the artifact through the standard opener chain; CSVs open in the editor and field files route to the native VTK viewer.
+
+### Run comparison
+
+The **Run comparison** panel records each successful run's export summary so repeated mesh sizes can be compared. Recording is automatic: after a run completes and its CSV artifacts load, Results stores one entry with the summary rows, the hydrogen-problem final time, and the MPI process count. Failed runs, cancelled runs, and runs that wrote no CSV sample rows are not recorded. The project keeps the newest 20 entries; the next successful run drops the oldest. Entries store summary values, units, targets, and CSV file names only, never artifact paths or raw field data.
+
+This is a **manual mesh-convergence** workflow. Remesh with the Mesh tab's **Mesh for FESTIM** dialog, run the case, and repeat for each mesh size. The IDE does not remesh or rerun a sequence automatically.
+
+Recorded runs appear with an inline label field. Use it to name the mesh sequence, for example `coarse`, `medium`, and `fine`. Label edits are project state and survive save/reopen. **Clear history** removes every recorded run summary after a confirmation; the CSV files on disk stay untouched.
+
+With two or more runs, **Baseline** and **Candidate** pick the runs to compare. The candidate defaults to the newest run and the baseline to the previous one. Each matching export row shows the baseline latest value, candidate latest value, absolute delta (candidate minus baseline), and relative change:
+
+- Relative change is `(candidate - baseline) / |baseline| × 100%`.
+- A zero baseline has no defined percentage; the row shows `n/a` and is flagged when the candidate is nonzero.
+- Exports with `|relative| > 5%` show a convergence warning and the panel summarizes the flagged count. A large change usually means the mesh still controls the result; refine the mesh and compare again.
+- Exports that exist in only one of the two runs stay visible as **Missing** with a "present only in the baseline/candidate run" note instead of disappearing.
+
+Exports match by authored export id first, then by kind plus target, so a re-authored export keeps its place in the comparison. `Profile1D` stays in the chart and is not recorded in the comparison.
 
 ### Chart and preview
 

@@ -86,4 +86,33 @@ describe('FESTIM state migration', () => {
         expect(normalized.runtimeCapabilities).toEqual(authored.runtimeCapabilities);
         expect(normalized.gasSpecies).toEqual(authored.gasSpecies);
     });
+
+    it('round-trips run history through normalization', () => {
+        const authored = createDefaultFestimState();
+        authored.runHistory = [
+            {
+                id: 1,
+                recordedAt: '2026-01-01T00:00:00.000Z',
+                label: 'coarse',
+                finalTime: 100,
+                processes: 1,
+                rows: [
+                    {
+                        exportId: 1,
+                        kind: 'TotalVolume',
+                        label: 'Hydrogen inventory',
+                        unit: 'atoms',
+                        filename: 'inventory.csv',
+                        latest: 10,
+                        min: 0,
+                        max: 10,
+                        rows: 3,
+                        target: 'bulk'
+                    }
+                ]
+            }
+        ];
+        const normalized = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: authored }).project.state;
+        expect(normalized.runHistory).toEqual(authored.runHistory);
+    });
 });

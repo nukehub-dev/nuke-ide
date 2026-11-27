@@ -32,9 +32,10 @@
  * callables, `maxIterations`, transient end-time, element degree, immobile
  * element, convergence criterion, the full adaptive stepsize controller
  * including growth/cutback/target/maximum/milestones, export-time matching
- * tolerances), the progress-bar mapping, and the curated PETSc options
- * passthrough. SNES tolerances stay sourced from Settings; duplicates in the
- * passthrough are rejected inline.
+ * tolerances), the progress-bar mapping, the curated PETSc options
+ * passthrough with the 3D AMG / coupled fieldsplit presets, and the log level.
+ * SNES tolerances stay sourced from Settings; duplicates in the passthrough
+ * are rejected inline.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -43,7 +44,14 @@ import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState, FestimStepsize, FestimTCallableValue } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
-import { isAdaptiveFestimStepsize, normalizeFestimMilestones, validateFestimState } from '../../../../common/festim-state-schema';
+import {
+    FESTIM_PETSC_PRESETS,
+    festimPetscPresetOptions,
+    isAdaptiveFestimStepsize,
+    matchFestimPetscPreset,
+    normalizeFestimMilestones,
+    validateFestimState
+} from '../../../../common/festim-state-schema';
 import type { FestimValueDescriptorExt } from './festim-permeation-state';
 import {
     applyProblemFamily,
@@ -86,6 +94,13 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
     const [advancedCollapsed, setAdvancedCollapsed] = React.useState(false);
     const [milestonesText, setMilestonesText] = React.useState<string>(formatMilestoneText(settings.stepsize?.milestones));
     const petscError = petscTouched ? validatePetscOptionsJson(petscText) : undefined;
+    const petscPreset = matchFestimPetscPreset(settings.petscOptions);
+    const threeDimensional = state.mesh.some((mesh) => mesh.meshDimension === 3);
+    const coupled = (state.coupledProblem ?? []).length > 0;
+    const presetPurpose =
+        petscPreset === 'custom'
+            ? 'Custom PETSc options: the JSON editor holds the current override. SNES tolerances stay sourced from Settings.'
+            : FESTIM_PETSC_PRESETS[petscPreset].purpose;
     const settingsIssues = React.useMemo(
         () =>
             validateFestimState(state)
@@ -153,6 +168,17 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
         updateSettings(field === 'atol' ? { atol: value } : { rtol: value });
     };
 
+    /** Replace the PETSc passthrough with a curated preset; `custom` keeps the current JSON. */
+    const applyPetscPreset = (value: string): void => {
+        if (value === 'custom') {
+            return;
+        }
+        const options = festimPetscPresetOptions(value as 'default' | '3d-amg' | 'coupled-fieldsplit');
+        setPetscText(formatPetscOptions(options));
+        setPetscTouched(false);
+        updateSettings({ petscOptions: options });
+    };
+
     /** Persist a maximum-stepsize edit as a constant or a t-only callable. */
     const updateMaxStepsize = (next: FestimValueDescriptorExt): void => {
         const value = readTimeValue(next);
@@ -192,7 +218,7 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                     'Adaptive stepsize: set growth and cutback factors, a target Newton count, and optional maximum step and milestones.',
                     'Match export times with an absolute window on long runs; the default relative window widens with time.',
                     'Raise max iterations or refine the timestep when SNES fails to converge.',
-                    'Use PETSc options only for advanced overrides; SNES tolerances stay sourced from these settings.'
+                    'Pick a 3D solver preset for large 3D or coupled cases; use PETSc options only for advanced overrides. SNES tolerances stay sourced from these settings.'
                 ]}
             >
                 Settings control the nonlinear solve. Validation and the Run log report convergence problems with a suggested fix.
@@ -558,6 +584,36 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                     )}
                     {!advancedCollapsed && (
                         <React.Fragment>
+                            <NukeFormRow
+                                label="3D solver preset"
+                                hint="Replaces the PETSc passthrough with a curated body. The JSON editor below stays available for overrides."
+                            >
+                                <Tooltip
+                                    content="Curated PETSc options for large 3D or coupled heat/hydrogen cases. SNES tolerances always stay sourced from Settings."
+                                    position="bottom"
+                                >
+                                    <NukeSelect
+                                        ariaLabel="3D solver preset"
+                                        value={petscPreset}
+                                        options={[
+                                            { value: 'default', label: FESTIM_PETSC_PRESETS.default.label },
+                                            { value: '3d-amg', label: FESTIM_PETSC_PRESETS['3d-amg'].label },
+                                            { value: 'coupled-fieldsplit', label: FESTIM_PETSC_PRESETS['coupled-fieldsplit'].label },
+                                            { value: 'custom', label: 'Custom (edit JSON)' }
+                                        ]}
+                                        onChange={applyPetscPreset}
+                                    />
+                                </Tooltip>
+                            </NukeFormRow>
+                            <p className="festim-hint">{presetPurpose}</p>
+                            {(threeDimensional || coupled) && petscPreset !== '3d-amg' && petscPreset !== 'coupled-fieldsplit' && (
+                                <p className="festim-hint">
+                                    {threeDimensional && 'This case solves on a 3D mesh. '}
+                                    {coupled && 'This case couples heat and hydrogen. '}
+                                    Large 3D cases usually benefit from the <strong>3D AMG</strong> preset; coupled cases from{' '}
+                                    <strong>Coupled fieldsplit</strong>.
+                                </p>
+                            )}
                             <NukeFormRow label="Convergence criterion" hint="SNES convergence test (residual by default).">
                                 <Tooltip content="Convergence criterion for the nonlinear solver." position="bottom">
                                     <NukeSelect

@@ -22,7 +22,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Schema migration (`src/common/festim-state-migration.ts`) owns `MIGRATIONS` (empty for the current
   version), `migrateProjectFile()` (chained steps, guard-capped), and `normalizeProjectFile()`
   (fills missing sections with empty defaults while preserving every authored optional section: family,
-  implicit species, traps, gas species, runtime capabilities, run config). Bump the schema version only with a no-op migration.
+  implicit species, traps, gas species, runtime capabilities, run config, run history). Bump the schema version only with a no-op migration.
 - Ids satisfy `id != 0` and are unique per namespace (volume and surface subdomain namespaces are
   separate; codim-1 manifolds and interfaces share the surface/facet namespace). `validateFestimState()`
   enforces this plus the continuous/discontinuous family contract, species/implicit volume restrictions,
@@ -107,10 +107,15 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Results export summary (`tabs/results-summary.ts`) is pure over run CSV artifacts and authored exports: latest,
   finite min/max, sample count, kind unit, and the surface/volume name resolved from `state.subdomains` (filename
   fallback); `Profile1D` stays in the chart; malformed/non-finite cells are skipped and reads memoize per artifact change.
+- Run history/comparison (`tabs/run-comparison.ts`): successful runs append one export-summary entry (cap 20, no
+  paths) and `compareRuns` reports delta/relative change, flags `|relative| > 5%`, and keeps missing rows visible.
+  Results labels runs inline and clears behind a confirmation; remesh/rerun stays manual. See `docs/dev/state-model.md`.
 - Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version. `petscOptions` keeps the
-  curated slice and refuses SNES keys. `atol`/`rtol` are positive constants or `t`-only callables; the full `Stepsize`
-  surface (growth, cutback, target iterations, max step, milestones, tolerance) is authored, validated, and emitted by both
-  generators. See `docs/dev/state-model.md` and `docs/user/coverage.md`.
+  curated slice and refuses SNES keys. `FESTIM_PETSC_PRESETS` (`default`, `3d-amg`, `coupled-fieldsplit`) writes
+  `petscOptions` from the Settings pick; `festimPetscPresetOptions`/`matchFestimPetscPreset` keep custom JSON intact, and both
+  generators emit `petsc_options` on the hydrogen problem. `atol`/`rtol` are positive constants or `t`-only callables; the full
+  `Stepsize` surface (growth, cutback, target iterations, max step, milestones, tolerance) is authored, validated, and emitted
+  by both generators. See `docs/dev/state-model.md` and `docs/user/coverage.md`.
 - CAD ingestion (`src/common/festim-state-schema.ts`, `python-exporter.ts`): mesh kinds `mesh1d|xdmf|dolfinx` keep the fixed order (mesh → … → drift → problem); `MeshFromXDMF` locals map the two-file volume+facet tag names (meshio `Grid` or `XDMFFile` `mesh`/`mesh_tags`) with `regionLinks` (CAD selector → `id`, deterministic sorted ids, remesh-stability audit) and coordinate-predicate locators whose fallback claims all entities only when a single bare subdomain exists.
 - Drift and restarts (same files): `SoretTerm` (`Q*` eV), `ElectromigrationTerm` (`z`, potential V), `StressDriftTerm`
   (`partialMolarVolume` m3/mol, `hydrostaticStress` Pa positive in tension; supplied field, constant/`x`/`t`/`T` callable,
@@ -123,6 +128,12 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   explicit interpolation warning, advanced name/timestamp/family/order, clear action). Temperature, initial conditions, and
   `ParticleSource`/`HeatSource` accept checkpoints; Dirichlet/flux BCs do not (their constructors convert constants/callables,
   not `fem.Function`). IC/source checkpoints require the stored name and warn when `value` is also set.
+- Checkpoint restart (`tabs/checkpoint-restart.ts`) is pure: `buildCheckpointRestartState(state, options)` validates the
+  file/name/time and clones the case into a new unsaved state, replacing concentration ICs per species/volume with
+  `read_function_from_file` imports (stored name defaults to the species name, backend inferred, current mesh), setting
+  transient/finalTime/stepsize, clearing `runHistory`, and preserving every other section. Results **Restart from checkpoint…**
+  opens the dialog; the dashboard adopts the state through `startProject()` (no path, original file untouched) and opens
+  Sources & ICs. Never runs automatically.
 - Field exports author **Times (s)** (finite positive, sorted/deduped, near-duplicate warning, empty = every step) for species,
   temperature, custom fields, reaction rates, and the 1D profile; checkpoint backends are inferred and emitted explicitly.
   Non-Cartesian derived quantities are refused except `SurfaceFlux`; mixed-domain `CustomFieldExport` time dependence is preflighted.
@@ -139,11 +150,12 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `maxIterations`, `transient`, `finalTime`, `elementDegree`, `elementImmobile`, `convergenceCriterion`,
   the full `stepsize` surface (`initialValue`, `growthFactor`, `cutbackFactor`, `targetNbIterations`,
   `maxStepsize` constant/callable, `milestones`, `milestoneTolerance`), `exportTimeAtol`/`exportTimeRtol`,
-  `petscOptions` (validated JSON, SNES keys rejected), `showProgressBar`, and a `logLevel` (`INFO`/`DEBUG`)
+  `petscOptions` (validated JSON, SNES keys rejected), a **3D solver preset** pick (`Default`, `3D AMG`, `Coupled fieldsplit`,
+  `Custom`), `showProgressBar`, and a `logLevel` (`INFO`/`DEBUG`)
   picker; `ExportsTab` edits the derived suite and field formats; `ResultsTab`
   puts the Execution controls and Run panel first and drives validate / Save & Run / run / cancel through
   `FestimFrontendService` with an inline validation report, export summary, CSV chart, log tail, and `model.py` preview
-  (Copy/Download). See `docs/dev/state-model.md`.
+  (Copy/Download, plus **Restart from checkpoint…**). See `docs/dev/state-model.md`.
 - Discontinuous authoring: Settings' **Problem family** pick (`NukeSelect`) and the shared
   `ProblemFamilyNotice` on Enclosures/Interfaces/Manifolds switch to the discontinuous family and fill only
   empty species/implicit-species subdomain lists with all volume ids. `SpeciesReactionsTab` edits each

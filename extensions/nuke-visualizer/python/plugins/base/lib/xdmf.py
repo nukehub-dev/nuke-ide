@@ -23,6 +23,9 @@ Outputs:
   the Exodus time-slider viewer (same contract as
   ``plugins.base.lib.exodus_series``): per-step decimated mesh nodes plus
   per-step variable summaries over the shared geometry.
+- :func:`probe_xdmf_field` samples full-resolution point-data arrays at
+  chosen 3D points (nearest node) for every exported time, so temporal
+  probes are not limited to the decimated playback series.
 
 Heavy dependencies (``meshio``, ``h5py``, ``netCDF4``, ``vtk``) are
 imported lazily so a missing optional dependency surfaces as a clean
@@ -71,6 +74,9 @@ DEFAULT_MAX_POINTS = 5000
 
 #: Default cap for decimated per-array samples stored per series step.
 DEFAULT_MAX_SAMPLES = 128
+
+#: Hard cap on probe points per request (nearest-node search runs once per point).
+PROBE_MAX_POINTS = 256
 
 
 class XdmfError(Exception):
@@ -1520,6 +1526,209 @@ def extract_xdmf_series(path, max_steps=None, max_points=DEFAULT_MAX_POINTS):
         for name in cell_names
     ]
     return {"sourceFile": str(source), "nSteps": int(len(steps)), "arrays": arrays, "steps": steps}
+
+
+# ---------------------------------------------------------------------------
+# Full-resolution field probes (nearest-node sampling over every step)
+# ---------------------------------------------------------------------------
+
+
+def _require_probe_points(points) -> np.ndarray:
+    """Validate probe points: 1-256 finite ``[x, y, z]`` triples."""
+    if isinstance(points, np.ndarray):
+        raw = points.tolist()
+    elif isinstance(points, (list, tuple)):
+        raw = list(points)
+    else:
+        raise XdmfError("probe points must be a JSON array of 1-256 [x, y, z] triples")
+    if not 1 <= len(raw) <= PROBE_MAX_POINTS:
+        raise XdmfError(
+            f"probe points must contain 1-{PROBE_MAX_POINTS} [x, y, z] triples (got {len(raw)})"
+        )
+    validated: list[list[float]] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, (str, bytes)) or not isinstance(item, (list, tuple)):
+            raise XdmfError(f"probe point {index} is not an [x, y, z] triple")
+        if len(item) != 3:
+            raise XdmfError(f"probe point {index} is not an [x, y, z] triple")
+        coordinates: list[float] = []
+        for value in item:
+            if isinstance(value, bool) or not isinstance(
+                value, (int, float, np.integer, np.floating)
+            ):
+                raise XdmfError(f"probe point {index} has a non-numeric coordinate")
+            number = float(value)
+            if not np.isfinite(number):
+                raise XdmfError(f"probe point {index} has a non-finite coordinate")
+            coordinates.append(number)
+        validated.append(coordinates)
+    return np.asarray(validated, dtype=float)
+
+
+def _require_probe_arrays(arrays):
+    """Validate the optional point-data array name list (None means all)."""
+    if arrays is None:
+        return None
+    if isinstance(arrays, (str, bytes)):
+        arrays = [arrays]
+    if not isinstance(arrays, (list, tuple)):
+        raise XdmfError("arrays must be a list of point-data array names")
+    validated: list[str] = []
+    for name in arrays:
+        if not isinstance(name, str) or not name.strip():
+            raise XdmfError("array names must be non-empty strings")
+        stripped = name.strip()
+        if stripped not in validated:
+            validated.append(stripped)
+    return validated or None
+
+
+def _probe_nearest_nodes(nodes: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """Nearest node index per probe point (Euclidean, ties keep the first)."""
+    nearest = np.empty(points.shape[0], dtype=int)
+    for index, point in enumerate(points):
+        deltas = nodes[:, :3] - point
+        nearest[index] = int(np.argmin(np.einsum("ij,ij->i", deltas, deltas)))
+    return nearest
+
+
+def _probe_array_width(steps_data: list[dict], name: str) -> int:
+    """Component count of one point array (1 for scalars or when absent)."""
+    for step in steps_data:
+        values = (step.get("point_data") or {}).get(name)
+        if values is None:
+            continue
+        shape = np.asarray(values).shape
+        return int(shape[1]) if len(shape) > 1 else 1
+    return 1
+
+
+def _probe_sample_values(values, nearest: np.ndarray) -> list[float | None]:
+    """Sample one step's point array at the nearest nodes (component 0).
+
+    Non-finite samples become ``None`` so the payload stays valid JSON.
+    """
+    array = np.asarray(values)
+    if array.ndim > 1:
+        array = array[:, 0]
+    flat = np.asarray(array, dtype=float).ravel()
+    sampled: list[float | None] = []
+    for node in nearest:
+        index = int(node)
+        if index >= flat.size:
+            sampled.append(None)
+            continue
+        value = float(flat[index])
+        sampled.append(value if np.isfinite(value) else None)
+    return sampled
+
+
+def probe_xdmf_field(path, points, arrays=None):
+    """Sample full-resolution node fields at 3D points for every exported time.
+
+    Inputs: ``path`` (``.xdmf``/``.xmf``, ``.vtkhdf`` or ``.bp``), ``points``
+    (1-256 finite ``[x, y, z]`` triples) and optional ``arrays`` (point-data
+    array names; omitted means every point-data array). Validators run before
+    any heavy import. Each point maps to its nearest mesh node once and keeps
+    that node for every step, so a probe reads the same location even when the
+    playback series is decimated. Cell-centered arrays are skipped with a
+    finding (this pass samples nodes only). VTX exposes a single latest step;
+    the payload reports one step instead of inventing times.
+
+    Output: ``{"sourceFile", "points", "arrays", "findings", "steps"}`` where
+    each step holds ``{"time", "values": {array: [value per point]}}`` and
+    missing/non-finite values are ``None``.
+    """
+    source = _require_xdmf_path(path)
+    probe_points = _require_probe_points(points)
+    requested = _require_probe_arrays(arrays)
+    fmt = _detect_format(source)
+    _require_xdmf_reader(fmt)
+    if fmt == "xdmf":
+        mesh, _times, steps_data = _series_steps_for_xdmf(source)
+    elif fmt == "vtkhdf":
+        if not HAS_H5PY:
+            raise XdmfError("h5py is not installed (required for VTKHDF probe)")
+        mesh, _times, steps_data = _series_steps_for_vtkhdf(source)
+    else:
+        mesh = _read_vtx(source)
+        steps_data = [
+            {
+                "time": float((mesh.get("times") or [0.0])[-1]),
+                "point_data": dict(mesh["point_data"]),
+                "cell_data": {},
+            }
+        ]
+    if not steps_data:
+        raise XdmfError(f"XDMF file '{source}' has no readable time steps")
+    nodes = _pad_to_xyz(mesh["points"])
+    if nodes.shape[0] == 0:
+        raise XdmfError(f"XDMF file '{source}' has no node geometry to probe")
+    nearest = _probe_nearest_nodes(nodes, probe_points)
+    point_names: list[str] = []
+    cell_names: list[str] = []
+    for step in steps_data:
+        for name in step.get("point_data") or {}:
+            if str(name) not in point_names:
+                point_names.append(str(name))
+        for name in step.get("cell_data") or {}:
+            if str(name) not in cell_names:
+                cell_names.append(str(name))
+    # Static XDMF carries its cell attributes on the mesh grid, not the
+    # temporal steps; still report them as unsupported instead of ignoring.
+    for name in mesh.get("cell_data") or {}:
+        if str(name) not in cell_names:
+            cell_names.append(str(name))
+    findings: list[str] = []
+    if fmt == "vtx":
+        findings.append("VTX (.bp) exposes only the latest step; values reflect that single step.")
+    selected: list[str] = []
+    if requested is None:
+        selected = list(point_names)
+        for name in cell_names:
+            findings.append(f"Array '{name}' is cell-centered; point probes sample node data only.")
+    else:
+        for name in requested:
+            if name in point_names:
+                selected.append(name)
+            elif name in cell_names:
+                findings.append(
+                    f"Array '{name}' is cell-centered; point probes sample node data only."
+                )
+            else:
+                available = ", ".join(point_names) or "none"
+                raise XdmfError(
+                    f"Unknown point-data array '{name}' in '{source}' (available: {available})"
+                )
+    if not selected:
+        if requested:
+            raise XdmfError(
+                "None of the requested arrays can be probed at nodes "
+                "(cell-centered arrays are not supported)"
+            )
+        raise XdmfError(f"XDMF file '{source}' has no point-data arrays to probe")
+    for name in selected:
+        width = _probe_array_width(steps_data, name)
+        if width > 1:
+            findings.append(f"Array '{name}' has {width} components; probing component 0.")
+    steps = []
+    for step in steps_data:
+        point_data = step.get("point_data") or {}
+        values: dict[str, list[float | None]] = {}
+        for name in selected:
+            step_values = point_data.get(name)
+            if step_values is None:
+                values[name] = [None] * len(probe_points)
+            else:
+                values[name] = _probe_sample_values(step_values, nearest)
+        steps.append({"time": float(step.get("time", 0.0)), "values": values})
+    return {
+        "sourceFile": str(source),
+        "points": [[float(value) for value in point] for point in probe_points],
+        "arrays": selected,
+        "findings": findings,
+        "steps": steps,
+    }
 
 
 # ---------------------------------------------------------------------------

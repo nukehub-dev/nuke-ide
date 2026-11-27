@@ -29,11 +29,15 @@ import { describe, it, expect } from 'vitest';
 import {
     FESTIM_DEFAULT_PETSC_OPTIONS,
     FESTIM_MAX_MPI_PROCESSES,
+    FESTIM_MAX_RUN_HISTORY,
+    FESTIM_PETSC_PRESETS,
     FESTIM_STATE_SCHEMA_VERSION,
     assignRegionLinkIds,
     createDefaultFestimState,
     createDefaultFestimSettings,
+    festimPetscPresetOptions,
     isAdaptiveFestimStepsize,
+    matchFestimPetscPreset,
     mergeFestimMilestones,
     normalizeElementImmobile,
     normalizeFestimHosts,
@@ -42,6 +46,7 @@ import {
     supportsFestimMilestones,
     validateFestimState
 } from './festim-state-schema';
+import type { FestimRunHistoryEntry } from './festim-state-schema';
 import { normalizeProjectFile } from './festim-state-migration';
 
 /** Build a minimal valid populated 1D case covering the new fields. */
@@ -119,6 +124,42 @@ describe('FESTIM state schema', () => {
         const badValue = createValidState();
         (badValue.settings as unknown as Record<string, unknown>).petscOptions = { snes_type: { nested: true } };
         expect(validateFestimState(badValue).issues.some((issue) => issue.code === 'invalid-petsc-options')).toBe(true);
+    });
+
+    it('curates PETSc presets that match the validated passthrough', () => {
+        expect(FESTIM_PETSC_PRESETS.default.options).toEqual(FESTIM_DEFAULT_PETSC_OPTIONS);
+        expect(FESTIM_PETSC_PRESETS['3d-amg'].options['pc_type']).toBe('gamg');
+        expect(FESTIM_PETSC_PRESETS['coupled-fieldsplit'].options['pc_type']).toBe('fieldsplit');
+        for (const preset of Object.values(FESTIM_PETSC_PRESETS)) {
+            for (const key of ['snes_atol', 'snes_rtol', 'snes_max_it']) {
+                expect(preset.options[key]).toBe(undefined);
+            }
+            for (const value of Object.values(preset.options)) {
+                expect(['string', 'number', 'boolean']).toContain(typeof value);
+            }
+        }
+        const options = festimPetscPresetOptions('3d-amg');
+        expect(options).toEqual(FESTIM_PETSC_PRESETS['3d-amg'].options);
+        options['pc_type'] = 'lu';
+        expect(FESTIM_PETSC_PRESETS['3d-amg'].options['pc_type']).toBe('gamg');
+    });
+
+    it('recognizes curated presets and custom PETSc options', () => {
+        expect(matchFestimPetscPreset(FESTIM_DEFAULT_PETSC_OPTIONS)).toBe('default');
+        expect(matchFestimPetscPreset(FESTIM_PETSC_PRESETS['3d-amg'].options)).toBe('3d-amg');
+        expect(matchFestimPetscPreset(FESTIM_PETSC_PRESETS['coupled-fieldsplit'].options)).toBe('coupled-fieldsplit');
+        expect(matchFestimPetscPreset({ ksp_type: 'gmres' })).toBe('custom');
+        expect(matchFestimPetscPreset(undefined)).toBe('custom');
+    });
+
+    it('accepts every preset through state validation', () => {
+        for (const preset of Object.values(FESTIM_PETSC_PRESETS)) {
+            const state = createValidState();
+            state.settings.petscOptions = festimPetscPresetOptions(preset.id);
+            const issues = validateFestimState(state).issues;
+            expect(issues.filter((issue) => issue.category === 'settings' && issue.code === 'invalid-petsc-options')).toEqual([]);
+            expect(issues.filter((issue) => issue.code === 'snes-option-from-settings')).toEqual([]);
+        }
     });
 
     it('normalizes the immobile element P to CG', () => {
@@ -1742,4 +1783,86 @@ describe('FESTIM problem-family validation', () => {
         collision.subdomains.push({ id: 4, kind: 'surface', dim: 0, x: 0.25 });
         expect(validateFestimState(collision).issues.some((issue) => issue.code === 'subdomains.facet-duplicate')).toBe(true);
     });
+
+    it('keeps run history out of the default state and validates recorded runs', () => {
+        expect(createDefaultFestimState().runHistory).toBeUndefined();
+
+        const state = createValidState();
+        state.runHistory = [createRunHistoryEntry(1), createRunHistoryEntry(2)];
+        expect(validateFestimState(state).valid).toBe(true);
+    });
+
+    it('reports duplicate, zero, and non-finite run history values', () => {
+        const duplicate = createValidState();
+        duplicate.runHistory = [createRunHistoryEntry(1), createRunHistoryEntry(1)];
+        expect(validateFestimState(duplicate).issues.some((issue) => issue.code === 'duplicate-id')).toBe(true);
+
+        const zero = createValidState();
+        zero.runHistory = [createRunHistoryEntry(0)];
+        expect(validateFestimState(zero).issues.some((issue) => issue.code === 'zero-id')).toBe(true);
+
+        const negative = createValidState();
+        negative.runHistory = [createRunHistoryEntry(-1)];
+        expect(validateFestimState(negative).issues.some((issue) => issue.code === 'invalid-run-history-id')).toBe(true);
+
+        const nonFinite = createValidState();
+        const entry = createRunHistoryEntry(1);
+        entry.rows[0].latest = Number.NaN;
+        nonFinite.runHistory = [entry];
+        expect(validateFestimState(nonFinite).issues.some((issue) => issue.code === 'invalid-run-history-value')).toBe(true);
+
+        const badSampleCount = createValidState();
+        const badRows = createRunHistoryEntry(1);
+        badRows.rows[0].rows = -1;
+        badSampleCount.runHistory = [badRows];
+        expect(validateFestimState(badSampleCount).issues.some((issue) => issue.code === 'invalid-run-history-rows')).toBe(true);
+
+        const badProcesses = createValidState();
+        badProcesses.runHistory = [{ ...createRunHistoryEntry(1), processes: FESTIM_MAX_MPI_PROCESSES + 1 }];
+        expect(validateFestimState(badProcesses).issues.some((issue) => issue.code === 'invalid-run-history-processes')).toBe(true);
+    });
+
+    it('caps run history at the documented maximum', () => {
+        const state = createValidState();
+        state.runHistory = Array.from({ length: FESTIM_MAX_RUN_HISTORY + 1 }, (_, index) => createRunHistoryEntry(index + 1));
+        const result = validateFestimState(state);
+        expect(result.valid).toBe(false);
+        expect(result.issues.some((issue) => issue.code === 'run-history-too-long')).toBe(true);
+    });
+
+    it('refuses artifact paths and malformed timestamps in run history', () => {
+        const pathState = createValidState();
+        const pathEntry = createRunHistoryEntry(1);
+        pathEntry.rows[0].filename = '/tmp/run/inventory.csv';
+        pathState.runHistory = [pathEntry];
+        expect(validateFestimState(pathState).issues.some((issue) => issue.code === 'run-history-path-not-allowed')).toBe(true);
+
+        const timestampState = createValidState();
+        timestampState.runHistory = [{ ...createRunHistoryEntry(1), recordedAt: 'not-a-date' }];
+        expect(validateFestimState(timestampState).issues.some((issue) => issue.code === 'invalid-run-history-timestamp')).toBe(true);
+    });
 });
+
+function createRunHistoryEntry(id: number): FestimRunHistoryEntry {
+    return {
+        id,
+        recordedAt: `2026-01-${String(Math.min(id, 28)).padStart(2, '0')}T00:00:00.000Z`,
+        label: `Run ${id}`,
+        finalTime: 100,
+        processes: 1,
+        rows: [
+            {
+                exportId: 1,
+                kind: 'TotalVolume',
+                label: 'Hydrogen inventory',
+                unit: 'atoms',
+                filename: 'inventory.csv',
+                latest: 10,
+                min: 0,
+                max: 10,
+                rows: 3,
+                target: 'bulk'
+            }
+        ]
+    };
+}

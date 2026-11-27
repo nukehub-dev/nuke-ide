@@ -114,6 +114,7 @@ export function normalizeProjectFile(project: FestimProjectFile): FestimProjectM
         temperature: state.temperature ?? [],
         settings: state.settings ?? ({ transient: false } as FestimState['settings']),
         run: normalizeFestimRunConfig(state.run),
+        runHistory: state.runHistory,
         exports: state.exports ?? [],
         enclosures: state.enclosures ?? [],
         interfaces: state.interfaces ?? [],

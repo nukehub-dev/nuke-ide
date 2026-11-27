@@ -35,6 +35,12 @@ async function setCallableAtol(page: Page, dashboard: ReturnType<Page['locator']
     await expect(dashboard.locator('textarea[aria-label="atol expression"]')).toHaveValue('1e10 if t < 100 else 1e8');
 }
 
+async function choosePetscPreset(page: Page, dashboard: ReturnType<Page['locator']>, preset: string): Promise<void> {
+    await tab(dashboard, 'Settings').click();
+    await dashboard.getByRole('combobox', { name: '3D solver preset' }).click();
+    await page.getByRole('option', { name: preset }).click();
+}
+
 test.describe('festim solver controls', () => {
     test('sets the process count, shows the parallel hazard, and emits a callable atol', async ({ page }) => {
         const errors = collectErrors(page);
@@ -62,6 +68,28 @@ test.describe('festim solver controls', () => {
         await tab(dashboard, 'Settings').click();
         await tab(dashboard, 'Results').click();
         await expect(dashboard.locator('input[aria-label="Processes"]')).toHaveValue('2');
+
+        expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    });
+
+    test('selects PETSc presets and emits them into the preview', async ({ page }) => {
+        const errors = collectErrors(page);
+        await page.setViewportSize({ width: 1400, height: 1000 });
+        await page.goto('/');
+        await waitForWorkbench(page);
+        const dashboard = await openTdsFixture(page);
+
+        await choosePetscPreset(page, dashboard, '3D AMG (GAMG)');
+        await expect(dashboard.getByText('Large 3D meshes')).toBeVisible();
+        await tab(dashboard, 'Results').click();
+        const preview = dashboard.locator('pre[aria-label="Generated model.py"]');
+        await expect(preview).toContainText('"pc_type": "gamg"');
+        await expect(preview).toContainText('"mg_levels_ksp_type": "chebyshev"');
+
+        await choosePetscPreset(page, dashboard, 'Coupled fieldsplit (Schur)');
+        await tab(dashboard, 'Results').click();
+        await expect(preview).toContainText('"pc_type": "fieldsplit"');
+        await expect(preview).toContainText('"fieldsplit_0_pc_hypre_type": "boomeramg"');
 
         expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });

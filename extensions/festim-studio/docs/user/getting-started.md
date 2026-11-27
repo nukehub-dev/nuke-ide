@@ -68,7 +68,7 @@ The walkthrough below is the smallest runnable 1D permeation job — a millimetr
 5. **Boundary Conditions.** Add **Fixed concentration** `1e20` atoms/m³ on the left surface and **Particle flux** `0` on the right surface.
 6. **Temperature & Heat.** Keep the **Constant** temperature at `573` K.
 7. **Settings.** Keep `atol = 1e10`, `rtol = 1e-10`, `maxIterations = 30`; enable **Transient**, set **Final time** to `3600` s and the stepsize initial value to `1` s.
-8. **Exports / Results.** Add **TotalVolume** and **Profile1DExport** in Exports, then open **Results**, choose **Validate**, fix any error findings, and choose **Save & Run**. The log tail streams into the panel, the **Export summary** and inventory CSV chart read the written CSVs, and the **model.py preview** shows the generated script with **Copy**; **Export model.py** downloads it.
+8. **Exports / Results.** Add **TotalVolume** and **Profile1DExport** in Exports, then open **Results**, choose **Validate**, fix any error findings, and choose **Save & Run**. The log tail streams into the panel, the **Export summary** and inventory CSV chart read the written CSVs, and the **model.py preview** shows the generated script with **Copy**; **Export model.py** downloads it. Each successful run is also recorded in **Run comparison** for manual mesh convergence: remesh, run again, then compare per-export deltas against the 5% warning.
 
 See [Coverage and Limitations](coverage.md) for exactly which FESTIM classes the dashboard authors and which stay outside it.
 

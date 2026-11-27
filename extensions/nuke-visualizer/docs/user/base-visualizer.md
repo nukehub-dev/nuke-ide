@@ -24,7 +24,8 @@ The Base Visualizer renders 3D geometry and scientific datasets with **native in
 | VTX field export    | `.bp`                                                    | ADIOS2 field export directory; auto-converted to VTK                      |
 
 Temporal field exports additionally offer **Playback** in the field viewer
-header; see [XDMF, VTKHDF, and VTX Field Exports](#xdmf-vtkhdf-and-vtx-field-exports).
+header, and every field export offers **Probe**; see
+[XDMF, VTKHDF, and VTX Field Exports](#xdmf-vtkhdf-and-vtx-field-exports).
 
 > **Priority:** `.h5m` files open with the highest priority. If a statepoint exists in the same folder, NukeIDE may offer to overlay tally results instead.
 >
@@ -251,7 +252,10 @@ Find Data card:
 
 Probe state is view-only and cleared when the dataset reloads. `vtk` must be
 installed in the active Python environment for line profiles; point probing is
-client-side.
+client-side. For full-resolution values across **every exported time** on a
+field file, use the header **Field probe** described under
+[Field probes](#field-probes) instead; the bottom-bar Probe samples the
+currently displayed dataset.
 
 ### Mesh quality
 
@@ -405,6 +409,32 @@ WebM animation export as the Exodus viewer. Playback uses the decimated series
 payload, so keep the native latest-step viewer open for clip/slice work and
 full-resolution values. Static files never show the action; if the series
 probe fails, the native viewer stays open and the header names the reason.
+
+### Field probes
+
+The field viewer header shows **Field probe** whenever a dataset is open. It
+samples the **full-resolution** point arrays (not the decimated playback
+series) and keeps those values across every exported time. This is separate
+from the bottom-bar **Probe**, which samples the currently displayed dataset
+interactively:
+
+- **Point** enters X/Y/Z; **Line** enters start and end as `x, y, z` plus a
+  sample count (2–256, default 20). Pick one array or **All point arrays**.
+- Each point resolves to its nearest mesh node once and keeps that node for
+  every step, so a line is a grid of nearest-node samples, not an interpolated
+  profile. The results table lists one row per point and one column per
+  exported time; long series switch to a step selector, and the tabs above the
+  table switch arrays when more than one was probed.
+- **Export CSV** writes `probe_<file>.csv` with point coordinates, time,
+  array, and value; **Clear** drops the result and **Cancel** closes the
+  dialog. Probe errors stay inside the dialog and never replace the 3D view.
+- Cell-centered arrays are skipped with a note (this probe samples nodes),
+  multi-component arrays probe their first component, and VTX (`*.bp`) files
+  report their single latest step instead of inventing times.
+
+Probing needs the same **meshio** or **h5py** (XDMF/VTKHDF) or ADIOS2-capable
+**vtk** (VTX) environment as the conversion below.
+
 VTKHDF multi-block files merge their subdomains into one grid. DOLFINx- and
 FESTIM-written multi-grid XDMF files (a geometry grid plus a temporal
 collection) are read through the manual fallback instead of being rejected by
@@ -533,6 +563,7 @@ python server.py base.probe --file model.vti --array cell:flux --path "0.5,0.5,0
 python server.py base.convert-gmsh --file mesh.msh
 python server.py base.convert-xdmf --file fields.xdmf
 python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points 5000
+python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,0,0]]" --arrays H,T
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -556,6 +587,11 @@ python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points
   steps by default, sorted by simulation time); `--max-steps` and
   `--max-points` bound the payload. The JSON matches the Exodus series shape
   the time-slider viewer consumes.
+- `base.xdmf-probe` samples full-resolution point-data arrays at `--points`
+  (a JSON array of up to 256 `[x, y, z]` triples) for every step; `--arrays`
+  narrows the selection. Each point reads its nearest mesh node, the payload
+  reports `findings` (skipped cell arrays, VTX latest-step limitation), and
+  step values stay `null` when a sample is missing or non-finite.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not

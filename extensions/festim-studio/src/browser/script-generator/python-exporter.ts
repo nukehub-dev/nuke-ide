@@ -205,6 +205,37 @@ function formatScalarValue(value: unknown, fallback = '0.0'): string {
     return fallback;
 }
 
+/**
+ * Format the curated PETSc options passthrough as a constructor argument.
+ * Entries keep their authored order; unsupported values are skipped so the
+ * generated script always parses. An empty body means "use FESTIM defaults".
+ */
+function formatPetscOptionsArgument(options: Record<string, string | number | boolean> | undefined): string | undefined {
+    if (options === undefined || options === null) {
+        return undefined;
+    }
+    const entries = Object.entries(options).filter(
+        ([, value]) => typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+    );
+    if (entries.length === 0) {
+        return undefined;
+    }
+    const body = entries
+        .map(([key, value]) => {
+            const formatted =
+                typeof value === 'boolean'
+                    ? value
+                        ? 'True'
+                        : 'False'
+                    : typeof value === 'number'
+                      ? formatNumber(value)
+                      : formatString(value);
+            return `${formatString(key)}: ${formatted}`;
+        })
+        .join(', ');
+    return `petsc_options={${body}}`;
+}
+
 /** Read one numeric field tolerating camelCase and snake_case spellings. */
 function numericField(entry: unknown, ...names: string[]): number | undefined {
     if (typeof entry !== 'object' || entry === null) {
@@ -1733,6 +1764,10 @@ export class FestimPythonExporter {
         const driftVars = this.allDriftTerms(state).map((entry) => this.driftVar(entry.id));
         if (driftVars.length > 0) {
             args.push(`drift_terms=[${driftVars.join(', ')}]`);
+        }
+        const petscOptions = formatPetscOptionsArgument(state.settings.petscOptions);
+        if (petscOptions !== undefined) {
+            args.push(petscOptions);
         }
         if (state.settings.elementImmobile !== undefined) {
             args.push(`element_immobile=${formatString(state.settings.elementImmobile)}`);

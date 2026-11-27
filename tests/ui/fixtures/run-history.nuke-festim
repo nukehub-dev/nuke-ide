@@ -1,0 +1,214 @@
+{
+  "version": "0.1.0",
+  "state": {
+    "metadata": {
+      "version": "0.1.0",
+      "name": "1D TDS \u2014 tungsten wall with one trap",
+      "created": "2026-11-07T13:53:29.089Z",
+      "modified": "2026-11-07T13:53:29.089Z"
+    },
+    "mesh": [
+      {
+        "id": 1,
+        "kind": "mesh1d",
+        "coordinateSystem": "cartesian",
+        "vertices": [
+          0,
+          5e-05,
+          0.0001,
+          0.00015000000000000001,
+          0.0002,
+          0.00025,
+          0.00030000000000000003,
+          0.00035,
+          0.0004,
+          0.00045000000000000004,
+          0.0005,
+          0.0005499999999999999,
+          0.0006000000000000001,
+          0.0006500000000000001,
+          0.0007,
+          0.00075,
+          0.0008,
+          0.0008500000000000001,
+          0.0009000000000000001,
+          0.00095,
+          0.001
+        ]
+      }
+    ],
+    "subdomains": [
+      {
+        "id": 1,
+        "kind": "volume",
+        "borders": [
+          0,
+          0.001
+        ],
+        "materialId": 1
+      },
+      {
+        "id": 1,
+        "kind": "surface",
+        "x": 0
+      },
+      {
+        "id": 2,
+        "kind": "surface",
+        "x": 0.001
+      }
+    ],
+    "materials": [
+      {
+        "id": 1,
+        "name": "Tungsten",
+        "d0": 1.1e-07,
+        "eD": 1.01,
+        "kS0": 1e+24,
+        "eKS": 0.4,
+        "solubilityLaw": "sievert",
+        "thermalConductivity": 173
+      }
+    ],
+    "species": [
+      {
+        "id": 1,
+        "name": "H",
+        "mobile": true
+      }
+    ],
+    "traps": [
+      {
+        "id": 1,
+        "mobileSpeciesId": 1,
+        "k0": 1e-13,
+        "eK": 0.5,
+        "p0": 1e-06,
+        "eP": 1.2,
+        "n": 1e+24,
+        "volumeId": 1
+      }
+    ],
+    "reactions": [],
+    "sources": [
+      {
+        "id": 1,
+        "kind": "particle",
+        "value": 0,
+        "volumeId": 1,
+        "speciesId": 1
+      }
+    ],
+    "initialConditions": [],
+    "boundaryConditions": [
+      {
+        "id": 1,
+        "kind": "fixed-concentration",
+        "subdomainId": 1,
+        "speciesId": 1,
+        "value": 100000000000000000000
+      },
+      {
+        "id": 2,
+        "kind": "particle-flux",
+        "subdomainId": 2,
+        "speciesId": 1,
+        "value": 0
+      }
+    ],
+    "temperature": [
+      {
+        "id": 1,
+        "kind": "constant",
+        "value": 573
+      }
+    ],
+    "settings": {
+      "atol": 10000000000,
+      "rtol": 1e-10,
+      "maxIterations": 30,
+      "transient": true,
+      "elementDegree": 1,
+      "elementImmobile": "CG",
+      "convergenceCriterion": "residual",
+      "stepsize": {
+        "initialValue": 1
+      },
+      "showProgressBar": true,
+      "petscOptions": {
+        "snes_type": "newtonls",
+        "snes_linesearch_type": "none",
+        "snes_stol": 1.4901161193847657e-10,
+        "snes_divergence_tolerance": "PETSC_UNLIMITED",
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "snes_error_if_not_converged": true,
+        "ksp_error_if_not_converged": true
+      },
+      "finalTime": 3600
+    },
+    "exports": [
+      {
+        "id": 1,
+        "kind": "TotalVolume",
+        "speciesId": 1,
+        "filename": "total_volume.csv"
+      },
+      {
+        "id": 2,
+        "kind": "Profile1D",
+        "speciesId": 1,
+        "filename": "profile.csv"
+      }
+    ],
+    "enclosures": [],
+    "interfaces": [],
+    "driftTerms": [],
+    "heatProblem": [],
+    "coupledProblem": [],
+    "runHistory": [
+      {
+        "id": 1,
+        "recordedAt": "2026-11-27T10:00:00.000Z",
+        "label": "coarse",
+        "finalTime": 3600,
+        "processes": 1,
+        "rows": [
+          {
+            "exportId": 1,
+            "kind": "TotalVolume",
+            "label": "Total H volume 1",
+            "unit": "atoms",
+            "filename": "total_volume.csv",
+            "latest": 1e+20,
+            "min": 9e+19,
+            "max": 1.1e+20,
+            "rows": 5,
+            "target": "Volume 1"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "recordedAt": "2026-11-27T11:00:00.000Z",
+        "label": "fine",
+        "finalTime": 3600,
+        "processes": 1,
+        "rows": [
+          {
+            "exportId": 1,
+            "kind": "TotalVolume",
+            "label": "Total H volume 1",
+            "unit": "atoms",
+            "filename": "total_volume.csv",
+            "latest": 1.1e+20,
+            "min": 9.9e+19,
+            "max": 1.21e+20,
+            "rows": 6,
+            "target": "Volume 1"
+          }
+        ]
+      }
+    ]
+  }
+}

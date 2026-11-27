@@ -40,7 +40,9 @@
  * sample count, units, and surface/volume target per authored export. Field
  * files (`.vtkhdf` / `.vtx` / `.xdmf`) appear in the artifact chips; clicking
  * one opens the native VTK viewer, which converts the latest step and exposes
- * its point arrays for colour-by.
+ * its point arrays for colour-by. **Restart from checkpoint…** builds a new
+ * unsaved case from a `.bp`/`.h5` field and hands it to the dashboard; it never
+ * runs automatically.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -52,9 +54,23 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import type { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimRunConfig, FestimState, FestimValidationResult } from '../../../../common/festim-state-schema';
-import { normalizeFestimHosts, normalizeFestimRunConfig } from '../../../../common/festim-state-schema';
+import {
+    NukeCheckbox,
+    NukeDialog,
+    NukeEmptyState,
+    NukeFormRow,
+    NukePanel,
+    NukeSection,
+    NukeSelect,
+    Tooltip
+} from 'nuke-essentials/lib/theme/browser/components';
+import type { FestimRunConfig, FestimRunHistoryEntry, FestimState, FestimValidationResult } from '../../../../common/festim-state-schema';
+import {
+    FESTIM_MAX_RUN_HISTORY,
+    inferCheckpointBackend,
+    normalizeFestimHosts,
+    normalizeFestimRunConfig
+} from '../../../../common/festim-state-schema';
 import { checkParallelGuards, describeFestimParallelism, describeSerialFestimBanner } from '../../../../common/festim-run-command';
 import { computeReadinessFromChecklist, computeSetupChecklist } from '../../../../common/run-readiness';
 import type { FestimFrontendService } from '../../../festim-frontend-service';
@@ -63,6 +79,24 @@ import { FestimPythonExporter } from '../../../script-generator/python-exporter'
 import { buildFestimNukeAiGroups } from '../nuke-ai-actions';
 import { isCsvFileName, parseDerivedCsv, parseProfileCsv } from './festim-permeation-state';
 import { buildFestimExportSummary, formatSummaryNumber, FestimSummaryCsvSource } from './results-summary';
+import {
+    RUN_COMPARISON_THRESHOLD_PERCENT,
+    appendRunHistory,
+    buildFestimRunHistoryEntry,
+    buildRunHistoryRecordKey,
+    compareRuns,
+    formatRunComparisonPercent,
+    renameRunHistoryEntry,
+    runHistoryEntryLabel
+} from './run-comparison';
+import type { FestimCheckpointRestartOptions } from './checkpoint-restart';
+import {
+    buildCheckpointRestartState,
+    defaultCheckpointRestartCaseName,
+    defaultCheckpointRestartFinalTime,
+    defaultCheckpointRestartFunctionName,
+    isCheckpointRestartArtifact
+} from './checkpoint-restart';
 import { FestimGuide } from './festim-guide';
 import { FESTIM_DASHBOARD_TABS } from './tab-registry';
 
@@ -84,6 +118,10 @@ export interface ResultsTabProps {
     commands: CommandRegistry;
     /** Open a written artifact; XDMF/VTKHDF/VTX route to the native VTK viewer. */
     onOpenArtifact?: (path: string) => void;
+    /** Native picker for the restart checkpoint file. */
+    onBrowseCheckpoint?: () => Promise<string | undefined>;
+    /** Adopt a built restart case as a new unsaved project. */
+    onStartRestartProject?: (state: FestimState) => void;
     /** Notify the dashboard when a run starts or stops so header actions stay in sync. */
     onRunningChange?: (running: boolean) => void;
     frontendService: FestimFrontendService;
@@ -212,6 +250,21 @@ function formatElapsed(seconds: number): string {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+/** Compact recorded-run timestamp for the comparison list. */
+function formatRunRecordedAt(value: string): string {
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) {
+        return value;
+    }
+    return parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Select label: a custom run label plus its id, otherwise the default `Run N`. */
+function formatRunSelectionLabel(entry: FestimRunHistoryEntry): string {
+    const custom = entry.label?.trim();
+    return custom !== undefined && custom.length > 0 ? `${custom} · #${entry.id}` : runHistoryEntryLabel(entry);
+}
+
 /** Pick the most useful failure line from a run's stdout/stderr. */
 function extractRunFailure(stdout: string | undefined, stderr: string | undefined, fallback: string | undefined): string | undefined {
     const lines = `${stdout ?? ''}\n${stderr ?? ''}`
@@ -270,6 +323,18 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [chartTitle, setChartTitle] = React.useState<string>('');
     const [isProfile, setIsProfile] = React.useState(false);
     const [summarySources, setSummarySources] = React.useState<FestimSummaryCsvSource[]>([]);
+    const [baselineRunId, setBaselineRunId] = React.useState<number | undefined>(undefined);
+    const [candidateRunId, setCandidateRunId] = React.useState<number | undefined>(undefined);
+    const [clearHistoryOpen, setClearHistoryOpen] = React.useState(false);
+    const [restartOpen, setRestartOpen] = React.useState(false);
+    const [restartFile, setRestartFile] = React.useState('');
+    const [restartFunctionName, setRestartFunctionName] = React.useState('');
+    const [restartTimestampText, setRestartTimestampText] = React.useState('0');
+    const [restartFinalTimeText, setRestartFinalTimeText] = React.useState('');
+    const [restartKeepStepsize, setRestartKeepStepsize] = React.useState(true);
+    const [restartCaseName, setRestartCaseName] = React.useState('');
+    const [restartCaseNameEdited, setRestartCaseNameEdited] = React.useState(false);
+    const [restartErrors, setRestartErrors] = React.useState<string[]>([]);
     const [copied, setCopied] = React.useState(false);
     const [logFilter, setLogFilter] = React.useState('');
     const [consoleMaximized, setConsoleMaximized] = React.useState(false);
@@ -297,15 +362,9 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     }, [state]);
 
     const summaryRequestRef = React.useRef(0);
-    /**
-     * Read every CSV artifact once per run. The summary rows are rebuilt from
-     * these cached texts when exports or subdomain names change, so a rename
-     * never re-reads the files.
-     */
-    const loadExportSummarySources = React.useCallback(
-        async (files: string[]): Promise<void> => {
-            const request = summaryRequestRef.current + 1;
-            summaryRequestRef.current = request;
+    /** Read every CSV artifact once, dropping unreadable files. */
+    const readCsvSources = React.useCallback(
+        async (files: string[]): Promise<FestimSummaryCsvSource[]> => {
             const csvFiles = files.filter((file) => isCsvFileName(file));
             const sources = await Promise.all(
                 csvFiles.map(async (file): Promise<FestimSummaryCsvSource | undefined> => {
@@ -318,23 +377,128 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     }
                 })
             );
-            if (summaryRequestRef.current !== request) {
-                return;
-            }
-            setSummarySources(sources.filter((source): source is FestimSummaryCsvSource => source !== undefined));
+            return sources.filter((source): source is FestimSummaryCsvSource => source !== undefined);
         },
         [props.fileService]
+    );
+    /**
+     * Read every CSV artifact once per run and publish it for the summary.
+     * The summary rows are rebuilt from these cached texts when exports or
+     * subdomain names change, so a rename never re-reads the files.
+     */
+    const loadExportSummarySources = React.useCallback(
+        async (files: string[]): Promise<FestimSummaryCsvSource[]> => {
+            const request = summaryRequestRef.current + 1;
+            summaryRequestRef.current = request;
+            const sources = await readCsvSources(files);
+            if (summaryRequestRef.current !== request) {
+                return [];
+            }
+            setSummarySources(sources);
+            return sources;
+        },
+        [readCsvSources]
     );
     React.useEffect(() => {
         void loadExportSummarySources(outputFiles);
     }, [loadExportSummarySources, outputFiles]);
     const exportSummaryRows = React.useMemo(() => buildFestimExportSummary(state, summarySources), [state, summarySources]);
+    const checkpointArtifacts = React.useMemo(() => outputFiles.filter((file) => isCheckpointRestartArtifact(file)), [outputFiles]);
+    const restartBackend = inferCheckpointBackend(restartFile);
+    const restartMesh = state.mesh[0];
+
+    /** Open the restart dialog with defaults from the current case and run artifacts. */
+    const openRestartDialog = (file?: string): void => {
+        const timestamp = 0;
+        const checkpointFile = file ?? checkpointArtifacts[0] ?? '';
+        setRestartFile(checkpointFile);
+        setRestartFunctionName(defaultCheckpointRestartFunctionName(state));
+        setRestartTimestampText('0');
+        setRestartFinalTimeText(String(defaultCheckpointRestartFinalTime(state, timestamp)));
+        setRestartKeepStepsize(true);
+        setRestartCaseName(defaultCheckpointRestartCaseName(state, timestamp));
+        setRestartCaseNameEdited(false);
+        setRestartErrors([]);
+        setRestartOpen(true);
+    };
+
+    /** Keep the default case name in sync with the timestamp until the user edits it. */
+    const updateRestartTimestamp = (text: string): void => {
+        setRestartTimestampText(text);
+        const timestamp = Number(text.trim());
+        if (!restartCaseNameEdited && text.trim().length > 0 && Number.isFinite(timestamp)) {
+            setRestartCaseName(defaultCheckpointRestartCaseName(state, timestamp));
+        }
+    };
+
+    /** Validate and adopt the restart as a new unsaved case; never runs the solver. */
+    const applyRestart = (): void => {
+        const functionName = restartFunctionName.trim();
+        const options: FestimCheckpointRestartOptions = {
+            checkpoint: {
+                filename: restartFile.trim(),
+                ...(functionName.length > 0 ? { name: functionName } : {}),
+                timestamp: Number(restartTimestampText.trim()),
+                ...(restartBackend !== undefined ? { backend: restartBackend } : {})
+            },
+            finalTime: Number(restartFinalTimeText.trim()),
+            keepStepsize: restartKeepStepsize,
+            caseName: restartCaseName
+        };
+        const result = buildCheckpointRestartState(state, options);
+        if (result.state === undefined || result.errors.length > 0) {
+            setRestartErrors(result.errors.length > 0 ? result.errors : ['The restart case could not be built.']);
+            return;
+        }
+        if (result.warnings.length > 0) {
+            props.messageService.warn(result.warnings.join(' '), { timeout: 7000 });
+        }
+        setRestartErrors([]);
+        setRestartOpen(false);
+        props.onStartRestartProject?.(result.state);
+    };
+
+    /** Recorded runs in ascending id order; the newest run is the default candidate. */
+    const runHistory = React.useMemo(() => [...(state.runHistory ?? [])].sort((left, right) => left.id - right.id), [state.runHistory]);
+    const newestRun = runHistory.length > 0 ? runHistory[runHistory.length - 1] : undefined;
+    const candidateRun = runHistory.find((entry) => entry.id === candidateRunId) ?? newestRun;
+    const baselineRun =
+        runHistory.find((entry) => entry.id === baselineRunId && entry.id !== candidateRun?.id) ??
+        [...runHistory].reverse().find((entry) => entry.id !== candidateRun?.id) ??
+        candidateRun;
+    const comparisonRows = React.useMemo(
+        () =>
+            baselineRun !== undefined && candidateRun !== undefined && baselineRun.id !== candidateRun.id
+                ? compareRuns(baselineRun, candidateRun)
+                : [],
+        [baselineRun, candidateRun]
+    );
+    const flaggedComparisonCount = comparisonRows.filter((row) => row.exceedsTolerance).length;
+
+    /** Persist a run-history edit (label, clear) through the dashboard state. */
+    const updateRunHistory = (entries: FestimRunHistoryEntry[]): void => {
+        props.onChange({ ...state, runHistory: entries });
+    };
+
+    const renameRun = (id: number, label: string): void => {
+        updateRunHistory(renameRunHistoryEntry(runHistory, id, label));
+    };
+
+    const clearRunHistory = (): void => {
+        setClearHistoryOpen(false);
+        setBaselineRunId(undefined);
+        setCandidateRunId(undefined);
+        updateRunHistory([]);
+    };
 
     const pollIntervalRef = React.useRef<number | undefined>(undefined);
     const elapsedIntervalRef = React.useRef<number | undefined>(undefined);
     const runStartedAtRef = React.useRef<number>(0);
+    const recordedRunKeyRef = React.useRef<string | undefined>(undefined);
     const consoleContentRef = React.useRef<HTMLDivElement>(null);
     const consolePanelRef = React.useRef<HTMLDivElement>(null);
+    const stateRef = React.useRef(state);
+    stateRef.current = state;
 
     const exporter = React.useMemo(() => new FestimPythonExporter(), []);
     const modelPy = React.useMemo(() => exporter.generate(state), [exporter, state]);
@@ -536,13 +700,35 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             if (result.stderr !== undefined && result.stderr.length > 0) {
                 appendLog(result.stderr);
             }
+            let runSummarySources: FestimSummaryCsvSource[] = [];
             if (result.outputFiles !== undefined && result.outputFiles.length > 0) {
                 setOutputFiles(result.outputFiles);
                 await loadChart(result.outputFiles);
+                runSummarySources = await readCsvSources(result.outputFiles);
             }
             if (result.success) {
                 setRunFailure(undefined);
                 appendLog('\nRun complete.\n');
+                // Record exactly one history entry per successful run, after the
+                // CSV summaries load. The run start plus the output-file set
+                // guards against a re-render or re-read appending a duplicate.
+                const recordKey = buildRunHistoryRecordKey(runStartedAtRef.current, result.outputFiles ?? []);
+                if (recordedRunKeyRef.current !== recordKey) {
+                    const latestState = stateRef.current;
+                    const entry = buildFestimRunHistoryEntry({
+                        history: latestState.runHistory ?? [],
+                        rows: buildFestimExportSummary(state, runSummarySources),
+                        finalTime: state.settings.finalTime,
+                        processes: runConfig.processes ?? 1
+                    });
+                    if (entry !== undefined) {
+                        recordedRunKeyRef.current = recordKey;
+                        props.onChange(appendRunHistory(latestState, entry));
+                        appendLog(`Recorded ${runHistoryEntryLabel(entry)} in run history (${entry.rows.length} export rows).\n`);
+                    } else {
+                        appendLog('No CSV export rows were written; this run was not added to run history.\n');
+                    }
+                }
                 props.messageService.info('FESTIM run complete.', { timeout: 3000 });
             } else if (result.error === 'Job cancelled.') {
                 appendLog('\nRun cancelled.\n');
@@ -720,7 +906,8 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     'Validate the case, then fix any error findings shown below.',
                     'Save & Run writes the project and model.py, then launches the solver (1 MPI process by default).',
                     'Set Processes above 1 for mpirun -np N; review the parallel hazards before running.',
-                    'Watch the run log and inspect the Export summary and CSV chart when the run completes.'
+                    'Watch the run log and inspect the Export summary and CSV chart when the run completes.',
+                    'To continue from a written checkpoint, use Restart from checkpoint…; it opens a new unsaved case and never runs automatically.'
                 ]}
             >
                 FESTIM runs locally in the selected Python environment. This tab owns the run, validation, log, and results chart; authoring
@@ -1106,6 +1293,20 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 </button>
                             </Tooltip>
                         )}
+                        <Tooltip
+                            content="Create a new unsaved case from a checkpoint field. The current project and its file are left untouched."
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button festim-restart-button"
+                                onClick={() => openRestartDialog()}
+                                disabled={isRunning || isSaving}
+                            >
+                                <i className="codicon codicon-debug-restart" aria-hidden="true" />
+                                <span className="festim-action-label">Restart from checkpoint…</span>
+                            </button>
+                        </Tooltip>
                     </div>
                     {nukeAiGroups.length > 0 && (
                         <div className="festim-nuke-ai-actions" role="group" aria-label="NukeAI actions">
@@ -1417,6 +1618,207 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 </NukeSection>
             </NukePanel>
 
+            <NukePanel title="Run comparison">
+                <NukeSection title="Manual mesh convergence" icon="pulse">
+                    <p className="festim-hint">
+                        Every successful run records its CSV export summary here (up to {FESTIM_MAX_RUN_HISTORY} runs). This is a manual
+                        study: remesh with the Mesh tab&apos;s <strong>Mesh for FESTIM</strong> dialog, run each size, then compare the runs
+                        below. The IDE does not remesh or rerun automatically.
+                    </p>
+                    {runHistory.length === 0 ? (
+                        <NukeEmptyState
+                            className="festim-run-comparison-empty"
+                            icon="history"
+                            title="No runs recorded yet"
+                            message="Run the case once. Results records the CSV export summary, final time, and process count so the next run can be compared against it."
+                            hint="Failed, cancelled, and zero-sample runs are not recorded."
+                        />
+                    ) : (
+                        <>
+                            <div className="festim-run-history-head">
+                                <h4>
+                                    <i className="codicon codicon-history" aria-hidden="true" /> Recorded runs
+                                </h4>
+                                <Tooltip content="Remove every recorded run summary from this project." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => setClearHistoryOpen(true)}
+                                    >
+                                        <i className="codicon codicon-trash" aria-hidden="true" />
+                                        <span className="festim-action-label">Clear history</span>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                            <div className="festim-run-history" role="list" aria-label="Recorded runs">
+                                {runHistory.map((entry) => (
+                                    <div className="festim-run-history-row" role="listitem" key={entry.id}>
+                                        <span className="festim-run-history-id">#{entry.id}</span>
+                                        <input
+                                            type="text"
+                                            className="theia-input festim-run-history-label"
+                                            aria-label={`Label for run ${entry.id}`}
+                                            placeholder={runHistoryEntryLabel(entry)}
+                                            value={entry.label ?? ''}
+                                            onChange={(event) => renameRun(entry.id, event.target.value)}
+                                        />
+                                        <span className="festim-run-history-meta">
+                                            {formatRunRecordedAt(entry.recordedAt)}
+                                            {entry.finalTime !== undefined && ` · final t ${formatSummaryNumber(entry.finalTime)} s`}
+                                            {entry.processes !== undefined && ` · ${entry.processes} MPI`}
+                                            {` · ${entry.rows.length} export${entry.rows.length === 1 ? '' : 's'}`}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                            {runHistory.length >= FESTIM_MAX_RUN_HISTORY && (
+                                <p className="festim-hint">
+                                    History holds the newest {FESTIM_MAX_RUN_HISTORY} runs; the next successful run drops the oldest entry.
+                                </p>
+                            )}
+                            {runHistory.length < 2 ? (
+                                <NukeEmptyState
+                                    className="festim-run-comparison-empty"
+                                    icon="versions"
+                                    title="One run recorded"
+                                    message="Remesh with Mesh for FESTIM and run again. With two runs, Results compares each export's latest value, absolute delta, and relative change."
+                                    hint="Label the runs coarse, medium, and fine to keep the mesh sequence readable."
+                                />
+                            ) : (
+                                <>
+                                    <div className="festim-run-comparison-controls">
+                                        <NukeFormRow label="Baseline" hint="Earlier mesh or run used as the reference.">
+                                            <NukeSelect
+                                                ariaLabel="Baseline run"
+                                                value={String(baselineRun?.id ?? '')}
+                                                onChange={(value) => setBaselineRunId(Number(value))}
+                                                options={runHistory.map((entry) => ({
+                                                    value: String(entry.id),
+                                                    label: formatRunSelectionLabel(entry)
+                                                }))}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Candidate" hint="Newer mesh or run compared against the baseline.">
+                                            <NukeSelect
+                                                ariaLabel="Candidate run"
+                                                value={String(candidateRun?.id ?? '')}
+                                                onChange={(value) => setCandidateRunId(Number(value))}
+                                                options={runHistory.map((entry) => ({
+                                                    value: String(entry.id),
+                                                    label: formatRunSelectionLabel(entry)
+                                                }))}
+                                            />
+                                        </NukeFormRow>
+                                    </div>
+                                    <p className="festim-hint">
+                                        Absolute delta is candidate minus baseline. Relative change uses the magnitude of the baseline; a
+                                        zero baseline has no defined percentage. Matching exports with |relative| &gt;{' '}
+                                        {RUN_COMPARISON_THRESHOLD_PERCENT}% are flagged as a convergence warning.
+                                    </p>
+                                    {flaggedComparisonCount > 0 ? (
+                                        <div className="festim-info-banner festim-run-comparison-alert" role="status">
+                                            <i className="codicon codicon-warning" aria-hidden="true" />
+                                            <div>
+                                                <strong>
+                                                    {flaggedComparisonCount} export{flaggedComparisonCount === 1 ? '' : 's'} changed by more
+                                                    than {RUN_COMPARISON_THRESHOLD_PERCENT}%
+                                                </strong>
+                                                <p>
+                                                    The mesh may still control the result. Remesh with a smaller target size in the Mesh for
+                                                    FESTIM dialog, run again, and compare the new run; the change should shrink as the mesh
+                                                    converges.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <p className="festim-hint">
+                                            No matching export changed by more than {RUN_COMPARISON_THRESHOLD_PERCENT}% between these runs.
+                                        </p>
+                                    )}
+                                    <div className="festim-run-comparison" role="table" aria-label="Run comparison">
+                                        <div className="festim-run-comparison-head" role="row">
+                                            <span role="columnheader">Export</span>
+                                            <span role="columnheader">Baseline latest</span>
+                                            <span role="columnheader">Candidate latest</span>
+                                            <span role="columnheader">Δ</span>
+                                            <span role="columnheader">Relative</span>
+                                        </div>
+                                        {comparisonRows.map((row) => (
+                                            <div
+                                                className={`festim-run-comparison-row${row.exceedsTolerance ? ' exceeds' : ''}${
+                                                    row.missing !== undefined ? ' missing' : ''
+                                                }`}
+                                                role="row"
+                                                key={row.key}
+                                            >
+                                                <div className="festim-run-comparison-export" role="cell">
+                                                    <strong>{row.label}</strong>
+                                                    <span className="festim-run-comparison-kind">{row.kind}</span>
+                                                    {row.target !== undefined && (
+                                                        <span className="festim-run-comparison-target">
+                                                            <i className="codicon codicon-symbol-structure" aria-hidden="true" />
+                                                            {row.target}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span className="festim-run-comparison-value" role="cell" data-label="Baseline latest">
+                                                    {row.missing === 'baseline' ? (
+                                                        <em>Missing</em>
+                                                    ) : (
+                                                        <>
+                                                            {formatSummaryNumber(row.baselineLatest)}
+                                                            {row.unit !== undefined && (
+                                                                <span className="festim-run-comparison-unit">{row.unit}</span>
+                                                            )}
+                                                        </>
+                                                    )}
+                                                </span>
+                                                <span className="festim-run-comparison-value" role="cell" data-label="Candidate latest">
+                                                    {row.missing === 'candidate' ? (
+                                                        <em>Missing</em>
+                                                    ) : (
+                                                        <>
+                                                            {formatSummaryNumber(row.candidateLatest)}
+                                                            {row.unit !== undefined && (
+                                                                <span className="festim-run-comparison-unit">{row.unit}</span>
+                                                            )}
+                                                        </>
+                                                    )}
+                                                </span>
+                                                <span className="festim-run-comparison-delta" role="cell" data-label="Δ">
+                                                    {formatSummaryNumber(row.delta)}
+                                                </span>
+                                                <span className="festim-run-comparison-relative" role="cell" data-label="Relative">
+                                                    {formatRunComparisonPercent(row.relativePercent)}
+                                                </span>
+                                                {row.exceedsTolerance && (
+                                                    <span className="festim-run-comparison-warning" role="cell">
+                                                        <i className="codicon codicon-warning" aria-hidden="true" />
+                                                        {row.baselineZero
+                                                            ? 'Baseline is zero; relative change is undefined, so the absolute change is flagged.'
+                                                            : `Relative change exceeds ${RUN_COMPARISON_THRESHOLD_PERCENT}%.`}
+                                                    </span>
+                                                )}
+                                                {row.missing !== undefined && (
+                                                    <span className="festim-run-comparison-missing-note" role="cell">
+                                                        Present only in the {row.missing} run.
+                                                    </span>
+                                                )}
+                                                {row.missing === undefined && row.baselineZero && !row.exceedsTolerance && (
+                                                    <span className="festim-run-comparison-missing-note" role="cell">
+                                                        Baseline is zero; relative change is not defined.
+                                                    </span>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+                        </>
+                    )}
+                </NukeSection>
+            </NukePanel>
+
             <NukePanel title="Results chart">
                 {chartRows.length > 1 ? (
                     <NativeCsvChart rows={chartRows} xLabel={isProfile ? 'x (m)' : 't (s)'} yLabel={chartTitle || 'value'} />
@@ -1449,6 +1851,183 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     </pre>
                 </NukeSection>
             </NukePanel>
+
+            {restartOpen && (
+                <NukeDialog
+                    title="Restart from checkpoint"
+                    maxWidth={760}
+                    className="festim-restart-dialog"
+                    bodyClassName="festim-restart-body"
+                    onClose={() => setRestartOpen(false)}
+                    footer={
+                        <div className="festim-inline-controls">
+                            <button type="button" className="theia-button secondary" onClick={() => setRestartOpen(false)}>
+                                Cancel
+                            </button>
+                            <button type="button" className="theia-button primary festim-restart-confirm" onClick={applyRestart}>
+                                Create restart case
+                            </button>
+                        </div>
+                    }
+                >
+                    <p className="festim-hint">
+                        Creates a new <strong>unsaved</strong> case from a checkpoint field. The current project and its file stay
+                        untouched, and nothing runs automatically; review the imported initial conditions, then run from Results when ready.
+                    </p>
+                    {checkpointArtifacts.length > 0 && (
+                        <NukeFormRow label="From this run" hint="Checkpoint files the completed run listed in Artifacts.">
+                            <NukeSelect
+                                ariaLabel="Restart checkpoint artifact"
+                                value={checkpointArtifacts.includes(restartFile) ? restartFile : ''}
+                                options={[
+                                    { value: '', label: 'Choose a run artifact…' },
+                                    ...checkpointArtifacts.map((file) => ({ value: file, label: path.basename(file) }))
+                                ]}
+                                onChange={(value) => {
+                                    if (value.length > 0) {
+                                        setRestartFile(value);
+                                    }
+                                }}
+                            />
+                        </NukeFormRow>
+                    )}
+                    <NukeFormRow
+                        label="Checkpoint file"
+                        hint="Project-relative or absolute `.bp` (adios2) or `.h5` (h5py) file written by a checkpoint export."
+                    >
+                        <div className="festim-inline-controls">
+                            <input
+                                aria-label="Restart checkpoint file"
+                                className="theia-input festim-text-input"
+                                type="text"
+                                value={restartFile}
+                                placeholder="state.bp"
+                                onChange={(event) => setRestartFile(event.target.value)}
+                            />
+                            {props.onBrowseCheckpoint !== undefined && (
+                                <Tooltip content="Browse for a checkpoint file (.bp or .h5)." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => {
+                                            void props.onBrowseCheckpoint?.().then((picked) => {
+                                                if (picked !== undefined && picked.length > 0) {
+                                                    setRestartFile(picked);
+                                                }
+                                            });
+                                        }}
+                                    >
+                                        <i className="codicon codicon-folder-opened" aria-hidden="true" />
+                                        <span className="festim-action-label">Browse…</span>
+                                    </button>
+                                </Tooltip>
+                            )}
+                        </div>
+                    </NukeFormRow>
+                    <NukeFormRow label="Backend" hint="Inferred from the filename; the checkpoint export must use the same backend.">
+                        <span className="festim-placeholder-value" aria-label="Restart backend">
+                            {restartBackend ?? 'Pick a .bp or .h5 file'}
+                        </span>
+                    </NukeFormRow>
+                    <NukeFormRow
+                        label="Stored function name"
+                        hint="Defaults to the first species name. A non-empty value overrides the stored name for every species import (single-species restarts)."
+                    >
+                        <input
+                            aria-label="Restart stored function name"
+                            className="theia-input festim-text-input"
+                            type="text"
+                            value={restartFunctionName}
+                            placeholder="H"
+                            onChange={(event) => setRestartFunctionName(event.target.value)}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow label="Timestamp (s)" hint="Stored write time read back by `read_function_from_file`; finite and >= 0.">
+                        <input
+                            aria-label="Restart timestamp"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={restartTimestampText}
+                            onChange={(event) => updateRestartTimestamp(event.target.value)}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow label="Mesh" hint="The restart imports onto the current case mesh; the stored function space must match.">
+                        <span className="festim-placeholder-value" aria-label="Restart mesh">
+                            {restartMesh !== undefined
+                                ? `Mesh ${restartMesh.id}${restartMesh.name !== undefined ? ` (${restartMesh.name})` : ''}`
+                                : 'No mesh'}
+                        </span>
+                    </NukeFormRow>
+                    <NukeFormRow label="New end time (s)" hint="Absolute final time for the restarted transient run; must be positive.">
+                        <input
+                            aria-label="Restart final time"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={restartFinalTimeText}
+                            onChange={(event) => setRestartFinalTimeText(event.target.value)}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow
+                        label="Keep current stepsize"
+                        hint="Keep the authored adaptive controller. Turn off to reset the initial step to the 1 s default."
+                    >
+                        <NukeCheckbox
+                            ariaLabel="Keep current stepsize"
+                            checked={restartKeepStepsize}
+                            onChange={(checked) => setRestartKeepStepsize(checked)}
+                        >
+                            Keep current stepsize
+                        </NukeCheckbox>
+                    </NukeFormRow>
+                    <NukeFormRow label="New case name" hint="Defaults to `<project>-restart-<timestamp>`.">
+                        <input
+                            aria-label="Restart case name"
+                            className="theia-input festim-text-input"
+                            type="text"
+                            value={restartCaseName}
+                            onChange={(event) => {
+                                setRestartCaseName(event.target.value);
+                                setRestartCaseNameEdited(true);
+                            }}
+                        />
+                    </NukeFormRow>
+                    {restartErrors.map((error) => (
+                        <p key={error} className="festim-error">
+                            {error}
+                        </p>
+                    ))}
+                </NukeDialog>
+            )}
+
+            {clearHistoryOpen && (
+                <NukeDialog
+                    title="Clear run history"
+                    maxWidth={520}
+                    onClose={() => setClearHistoryOpen(false)}
+                    footer={
+                        <div className="festim-inline-controls">
+                            <button type="button" className="theia-button secondary" onClick={() => setClearHistoryOpen(false)}>
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="theia-button primary festim-run-history-clear-confirm"
+                                onClick={clearRunHistory}
+                            >
+                                Clear history
+                            </button>
+                        </div>
+                    }
+                >
+                    <p>
+                        Remove all {runHistory.length} recorded run summar{runHistory.length === 1 ? 'y' : 'ies'} from this project? The
+                        export CSVs on disk stay untouched.
+                    </p>
+                    <p className="festim-hint">This cannot be undone; the next successful run starts a new history.</p>
+                </NukeDialog>
+            )}
         </div>
     );
 });
