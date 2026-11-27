@@ -70,6 +70,7 @@ import type {
     FestimTrap,
     FestimVelocityField
 } from '../../../../common/festim-state-schema';
+import { nearDuplicateFestimExportTimes, normalizeFestimExportTimes, volumeSubdomainIds } from '../../../../common/festim-state-schema';
 
 // ============================================================================
 // 1D permeation field access (native schema fields)
@@ -600,6 +601,49 @@ export function validateDerivedFilename(filename: string): string | undefined {
     return undefined;
 }
 
+/** Parsed field-export times plus inline error/near-duplicate warnings. */
+export interface ParsedExportTimes {
+    /** Sorted, unique, finite, positive times (empty means every step). */
+    times: number[];
+    /** Inline error; when set the input must not be committed. */
+    error?: string;
+    /** Near-duplicate warnings from FESTIM's export-time matcher. */
+    warnings: string[];
+}
+
+/** Parse the comma-separated Times (s) field into sorted, unique, positive times. */
+export function parseExportTimesInput(text: string, atol = 0, rtol = 1e-5): ParsedExportTimes {
+    const tokens = text
+        .split(/[,\s;]+/)
+        .map((token) => token.trim())
+        .filter((token) => token.length > 0);
+    if (tokens.length === 0) {
+        return { times: [], warnings: [] };
+    }
+    const values: number[] = [];
+    for (const token of tokens) {
+        const parsed = parseNumberInput(token);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+            return {
+                times: [],
+                error: 'Times must be finite positive numbers in seconds (comma-separated); leave empty to export every step.',
+                warnings: []
+            };
+        }
+        values.push(parsed);
+    }
+    const times = normalizeFestimExportTimes(values);
+    const warnings = nearDuplicateFestimExportTimes(times, atol, rtol).map(
+        ([first, second]) => `Times ${first} and ${second} are within the export-time tolerance; FESTIM matches them to the same step.`
+    );
+    return { times, warnings };
+}
+
+/** Format persisted export times for the comma-separated input. */
+export function formatExportTimesInput(times: number[] | undefined): string {
+    return normalizeFestimExportTimes(times).join(', ');
+}
+
 /** Validate that paired Arrhenius maps share keys exactly. */
 export function validatePairedDictKeys(
     left: number | Record<string, number> | undefined,
@@ -673,6 +717,62 @@ export function expressionReferencesTemperature(expression: string): boolean {
 /** Gas-species names flattened across every enclosure in the state. */
 export function gasSpeciesNamesOf(state: FestimState): string[] {
     return (state.enclosures ?? []).flatMap((enclosure) => (asEnclosureExt(enclosure).species ?? []).map((entry) => entry.name));
+}
+
+/** Active problem family (continuous unless the state selects the discontinuous family). */
+export function problemKindOf(state: FestimState): 'continuous' | 'discontinuous' {
+    return state.problemKind === 'discontinuous' ? 'discontinuous' : 'continuous';
+}
+
+/** Volume ids defaulted into every species restriction, sorted ascending. */
+export function speciesSubdomainDefaults(state: FestimState): number[] {
+    return volumeSubdomainIds(state);
+}
+
+/**
+ * Apply a problem-family switch to a state copy. Switching to discontinuous
+ * fills every empty species/implicit-species restriction with all volume ids;
+ * authored restrictions are preserved and no continuous-only content is
+ * deleted. Switching back to continuous keeps the data for validation.
+ */
+export function applyProblemFamily(next: FestimState, kind: 'continuous' | 'discontinuous'): void {
+    next.problemKind = kind;
+    if (kind !== 'discontinuous') {
+        return;
+    }
+    const defaults = speciesSubdomainDefaults(next);
+    if (defaults.length === 0) {
+        return;
+    }
+    for (const species of next.species ?? []) {
+        if (!Array.isArray(species.subdomains) || species.subdomains.length === 0) {
+            species.subdomains = [...defaults];
+        }
+    }
+    for (const entry of next.implicitSpecies ?? []) {
+        if (!Array.isArray(entry.subdomains) || entry.subdomains.length === 0) {
+            entry.subdomains = [...defaults];
+        }
+    }
+}
+
+/**
+ * Next id free in the facet namespace (surface subdomains, manifold volumes,
+ * and interfaces share it in the discontinuous solver).
+ */
+export function nextFacetId(state: FestimState): number {
+    const ids: number[] = [];
+    for (const entry of state.subdomains ?? []) {
+        if ((entry.kind === 'surface' || entry.dim !== undefined) && Number.isInteger(entry.id)) {
+            ids.push(entry.id);
+        }
+    }
+    for (const entry of state.interfaces ?? []) {
+        if (Number.isInteger(entry.id)) {
+            ids.push(entry.id);
+        }
+    }
+    return nextId(ids.map((id) => ({ id })));
 }
 
 /** Get the subdomains whose entries set `dim` (codimensional manifolds). */
@@ -915,7 +1015,7 @@ export function interfaceDetailedBalanceRatio(entry: FestimInterfaceExt): number
 // Drift helpers
 // ============================================================================
 
-/** Drift term integration alias (all three kinds, divergence form). */
+/** Drift term integration alias (all four kinds, divergence form). */
 export type FestimDriftTermExt = FestimDriftTerm;
 
 /** Drift class choices for the builder dialog. */
@@ -928,6 +1028,9 @@ export function driftClassName(kind: FestimDriftTermExt['kind']): string {
     }
     if (kind === 'electromigration') {
         return 'ElectromigrationTerm';
+    }
+    if (kind === 'stress') {
+        return 'StressDriftTerm';
     }
     return 'AdvectionTerm';
 }
@@ -944,6 +1047,10 @@ export const DIVERGENCE_FORM_HINT =
 /** Outflow outlet hint shown through the drift editors. */
 export const OUTFLOW_OUTLET_HINT =
     'Put an `OutflowBC` on the outlet surface the drift carries the species through; it cancels the divergence-form boundary term.';
+
+/** Stress-assisted drift note: FESTIM does not solve mechanics, so the field is supplied. */
+export const STRESS_DRIFT_HINT =
+    'FESTIM does not solve mechanics: supply the hydrostatic stress `σ_h = tr(σ)/3` from a separate solve on the same mesh (for example a `dolfinx.fem.Function`) or give it as a constant or `x`/`t`/`T` callable. The project schema stores the constant/callable form only; assign a `fem.Function` in the generated script before `initialise()` if you need a computed field.';
 
 /** Cell Peclet number for the advection refinement advisory. */
 export function cellPeclet(
@@ -1077,6 +1184,22 @@ function isCallableLikeDescriptor(value: unknown): boolean {
     );
 }
 
+/** Whether a value is any authorable callable descriptor, including a time-only one. */
+function isAnyCallableDescriptor(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    const record = value as Record<string, unknown>;
+    const expr = record['expr'];
+    if (typeof expr !== 'string' || expr.trim().length === 0) {
+        return false;
+    }
+    if (record['kind'] === 'tCallable') {
+        return true;
+    }
+    return isCallableLikeDescriptor(value);
+}
+
 /** Callable arguments of a descriptor (`undefined` when not a callable). */
 function readCallableArgs(value: unknown): string[] | undefined {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -1100,15 +1223,38 @@ export function zeroVelocityWarning(term: FestimDriftTermExt): string | undefine
     if (term.kind === 'electromigration' && typeof term.charge === 'number' && term.charge === 0) {
         return 'Zero drift velocity: `z = 0` means the electromigration term vanishes.';
     }
+    if (term.kind === 'stress' && typeof term.partialMolarVolume === 'number' && term.partialMolarVolume === 0) {
+        return 'Zero drift velocity: `V_H = 0` means the stress term vanishes.';
+    }
     if (term.kind === 'advection' && term.velocityMagnitude === 0) {
         return 'Zero drift velocity: the advection magnitude is 0.';
     }
     return undefined;
 }
 
+/** Whether a hydrostatic-stress value has no spatial gradient (constant or t-only). */
+function stressIsSpatiallyUniform(value: FestimDriftTermExt['hydrostaticStress']): boolean {
+    if (typeof value === 'number') {
+        return Number.isFinite(value);
+    }
+    if (value === undefined) {
+        return false;
+    }
+    const record = value as unknown as Record<string, unknown>;
+    if (record['kind'] === 'tCallable') {
+        return true;
+    }
+    const args = readCallableArgs(value);
+    if (args !== undefined) {
+        return args.every((arg) => arg === 't');
+    }
+    return typeof record['expr'] === 'string' && !/\b[xT]\b/.test(record['expr']);
+}
+
 /**
- * Uniform-field warning: the Soret term vanishes for a uniform temperature
- * and the electromigration term vanishes for a uniform potential.
+ * Uniform-field warning: the Soret term vanishes for a uniform temperature,
+ * the electromigration term vanishes for a uniform potential, and the stress
+ * term vanishes for a uniform hydrostatic stress (zero gradient).
  */
 export function uniformDriftWarning(term: FestimDriftTermExt, state: FestimState): string | undefined {
     if (term.kind === 'soret') {
@@ -1121,6 +1267,12 @@ export function uniformDriftWarning(term: FestimDriftTermExt, state: FestimState
     if (term.kind === 'electromigration') {
         if (typeof term.potential === 'number' && Number.isFinite(term.potential)) {
             return 'Electromigration terms vanish for a spatially uniform potential; give the potential as a function of `x`.';
+        }
+        return undefined;
+    }
+    if (term.kind === 'stress') {
+        if (stressIsSpatiallyUniform(term.hydrostaticStress)) {
+            return 'Stress drift terms vanish for a spatially uniform stress (`σ_h` has no gradient); give `σ_h` as a function of `x`, or pass a mechanics stress field.';
         }
         return undefined;
     }
@@ -1142,8 +1294,8 @@ export function missingOutflowFinding(state: FestimState): string | undefined {
 
 /** Validate a drift entry structurally (mirrors the schema validator). */
 export function validateDriftTerm(term: FestimDriftTermExt): string | undefined {
-    if (term.kind !== 'soret' && term.kind !== 'electromigration' && term.kind !== 'advection') {
-        return `Drift term ${term.id} uses kind '${term.kind}'; pick Soret, electromigration, or advection.`;
+    if (term.kind !== 'soret' && term.kind !== 'electromigration' && term.kind !== 'advection' && term.kind !== 'stress') {
+        return `Drift term ${term.id} uses kind '${term.kind}'; pick Soret, electromigration, advection, or stress.`;
     }
     if (term.kind === 'soret' && term.qStar === undefined) {
         return `Soret term ${term.id} is missing Q* (eV).`;
@@ -1154,6 +1306,28 @@ export function validateDriftTerm(term: FestimDriftTermExt): string | undefined 
         }
         if (term.potential === undefined) {
             return `Electromigration term ${term.id} is missing a potential (V).`;
+        }
+    }
+    if (term.kind === 'stress') {
+        const vh = term.partialMolarVolume;
+        if (vh === undefined) {
+            return `Stress drift term ${term.id} is missing the partial molar volume V_H (m3/mol).`;
+        }
+        if (typeof vh === 'number' && !Number.isFinite(vh)) {
+            return `Stress drift term ${term.id} has an invalid partial molar volume V_H.`;
+        }
+        if (typeof vh !== 'number' && !isAnyCallableDescriptor(vh)) {
+            return `Stress drift term ${term.id} has an unsupported partial molar volume V_H.`;
+        }
+        const sigma = term.hydrostaticStress;
+        if (sigma === undefined) {
+            return `Stress drift term ${term.id} is missing the hydrostatic stress σ_h (Pa).`;
+        }
+        if (typeof sigma === 'number' && !Number.isFinite(sigma)) {
+            return `Stress drift term ${term.id} has an invalid hydrostatic stress σ_h.`;
+        }
+        if (typeof sigma !== 'number' && !isAnyCallableDescriptor(sigma)) {
+            return `Stress drift term ${term.id} has an unsupported hydrostatic stress σ_h.`;
         }
     }
     if (term.kind === 'advection') {

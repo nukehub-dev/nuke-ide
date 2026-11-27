@@ -304,7 +304,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
             const max = verticesNow[verticesNow.length - 1] ?? 0.001;
             const firstMaterial = next.materials[0];
             next.subdomains.push({
-                id: nextId(next.subdomains),
+                id: nextId(next.subdomains.filter((entry) => entry.kind === 'volume')),
                 kind: 'volume',
                 material: firstMaterial?.name,
                 materialId: firstMaterial?.id,

@@ -61,10 +61,13 @@ import { FestimStateManager } from './festim-state-manager';
 import { FestimEnvironmentService } from './festim-environment-service';
 import { FestimActiveCase, FestimCapabilities } from './capabilities/festim-capabilities';
 import { FestimContextContribution } from './capabilities/festim-context-contribution';
+import { FestimOpenMcHandoffCapabilities } from './capabilities/festim-openmc-handoff-capabilities';
+import { FestimHandoffProposalService } from './capabilities/festim-handoff-proposal-service';
 import { FestimProjectCommands, FestimProjectCommandsHandler } from './commands/project-commands';
 import { FestimEnvironmentCommands, FestimEnvironmentCommandsHandler } from './commands/environment-commands';
 import { FestimRunCommands, FestimRunCommandsHandler } from './commands/run-commands';
 import { FestimViewCommands, FestimViewCommandsHandler } from './commands/view-commands';
+import { FestimOpenMcHandoffCommands, FestimOpenMcHandoffCommandsHandler } from './commands/openmc-handoff-commands';
 import { FestimToolbarContribution } from './contributions/festim-toolbar-contribution';
 import { FestimDashboardWidget } from './widgets/festim-dashboard/festim-dashboard-widget';
 
@@ -253,6 +256,17 @@ export class FestimToolsContribution implements NukeToolsContribution {
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
+            id: 'festim.sources.openMcHandoff',
+            label: 'Import OpenMC Tallies...',
+            commandId: FestimOpenMcHandoffCommands.OPEN_HANDOFF.id,
+            category: ['FESTIM Studio', 'Sources'],
+            sectionOrder: 'c',
+            icon: 'cloud-download',
+            description: 'Preview OpenMC tally sources and a checkpoint temperature, then apply them to the active case.',
+            enabled: requiresProject,
+            onDidChangeEnabled: onDidChange
+        });
+        registry.registerItem({
             id: 'festim.run.validate',
             label: 'Validate Case',
             commandId: FestimRunCommands.VALIDATE_CASE.id,
@@ -360,6 +374,11 @@ export class FestimMenuContribution implements MenuContribution {
             order: 'd1'
         });
         menus.registerMenuAction(FestimMenus.FESTIM, {
+            commandId: FestimOpenMcHandoffCommands.OPEN_HANDOFF.id,
+            label: 'Import OpenMC Tallies...',
+            order: 'd2'
+        });
+        menus.registerMenuAction(FestimMenus.FESTIM, {
             commandId: FestimViewCommands.OPEN_DASHBOARD.id,
             label: 'Open Dashboard',
             order: 'e'
@@ -415,6 +434,10 @@ export default new ContainerModule((bind) => {
     bind(FestimCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimCapabilities);
 
+    bind(FestimHandoffProposalService).toSelf().inSingletonScope();
+    bind(FestimOpenMcHandoffCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(FestimOpenMcHandoffCapabilities);
+
     bind(FestimContextContribution).toSelf().inSingletonScope();
     bind(NukeCapabilityContextContribution).toService(FestimContextContribution);
 
@@ -426,6 +449,8 @@ export default new ContainerModule((bind) => {
     bind(CommandContribution).toService(FestimRunCommandsHandler);
     bind(FestimViewCommandsHandler).toSelf().inSingletonScope();
     bind(CommandContribution).toService(FestimViewCommandsHandler);
+    bind(FestimOpenMcHandoffCommandsHandler).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(FestimOpenMcHandoffCommandsHandler);
 
     bind(FestimToolbarContribution).toSelf().inSingletonScope();
     bind(TabBarToolbarContribution).toService(FestimToolbarContribution);

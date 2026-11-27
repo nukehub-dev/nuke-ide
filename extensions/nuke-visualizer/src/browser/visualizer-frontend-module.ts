@@ -104,6 +104,7 @@ import { OpenMCSummaryViewerContribution } from './plugins/openmc/contributions/
 import { ExodusTimeSliderWidget } from './plugins/openmc/widgets/exodus-series/exodus-time-slider-widget';
 import { OpenMCExodusViewerContribution } from './plugins/openmc/contributions/openmc-exodus-viewer-contribution';
 import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
+import { XdmfViewerWidget } from './output-viewer/xdmf-viewer-widget';
 import { XdmfViewerContribution } from './contributions/xdmf-viewer-contribution';
 import { ViewerSettingsWidget } from './viewer-settings/viewer-settings-widget';
 import { ViewerSettingsContribution } from './viewer-settings/viewer-settings-contribution';
@@ -625,14 +626,30 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(OpenMCExodusViewerContribution).toSelf().inSingletonScope();
     bind(OutputViewerContribution).toService(OpenMCExodusViewerContribution);
 
-    // Bind native VTK viewer widget for XDMF/VTKHDF/VTX field exports
-    // (*.xdmf/*.xmf/*.vtkhdf/*.bp via base.convert-xdmf, no trame server)
+    // Bind native VTK viewer widget (base factory for programmatic users)
     bind(NativeVtkViewerWidget).toSelf().inTransientScope();
     bind(WidgetFactory)
         .toDynamicValue((context) => ({
             id: NativeVtkViewerWidget.ID,
             createWidget: (options?: { id?: string }) => {
                 const widget = context.container.get<NativeVtkViewerWidget>(NativeVtkViewerWidget);
+                if (options?.id) {
+                    widget.id = options.id;
+                }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+
+    // XDMF/VTKHDF/VTX field exports: the native viewer subclass probes the
+    // shared time-series extractor and exposes Playback for temporal files
+    // (*.xdmf/*.xmf/*.vtkhdf/*.bp via base.convert-xdmf, no trame server).
+    bind(XdmfViewerWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: XdmfViewerWidget.ID,
+            createWidget: (options?: { id?: string }) => {
+                const widget = context.container.get<XdmfViewerWidget>(XdmfViewerWidget);
                 if (options?.id) {
                     widget.id = options.id;
                 }

@@ -1,6 +1,6 @@
 {
   "core": [
-    { "name": "festim", "required": true, "condaSpec": "festim" },
+    { "name": "festim", "required": true, "condaSpec": "festim >=2.2,<2.3", "minVersion": "2.2", "maxVersion": "2.3" },
     { "name": "dolfinx", "required": true, "condaSpec": "fenics-dolfinx >=0.8,<0.12" },
     { "name": "scifem", "required": true, "condaSpec": "scifem" },
     { "name": "io4dolfinx", "required": true, "pipSpec": "io4dolfinx[h5py]" },
@@ -9,7 +9,7 @@
     { "name": "meshio", "required": false, "condaSpec": "meshio" }
   ],
   "health": [
-    { "name": "festim", "required": true, "condaSpec": "festim" },
+    { "name": "festim", "required": true, "condaSpec": "festim >=2.2,<2.3", "minVersion": "2.2", "maxVersion": "2.3" },
     { "name": "dolfinx", "required": true, "condaSpec": "fenics-dolfinx >=0.8,<0.12" },
     { "name": "scifem", "required": true, "condaSpec": "scifem" },
     { "name": "io4dolfinx", "required": true, "pipSpec": "io4dolfinx[h5py]" },

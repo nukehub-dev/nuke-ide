@@ -63,9 +63,12 @@ import {
     ValidateResult
 } from '../common/festim-protocol';
 import type { FestimLaunchCommand } from '../common/festim-run-command';
-import { buildFestimRunCommand, describeFestimParallelism } from '../common/festim-run-command';
+import { buildFestimRunCommand, checkParallelGuards, describeFestimParallelism, isMultiProcessMpi } from '../common/festim-run-command';
 import type { FestimValidationIssue, FestimValidationResult } from '../common/festim-state-schema';
 import { FESTIM_STATE_SCHEMA_VERSION, FESTIM_TROUBLESHOOTING } from '../common/festim-state-schema';
+
+export { checkParallelGuards, isMultiProcessMpi };
+export type { FestimParallelGuards } from '../common/festim-run-command';
 
 /**
  * Maximum characters of a service's stdout/stderr kept in memory, mirroring
@@ -403,19 +406,6 @@ export function buildRunCaseArgsWithCheckpoint(
     return buildFestimRunCommand({ python: pythonCommand, script, mpi, extraArgs: combined });
 }
 
-/**
- * Whether an MPI request asks for more than one process. The serial 1D run
- * path only allows a single process; multi-process launches are refused in
- * {@link FestimBackendServiceImpl.runCase} until the parallel export guards
- * are available.
- * @param mpi - MPI launch controls.
- * @returns True when `processes` is an integer greater than 1.
- */
-export function isMultiProcessMpi(mpi?: FestimMpiConfig): boolean {
-    const processes = mpi?.processes;
-    return processes !== undefined && Number.isInteger(processes) && processes > 1;
-}
-
 /** Result-file extensions collected after a model run (derived CSVs, field files, logs). */
 const FESTIM_ARTIFACT_EXTENSIONS = new Set(['.csv', '.vtkhdf', '.vtx', '.xdmf', '.xmf', '.h5', '.bp', '.log', '.txt']);
 
@@ -503,91 +493,6 @@ export function collectFestimRunArtifacts(cwd: string, modifiedSince?: number): 
     visit(cwd);
     artifacts.sort();
     return artifacts;
-}
-
-/** Result of the parallel-launch guards for one run request. */
-export interface FestimParallelGuards {
-    /** Refusal error when the launch cannot run in parallel, or undefined when allowed. */
-    refused?: string;
-    /** Non-fatal parallel warnings (profiles, per-rank derived CSVs). */
-    warnings: string[];
-}
-
-/** Whether one subdomain entry is an interior manifold (the MPI refusal trigger). */
-function isInteriorManifoldSubdomain(entry: unknown): boolean {
-    if (typeof entry !== 'object' || entry === null) {
-        return false;
-    }
-    const record = entry as Record<string, unknown>;
-    if (typeof record['dim'] !== 'number' || !Number.isInteger(record['dim'] as number)) {
-        return false;
-    }
-    const placement = record['placement'] ?? record['location'] ?? record['interior'];
-    if (placement === false || placement === 'exterior' || placement === 'boundary' || placement === 'outer') {
-        return false;
-    }
-    return true;
-}
-
-/** Whether one export entry is a `Profile1D` export (truncated per rank under MPI). */
-function isProfile1dExport(entry: unknown): boolean {
-    if (typeof entry !== 'object' || entry === null) {
-        return false;
-    }
-    const kind = (entry as Record<string, unknown>)['kind'];
-    return typeof kind === 'string' && kind.toLowerCase().replace(/[-_\s]/g, '') === 'profile1d';
-}
-
-/** Whether one export entry writes a derived-quantity series file (duplicated per rank under MPI). */
-function isDerivedSeriesExport(entry: unknown): boolean {
-    if (typeof entry !== 'object' || entry === null) {
-        return false;
-    }
-    const filename = (entry as Record<string, unknown>)['filename'];
-    return typeof filename === 'string' && /\.(csv|txt)$/i.test(filename);
-}
-
-/**
- * Apply the parallel-launch guards for an `mpirun -np N` run.
- *
- * Interior manifolds refuse the launch with the documented explanation
- * (`initialise()` raises under MPI); boundary manifolds are unaffected.
- * `Profile1D` exports warn about silent per-rank truncation and derived
- * CSVs warn that per-rank duplication is folded back to one canonical file
- * after the run. Serial launches pass silently. Pure and unit-testable.
- * @param state - Project state (or a state-like record); absent state defers to the solver.
- * @param mpi - MPI launch controls.
- * @returns The refusal (if any) and the warning list.
- */
-export function checkParallelGuards(state: unknown, mpi?: FestimMpiConfig): FestimParallelGuards {
-    if (!isMultiProcessMpi(mpi)) {
-        return { warnings: [] };
-    }
-    const warnings: string[] = [];
-    let refused: string | undefined;
-    if (typeof state === 'object' && state !== null) {
-        const record = state as Record<string, unknown>;
-        const subdomains = record['subdomains'];
-        if (Array.isArray(subdomains) && subdomains.some(isInteriorManifoldSubdomain)) {
-            refused =
-                'Interior manifolds cannot be used in parallel: initialise() raises an error under mpirun. ' +
-                'Manifolds lying on the outer boundary are not affected. Run serially (processes=1).';
-        }
-        const exportsList = record['exports'];
-        if (Array.isArray(exportsList)) {
-            if (exportsList.some(isProfile1dExport)) {
-                warnings.push(
-                    'Profile1DExport only collects the part of the profile owned by each process under mpirun; parallel profiles are silently truncated. Prefer the serial run for profiles.'
-                );
-            }
-            if (exportsList.some(isDerivedSeriesExport)) {
-                warnings.push(
-                    'Derived-quantity filenames are written by every rank under mpirun, so the CSV contains duplicated rows; the runner folds them to one canonical CSV after the run (the export value stays correct).'
-                );
-            }
-        }
-    }
-    return refused !== undefined ? { refused, warnings } : { warnings };
 }
 
 /**
@@ -824,6 +729,7 @@ export function toHandoffApplyResult(raw: AnyRecord): OpenMcHandoffApplyResult {
         sourceDescriptors: Array.isArray(raw['sourceDescriptors'])
             ? (raw['sourceDescriptors'] as OpenMcHandoffApplyResult['sourceDescriptors'])
             : undefined,
+        ...(isRecord(raw['state']) ? { state: raw['state'] as unknown as OpenMcHandoffApplyResult['state'] } : {}),
         changedPaths: Array.isArray(raw['changedPaths']) ? (raw['changedPaths'] as string[]) : [],
         ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
     };

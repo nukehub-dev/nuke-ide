@@ -112,6 +112,17 @@ const NUKE_AI_TOOL_ITEMS: readonly NukeAiToolItem[] = [
         keywords: ['ai', 'festim', 'validate', 'findings', 'case']
     },
     {
+        id: NukeAiCommands.IMPORT_FESTIM_TALLIES.id,
+        label: 'Import OpenMC Tallies',
+        commandId: NukeAiCommands.IMPORT_FESTIM_TALLIES.id,
+        domainCommand: NUKE_AI_DOMAIN_COMMANDS.festim,
+        category: ['NukeAI'],
+        order: 'e2',
+        icon: 'cloud-download',
+        description: 'Open the FESTIM OpenMC handoff dialog to preview tally-derived sources and apply them to the active case.',
+        keywords: ['ai', 'festim', 'openmc', 'tallies', 'sources', 'handoff']
+    },
+    {
         id: NukeAiCommands.EXPLAIN_RUN.id,
         label: 'Explain OpenMC Run',
         commandId: NukeAiCommands.EXPLAIN_RUN.id,

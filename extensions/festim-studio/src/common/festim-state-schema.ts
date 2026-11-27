@@ -89,7 +89,7 @@ export const FESTIM_TROUBLESHOOTING: Readonly<Record<string, string>> = Object.f
     'zero solution':
         'The solver converged without solving (atol too high for the concentration magnitude; concentrations are commonly 1e10–1e20 atoms/m^3). Loosen atol toward 1e10 with rtol 1e-10 and rerun with log level INFO.',
     'missing API':
-        'The selected FESTIM build does not export a class this case uses (for example F.InterfaceReaction). Upgrade to a FESTIM build that includes it; conda-forge 2.2rc2 predates InterfaceReaction.'
+        'The selected FESTIM build does not export a class this case uses (for example F.InterfaceReaction). Upgrade to festim 2.2 or newer.'
 });
 
 /**
@@ -219,6 +219,26 @@ export interface FestimCheckpointImport {
     meshId?: number;
 }
 
+/** Infer the io4dolfinx backend from a checkpoint filename extension (`.bp` → `adios2`, `.h5` → `h5py`). */
+export function inferCheckpointBackend(filename: string | undefined): FestimCheckpointBackend | undefined {
+    if (typeof filename !== 'string') {
+        return undefined;
+    }
+    const lower = filename.trim().toLowerCase();
+    if (lower.endsWith('.bp')) {
+        return 'adios2';
+    }
+    if (lower.endsWith('.h5')) {
+        return 'h5py';
+    }
+    return undefined;
+}
+
+/** Checkpoint-export backend: the filename extension wins, otherwise the FESTIM default (`adios2`). */
+export function checkpointExportBackend(filename: string | undefined): FestimCheckpointBackend {
+    return inferCheckpointBackend(filename) ?? 'adios2';
+}
+
 // ============================================================================
 // Subdomains
 // ============================================================================
@@ -298,7 +318,7 @@ export interface FestimSpecies {
     name: string;
     /** Whether this species diffuses with the material diffusion coefficient. */
     mobile: boolean;
-    /** Restricting subdomain ids (discontinuous problems only). */
+    /** Restricting volume subdomain ids (required in the discontinuous family; must be non-empty, unique, and defined). */
     subdomains?: number[];
 }
 
@@ -360,7 +380,7 @@ export interface FestimImplicitSpecies {
     n?: number | FestimCallableValue;
     /** Other species ids summed against `n`. */
     others?: number[];
-    /** Restricting subdomain ids (discontinuous problems only). */
+    /** Restricting volume subdomain ids (required in the discontinuous family; must be non-empty, unique, and defined). */
     subdomains?: number[];
 }
 
@@ -418,6 +438,12 @@ export interface FestimSource {
     speciesDependentValue?: Record<string, number | FestimCallableValue>;
     /** Gaussian implantation descriptor (particle sources only; takes precedence over `value`). */
     implantation?: FestimImplantationDescriptor;
+    /**
+     * Checkpoint value import (`read_function_from_file`; takes precedence over
+     * `value` and `implantation`). FESTIM accepts a `fem.Function` source value;
+     * boundary-condition classes do not, so this option is sources-only.
+     */
+    checkpoint?: FestimCheckpointImport;
 }
 
 /** Initial condition definition. */
@@ -593,22 +619,24 @@ export interface FestimStepsize {
     initialValue: number;
     /** Growth factor (adaptive only when `> 1`). */
     growthFactor?: number;
-    /** Cutback factor (adaptive only when `< 1`). */
+    /** Cutback factor (adaptive only when `0 < value < 1`). */
     cutbackFactor?: number;
     /** Target Newton iterations (adaptive only when set). */
     targetNbIterations?: number;
-    /** Maximum timestep (s). */
-    maxStepsize?: number;
-    /** Export/reaction milestones (s). */
+    /** Maximum timestep (s, constant or a `t`-only callable). */
+    maxStepsize?: number | FestimTCallableValue;
+    /** Export/reaction milestones (s; sorted, unique, positive). */
     milestones?: number[];
+    /** Relative tolerance for matching a milestone time (`numpy.isclose` rtol; must be > 0). */
+    milestoneTolerance?: number;
 }
 
 /** Solver settings for one problem (`Settings`). */
 export interface FestimSettings {
-    /** Absolute tolerance. */
-    atol: number;
-    /** Relative tolerance. */
-    rtol: number;
+    /** Absolute tolerance (constant, or a `t`-only callable of time). */
+    atol: number | FestimTCallableValue;
+    /** Relative tolerance (constant, or a `t`-only callable of time). */
+    rtol: number | FestimTCallableValue;
     /** Maximum nonlinear iterations. */
     maxIterations: number;
     /** Whether the problem is transient (requires `finalTime` + `stepsize`). */
@@ -623,12 +651,180 @@ export interface FestimSettings {
     convergenceCriterion: 'residual' | 'incremental';
     /** Adaptive stepsize controller. */
     stepsize: FestimStepsize;
+    /** Absolute tolerance (s) for matching export times (`export_time_atol`, default 0). */
+    exportTimeAtol?: number;
+    /** Relative tolerance against the current time for matching export times (`export_time_rtol`, default 1e-5). */
+    exportTimeRtol?: number;
     /** Whether to show the progress bar (streamed log tail). */
     showProgressBar: boolean;
     /** Curated PETSc options passthrough (SNES tolerances still come from `Settings`). */
     petscOptions: Record<string, string | number | boolean>;
     /** DOLFINx log level (`INFO` by default, `DEBUG` for solver troubleshooting). */
     logLevel?: 'INFO' | 'DEBUG';
+}
+
+/** Maximum local MPI process count accepted by the project run configuration. */
+export const FESTIM_MAX_MPI_PROCESSES = 128;
+
+/**
+ * Project-level run configuration (orchestration metadata, never FESTIM
+ * `Settings`). `processes: 1` is a plain Python launch; `processes > 1`
+ * wraps the script in `mpirun -np N` and enables the parallel guards.
+ */
+export interface FestimRunConfig {
+    /** Local MPI process count (default 1, capped at {@link FESTIM_MAX_MPI_PROCESSES}). */
+    processes?: number;
+    /** MPI host list passed as `--host a,b` when non-empty (trimmed, unique). */
+    hosts?: string[];
+}
+
+/**
+ * Trim, drop empty entries, and deduplicate an MPI host list.
+ * @param value - Candidate host list.
+ * @returns The normalized host names in first-seen order.
+ */
+export function normalizeFestimHosts(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const hosts: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== 'string') {
+            continue;
+        }
+        const trimmed = entry.trim();
+        if (trimmed.length > 0 && !hosts.includes(trimmed)) {
+            hosts.push(trimmed);
+        }
+    }
+    return hosts;
+}
+
+/**
+ * Normalize a project run configuration: a missing or invalid process count
+ * falls back to 1, an excessive count caps at {@link FESTIM_MAX_MPI_PROCESSES},
+ * and hosts are trimmed and deduplicated.
+ * @param value - Candidate run configuration.
+ * @returns The normalized run configuration.
+ */
+export function normalizeFestimRunConfig(value: unknown): FestimRunConfig {
+    const record = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    const rawProcesses = record['processes'];
+    let processes = 1;
+    if (typeof rawProcesses === 'number' && Number.isInteger(rawProcesses) && rawProcesses >= 1) {
+        processes = Math.min(FESTIM_MAX_MPI_PROCESSES, rawProcesses);
+    }
+    const hosts = normalizeFestimHosts(record['hosts']);
+    return hosts.length > 0 ? { processes, hosts } : { processes };
+}
+
+/**
+ * Positive, sorted, deduplicated milestone times. Non-positive and non-finite
+ * entries are dropped; validation reports them on authored state.
+ * @param values - Candidate milestone list.
+ * @returns The normalized milestone times in ascending order.
+ */
+export function normalizeFestimMilestones(values: unknown): number[] {
+    if (!Array.isArray(values)) {
+        return [];
+    }
+    const unique = new Set<number>();
+    for (const value of values) {
+        if (isFiniteNumber(value) && value > 0) {
+            unique.add(value);
+        }
+    }
+    return [...unique].sort((a, b) => a - b);
+}
+
+/**
+ * Whether the stepsize controller has any adaptive input (growth, cutback, or
+ * target Newton iterations). Mirrors `F.Stepsize.adaptive`.
+ * @param stepsize - Stepsize controller.
+ * @returns True when any adaptive input is set.
+ */
+export function isAdaptiveFestimStepsize(stepsize: FestimStepsize | undefined): boolean {
+    return (
+        stepsize !== undefined &&
+        (isFiniteNumber(stepsize.growthFactor) || isFiniteNumber(stepsize.cutbackFactor) || isFiniteNumber(stepsize.targetNbIterations))
+    );
+}
+
+/**
+ * Whether the controller can carry milestones. FESTIM raises at construction
+ * unless both growth and cutback factors are set.
+ * @param stepsize - Stepsize controller.
+ * @returns True when growth and cutback factors are both set.
+ */
+export function supportsFestimMilestones(stepsize: FestimStepsize | undefined): boolean {
+    return stepsize !== undefined && isFiniteNumber(stepsize.growthFactor) && isFiniteNumber(stepsize.cutbackFactor);
+}
+
+/**
+ * Milestones emitted into `F.Stepsize`: authored milestones plus every export
+ * `times` entry, sorted and deduplicated. Export times are registered only
+ * when the controller is adaptive (both factors set), because FESTIM refuses
+ * milestones on a non-adaptive controller.
+ * @param stepsize - Stepsize controller.
+ * @param exports - Export collection carrying optional `times`.
+ * @returns Sorted, unique, positive milestones.
+ */
+export function mergeFestimMilestones(
+    stepsize: FestimStepsize | undefined,
+    exports: ReadonlyArray<Pick<FestimExport, 'times'>> | undefined
+): number[] {
+    const values: number[] = [...(stepsize?.milestones ?? [])];
+    if (supportsFestimMilestones(stepsize)) {
+        for (const entry of exports ?? []) {
+            if (Array.isArray(entry.times)) {
+                values.push(...entry.times);
+            }
+        }
+    }
+    return normalizeFestimMilestones(values);
+}
+
+/** Sorted, unique, finite, positive export times (`times=[]` means every step, so it normalizes to no entries). */
+export function normalizeFestimExportTimes(times: readonly number[] | undefined): number[] {
+    if (!Array.isArray(times)) {
+        return [];
+    }
+    const unique = new Set<number>();
+    for (const time of times) {
+        if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+            unique.add(time);
+        }
+    }
+    return [...unique].sort((left, right) => left - right);
+}
+
+/**
+ * Adjacent export times that FESTIM's time matcher (`numpy.isclose`, `atol + rtol*|t|`)
+ * would treat as the same step. The later time of each pair is the one dropped by the
+ * matcher, so the comparison follows `isclose`'s `abs(a-b) <= atol + rtol*abs(b)`.
+ */
+export function nearDuplicateFestimExportTimes(times: readonly number[] | undefined, atol = 0, rtol = 1e-5): Array<[number, number]> {
+    const sorted = normalizeFestimExportTimes(times);
+    const pairs: Array<[number, number]> = [];
+    for (let index = 1; index < sorted.length; index += 1) {
+        const previous = sorted[index - 1];
+        const current = sorted[index];
+        if (Math.abs(previous - current) <= atol + rtol * Math.abs(current)) {
+            pairs.push([previous, current]);
+        }
+    }
+    return pairs;
+}
+
+/**
+ * Whether an expression body is non-empty and uses only `t` (no spatial `x`
+ * or temperature `T` reference).
+ * @param expr - Python expression body.
+ * @returns True for a usable time-only expression.
+ */
+export function isTimeOnlyFestimExpression(expr: string): boolean {
+    const trimmed = expr.trim();
+    return trimmed.length > 0 && !/\b[xXT]\b/.test(trimmed);
 }
 
 /**
@@ -864,12 +1060,15 @@ export interface FestimInterface {
     products?: number[];
 }
 
-/** Drift-term definition (Soret, electromigration, or advection; assembled in divergence form). */
+/** Drift class (`SoretTerm`, `ElectromigrationTerm`, `AdvectionTerm`, or `StressDriftTerm`). */
+export type FestimDriftKind = 'soret' | 'electromigration' | 'advection' | 'stress';
+
+/** Drift-term definition (Soret, electromigration, advection, or stress; assembled in divergence form). */
 export interface FestimDriftTerm {
     /** Unique drift-term id. */
     id: number;
     /** Drift class. */
-    kind: 'soret' | 'electromigration' | 'advection';
+    kind: FestimDriftKind;
     /** Human-readable name. */
     name?: string;
     /** Species id this term applies to. */
@@ -886,6 +1085,10 @@ export interface FestimDriftTerm {
     velocity?: FestimVelocityField | FestimCallableValue;
     /** Advection velocity magnitude `|v|` (m/s, for the cell Peclet `Pe = |v|h/D` refinement advisory). */
     velocityMagnitude?: number;
+    /** Partial molar volume `V_H` (m3/mol, stress only; constant or `x`/`t`/`T` callable; `0` is inert). */
+    partialMolarVolume?: number | FestimCallableValue | FestimTCallableValue;
+    /** Hydrostatic stress `σ_h` (Pa, positive in tension, stress only; constant or `x`/`t`/`T` callable; uniform stress is inert). */
+    hydrostaticStress?: number | FestimCallableValue | FestimTCallableValue;
 }
 
 // ============================================================================
@@ -979,9 +1182,11 @@ export interface FestimState {
     temperature: FestimTemperatureDefinition[];
     /** Solver settings. */
     settings: FestimSettings;
+    /** Project-level run configuration (MPI processes and optional hosts; orchestration metadata, not FESTIM `Settings`). */
+    run?: FestimRunConfig;
     /** Exports and post-processing. */
     exports: FestimExport[];
-    /** Hydrogen problem kind (`continuous` by default; `discontinuous` hosts enclosures). */
+    /** Hydrogen problem kind authored in Settings: continuous by default, or discontinuous with per-subdomain spaces and enclosures. */
     problemKind?: FestimProblemKind;
     /** Discontinuous-problem entries (at most one entry). */
     discontinuousProblem?: FestimDiscontinuousProblem[];
@@ -993,7 +1198,7 @@ export interface FestimState {
     enclosures: FestimEnclosure[];
     /** Interfaces. */
     interfaces: FestimInterface[];
-    /** Drift terms (Soret, electromigration, advection). */
+    /** Drift terms (Soret, electromigration, advection, stress). */
     driftTerms: FestimDriftTerm[];
     /** Deprecated alias of `driftTerms` (`advection_terms` accepted with a warning; canonical field is `driftTerms`). */
     advectionTerms?: FestimDriftTerm[];
@@ -1054,6 +1259,7 @@ export interface FestimValidationIssue {
         | 'boundaryConditions'
         | 'temperature'
         | 'settings'
+        | 'run'
         | 'exports'
         | 'enclosures'
         | 'interfaces'
@@ -1139,10 +1345,29 @@ export function createDefaultFestimSettings(): FestimSettings {
         elementDegree: 1,
         elementImmobile: 'CG',
         convergenceCriterion: 'residual',
-        stepsize: { initialValue: 1.0 },
+        stepsize: { initialValue: 1.0, milestoneTolerance: 1e-5 },
+        exportTimeAtol: 0,
+        exportTimeRtol: 1e-5,
         showProgressBar: true,
         petscOptions: { ...FESTIM_DEFAULT_PETSC_OPTIONS }
     };
+}
+
+/**
+ * Sorted, unique volume-subdomain ids. This is the vocabulary a species (or
+ * implicit species) uses to restrict itself in a discontinuous problem.
+ *
+ * @param state - State carrying the subdomain collection.
+ * @returns Volume ids in ascending order.
+ */
+export function volumeSubdomainIds(state: Pick<FestimState, 'subdomains'>): number[] {
+    const ids = new Set<number>();
+    for (const entry of state.subdomains ?? []) {
+        if (entry.kind === 'volume' && Number.isInteger(entry.id) && entry.id !== 0) {
+            ids.add(entry.id);
+        }
+    }
+    return [...ids].sort((a, b) => a - b);
 }
 
 /** Create a default empty {@link FestimState} with solver-settings defaults. */
@@ -1167,6 +1392,7 @@ export function createDefaultFestimState(): FestimState {
         boundaryConditions: [],
         temperature: [],
         settings: createDefaultFestimSettings(),
+        run: { processes: 1 },
         exports: [],
         enclosures: [],
         interfaces: [],
@@ -1855,6 +2081,514 @@ function validateMeshEntries(state: FestimState, issues: FestimValidationIssue[]
     }
 }
 
+/**
+ * Normalized problem family read from raw state. Accepts the schema spellings
+ * and the upstream class-name spellings (`HydrogenTransportProblemDiscontinuous`,
+ * `…ChangeVar`) so hand-written and generated projects resolve alike.
+ */
+function readProblemKind(state: FestimState): string {
+    const raw = (state as unknown as Record<string, unknown>)['problemKind'];
+    if (raw === undefined || raw === null) {
+        return 'continuous';
+    }
+    if (typeof raw !== 'string') {
+        return String(raw);
+    }
+    const compact = raw.trim().toLowerCase().replace(/[-_]/g, '');
+    if (compact.includes('changevar')) {
+        return 'changevar';
+    }
+    if (compact.includes('discontinuous')) {
+        return 'discontinuous';
+    }
+    if (compact.includes('continuous')) {
+        return 'continuous';
+    }
+    return raw.trim();
+}
+
+/** Mesh topological dimension used by codimension rules (undefined when the state cannot tell). */
+function meshDimensionForValidation(state: FestimState): number | undefined {
+    const mesh = Array.isArray(state.mesh) && state.mesh[0] !== undefined ? state.mesh[0] : undefined;
+    if (mesh === undefined) {
+        return undefined;
+    }
+    if (mesh.meshDimension !== undefined && Number.isInteger(mesh.meshDimension) && mesh.meshDimension >= 1 && mesh.meshDimension <= 3) {
+        return mesh.meshDimension;
+    }
+    if (mesh.kind === 'mesh1d' || (Array.isArray(mesh.blocks) && mesh.blocks.length > 0)) {
+        return 1;
+    }
+    return undefined;
+}
+
+/**
+ * Validate one species-subdomain restriction list for the active problem
+ * family. The discontinuous family requires a non-empty list of unique volume
+ * ids; the continuous family refuses an authored restriction.
+ */
+function validateSpeciesSubdomainRestriction(
+    entry: { id?: number; name?: string; subdomains?: unknown },
+    path: string,
+    category: FestimValidationIssue['category'],
+    codePrefix: string,
+    problemKind: string,
+    volumeIds: Set<number>,
+    issues: FestimValidationIssue[]
+): void {
+    const raw = entry.subdomains;
+    const label = typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name : path;
+    if (problemKind !== 'discontinuous') {
+        if (Array.isArray(raw) && raw.length > 0) {
+            issues.push({
+                severity: 'error',
+                category,
+                code: `${codePrefix}.subdomains-require-discontinuous`,
+                message: `${label} restricts subdomains; only the discontinuous problem family supports per-subdomain species.`,
+                path: `${path}.subdomains`,
+                suggestion: 'Select the discontinuous problem family, or remove the subdomain restriction.'
+            });
+        }
+        return;
+    }
+    if (raw === undefined) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: `${codePrefix}.subdomains-required`,
+            message: `${label} must list its volume subdomains in a discontinuous problem.`,
+            path,
+            suggestion: 'Give the species a non-empty list of volume subdomain ids (Use all volumes fills it).'
+        });
+        return;
+    }
+    if (!Array.isArray(raw)) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: `${codePrefix}.subdomains-type`,
+            message: `${label} subdomains must be a list of volume subdomain ids.`,
+            path: `${path}.subdomains`,
+            suggestion: 'Give subdomains as a list of volume subdomain ids.'
+        });
+        return;
+    }
+    if (raw.length === 0) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: `${codePrefix}.subdomains-required`,
+            message: `${label} must list at least one volume subdomain in a discontinuous problem.`,
+            path: `${path}.subdomains`,
+            suggestion: 'Select at least one volume subdomain (Use all volumes fills the list).'
+        });
+        return;
+    }
+    const seen = new Set<number>();
+    for (const value of raw as unknown[]) {
+        if (!Number.isInteger(value) || (value as number) === 0) {
+            issues.push({
+                severity: 'error',
+                category,
+                code: `${codePrefix}.subdomains-type`,
+                message: `${label} has an invalid subdomain id '${String(value)}'.`,
+                path: `${path}.subdomains`,
+                suggestion: 'Use non-zero integer volume subdomain ids.'
+            });
+            continue;
+        }
+        const id = value as number;
+        if (seen.has(id)) {
+            issues.push({
+                severity: 'error',
+                category,
+                code: `${codePrefix}.subdomains-duplicate`,
+                message: `${label} lists volume subdomain ${id} more than once.`,
+                path: `${path}.subdomains`,
+                suggestion: 'Keep each volume subdomain id once.'
+            });
+        } else {
+            seen.add(id);
+        }
+        if (!volumeIds.has(id)) {
+            issues.push({
+                severity: 'error',
+                category,
+                code: `${codePrefix}.subdomains-unknown`,
+                message: `${label} references unknown volume subdomain ${id}.`,
+                path: `${path}.subdomains`,
+                suggestion: 'Pick defined volume subdomain ids.'
+            });
+        }
+    }
+}
+
+/**
+ * Validate the problem-family contract: change-of-variable refusal, the
+ * discontinuous family gate for enclosures/interfaces/manifolds, and species
+ * subdomain restrictions. Mirrors `_check_problem_selection` in the Python
+ * service with the same finding codes.
+ */
+function validateProblemSelection(state: FestimState, issues: FestimValidationIssue[]): void {
+    const problemKind = readProblemKind(state);
+    if (problemKind === 'changevar') {
+        issues.push({
+            severity: 'error',
+            category: 'general',
+            code: 'problem.changevar-refused',
+            message:
+                'HydrogenTransportProblemDiscontinuousChangeVar is not supported; it solves in the change-of-variable theta and is deprecated upstream.',
+            path: 'problemKind',
+            suggestion: 'Use HydrogenTransportProblemDiscontinuous (solving in concentration) for discontinuous problems.'
+        });
+        return;
+    }
+    const hasEnclosures = Array.isArray(state.enclosures) && state.enclosures.length > 0;
+    const hasInterfaces = Array.isArray(state.interfaces) && state.interfaces.length > 0;
+    const hasManifolds = Array.isArray(state.subdomains) && state.subdomains.some((entry) => entry.dim !== undefined);
+    if (problemKind !== 'discontinuous') {
+        if (hasEnclosures) {
+            issues.push({
+                severity: 'error',
+                category: 'enclosures',
+                code: 'enclosures.requires-discontinuous',
+                message:
+                    'Gas enclosures are not supported by HydrogenTransportProblem. Use festim.HydrogenTransportProblemDiscontinuous instead, which solves a blocked system the enclosure pressures can be added to.',
+                path: 'enclosures',
+                suggestion: 'Switch the problem family to discontinuous to host enclosures.'
+            });
+        }
+        if (hasInterfaces) {
+            issues.push({
+                severity: 'error',
+                category: 'interfaces',
+                code: 'interfaces.requires-discontinuous',
+                message:
+                    'Interfaces are not supported by HydrogenTransportProblem. Use festim.HydrogenTransportProblemDiscontinuous instead, which solves per-subdomain spaces with species subdomain restriction.',
+                path: 'interfaces',
+                suggestion: 'Switch the problem family to discontinuous to couple interfaces.'
+            });
+        }
+        if (hasManifolds) {
+            issues.push({
+                severity: 'error',
+                category: 'subdomains',
+                code: 'subdomains.manifold-requires-discontinuous',
+                message:
+                    'Codimensional manifolds are not supported by HydrogenTransportProblem. Use festim.HydrogenTransportProblemDiscontinuous instead, which solves mixed-dimensional assembly with per-subdomain spaces.',
+                path: 'subdomains',
+                suggestion: 'Switch the problem family to discontinuous to author manifolds.'
+            });
+        }
+    }
+    const volumeIds = idSets(state).volumeIds;
+    if (Array.isArray(state.species)) {
+        for (const species of state.species) {
+            validateSpeciesSubdomainRestriction(
+                species,
+                `species.${species.id ?? '?'}`,
+                'species',
+                'species',
+                problemKind,
+                volumeIds,
+                issues
+            );
+        }
+    }
+    if (Array.isArray(state.implicitSpecies)) {
+        for (const entry of state.implicitSpecies) {
+            validateSpeciesSubdomainRestriction(
+                entry,
+                `implicitSpecies.${entry.id ?? '?'}`,
+                'implicitSpecies',
+                'implicitSpecies',
+                problemKind,
+                volumeIds,
+                issues
+            );
+        }
+    }
+}
+
+/** Validate one solver tolerance value (positive constant or `t`-only callable). */
+function validateToleranceValue(value: unknown, path: string, code: string, issues: FestimValidationIssue[]): void {
+    if (isFiniteNumber(value)) {
+        if (value <= 0) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code,
+                message: `${path} must be positive.`,
+                path,
+                suggestion: 'Use a positive tolerance (atol 1e10 and rtol 1e-10 are common starting points).'
+            });
+        }
+        return;
+    }
+    if (isTCallableValue(value)) {
+        if (!callableExprOk(value)) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code,
+                message: `${path} has an empty callable expression.`,
+                path,
+                suggestion: 'Enter a t-only expression such as `1e10 if t < 100 else 1e8`.'
+            });
+        } else if (!isTimeOnlyFestimExpression((value as FestimTCallableValue).expr)) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code,
+                message: `${path} must be a function of t only; x and T are not allowed.`,
+                path,
+                suggestion: 'Use a t-only expression; spatial forms stay outside the tolerance vocabulary.'
+            });
+        }
+        return;
+    }
+    issues.push({
+        severity: 'error',
+        category: 'settings',
+        code,
+        message: `${path} must be a positive number or a time-only callable.`,
+        path,
+        suggestion: 'Use a constant tolerance or a `{ kind: tCallable, expr }` descriptor.'
+    });
+}
+
+/** Validate one authored stepsize controller against the FESTIM constructor rules. */
+function validateStepsize(stepsize: FestimStepsize, issues: FestimValidationIssue[]): void {
+    const stepsizePath = 'settings.stepsize';
+    if (stepsize.growthFactor !== undefined) {
+        if (!isFiniteNumber(stepsize.growthFactor) || stepsize.growthFactor <= 1) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-stepsize-growth',
+                message: 'stepsize.growthFactor must be a finite number > 1.',
+                path: `${stepsizePath}.growthFactor`,
+                suggestion: 'Use a growth factor above 1 (for example 1.2).'
+            });
+        }
+    }
+    if (stepsize.cutbackFactor !== undefined) {
+        if (!isFiniteNumber(stepsize.cutbackFactor) || stepsize.cutbackFactor <= 0 || stepsize.cutbackFactor >= 1) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-stepsize-cutback',
+                message: 'stepsize.cutbackFactor must satisfy 0 < value < 1.',
+                path: `${stepsizePath}.cutbackFactor`,
+                suggestion: 'Use a cutback factor between 0 and 1 (for example 0.5).'
+            });
+        }
+    }
+    if (stepsize.targetNbIterations !== undefined) {
+        if (!Number.isInteger(stepsize.targetNbIterations) || stepsize.targetNbIterations < 1) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-stepsize-target',
+                message: 'stepsize.targetNbIterations must be an integer >= 1.',
+                path: `${stepsizePath}.targetNbIterations`,
+                suggestion: 'Use a positive Newton-iteration target (for example 4).'
+            });
+        }
+    }
+    if (stepsize.maxStepsize !== undefined) {
+        if (isFiniteNumber(stepsize.maxStepsize)) {
+            if (stepsize.maxStepsize <= 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-stepsize-max',
+                    message: 'stepsize.maxStepsize must be positive.',
+                    path: `${stepsizePath}.maxStepsize`,
+                    suggestion: 'Use a positive maximum timestep.'
+                });
+            } else if (isFiniteNumber(stepsize.initialValue) && stepsize.maxStepsize < stepsize.initialValue) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'stepsize.max-below-initial',
+                    message: 'stepsize.maxStepsize cannot be smaller than stepsize.initialValue.',
+                    path: `${stepsizePath}.maxStepsize`,
+                    suggestion: 'Raise the maximum timestep or lower the initial timestep.'
+                });
+            }
+        } else if (isTCallableValue(stepsize.maxStepsize)) {
+            if (!callableExprOk(stepsize.maxStepsize)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-stepsize-max',
+                    message: 'stepsize.maxStepsize has an empty callable expression.',
+                    path: `${stepsizePath}.maxStepsize`,
+                    suggestion: 'Enter a t-only expression such as `1.0 if t < 10 else 10.0`.'
+                });
+            } else if (!isTimeOnlyFestimExpression((stepsize.maxStepsize as FestimTCallableValue).expr)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-stepsize-max',
+                    message: 'stepsize.maxStepsize must be a function of t only; x and T are not allowed.',
+                    path: `${stepsizePath}.maxStepsize`,
+                    suggestion: 'Use a t-only expression; FESTIM calls the maximum-stepsize callable with time.'
+                });
+            }
+        } else {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-stepsize-max',
+                message: 'stepsize.maxStepsize must be a positive number or a time-only callable.',
+                path: `${stepsizePath}.maxStepsize`,
+                suggestion: 'Use a constant maximum timestep or a `{ kind: tCallable, expr }` descriptor.'
+            });
+        }
+    }
+    if (stepsize.milestones !== undefined) {
+        if (!Array.isArray(stepsize.milestones)) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-stepsize-milestones',
+                message: 'stepsize.milestones must be a list of positive times.',
+                path: `${stepsizePath}.milestones`,
+                suggestion: 'Give positive milestone times in seconds.'
+            });
+        } else {
+            const values: number[] = [];
+            for (const value of stepsize.milestones) {
+                if (!isFiniteNumber(value) || value <= 0) {
+                    issues.push({
+                        severity: 'error',
+                        category: 'settings',
+                        code: 'invalid-stepsize-milestones',
+                        message: 'Every stepsize milestone must be a finite positive time.',
+                        path: `${stepsizePath}.milestones`,
+                        suggestion: 'Remove non-positive milestones; times are in seconds.'
+                    });
+                    continue;
+                }
+                values.push(value);
+            }
+            const sorted = [...values].sort((a, b) => a - b);
+            for (let index = 1; index < sorted.length; index += 1) {
+                if (sorted[index] === sorted[index - 1]) {
+                    issues.push({
+                        severity: 'warning',
+                        category: 'settings',
+                        code: 'stepsize.milestone-duplicate',
+                        message: `Milestone ${sorted[index]} is listed more than once.`,
+                        path: `${stepsizePath}.milestones`,
+                        suggestion: 'Keep each milestone time once; the generator emits a sorted, unique list.'
+                    });
+                } else if (sorted[index] - sorted[index - 1] <= 1e-5 * Math.max(Math.abs(sorted[index]), Math.abs(sorted[index - 1]), 1)) {
+                    issues.push({
+                        severity: 'warning',
+                        category: 'settings',
+                        code: 'stepsize.milestone-overlap',
+                        message: `Milestones ${sorted[index - 1]} and ${sorted[index]} are within the 1e-5 matching tolerance.`,
+                        path: `${stepsizePath}.milestones`,
+                        suggestion: 'Space milestones apart, or tighten the milestone tolerance if the solver must distinguish them.'
+                    });
+                }
+            }
+            if (values.length > 0 && !supportsFestimMilestones(stepsize)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'stepsize.milestones-not-adaptive',
+                    message: 'Milestones require adaptive stepsize: set both growthFactor and cutbackFactor.',
+                    path: `${stepsizePath}.milestones`,
+                    suggestion: 'Set growthFactor > 1 and 0 < cutbackFactor < 1, or remove the milestones.'
+                });
+            }
+        }
+    }
+    if (isAdaptiveFestimStepsize(stepsize) && !supportsFestimMilestones(stepsize)) {
+        issues.push({
+            severity: 'warning',
+            category: 'settings',
+            code: 'stepsize.partial-adaptive',
+            message: 'Adaptive stepsize needs both growthFactor and cutbackFactor; FESTIM cannot adapt with only one input.',
+            path: stepsizePath,
+            suggestion: 'Set both factors (and optionally targetNbIterations) for a complete adaptive controller.'
+        });
+    }
+}
+
+/** Validate one project run configuration (orchestration metadata, not solver settings). */
+function validateRunConfig(run: unknown, issues: FestimValidationIssue[]): void {
+    if (typeof run !== 'object' || run === null || Array.isArray(run)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-config',
+            message: 'run must be an object with an optional process count and host list.',
+            path: 'run',
+            suggestion: 'Use `{ "processes": 1 }` or remove the section.'
+        });
+        return;
+    }
+    const record = run as Record<string, unknown>;
+    const processes = record['processes'];
+    if (processes !== undefined) {
+        if (typeof processes !== 'number' || !Number.isInteger(processes) || processes < 1 || processes > FESTIM_MAX_MPI_PROCESSES) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-processes',
+                message: `run.processes must be an integer between 1 and ${FESTIM_MAX_MPI_PROCESSES}.`,
+                path: 'run.processes',
+                suggestion: 'Use 1 for a plain Python launch or a local MPI rank count up to 128.'
+            });
+        }
+    }
+    const hosts = record['hosts'];
+    if (hosts !== undefined) {
+        if (!Array.isArray(hosts)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-hosts',
+                message: 'run.hosts must be a list of host names.',
+                path: 'run.hosts',
+                suggestion: 'Use a list of trimmed, unique host names.'
+            });
+        } else {
+            const seen = new Set<string>();
+            for (const host of hosts) {
+                if (typeof host !== 'string' || host.trim().length === 0 || host !== host.trim()) {
+                    issues.push({
+                        severity: 'error',
+                        category: 'run',
+                        code: 'invalid-run-hosts',
+                        message: 'Every run host must be a non-empty, trimmed host name.',
+                        path: 'run.hosts',
+                        suggestion: 'Remove empty entries and surrounding whitespace.'
+                    });
+                    continue;
+                }
+                if (seen.has(host)) {
+                    issues.push({
+                        severity: 'error',
+                        category: 'run',
+                        code: 'invalid-run-hosts',
+                        message: `Host '${host}' is listed more than once.`,
+                        path: 'run.hosts',
+                        suggestion: 'Keep each MPI host once.'
+                    });
+                } else {
+                    seen.add(host);
+                }
+            }
+        }
+    }
+}
+
 /** Validate volume and surface subdomains (1D helpers or locator predicates on hand-built meshes). */
 function validateSubdomainEntries(state: FestimState, issues: FestimValidationIssue[]): void {
     if (!Array.isArray(state.subdomains)) {
@@ -1868,17 +2602,48 @@ function validateSubdomainEntries(state: FestimState, issues: FestimValidationIs
             }
         }
     }
+    const meshDim = meshDimensionForValidation(state);
     for (const subdomain of state.subdomains) {
         const subdomainPath = `subdomains.${subdomain.id ?? '?'}`;
         if ((subdomain as FestimSubdomain).dim !== undefined) {
-            issues.push({
-                severity: 'error',
-                category: 'subdomains',
-                code: 'unsupported-manifold',
-                message: `Subdomain ${subdomainPath} sets dim; manifolds are not yet supported.`,
-                path: subdomainPath,
-                suggestion: 'Use a bulk volume or boundary surface subdomain.'
-            });
+            const dim = (subdomain as FestimSubdomain).dim as number;
+            if (!Number.isInteger(dim)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'subdomains',
+                    code: 'subdomains.dim-type',
+                    message: `Subdomain ${subdomainPath} has a non-integer dim.`,
+                    path: subdomainPath,
+                    suggestion: 'Give dim as an integer (mesh_dim-1 for a codim-1 manifold).'
+                });
+            } else if (dim < 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'subdomains',
+                    code: 'subdomains.dim-negative',
+                    message: `Subdomain ${subdomainPath} has a negative dim ${dim}.`,
+                    path: subdomainPath,
+                    suggestion: 'Give a non-negative dim.'
+                });
+            } else if (meshDim !== undefined) {
+                const codim = meshDim - dim;
+                const allowed = subdomain.kind === 'volume' ? [0, 1] : [1, 2];
+                if (!allowed.includes(codim)) {
+                    issues.push({
+                        severity: 'error',
+                        category: 'subdomains',
+                        code: 'subdomains.codim',
+                        message: `Subdomain ${subdomainPath} has dim=${dim} in a mesh of dimension ${meshDim}, ie. codimension ${codim}. Only ${allowed.join(
+                            ' and '
+                        )} are supported for a ${subdomain.kind}.`,
+                        path: subdomainPath,
+                        suggestion:
+                            subdomain.kind === 'volume'
+                                ? 'Give dim as mesh_dim or mesh_dim-1 for a codim-0/codim-1 volume.'
+                                : 'Give dim as mesh_dim-1 or mesh_dim-2 for a codim-1/codim-2 surface.'
+                    });
+                }
+            }
         }
         if (subdomain.locator !== undefined) {
             const locator = subdomain.locator;
@@ -1979,6 +2744,51 @@ function validateSubdomainEntries(state: FestimState, issues: FestimValidationIs
                     path: `${subdomainPath}.x`,
                     suggestion: 'Use a finite surface position in metres.'
                 });
+            }
+        }
+    }
+    const facetIds = new Set<number>();
+    for (const entry of state.subdomains) {
+        if (entry.kind !== 'surface' || entry.dim !== undefined) {
+            continue;
+        }
+        if (Number.isInteger(entry.id)) {
+            facetIds.add(entry.id);
+        }
+    }
+    for (const entry of state.subdomains) {
+        if (entry.dim === undefined || !Number.isInteger(entry.id)) {
+            continue;
+        }
+        if (facetIds.has(entry.id)) {
+            issues.push({
+                severity: 'error',
+                category: 'subdomains',
+                code: 'subdomains.facet-duplicate',
+                message: `Subdomain id ${entry.id} is not unique; codim-1 manifolds and surface subdomains share the facet namespace.`,
+                path: `subdomains.${entry.id}`,
+                suggestion: 'Make facet ids unique across manifolds, interfaces, and surfaces.'
+            });
+        } else {
+            facetIds.add(entry.id);
+        }
+    }
+    if (Array.isArray(state.interfaces)) {
+        for (const entry of state.interfaces) {
+            if (!Number.isInteger(entry.id)) {
+                continue;
+            }
+            if (facetIds.has(entry.id)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'interfaces',
+                    code: 'subdomains.facet-duplicate',
+                    message: `Interface id ${entry.id} is not unique; codim-1 manifolds, interfaces, and surfaces share the facet namespace.`,
+                    path: `interfaces.${entry.id}`,
+                    suggestion: 'Make facet ids unique across manifolds, interfaces, and surfaces.'
+                });
+            } else {
+                facetIds.add(entry.id);
             }
         }
     }
@@ -2362,16 +3172,6 @@ function validateSpeciesEntries(state: FestimState, issues: FestimValidationIssu
                 suggestion: 'Mark the species mobile or immobile.'
             });
         }
-        if (Array.isArray(species.subdomains) && species.subdomains.length > 0) {
-            issues.push({
-                severity: 'error',
-                category: 'species',
-                code: 'unsupported-species-subdomains',
-                message: `Species ${speciesPath} restricts subdomains; discontinuous problems are not yet supported.`,
-                path: `${speciesPath}.subdomains`,
-                suggestion: 'Remove the subdomain restriction.'
-            });
-        }
     }
 }
 
@@ -2540,16 +3340,6 @@ function validateImplicitSpeciesEntries(state: FestimState, issues: FestimValida
                     });
                 }
             }
-        }
-        if (Array.isArray(entry.subdomains) && entry.subdomains.length > 0) {
-            issues.push({
-                severity: 'error',
-                category: 'implicitSpecies',
-                code: 'unsupported-species-subdomains',
-                message: `Implicit species ${entryPath} restricts subdomains; discontinuous problems are not yet supported.`,
-                path: `${entryPath}.subdomains`,
-                suggestion: 'Remove the subdomain restriction.'
-            });
         }
     }
 }
@@ -3541,6 +4331,21 @@ function validateExportEntries(state: FestimState, issues: FestimValidationIssue
         'temperatureexport'
     ]);
     const fieldFormats = new Set<string>(['vtx', 'vtkhdf', 'xdmf', 'checkpoint']);
+    const derivedKinds = new Set<string>([
+        'totalvolume',
+        'averagevolume',
+        'maximumvolume',
+        'minimumvolume',
+        'totalsurface',
+        'averagesurface',
+        'maximumsurface',
+        'minimumsurface',
+        'surfaceflux',
+        'customquantity',
+        'gaspressure'
+    ]);
+    const mesh = Array.isArray(state.mesh) ? state.mesh[0] : undefined;
+    const coordinateSystem = mesh?.coordinateSystem ?? 'cartesian';
     for (const exp of state.exports) {
         const exportPath = `exports.${exp.id ?? '?'}`;
         const normalized = normalizeExportKind(exp.kind);
@@ -3555,6 +4360,16 @@ function validateExportEntries(state: FestimState, issues: FestimValidationIssue
             });
             continue;
         }
+        if (coordinateSystem !== 'cartesian' && derivedKinds.has(normalized) && normalized !== 'surfaceflux') {
+            issues.push({
+                severity: 'error',
+                category: 'exports',
+                code: 'exports.non-cartesian-derived',
+                message: `Export ${exportPath} is a derived quantity, which FESTIM does not implement on ${coordinateSystem} meshes. SurfaceFlux is the only derived export allowed outside Cartesian.`,
+                path: exportPath,
+                suggestion: 'Use SurfaceFlux, a Profile1D/SpeciesExport/TemperatureExport field file, or a Cartesian mesh.'
+            });
+        }
         if (normalized === 'gaspressure') {
             issues.push({
                 severity: 'error',
@@ -3565,6 +4380,78 @@ function validateExportEntries(state: FestimState, issues: FestimValidationIssue
                 suggestion: 'Remove the GasPressure export until enclosures are supported.'
             });
             continue;
+        }
+        const rawTimes = (exp as unknown as Record<string, unknown>)['times'];
+        let exportTimes: number[] = [];
+        if (rawTimes !== undefined) {
+            if (!Array.isArray(rawTimes) || rawTimes.some((time) => typeof time !== 'number' || !Number.isFinite(time) || time <= 0)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'exports',
+                    code: 'exports.invalid-times',
+                    message: `Export ${exportPath} has an invalid export-time list.`,
+                    path: `${exportPath}.times`,
+                    suggestion: 'Use finite positive times in seconds (comma-separated in the editor); empty means every step.'
+                });
+            } else {
+                exportTimes = rawTimes as number[];
+                const normalizedTimes = normalizeFestimExportTimes(exportTimes);
+                if (normalizedTimes.length !== exportTimes.length || normalizedTimes.some((time, index) => time !== exportTimes[index])) {
+                    issues.push({
+                        severity: 'warning',
+                        category: 'exports',
+                        code: 'exports.unsorted-times',
+                        message: `Export ${exportPath} stores unsorted or duplicate export times.`,
+                        path: `${exportPath}.times`,
+                        suggestion: 'The editor sorts and dedupes times automatically; save the case again to normalize them.'
+                    });
+                }
+                const settings = state.settings;
+                const nearDuplicates = nearDuplicateFestimExportTimes(
+                    exportTimes,
+                    settings?.exportTimeAtol ?? 0,
+                    settings?.exportTimeRtol ?? 1e-5
+                );
+                if (nearDuplicates.length > 0) {
+                    const [first, second] = nearDuplicates[0];
+                    issues.push({
+                        severity: 'warning',
+                        category: 'exports',
+                        code: 'exports.near-duplicate-times',
+                        message: `Export ${exportPath} has times ${first} and ${second} within the export-time tolerance; FESTIM matches them to the same step.`,
+                        path: `${exportPath}.times`,
+                        suggestion: 'Keep distinct times separated by more than exportTimeAtol + exportTimeRtol*|t|.'
+                    });
+                }
+            }
+        }
+        if (
+            normalized === 'customfieldexport' &&
+            state.problemKind === 'discontinuous' &&
+            (exp.subdomainId !== undefined || exp.volumeId !== undefined || exp.surfaceId !== undefined)
+        ) {
+            if (exportTimes.length > 0) {
+                issues.push({
+                    severity: 'warning',
+                    category: 'exports',
+                    code: 'exports.mixed-domain-times',
+                    message: `Export ${exportPath} sets times on a mixed-domain CustomFieldExport. FESTIM evaluates mixed-domain custom fields on a submesh, where a time-dependent expression is unsupported (dolfinx#3207); times only select write steps.`,
+                    path: `${exportPath}.times`,
+                    suggestion:
+                        'Keep the custom-field expression independent of t; times cannot add time dependence to a mixed-domain field.'
+                });
+            }
+            const expression = exp.expression;
+            if (typeof expression === 'string' && /\bt\b/.test(expression)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'exports',
+                    code: 'exports.mixed-domain-time-expression',
+                    message: `Export ${exportPath} uses t in a mixed-domain CustomFieldExport. FESTIM cannot evaluate a time-dependent expression on a submesh (dolfinx#3207).`,
+                    path: `${exportPath}.expression`,
+                    suggestion: 'Remove t from the expression, or export a species/temperature field instead.'
+                });
+            }
         }
         if (exp.speciesId !== undefined) {
             if (!Number.isInteger(exp.speciesId) || !speciesIds.has(exp.speciesId)) {
@@ -3957,7 +4844,7 @@ function validateRegionLinks(state: FestimState, issues: FestimValidationIssue[]
     }
 }
 
-/** Validate one drift term (Soret / electromigration / advection in divergence form). */
+/** Validate one drift term (Soret / electromigration / advection / stress in divergence form). */
 function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[]): void {
     const legacy = (state as unknown as Record<string, unknown>)['advectionTerms'] as FestimDriftTerm[] | undefined;
     const legacyList = Array.isArray(legacy) ? legacy : undefined;
@@ -4025,6 +4912,19 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
                 path: `${termPath}.subdomainId`,
                 suggestion: 'Pick a defined volume subdomain.'
             });
+        }
+        if (term.subdomainId !== undefined) {
+            const target = (state.subdomains ?? []).find((entry) => entry.kind === 'volume' && entry.id === term.subdomainId);
+            if (target?.dim === 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'driftTerms',
+                    code: 'drift.terms.point-manifold',
+                    message: `Drift term ${termPath} targets a point manifold (dim=0), which carries storage and reactions but no tangential transport.`,
+                    path: termPath,
+                    suggestion: 'Move the drift term to a higher-dimensional manifold, or remove it.'
+                });
+            }
         }
         if (term.kind === 'soret') {
             const qStar = numericField(term, 'qStar', 'q_star', 'Q_star', 'qstar');
@@ -4139,6 +5039,92 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
                     suggestion: 'Use a constant or callable potential in V.'
                 });
             }
+        } else if (term.kind === 'stress') {
+            // Stress-assisted diffusion: `J = -D ∇c + D c V_H/(R T) ∇σ_h`.
+            const stressFieldOk = (value: unknown): boolean => {
+                if (typeof value === 'number') {
+                    return Number.isFinite(value);
+                }
+                if (isTCallableValue(value)) {
+                    return !containsSpatialOrThermalVariable(value.expr);
+                }
+                return callableExprOk(value);
+            };
+            // A constant (or time-only) stress has no spatial gradient, so the term is inert.
+            const stressIsUniform = (value: unknown): boolean => {
+                if (typeof value === 'number') {
+                    return true;
+                }
+                if (isTCallableValue(value)) {
+                    return true;
+                }
+                if (!isCallableValue(value)) {
+                    return false;
+                }
+                const args = callableArgs(value);
+                if (args !== undefined) {
+                    return args.every((arg) => arg === 't');
+                }
+                return !/\b[xT]\b/.test(value.expr ?? '');
+            };
+            const partialMolarVolume = valueField(term, 'partialMolarVolume', 'partial_molar_volume');
+            if (partialMolarVolume === undefined) {
+                issues.push({
+                    severity: 'error',
+                    category: 'driftTerms',
+                    code: 'missing-partial-molar-volume',
+                    message: `Stress drift term ${termPath} is missing the partial molar volume V_H.`,
+                    path: `${termPath}.partialMolarVolume`,
+                    suggestion: 'Provide V_H in m3/mol (for example 2.0e-6 for hydrogen in iron).'
+                });
+            } else if (!stressFieldOk(partialMolarVolume)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'driftTerms',
+                    code: 'invalid-partial-molar-volume',
+                    message: `Stress drift term ${termPath} has an invalid partial molar volume.`,
+                    path: `${termPath}.partialMolarVolume`,
+                    suggestion: 'Use a finite V_H in m3/mol or a callable of x, t, and/or T.'
+                });
+            } else if (typeof partialMolarVolume === 'number' && partialMolarVolume === 0) {
+                issues.push({
+                    severity: 'warning',
+                    category: 'driftTerms',
+                    code: 'zero-velocity',
+                    message: `Stress drift term ${termPath} has zero drift velocity (V_H = 0).`,
+                    path: `${termPath}.partialMolarVolume`,
+                    suggestion: 'Use a non-zero partial molar volume.'
+                });
+            }
+            const hydrostaticStress = valueField(term, 'hydrostaticStress', 'hydrostatic_stress');
+            if (hydrostaticStress === undefined) {
+                issues.push({
+                    severity: 'error',
+                    category: 'driftTerms',
+                    code: 'missing-hydrostatic-stress',
+                    message: `Stress drift term ${termPath} is missing the hydrostatic stress σ_h.`,
+                    path: `${termPath}.hydrostaticStress`,
+                    suggestion: 'Provide σ_h in Pa, positive in tension, from a mechanics solve or a callable.'
+                });
+            } else if (!stressFieldOk(hydrostaticStress)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'driftTerms',
+                    code: 'invalid-hydrostatic-stress',
+                    message: `Stress drift term ${termPath} has an invalid hydrostatic stress.`,
+                    path: `${termPath}.hydrostaticStress`,
+                    suggestion: 'Use a finite σ_h in Pa or a callable of x, t, and/or T.'
+                });
+            } else if (stressIsUniform(hydrostaticStress)) {
+                issues.push({
+                    severity: 'warning',
+                    category: 'driftTerms',
+                    code: 'uniform-stress',
+                    message: `Stress drift term ${termPath} has no stress gradient (σ_h is spatially uniform); the term is inert.`,
+                    path: `${termPath}.hydrostaticStress`,
+                    suggestion: 'Give σ_h as a function of x, or pass the hydrostatic part of a mechanics stress field.'
+                });
+            }
         } else if (term.kind === 'advection') {
             const velocity = valueField(term, 'velocity') as FestimVelocityField | FestimCallableValue | undefined;
             if (velocity === undefined) {
@@ -4244,7 +5230,7 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
                 code: 'unsupported-drift-kind',
                 message: `Drift term ${termPath} uses kind '${term.kind}'.`,
                 path: termPath,
-                suggestion: 'Use soret, electromigration, or advection.'
+                suggestion: 'Use soret, electromigration, advection, or stress.'
             });
         }
     }
@@ -4261,13 +5247,13 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
     }
 }
 
-/** Validate checkpoint imports (`read_function_from_file` temperature and initial conditions). */
+/** Validate checkpoint imports (`read_function_from_file` temperature, initial conditions, and sources). */
 function validateCheckpointImport(
     checkpoint: FestimCheckpointImport | undefined,
     path: string,
     category: FestimValidationIssue['category'],
     issues: FestimValidationIssue[],
-    sourceFormat?: string
+    options?: { sourceFormat?: string; requireName?: boolean }
 ): void {
     if (checkpoint === undefined) {
         return;
@@ -4283,8 +5269,8 @@ function validateCheckpointImport(
         });
         return;
     }
-    const format = (sourceFormat ?? '').toLowerCase();
-    const filename = checkpoint.filename.toLowerCase();
+    const format = (options?.sourceFormat ?? '').toLowerCase();
+    const filename = checkpoint.filename.trim().toLowerCase();
     if (FESTIM_VIZ_FORMATS.has(format) || filename.endsWith('.xdmf') || filename.endsWith('.vtkhdf') || filename.endsWith('.vtx')) {
         issues.push({
             severity: 'error',
@@ -4297,6 +5283,26 @@ function validateCheckpointImport(
         });
         return;
     }
+    if (!filename.endsWith('.bp') && !filename.endsWith('.h5')) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: 'invalid-checkpoint-file',
+            message: `Checkpoint ${path} does not point at a .bp or .h5 file.`,
+            path,
+            suggestion: 'Use the checkpoint file written by a format="checkpoint" export (.bp or .h5).'
+        });
+    }
+    if (options?.requireName === true && (typeof checkpoint.name !== 'string' || checkpoint.name.trim().length === 0)) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: 'missing-checkpoint-name',
+            message: `Checkpoint ${path} is missing the stored function name.`,
+            path: `${path}.name`,
+            suggestion: 'Enter the name the function was written under (the species name for concentration restarts).'
+        });
+    }
     if (checkpoint.backend !== undefined && checkpoint.backend !== 'adios2' && checkpoint.backend !== 'h5py') {
         issues.push({
             severity: 'error',
@@ -4305,6 +5311,31 @@ function validateCheckpointImport(
             message: `Checkpoint ${path} uses backend '${checkpoint.backend}'.`,
             path,
             suggestion: 'Use adios2 (.bp) or h5py (.h5).'
+        });
+    } else {
+        const inferred = inferCheckpointBackend(filename);
+        if (checkpoint.backend !== undefined && inferred !== undefined && checkpoint.backend !== inferred) {
+            issues.push({
+                severity: 'error',
+                category,
+                code: 'checkpoint-backend-mismatch',
+                message: `Checkpoint ${path} uses backend '${checkpoint.backend}' for a ${inferred === 'h5py' ? '.h5' : '.bp'} file.`,
+                path: `${path}.backend`,
+                suggestion: `Use ${inferred} for this file, or change the filename extension.`
+            });
+        }
+    }
+    if (
+        checkpoint.timestamp !== undefined &&
+        (typeof checkpoint.timestamp !== 'number' || !Number.isFinite(checkpoint.timestamp) || checkpoint.timestamp < 0)
+    ) {
+        issues.push({
+            severity: 'error',
+            category,
+            code: 'invalid-checkpoint-timestamp',
+            message: `Checkpoint ${path} has an invalid timestamp.`,
+            path: `${path}.timestamp`,
+            suggestion: 'Use a finite timestamp in seconds (>= 0).'
         });
     }
     if (checkpoint.order !== undefined && (!Number.isInteger(checkpoint.order) || checkpoint.order < 0)) {
@@ -4329,7 +5360,7 @@ function validateCheckpointImport(
     }
 }
 
-/** Validate checkpoint entries (temperature checkpoint and initial-condition checkpoints). */
+/** Validate checkpoint entries (temperature, initial-condition, and source checkpoints). */
 function validateCheckpointEntries(state: FestimState, issues: FestimValidationIssue[]): void {
     for (const temperature of state.temperature ?? []) {
         if (temperature.kind !== 'checkpoint') {
@@ -4345,12 +5376,50 @@ function validateCheckpointEntries(state: FestimState, issues: FestimValidationI
             order: temperature.checkpointOrder,
             meshId: temperature.checkpointMeshId
         };
-        validateCheckpointImport(checkpoint, temperaturePath, 'temperature', issues, temperature.checkpointSourceFormat);
+        validateCheckpointImport(checkpoint, temperaturePath, 'temperature', issues, {
+            sourceFormat: temperature.checkpointSourceFormat
+        });
     }
     for (const entry of state.initialConditions ?? []) {
         const entryPath = `initialConditions.${entry.id ?? '?'}`;
         const checkpoint = valueField(entry, 'checkpoint') as FestimCheckpointImport | undefined;
-        validateCheckpointImport(checkpoint, entryPath, 'initialConditions', issues);
+        validateCheckpointImport(checkpoint, entryPath, 'initialConditions', issues, { requireName: true });
+        if (checkpoint !== undefined) {
+            const dependent = valueField(entry, 'speciesDependentValue', 'species_dependent_value');
+            const hasValue = valueField(entry, 'value') !== undefined || (isRecordValue(dependent) && Object.keys(dependent).length > 0);
+            if (hasValue) {
+                issues.push({
+                    severity: 'warning',
+                    category: 'initialConditions',
+                    code: 'checkpoint-value-conflict',
+                    message: `Initial condition ${entryPath} sets both a checkpoint and a value; the checkpoint takes precedence.`,
+                    path: entryPath,
+                    suggestion: 'Remove the unused constant/expression value or the checkpoint.'
+                });
+            }
+        }
+    }
+    for (const source of state.sources ?? []) {
+        const sourcePath = `sources.${source.id ?? '?'}`;
+        const checkpoint = valueField(source, 'checkpoint') as FestimCheckpointImport | undefined;
+        validateCheckpointImport(checkpoint, sourcePath, 'sources', issues, { requireName: true });
+        if (checkpoint !== undefined) {
+            const dependent = valueField(source, 'speciesDependentValue', 'species_dependent_value');
+            const hasValue =
+                valueField(source, 'value') !== undefined ||
+                source.implantation !== undefined ||
+                (isRecordValue(dependent) && Object.keys(dependent).length > 0);
+            if (hasValue) {
+                issues.push({
+                    severity: 'warning',
+                    category: 'sources',
+                    code: 'checkpoint-value-conflict',
+                    message: `Source ${sourcePath} sets both a checkpoint and a value; the checkpoint takes precedence.`,
+                    path: sourcePath,
+                    suggestion: 'Remove the unused value/implantation or the checkpoint.'
+                });
+            }
+        }
     }
 }
 
@@ -4560,26 +5629,6 @@ function validateEnclosureEntries(state: FestimState, issues: FestimValidationIs
     const enclosures = state.enclosures ?? [];
     if (enclosures.length === 0) {
         return;
-    }
-    const problemKind = state.problemKind ?? 'continuous';
-    if (problemKind !== 'continuous' && problemKind !== 'discontinuous') {
-        issues.push({
-            severity: 'error',
-            category: 'enclosures',
-            code: 'invalid-problem-kind',
-            message: `Unknown problem kind '${String(problemKind)}'.`,
-            path: 'problemKind',
-            suggestion: 'Use continuous or discontinuous.'
-        });
-    } else if (problemKind !== 'discontinuous') {
-        issues.push({
-            severity: 'error',
-            category: 'enclosures',
-            code: 'enclosures-require-discontinuous',
-            message: `Enclosures are not supported by HydrogenTransportProblem. Use HydrogenTransportProblemDiscontinuous instead.`,
-            path: 'enclosures',
-            suggestion: 'Switch the problem kind to discontinuous to host enclosures.'
-        });
     }
     if (state.runtimeCapabilities?.hasRealFunctionSpace === false) {
         issues.push({
@@ -5072,12 +6121,14 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
             checkIds(state.discontinuousProblem, 'discontinuousProblem', 'general', issues);
         }
     }
-    if (state.problemKind !== undefined && state.problemKind !== 'continuous' && state.problemKind !== 'discontinuous') {
+    const rawProblemKind = (state as unknown as Record<string, unknown>)['problemKind'];
+    const problemKind = readProblemKind(state);
+    if (rawProblemKind !== undefined && problemKind !== 'continuous' && problemKind !== 'discontinuous' && problemKind !== 'changevar') {
         issues.push({
             severity: 'error',
             category: 'general',
             code: 'invalid-problem-kind',
-            message: `Unknown problem kind '${String(state.problemKind)}'.`,
+            message: `Unknown problem kind '${String(rawProblemKind)}'.`,
             path: 'problemKind',
             suggestion: 'Use continuous or discontinuous.'
         });
@@ -5120,25 +6171,53 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
             suggestion: 'Reset the project to defaults.'
         });
     } else {
-        if (typeof settings.atol !== 'number' || settings.atol <= 0) {
+        if (typeof settings.atol !== 'number' && !isTCallableValue(settings.atol)) {
             issues.push({
                 severity: 'error',
                 category: 'settings',
                 code: 'invalid-atol',
-                message: 'atol must be positive.',
+                message: 'atol must be a positive number or a time-only callable.',
                 path: 'settings.atol',
-                suggestion: 'Use a positive absolute tolerance.'
+                suggestion: 'Use a positive absolute tolerance or a `{ kind: tCallable, expr }` descriptor.'
             });
+        } else {
+            validateToleranceValue(settings.atol, 'settings.atol', 'invalid-atol', issues);
         }
-        if (typeof settings.rtol !== 'number' || settings.rtol <= 0) {
+        if (typeof settings.rtol !== 'number' && !isTCallableValue(settings.rtol)) {
             issues.push({
                 severity: 'error',
                 category: 'settings',
                 code: 'invalid-rtol',
-                message: 'rtol must be positive.',
+                message: 'rtol must be a positive number or a time-only callable.',
                 path: 'settings.rtol',
-                suggestion: 'Use a positive relative tolerance.'
+                suggestion: 'Use a positive relative tolerance or a `{ kind: tCallable, expr }` descriptor.'
             });
+        } else {
+            validateToleranceValue(settings.rtol, 'settings.rtol', 'invalid-rtol', issues);
+        }
+        if (settings.exportTimeAtol !== undefined) {
+            if (!isFiniteNumber(settings.exportTimeAtol) || settings.exportTimeAtol < 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-export-time-atol',
+                    message: 'exportTimeAtol must be a finite number >= 0.',
+                    path: 'settings.exportTimeAtol',
+                    suggestion: 'Use the default 0 for long runs, where a relative window can fire exports early.'
+                });
+            }
+        }
+        if (settings.exportTimeRtol !== undefined) {
+            if (!isFiniteNumber(settings.exportTimeRtol) || settings.exportTimeRtol < 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-export-time-rtol',
+                    message: 'exportTimeRtol must be a finite number >= 0.',
+                    path: 'settings.exportTimeRtol',
+                    suggestion: 'Use a non-negative relative tolerance (1e-5 by default).'
+                });
+            }
         }
         if (!Number.isInteger(settings.maxIterations) || settings.maxIterations < 1) {
             issues.push({
@@ -5271,7 +6350,24 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
                 path: 'settings.stepsize.initialValue',
                 suggestion: 'Set a positive initial timestep.'
             });
+        } else {
+            validateStepsize(settings.stepsize, issues);
         }
+        if (settings.stepsize?.milestoneTolerance !== undefined) {
+            if (!isFiniteNumber(settings.stepsize.milestoneTolerance) || settings.stepsize.milestoneTolerance <= 0) {
+                issues.push({
+                    severity: 'error',
+                    category: 'settings',
+                    code: 'invalid-milestone-tolerance',
+                    message: 'stepsize.milestoneTolerance must be a finite number > 0.',
+                    path: 'settings.stepsize.milestoneTolerance',
+                    suggestion: 'Use the default 1e-5; tighten it when the solver must land exactly on export times.'
+                });
+            }
+        }
+    }
+    if (state.run !== undefined) {
+        validateRunConfig(state.run, issues);
     }
 
     for (const section of ['mesh', 'temperature', 'heatProblem', 'coupledProblem', 'discontinuousProblem'] as const) {
@@ -5295,6 +6391,7 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
     validateMaterialEntries(state, issues);
     validateSpeciesEntries(state, issues);
     validateImplicitSpeciesEntries(state, issues);
+    validateProblemSelection(state, issues);
     validateTrapEntries(state, issues);
     validateReactionEntries(state, issues);
     validateSourceEntries(state, issues);

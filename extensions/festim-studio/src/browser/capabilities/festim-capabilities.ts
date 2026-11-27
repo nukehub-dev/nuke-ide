@@ -57,7 +57,7 @@ import type {
 import { deriveAnnotations, isWithinWorkspace } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
 import { NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { FestimStateManager } from '../festim-state-manager';
-import { FestimState, validateFestimState } from '../../common/festim-state-schema';
+import { FestimState, isTimeOnlyFestimExpression, validateFestimState, volumeSubdomainIds } from '../../common/festim-state-schema';
 import { FestimChangeProposalService, clone as cloneProposalValue, scopeError } from './festim-change-proposal-service';
 import type { FestimChangeScope } from './festim-change-proposal-service';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -108,6 +108,10 @@ export const FESTIM_SETTINGS_PATHS = [
     'stepsize.initialValue',
     'stepsize.growthFactor',
     'stepsize.cutbackFactor',
+    'stepsize.targetNbIterations',
+    'stepsize.maxStepsize',
+    'stepsize.milestones',
+    'stepsize.milestoneTolerance',
     'showProgressBar',
     'logLevel'
 ] as const;
@@ -126,12 +130,16 @@ const SETTINGS_LABELS: Record<FestimSettingsPath, string> = {
     'stepsize.initialValue': 'Stepsize initial value (s)',
     'stepsize.growthFactor': 'Stepsize growth factor',
     'stepsize.cutbackFactor': 'Stepsize cutback factor',
+    'stepsize.targetNbIterations': 'Target Newton iterations',
+    'stepsize.maxStepsize': 'Maximum stepsize (s)',
+    'stepsize.milestones': 'Stepsize milestones (s)',
+    'stepsize.milestoneTolerance': 'Milestone tolerance',
     showProgressBar: 'Show progress bar',
     logLevel: 'Log level'
 };
 
 const MATERIAL_EDITABLE = ['name', 'd0', 'eD', 'kS0', 'eKS', 'solubilityLaw', 'thermalConductivity', 'density', 'heatCapacity'] as const;
-const SPECIES_EDITABLE = ['name', 'mobile'] as const;
+const SPECIES_EDITABLE = ['name', 'mobile', 'subdomains'] as const;
 const BC_EDITABLE = [
     'name',
     'subdomainId',
@@ -438,11 +446,26 @@ function validateSettingsValue(pathString: FestimSettingsPath, value: unknown): 
     switch (pathString) {
         case 'atol':
         case 'rtol':
+            if (isFiniteNumber(value) && value > 0) {
+                return undefined;
+            }
+            if (isTimeOnlyDescriptor(value)) {
+                return undefined;
+            }
+            return `${pathString} must be a positive number or a t-only callable descriptor ({ kind: "tCallable", expr }).`;
         case 'finalTime':
         case 'stepsize.initialValue':
-            return isFiniteNumber(value) && value > 0 ? undefined : `${pathString} must be a finite number greater than 0.`;
+        case 'stepsize.maxStepsize':
+            if (isFiniteNumber(value) && value > 0) {
+                return undefined;
+            }
+            if (pathString === 'stepsize.maxStepsize' && isTimeOnlyDescriptor(value)) {
+                return undefined;
+            }
+            return `${pathString} must be a finite number greater than 0${pathString === 'stepsize.maxStepsize' ? ' or a t-only callable descriptor' : ''}.`;
         case 'maxIterations':
         case 'elementDegree':
+        case 'stepsize.targetNbIterations':
             return isPositiveInteger(value) ? undefined : `${pathString} must be an integer greater than or equal to 1.`;
         case 'transient':
         case 'showProgressBar':
@@ -454,11 +477,30 @@ function validateSettingsValue(pathString: FestimSettingsPath, value: unknown): 
         case 'logLevel':
             return value === 'INFO' || value === 'DEBUG' ? undefined : `${pathString} must be INFO or DEBUG.`;
         case 'stepsize.growthFactor':
+            return isFiniteNumber(value) && value > 1 ? undefined : `${pathString} must be a finite number greater than 1.`;
         case 'stepsize.cutbackFactor':
+            return isFiniteNumber(value) && value > 0 && value < 1 ? undefined : `${pathString} must satisfy 0 < value < 1.`;
+        case 'stepsize.milestones':
+            if (!Array.isArray(value)) {
+                return `${pathString} must be a list of positive times in seconds.`;
+            }
+            return value.every((entry) => isFiniteNumber(entry) && entry > 0)
+                ? undefined
+                : `${pathString} must contain only finite positive times in seconds.`;
+        case 'stepsize.milestoneTolerance':
             return isFiniteNumber(value) && value > 0 ? undefined : `${pathString} must be a finite number greater than 0.`;
         default:
             return `${pathString} is not a supported FESTIM settings path.`;
     }
+}
+
+/** Whether a value is a non-empty, t-only callable descriptor. */
+function isTimeOnlyDescriptor(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    const record = value as Record<string, unknown>;
+    return record['kind'] === 'tCallable' && typeof record['expr'] === 'string' && isTimeOnlyFestimExpression(record['expr']);
 }
 
 /** Validate one material field value (structure only; full physics validation runs via validateFestimState). */
@@ -511,6 +553,18 @@ function validateSpeciesField(field: string, value: unknown): string | undefined
     }
     if (field === 'mobile') {
         return typeof value === 'boolean' ? undefined : 'mobile must be a boolean.';
+    }
+    if (field === 'subdomains') {
+        if (!Array.isArray(value) || value.length === 0) {
+            return 'subdomains must be a non-empty list of volume subdomain ids.';
+        }
+        if (!value.every((entry) => isPositiveInteger(entry))) {
+            return 'subdomains must contain positive integer volume subdomain ids.';
+        }
+        if (new Set(value).size !== value.length) {
+            return 'subdomains must not repeat a volume subdomain id.';
+        }
+        return undefined;
     }
     return `${field} is not an editable species field.`;
 }
@@ -1785,6 +1839,12 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                 const newId = candidateId;
                 candidateId += 1;
                 const added: Record<string, unknown> = { ...payloadRecord, id: newId };
+                if (scope === 'species' && (state.problemKind ?? 'continuous') === 'discontinuous' && added.subdomains === undefined) {
+                    const defaults = volumeSubdomainIds(state);
+                    if (defaults.length > 0) {
+                        added.subdomains = defaults;
+                    }
+                }
                 this.validateAddition(scope, added);
                 working.push(added);
             } else if (action === 'remove') {

@@ -522,7 +522,7 @@ function buildVolumeRows(model: CadModel, docMaterials?: ReadonlyMap<string, str
 
 function buildSurfaceRows(manifest: RegionManifestData, selectorMap: Record<string, number[]>): OutlineRowData[] {
     return manifest.surfaces.map((surface) => ({
-        key: `surface:${surface.selector}`,
+        key: `surface:${surface.selector}:${surface.side ?? surface.name ?? ''}`,
         label: surface.name ?? surface.selector,
         detail: surface.role,
         solidIndices: selectorMap[surface.selector] ?? []

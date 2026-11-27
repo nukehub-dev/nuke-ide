@@ -142,9 +142,11 @@ Notes:
 - Suite conventions: no testing-only hooks in the app — selectors use Theia/lumino ids and widget classes (`#theia-app-shell`, `.simulation-dashboard`, widget root classes); the Command Palette is driven with `Ctrl+Shift+P` plus the `>` command prefix (F1 is a browser help shortcut in headless Chromium and the quick-open searches files without `>`); every spec collects console severity-`error` + pageerror messages and asserts zero. Tiny committed fixtures live in `tests/ui/fixtures/`. Artifacts (`test-results/`, screenshots/traces on failure) are gitignored.
 - `yarn test:mcp` runs the opt-in MCP enable → real-client → disable smoke (`NUKE_MCP_E2E=1`). It changes local IDE user settings, so it is not part of `yarn test:ui`.
 - `NUKE_FESTIM_E2E=1 npx playwright test tests/ui/festim-cad-3d-run.spec.ts` runs the opt-in CAD → FESTIM 3D case: a
-  CAD component is meshed for FESTIM, completed, run, and opened in the field viewer. It needs a CAD env (default `nuke`)
-  and a FESTIM env (default `festim-test`), overridable with `NUKE_FESTIM_CAD_ENV` / `NUKE_FESTIM_RUN_ENV`; it switches
-  both through the UI and restores `.nuke-ide/settings.json` plus run artifacts afterwards.
+  CAD component is meshed for FESTIM, completed, run, and opened in the field viewer. `tests/ui/festim-cad-named-surfaces.spec.ts`
+  covers the named-surface companion (two facet tags, two surface subdomains, distinct front/back boundary conditions).
+  Both need a CAD env (default `nuke`, `NUKE_FESTIM_CAD_ENV`); the 3D case also runs in a FESTIM env (default `festim-test`,
+  `NUKE_FESTIM_RUN_ENV`). They switch environments through the UI and restore `.nuke-ide/settings.json` plus run artifacts afterwards.
+  Run the two CAD specs with `--workers=1` when combined; they share the CAD tessellation cache.
 - CI runs it weekly via `.github/workflows/ui-smoke.yml` (build → boot → tests → artifact on failure); it is not part of per-PR CI because the browser bundle is heavy.
 
 ## CI/CD
@@ -191,6 +193,7 @@ High-level layout; see the Child NAD Index below for domain-specific details.
 ## Common pitfalls
 
 - **Never edit generated artifacts**: `extensions/*/lib/`, `applications/*/lib/`, `**/src-gen/`, `gen-esbuild*.mjs`, `*.tsbuildinfo`, `plugins/`, `resources/preload.html` (from `resources/preload.template.html`), and `extensions/nuke-cad/src/common/samples/*.json` (from the canonical e2e fixtures; see `extensions/nuke-cad/AGENTS.md`).
+- **Python dependencies are version-pinned per extension**: `packages.json` carries the supported `minVersion`/`maxVersion` line plus a `condaSpec`/`pipSpec` range, mirrored in `applications/docker/environment.yml`. Below the minimum blocks; above the maximum warns so a manually installed newer version stays usable. Bump a pin only with an API audit (see `extensions/AGENTS.md`).
 - **New extensions must be registered** as dependencies in both `applications/browser/package.json` and `applications/electron/package.json`, and in the `REQUIRED`/`OPTIONAL` registry of `scripts/with-extension-set.js` (with their local extension dependencies), or they will not ship.
 - **Optional extensions are selectable at build time**: `NUKE_EXTENSIONS=<allow-list|all>` / `NUKE_EXCLUDE_EXTENSIONS=<deny-list>` prune optional extensions from `yarn build:browser` / `yarn build:electron(:prod)` and the docker image (build args, passed through by `compose.yml`); unset variables bundle everything except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in (`NUKE_EXTENSIONS=all`). `nuke-core`/`nuke-essentials` are always required; local dependency closure is automatic. Preview the resolved set with `yarn ext:list`.
 - **Extension Python code is not pip-installed**; tests put `extensions/<name>/python/` on `sys.path` via `tests/python/conftest.py`. Keep imports package-relative to that layout (`nuke_viz.*`, `plugins.*`, top-level service modules).

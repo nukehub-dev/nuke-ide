@@ -82,6 +82,11 @@ export const NukeAiCommands = {
         label: 'NukeAI: Validate FESTIM Case',
         category: 'NukeAI'
     } as Command,
+    IMPORT_FESTIM_TALLIES: {
+        id: 'nuke.ai.importFestimTallies',
+        label: 'NukeAI: Import OpenMC Tallies into FESTIM',
+        category: 'NukeAI'
+    } as Command,
     DIAGNOSE_FESTIM: {
         id: 'nuke.ai.diagnoseFestim',
         label: 'NukeAI: Diagnose FESTIM Case',
@@ -188,11 +193,20 @@ export interface NukeAiActionDefinition {
     displayText: string;
     /** Read-only prompt; undefined for the context-chip action. */
     prompt?: string;
+    /** Domain command opened by the action instead of a chat request. */
+    domainCommand?: Command;
     /** Chat agent that owns the request; defaults to NukeAI when omitted. */
     agentId?: string;
     /** Context required before opening a chat or calling a model. */
     precondition?: NukeAiActionPrecondition;
 }
+
+/** FESTIM command that opens the OpenMC handoff dialog (the cross-extension contract). */
+const FESTIM_OPENMC_HANDOFF_COMMAND: Command = {
+    id: 'nuke.festim.openMcHandoff',
+    category: 'FESTIM/Sources',
+    label: 'Import OpenMC Tallies...'
+};
 
 /** Read-only prompts shown in the chat for each contextual action. */
 export const NukeAiPrompts = {
@@ -381,6 +395,12 @@ export const NUKE_AI_ACTIONS: readonly NukeAiActionDefinition[] = [
         precondition: FESTIM_CONTEXT
     },
     {
+        command: NukeAiCommands.IMPORT_FESTIM_TALLIES,
+        displayText: 'Import OpenMC Tallies',
+        domainCommand: FESTIM_OPENMC_HANDOFF_COMMAND,
+        precondition: FESTIM_CONTEXT
+    },
+    {
         command: NukeAiCommands.DIAGNOSE_FESTIM,
         displayText: 'Diagnose FESTIM Case',
         prompt: NukeAiPrompts.DIAGNOSE_FESTIM,
@@ -417,7 +437,12 @@ export class NukeAiCommandContribution implements CommandContribution {
     registerCommands(commands: CommandRegistry): void {
         for (const action of NUKE_AI_ACTIONS) {
             const prompt = action.prompt;
-            if (prompt === undefined) {
+            if (action.domainCommand !== undefined) {
+                const domainCommand = action.domainCommand;
+                commands.registerCommand(action.command, {
+                    execute: () => this.actions.executeCommand(domainCommand.id, action.displayText, action.precondition)
+                });
+            } else if (prompt === undefined) {
                 commands.registerCommand(action.command, { execute: () => this.actions.attachContext() });
             } else {
                 commands.registerCommand(action.command, {

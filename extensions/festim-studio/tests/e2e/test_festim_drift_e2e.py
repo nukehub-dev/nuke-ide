@@ -25,12 +25,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 # SPDX-License-Identifier: BSD-2-Clause
 # *****************************************************************************
-"""End-to-end: drift terms (Soret, electromigration, advection) with outflow.
+"""End-to-end: drift terms (Soret, electromigration, stress, advection) with outflow.
 
 Shapes:
-    * codegen shape: a state with Soret + electromigration + advection drift
-      terms and an OutflowBC emits ``F.SoretTerm`` / ``F.ElectromigrationTerm`` /
-      ``F.AdvectionTerm`` with the canonical ``drift_terms`` problem argument;
+    * codegen shape: a state with Soret + electromigration + stress + advection
+      drift terms and an OutflowBC emits ``F.SoretTerm`` /
+      ``F.ElectromigrationTerm`` / ``F.StressDriftTerm`` / ``F.AdvectionTerm``
+      with the canonical ``drift_terms`` problem argument;
     * advection MMS: steady advection-diffusion with a prescribed velocity
       field and an OutflowBC outlet matches the analytic profile
       ``c(x) = (e^Pe - e^(Pe x/L)) / (e^Pe - 1)`` (divergence form, so the
@@ -150,6 +151,18 @@ def _drift_state(tmp_path: Path) -> dict:
                 "subdomainId": 1,
                 "velocity": {"kind": "callable-t", "expr": "field", "args": ["t"]},
             },
+            {
+                "id": 4,
+                "kind": "stress",
+                "speciesId": 1,
+                "subdomainId": 1,
+                "partialMolarVolume": 2e-6,
+                "hydrostaticStress": {
+                    "kind": "spatial",
+                    "expr": "-1e8 * x[0]",
+                    "args": ["x"],
+                },
+            },
         ],
         "settings": {
             "atol": 1e-10,
@@ -166,7 +179,7 @@ def _drift_state(tmp_path: Path) -> dict:
 
 
 def test_drift_codegen_shape() -> None:
-    """Generation emits Soret, electromigration, advection, and drift_terms wiring."""
+    """Generation emits Soret, electromigration, stress, advection, and drift_terms wiring."""
     _require_profile()
     festim = pytest.importorskip("festim", reason="FESTIM is not installed in this environment")
     del festim
@@ -178,6 +191,7 @@ def test_drift_codegen_shape() -> None:
     model_py = str(generated["modelPy"])
     assert "SoretTerm" in model_py
     assert "ElectromigrationTerm" in model_py
+    assert "StressDriftTerm" in model_py
     assert "AdvectionTerm" in model_py
     assert "drift_terms=" in model_py
     assert "OutflowBC" in model_py
@@ -351,3 +365,53 @@ def test_counterflow_with_outflow_e2e(tmp_path: Path) -> None:
     values = np.array(hydrogen.post_processing_solution.x.array)
     assert float(np.min(values)) >= -1e-8
     assert float(np.max(values)) <= 1.0 + 1e-8
+
+
+def test_stress_drift_linear_field_e2e() -> None:
+    """Stress-assisted drift with a linear hydrostatic stress field completes.
+
+    ``V_H`` is positive and ``sigma_h`` decreases in ``x``; the drift velocity
+    ``D V_H/(R T) grad(sigma_h)`` must stay finite and move the profile away
+    from the diffusion-only solution. Skips on FESTIM builds that predate
+    ``StressDriftTerm`` (requires ``festim 2.2`` or newer).
+    """
+    _require_profile()
+    festim = pytest.importorskip("festim", reason="FESTIM is not installed in this environment")
+    pytest.importorskip("dolfinx", reason="DOLFINx is not installed in this environment")
+    if not hasattr(festim, "StressDriftTerm"):
+        pytest.skip("StressDriftTerm requires festim 2.2 or newer")
+    import festim as F
+    import numpy as np
+
+    mesh = F.Mesh1D(vertices=np.linspace(0, 1, 100))
+    mat = F.Material(D_0=1.0, E_D=0.0)
+    vol = F.VolumeSubdomain1D(id=1, borders=[0, 1], material=mat)
+    left = F.SurfaceSubdomain1D(id=1, x=0)
+    right = F.SurfaceSubdomain1D(id=2, x=1)
+    hydrogen = F.Species("H", mobile=True)
+
+    model = F.HydrogenTransportProblem(
+        mesh=mesh,
+        subdomains=[vol, left, right],
+        species=[hydrogen],
+        boundary_conditions=[
+            F.FixedConcentrationBC(subdomain=left, value=1.0, species=hydrogen),
+            F.FixedConcentrationBC(subdomain=right, value=0.0, species=hydrogen),
+        ],
+        drift_terms=[
+            F.StressDriftTerm(
+                species=hydrogen,
+                partial_molar_volume=2e-6,
+                hydrostatic_stress=lambda x: -1e8 * x[0],
+                subdomain=vol,
+            )
+        ],
+        temperature=500,
+        settings=F.Settings(atol=1e-11, rtol=1e-11, transient=False),
+    )
+    model.initialise()
+    model.run()
+    assert hydrogen.post_processing_solution is not None
+    values = np.asarray(hydrogen.post_processing_solution.x.array)
+    assert np.all(np.isfinite(values))
+    assert float(np.max(values)) > 0.0

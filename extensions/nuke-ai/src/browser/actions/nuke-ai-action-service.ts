@@ -124,6 +124,25 @@ export class NukeAiActionService {
     }
 
     /**
+     * Run a domain command after the same read-only preflight as a chat action.
+     * NukeAI never imports the domain extension; the command id is the contract
+     * and a missing command is reported instead of silently doing nothing.
+     */
+    async executeCommand(commandId: string, displayText: string, precondition?: NukeAiActionPrecondition): Promise<void> {
+        try {
+            const unmet = await this.unsatisfiedPrecondition(precondition);
+            if (unmet) {
+                this.messageService.warn(unmet);
+                return;
+            }
+            await this.commandRegistry.executeCommand(commandId);
+        } catch (error) {
+            this.logger.error(`[NukeAI] Failed to run ${commandId} for ${displayText}.`, error);
+            this.messageService.error(`NukeAI could not open ${displayText}: ${errorMessage(error)}`);
+        }
+    }
+
+    /**
      * Ensure a chat session exists and add `#nukeContext` to it through the
      * public Theia command. This keeps the chip behavior identical to the chat
      * toolbar without importing the chat UI implementation.

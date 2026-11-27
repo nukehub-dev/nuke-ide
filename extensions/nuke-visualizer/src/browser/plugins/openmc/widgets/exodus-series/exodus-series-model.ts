@@ -26,11 +26,11 @@
 // *****************************************************************************
 
 /**
- * Pure time-series model for the native Exodus viewer.
+ * Pure time-series model for the native time-series viewer.
  *
- * Consumes the `base.exodus-series` extractor shape
- * (`python/plugins/base/lib/exodus_series.py`): `{ sourceFile, nSteps,
- * arrays, steps }` where each step carries `{ index, time, mesh, values }`.
+ * Consumes the shared base-plugin extractor shape (`base.exodus-series` and
+ * `base.xdmf-series`): `{ sourceFile, nSteps, arrays, steps }` where each
+ * step carries `{ index, time, mesh, values }`.
  * This module owns step/index math, per-step and global range computation,
  * color-by option derivation (`base.serve --color-by` format), and tolerant
  * payload parsing — everything a time-slider widget needs without a trame
@@ -208,9 +208,15 @@ function parseStep(value: unknown, at: number): ExodusSeriesStep {
 }
 
 /**
- * Validate an unknown value as an Exodus series payload. Accepts payloads
- * with extra fields (forward-compatible); rejects missing or mistyped
- * required fields with an `ExodusSeriesModelError`.
+ * Shared base-plugin series payload (Exodus-II and XDMF/VTKHDF/VTX emit the
+ * same `{ sourceFile, nSteps, arrays, steps }` shape).
+ */
+export type FieldSeriesPayload = ExodusSeriesPayload;
+
+/**
+ * Validate an unknown value as a base-plugin series payload. Accepts
+ * payloads with extra fields (forward-compatible); rejects missing or
+ * mistyped required fields with an `ExodusSeriesModelError`.
  */
 export function parseExodusSeries(value: unknown): ExodusSeriesPayload {
     const record = asRecord(value, 'payload');
@@ -232,6 +238,11 @@ export function parseExodusSeries(value: unknown): ExodusSeriesPayload {
         arrays: arrays.map(parseArraySummary),
         steps: steps.map((step, at) => parseStep(step, at))
     };
+}
+
+/** Format-neutral alias for {@link parseExodusSeries}. */
+export function parseFieldSeries(value: unknown): FieldSeriesPayload {
+    return parseExodusSeries(value);
 }
 
 /** Number of steps in the series (0 for an empty payload). */

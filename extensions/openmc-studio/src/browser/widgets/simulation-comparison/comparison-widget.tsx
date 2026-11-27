@@ -45,6 +45,7 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
 import { Tooltip, useTooltip, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { WidgetManager, ApplicationShell } from '@theia/core/lib/browser';
+import { CommandRegistry } from '@theia/core/lib/common/command';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import {
@@ -58,6 +59,7 @@ import {
 } from '../../../common/openmc-studio-protocol';
 import { aggregateDerivedBins, formatDerivedExpression } from '../../../common/derived-tallies';
 import { OpenMCStateManager } from '../../openmc-state-manager';
+import { buildFestimHandoffArgs, FESTIM_OPENMC_HANDOFF_COMMAND_ID, isFestimHandoffAvailable } from '../../contributions/festim-handoff';
 
 // Import Plotly component from nuke-visualizer
 import { PlotlyComponent } from 'nuke-visualizer/lib/browser/plotly/plotly-component';
@@ -147,6 +149,9 @@ export class SimulationComparisonWidget extends ReactWidget {
 
     @inject(OpenMCStateManager)
     protected readonly stateManager!: OpenMCStateManager;
+
+    @inject(CommandRegistry)
+    protected readonly commands!: CommandRegistry;
 
     private statepoints: StatepointInfoExtended[] = [];
     private activeTab: ComparisonTab = 'overview';
@@ -503,6 +508,7 @@ export class SimulationComparisonWidget extends ReactWidget {
      * @returns Statepoint card React node.
      */
     private renderStatepointCard(sp: StatepointInfoExtended, index: number): React.ReactNode {
+        const festimAvailable = isFestimHandoffAvailable((commandId) => this.commands.getCommand(commandId) !== undefined);
         return (
             <div key={sp.localId} className={`statepoint-card ${sp.error ? 'error' : ''} ${sp.loading ? 'loading' : ''}`}>
                 <div className="card-main">
@@ -535,6 +541,21 @@ export class SimulationComparisonWidget extends ReactWidget {
                         </div>
                     </div>
                     <div className="sp-actions">
+                        {festimAvailable && (
+                            <Tooltip
+                                content="Open FESTIM Studio's handoff dialog with this statepoint. FESTIM receives a derived uniform-per-volume source descriptor, not a live link."
+                                position="top"
+                            >
+                                <button
+                                    className="action-btn festim"
+                                    aria-label="Send to FESTIM"
+                                    onClick={() => void this.sendStatepointToFestim(sp)}
+                                >
+                                    <i className="codicon codicon-cloud-download"></i>
+                                    <span>Send to FESTIM</span>
+                                </button>
+                            </Tooltip>
+                        )}
                         <Tooltip content="Remove from comparison" position="top">
                             <button className="action-btn remove" onClick={() => this.removeStatepoint(sp.localId)}>
                                 <i className="codicon codicon-close"></i>
@@ -901,9 +922,25 @@ export class SimulationComparisonWidget extends ReactWidget {
                         Tally {tally.id}
                         {tally.name ? `: ${tally.name}` : ''}
                     </h4>
-                    <div className="tally-badges">
-                        <span className="badge">Scores: {tally.scores.join(', ')}</span>
-                        {tally.filters && tally.filters.length > 0 && <span className="badge">{tally.filters.length} filters</span>}
+                    <div className="tally-header-actions">
+                        <div className="tally-badges">
+                            <span className="badge">Scores: {tally.scores.join(', ')}</span>
+                            {tally.filters && tally.filters.length > 0 && <span className="badge">{tally.filters.length} filters</span>}
+                        </div>
+                        {statepoints[0] !== undefined &&
+                            isFestimHandoffAvailable((commandId) => this.commands.getCommand(commandId) !== undefined) && (
+                                <Tooltip
+                                    content="Open FESTIM Studio's handoff dialog for this tally. FESTIM receives a derived uniform-per-volume source descriptor, not a live link."
+                                    position="top"
+                                >
+                                    <button
+                                        className="theia-button secondary small"
+                                        onClick={() => void this.sendTallyToFestim(statepoints[0].sp, tally)}
+                                    >
+                                        Send to FESTIM
+                                    </button>
+                                </Tooltip>
+                            )}
                     </div>
                 </div>
 
@@ -2068,6 +2105,38 @@ export class SimulationComparisonWidget extends ReactWidget {
             }
         } catch (error) {
             console.error('Failed to fetch statistical tests:', error);
+        }
+    }
+
+    /**
+     * Open FESTIM Studio's handoff dialog with this statepoint.
+     *
+     * The command id is the cross-extension contract; FESTIM is absent from
+     * stripped builds, so the caller only renders the action when the command
+     * exists.
+     * @param sp - Loaded comparison statepoint.
+     */
+    private async sendStatepointToFestim(sp: StatepointInfoExtended): Promise<void> {
+        try {
+            await this.commands.executeCommand(FESTIM_OPENMC_HANDOFF_COMMAND_ID, buildFestimHandoffArgs(sp.filePath));
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Could not open the FESTIM handoff dialog: ${message}`);
+        }
+    }
+
+    /**
+     * Open FESTIM's handoff dialog with one tally preselected.
+     * @param sp - Statepoint that owns the tally.
+     * @param tally - Tally row from the comparison.
+     */
+    private async sendTallyToFestim(sp: StatepointInfoExtended, tally: StatepointTally): Promise<void> {
+        try {
+            const score = tally.scores[0];
+            await this.commands.executeCommand(FESTIM_OPENMC_HANDOFF_COMMAND_ID, buildFestimHandoffArgs(sp.filePath, tally.id, score));
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Could not open the FESTIM handoff dialog: ${message}`);
         }
     }
 

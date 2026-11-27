@@ -536,10 +536,12 @@ export class EnvironmentService {
         available: boolean;
         missing: string[];
         versionMismatches: Array<{ name: string; found: string; required: string }>;
+        versionWarnings: Array<{ name: string; found: string; supported: string }>;
         versions: Record<string, string>;
     }> {
         const missing: string[] = [];
         const versionMismatches: Array<{ name: string; found: string; required: string }> = [];
+        const versionWarnings: Array<{ name: string; found: string; supported: string }> = [];
         const versions: Record<string, string> = {};
 
         const { execSync } = await import('child_process');
@@ -561,6 +563,9 @@ export class EnvironmentService {
                     if (pkg.minVersion && this.compareVersions(version, pkg.minVersion) < 0) {
                         versionMismatches.push({ name: pkg.name, found: version, required: `>=${pkg.minVersion}` });
                     }
+                    if (pkg.maxVersion && this.compareVersions(version, pkg.maxVersion) >= 0) {
+                        versionWarnings.push({ name: pkg.name, found: version, supported: `<${pkg.maxVersion}` });
+                    }
                     continue;
                 } catch {
                     // fall through to strategy 2
@@ -576,6 +581,9 @@ export class EnvironmentService {
 
                     if (pkg.minVersion && this.compareVersions(version, pkg.minVersion) < 0) {
                         versionMismatches.push({ name: pkg.name, found: version, required: `>=${pkg.minVersion}` });
+                    }
+                    if (pkg.maxVersion && this.compareVersions(version, pkg.maxVersion) >= 0) {
+                        versionWarnings.push({ name: pkg.name, found: version, supported: `<${pkg.maxVersion}` });
                     }
                     continue;
                 } catch {
@@ -596,6 +604,7 @@ export class EnvironmentService {
             available: missing.length === 0 && versionMismatches.length === 0,
             missing,
             versionMismatches,
+            versionWarnings,
             versions
         };
     }

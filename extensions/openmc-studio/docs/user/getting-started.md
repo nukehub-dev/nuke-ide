@@ -12,7 +12,7 @@ OpenMC Studio requires a working OpenMC installation with cross-section data and
 
 | Component          | Required? | Notes                                                                 |
 | ------------------ | --------- | --------------------------------------------------------------------- |
-| OpenMC             | Yes       | 0.15.3 or 0.16.0+; install via conda or build from source             |
+| OpenMC             | Yes       | 0.15.3 or 0.16.x; the environment installs `>=0.15.3,<0.17`           |
 | Python             | Yes       | 3.12+ for OpenMC 0.16; 3.9–3.11 only with OpenMC 0.15.3               |
 | Cross-section data | Yes       | ENDF/B-VII.1, ENDF/B-VIII.0, or JEFF; set via `OPENMC_CROSS_SECTIONS` |
 | MPI (optional)     | No        | For parallel execution; `mpi4py` recommended                          |

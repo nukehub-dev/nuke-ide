@@ -200,10 +200,34 @@ def test_apply_writes_model_patch_and_project_copy(tmp_path: Path) -> None:
     state = json.loads(patched[0].read_text(encoding="utf-8"))["state"]
     assert any(entry.get("kind") == "particle" for entry in state["sources"])
     assert any(entry.get("kind") == "checkpoint" for entry in state.get("temperature", []))
+    # The result carries the same updated state that the patched copy holds.
+    assert result["state"] == state
     # Re-applying replaces the patch section instead of duplicating it.
     again = openmc_handoff.apply_handoff(request)
     assert again["success"] is True
     assert model_py.read_text(encoding="utf-8").count(openmc_handoff.PATCH_MARKER) == 1
+
+
+def test_apply_result_carries_the_patched_state(tmp_path: Path) -> None:
+    """Apply returns the updated state and writes the identical copy to disk."""
+    request = {
+        "state": _handoff_state(),
+        "tallies": [{"id": 1, "name": "flux", "scores": ["flux"], "mean": [2.0]}],
+        "workingDirectory": str(tmp_path),
+        "checkpoint": {"filename": "state.h5", "backend": "h5py", "meshId": 1},
+        "includeTritiumPreset": False,
+    }
+    result = openmc_handoff.apply_handoff(request)
+    assert result["success"] is True
+    returned = result["state"]
+    assert returned["sources"][0]["kind"] == "particle"
+    assert returned["sources"][0]["value"] == pytest.approx(2.0)
+    assert returned["temperature"][0]["kind"] == "checkpoint"
+    assert returned["temperature"][0]["file"] == "state.h5"
+    patched = list(tmp_path.glob("*.patched.nuke-festim"))
+    assert len(patched) == 1
+    file_state = json.loads(patched[0].read_text(encoding="utf-8"))["state"]
+    assert returned == file_state
 
 
 def test_apply_missing_working_directory() -> None:

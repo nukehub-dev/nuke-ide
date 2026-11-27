@@ -596,6 +596,12 @@ export interface RegionManifestSurface {
     readonly selector: string;
     readonly name?: string;
     readonly role?: string;
+    /**
+     * Optional outer-side selector (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`).
+     * The selector then names a volume; the mesher binds that volume's outer
+     * planar faces on the requested side as this surface.
+     */
+    readonly side?: string;
 }
 
 /** Region manifest payload. */

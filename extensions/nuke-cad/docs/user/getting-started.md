@@ -121,6 +121,25 @@ Assign materials and names by creating a sidecar file named
 The manifest is validated when the geometry rebuilds. Unknown selectors and
 missing materials are reported as warnings.
 
+Surface entries accept an optional `side` (`+x`, `-x`, `+y`, `-y`, `+z`,
+`-z`) that turns the selector into a body selector and binds that body's outer
+planar faces on the requested side. Use it to expose front/back boundary
+targets from a GUI-authored document, which has no face-level selectors:
+
+```json
+{
+  "version": 1,
+  "volumes": [{ "selector": "tile", "name": "first_wall_tile" }],
+  "surfaces": [
+    { "selector": "tile", "side": "+z", "name": "front" },
+    { "selector": "tile", "side": "-z", "name": "back" }
+  ]
+}
+```
+
+See [Named surfaces for boundary conditions](#named-surfaces-for-boundary-conditions)
+for the FESTIM handoff behavior.
+
 ### Material property cards
 
 A volume's `material` is just a name. The property payload behind the name
@@ -224,6 +243,33 @@ When the geometry service runs a script build it writes several files beside
 **Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
 
 The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
+
+#### Named surfaces for boundary conditions
+
+Give each boundary a manifest entry before meshing. A GUI-authored body has no
+face-level selector map, so name the body in `selector` and pick the outer side
+with `side` (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`). The mesher binds that body's
+planar outer faces on the requested side:
+
+```json
+{
+  "version": 1,
+  "volumes": [{ "selector": "tile", "name": "first_wall_tile", "material": "tungsten" }],
+  "surfaces": [
+    { "selector": "tile", "side": "+z", "name": "front", "role": "boundary" },
+    { "selector": "tile", "side": "-z", "name": "back", "role": "boundary" }
+  ]
+}
+```
+
+`front` and `back` become two sidesets in the mesh and two surface subdomains
+in FESTIM, so the plasma-facing side can take a fixed concentration while the
+coolant side takes a particle flux or a Sievert condition. Script models can
+keep using a face selector directly (no `side`); the optional field is
+backward compatible and the manifest version does not change. A declared
+surface that the mesher cannot resolve is reported as a warning instead of
+silently widening the boundary to `exterior`; `exterior` is only written when
+the facet map would otherwise be empty.
 
 ### Meshing engines
 

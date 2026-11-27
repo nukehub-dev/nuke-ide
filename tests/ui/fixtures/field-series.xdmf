@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<Xdmf Version="3.0">
+  <Domain>
+    <Grid Name="mesh" GridType="Uniform">
+      <Topology TopologyType="Quadrilateral" NumberOfElements="1">
+        <DataItem Dimensions="1 4" NumberType="Int" Format="HDF">field-series.h5:/Mesh/mesh/topology</DataItem>
+      </Topology>
+      <Geometry GeometryType="XYZ">
+        <DataItem Dimensions="4 3" Format="HDF">field-series.h5:/Mesh/mesh/geometry</DataItem>
+      </Geometry>
+    </Grid>
+    <Grid Name="H" GridType="Collection" CollectionType="Temporal">
+      <Grid Name="H" GridType="Uniform">
+        <Time Value="2.0" />
+        <Attribute Name="H" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/H/2.0</DataItem>
+        </Attribute>
+      </Grid>
+      <Grid Name="H" GridType="Uniform">
+        <Time Value="0.5" />
+        <Attribute Name="H" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/H/0.5</DataItem>
+        </Attribute>
+      </Grid>
+      <Grid Name="H" GridType="Uniform">
+        <Time Value="1.0" />
+        <Attribute Name="H" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/H/1.0</DataItem>
+        </Attribute>
+      </Grid>
+    </Grid>
+    <Grid Name="T" GridType="Collection" CollectionType="Temporal">
+      <Grid Name="T" GridType="Uniform">
+        <Time Value="2.0" />
+        <Attribute Name="T" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/T/2.0</DataItem>
+        </Attribute>
+      </Grid>
+      <Grid Name="T" GridType="Uniform">
+        <Time Value="0.5" />
+        <Attribute Name="T" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/T/0.5</DataItem>
+        </Attribute>
+      </Grid>
+      <Grid Name="T" GridType="Uniform">
+        <Time Value="1.0" />
+        <Attribute Name="T" AttributeType="Scalar" Center="Node">
+          <DataItem Dimensions="4 1" Format="HDF">field-series.h5:/Function/T/1.0</DataItem>
+        </Attribute>
+      </Grid>
+    </Grid>
+  </Domain>
+</Xdmf>

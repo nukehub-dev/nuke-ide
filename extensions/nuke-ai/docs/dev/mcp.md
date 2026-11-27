@@ -42,22 +42,23 @@ Only catalog entries with `mcpReadOnly: true` and `risk: 'read'` may cross the e
 `MCP_READ_ONLY_CAPABILITY_IDS` in `src/common/nuke-capability-catalog.ts`, which `src/common/nuke-mcp-protocol.ts`
 re-exports:
 
-| Capability                       | MCP tool name                     |
-| -------------------------------- | --------------------------------- |
-| `nuke.cad.summarizeDocument`     | `nuke_cad_summarize_document`     |
-| `nuke.cad.inspectSelection`      | `nuke_cad_inspect_selection`      |
-| `nuke.cad.diagnoseModel`         | `nuke_cad_diagnose_model`         |
-| `nuke.openmc.summarizeProject`   | `nuke_openmc_summarize_project`   |
-| `nuke.openmc.summarizeMaterials` | `nuke_openmc_summarize_materials` |
-| `nuke.openmc.summarizeTallies`   | `nuke_openmc_summarize_tallies`   |
-| `nuke.openmc.summarizeGeometry`  | `nuke_openmc_summarize_geometry`  |
-| `nuke.openmc.validateProject`    | `nuke_openmc_validate_project`    |
-| `nuke.openmc.getRunStatus`       | `nuke_openmc_get_run_status`      |
-| `nuke.openmc.diagnoseProject`    | `nuke_openmc_diagnose_project`    |
-| `nuke.openmc.diagnoseRun`        | `nuke_openmc_diagnose_run`        |
-| `nuke.viz.summarizeStatepoint`   | `nuke_viz_summarize_statepoint`   |
-| `nuke.viz.diagnoseStatepoint`    | `nuke_viz_diagnose_statepoint`    |
-| `nuke.viz.captureView`           | `nuke_viz_capture_view`           |
+| Capability                         | MCP tool name                         |
+| ---------------------------------- | ------------------------------------- |
+| `nuke.cad.summarizeDocument`       | `nuke_cad_summarize_document`         |
+| `nuke.cad.inspectSelection`        | `nuke_cad_inspect_selection`          |
+| `nuke.cad.diagnoseModel`           | `nuke_cad_diagnose_model`             |
+| `nuke.openmc.summarizeProject`     | `nuke_openmc_summarize_project`       |
+| `nuke.openmc.summarizeMaterials`   | `nuke_openmc_summarize_materials`     |
+| `nuke.openmc.summarizeTallies`     | `nuke_openmc_summarize_tallies`       |
+| `nuke.openmc.summarizeGeometry`    | `nuke_openmc_summarize_geometry`      |
+| `nuke.openmc.validateProject`      | `nuke_openmc_validate_project`        |
+| `nuke.openmc.getRunStatus`         | `nuke_openmc_get_run_status`          |
+| `nuke.openmc.diagnoseProject`      | `nuke_openmc_diagnose_project`        |
+| `nuke.openmc.diagnoseRun`          | `nuke_openmc_diagnose_run`            |
+| `nuke.viz.summarizeStatepoint`     | `nuke_viz_summarize_statepoint`       |
+| `nuke.viz.diagnoseStatepoint`      | `nuke_viz_diagnose_statepoint`        |
+| `nuke.viz.captureView`             | `nuke_viz_capture_view`               |
+| `nuke.festim.previewOpenMcHandoff` | `nuke_festim_preview_open_mc_handoff` |
 
 The catalog is rebuilt per session from `delegate.listCapabilities()`:
 
@@ -77,11 +78,13 @@ The catalog is rebuilt per session from `delegate.listCapabilities()`:
   registered for that session, or no longer passes the allowlist and read-only checks, is rejected with `403` and a
   JSON-RPC `-32601` error.
 
-Do not add `exportDagmc`, `runSimulation`, import, preview/apply, or any write/execute/destructive capability. Write
+Do not add `exportDagmc`, `runSimulation`, import, authoring preview/apply, or any write/execute/destructive capability. Write
 tools stay in the in-process AI chat because MCP clients are external processes without NukeIDE's confirmation UI; a
-read-only catalog keeps the endpoint's blast radius to observation. Preview capabilities stay out even though they are
+read-only catalog keeps the endpoint's blast radius to observation. Authoring preview capabilities stay out even though they are
 `read`: they return model diffs and store proposals in the IDE session, while the external surface promises observation
-only and has no apply flow. The material, tally, and geometry summaries expose the ids those edits need without
+only and has no apply flow. The FESTIM OpenMC handoff preview is the deliberate exception: it writes nothing, only reads
+workspace inputs, returns descriptors and patch text, and its apply capability stays chat-only, so the external surface
+cannot cross from preview to a write. The material, tally, and geometry summaries expose the ids those edits need without
 crossing that boundary.
 
 ## Resources

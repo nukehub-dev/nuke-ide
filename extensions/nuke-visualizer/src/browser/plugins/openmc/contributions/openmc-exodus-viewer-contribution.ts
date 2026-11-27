@@ -96,6 +96,7 @@ export class OpenMCExodusViewerContribution implements OutputViewerContribution 
             this.shell.addWidget(widget, { area: 'main' });
         }
         this.shell.activateWidget(widget.id);
+        widget.setSeriesLoader(async () => JSON.stringify(await this.visualizerBackend.getExodusSeries(uri.path.toString())));
         widget.setSeriesText(seriesText, uri);
     }
 }

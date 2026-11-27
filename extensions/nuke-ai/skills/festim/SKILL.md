@@ -1,6 +1,6 @@
 ---
 name: festim
-description: Summarize, validate, inspect, diagnose, and preview/apply edits to a FESTIM hydrogen-transport case. Use when a user asks about the active .nuke-festim project, mesh and solver settings, materials, species, boundary conditions, mesh, gas enclosures, or a FESTIM run log, or asks to change materials, species, boundary conditions, settings, mesh, or enclosures.
+description: Summarize, validate, inspect, diagnose, and preview/apply edits to a FESTIM hydrogen-transport case, and import OpenMC tallies or checkpoint temperatures. Use when a user asks about the active .nuke-festim project, mesh and solver settings, materials, species, boundary conditions, mesh, gas enclosures, or a FESTIM run log, or asks to change materials, species, boundary conditions, settings, mesh, enclosures, or import OpenMC results.
 ---
 
 # FESTIM
@@ -31,15 +31,17 @@ Capability ids are stable registry identifiers. Chat calls use sanitized tool na
 | `nuke.festim.applyMeshChange`        | `nuke_festim_applyMeshChange`        |
 | `nuke.festim.previewEnclosureChange` | `nuke_festim_previewEnclosureChange` |
 | `nuke.festim.applyEnclosureChange`   | `nuke_festim_applyEnclosureChange`   |
+| `nuke.festim.previewOpenMcHandoff`   | `nuke_festim_previewOpenMcHandoff`   |
+| `nuke.festim.applyOpenMcHandoff`     | `nuke_festim_applyOpenMcHandoff`     |
 
 ## World model
 
-- State shape: `FestimState { metadata, mesh, subdomains, materials, species, implicitSpecies, traps, reactions, sources, initialConditions, boundaryConditions, temperature, settings, exports, enclosures, interfaces, driftTerms, heatProblem, coupledProblem }`. The durable artifact is the `.nuke-festim` JSON; `model.py` is generated from it.
+- State shape: `FestimState { metadata, mesh, subdomains, materials, species, implicitSpecies, traps, reactions, sources, initialConditions, boundaryConditions, temperature, settings, run, exports, enclosures, interfaces, driftTerms, heatProblem, coupledProblem }`. The durable artifact is the `.nuke-festim` JSON; `model.py` is generated from it. `run` is orchestration metadata (process count and optional hosts), not FESTIM `Settings`.
 - Id rules: every entry `id != 0` and unique per namespace (volume and surface subdomains are separate; codim-1 manifolds and interfaces share the facet namespace). Never guess an id; resolve it with `nuke_festim_summarizeCase` first.
 - Expression vocabulary: constants carry inline SI units (concentrations atoms/m³, `T` K, distance m, time s, pressure Pa, energies eV). `t`-only callables may use Python conditionals and must not reference `x`/`T`; spatial forms need `ufl` operators. The dashboard enforces this; the AI surface rejects `x`/`T` in `t`-only slots.
 - Weak-coupling gate: a boundary condition coupled to a live `GasSpecies` pressure (real-space unknown) must enforce weakly with a penalty (dimensionless ~10–100); spatial enclosed values are refused.
 - Manifold placement: codim-1 volumes are tangential transport; codim-2 boundaries accept only `FixedConcentrationBC`/`OutflowBC`; a manifold must be wholly interior or wholly exterior and never shares facets with an interface.
-- Parallel limits: interior manifolds refuse under MPI; `Profile1DExport` truncates under `mpirun -np >1`; derived CSVs are written per rank. The runner stays serial; do not claim parallel safety.
+- Parallel limits: Results authors processes 1–128 and optional hosts; interior manifolds refuse under MPI, `Profile1DExport` truncates under `mpirun -np >1`, and derived CSVs are written per rank then folded. Do not claim parallel safety beyond those guards.
 
 ## Summarize first
 
@@ -63,6 +65,15 @@ Every edit is preview then apply; never write state directly.
 Mesh edits cover kind (`mesh1d`/`xdmf`/`dolfinx`), XDMF volume/facet files and tag names, vertices/blocks, graded refinement, and coordinate system. Enclosure edits cover volume, inline gas species, temperature, surfaces/surface areas, openings, and gas constant; enclosures need a discontinuous problem, and a steady case needs a pressure-determining opening (pump, reservoir, or connection).
 
 Use the generic pair (`nuke_festim_previewFestimChange` with `scope` plus `actions`/`changes`, then `nuke_festim_applyFestimChange`) when the user asks for an unnamed edit; prefer the scoped pairs (material/species/boundary-condition/settings/mesh/enclosure) when the area is known so scope errors surface early.
+
+## OpenMC handoff (tallies and checkpoint temperatures)
+
+OpenMC results enter as a one-shot import, not a live link. Preview with `nuke_festim_previewOpenMcHandoff` using an absolute workspace `openmcProjectPath` (`.nuke-openmc` tally definitions) or `openmcStatepointPath` (statepoint `.h5`, needs the `openmc` package). Optional `tallyFilter` rows map specific tallies or a synthetic per-volume `value`; `score: "heating"` becomes a heat source, while flux/absorption/fission/MT scores become particle sources. The preview returns uniform-per-volume descriptors (the per-volume mean), a `model.py` patch, findings, and a `proposalId`.
+
+- Mesh-filter tallies still map the uniform mean; spatially resolved `.h5` fields are not imported. State that limitation.
+- A `checkpoint` block plans `model.temperature = F.read_function_from_file(...)` on the case mesh. A different `meshId` is an error; the same-mesh rule is mandatory and interpolation on another mesh is a deliberate script change, not a handoff.
+- Show the descriptor rows, checkpoint fields, and patch text, then apply only the returned `proposalId` with `nuke_festim_applyOpenMcHandoff` after explicit confirmation. Apply writes `model.py` and `<stem>.patched.nuke-festim` in the workspace, adopts the returned case state, and returns an `undoToken`; report it.
+- The import never runs OpenMC or FESTIM and never accepts raw `model.py`, shell commands, or a `state` object. The tritium generation preset (1e18 atoms/m³/s on the first volume) is on by default; tell the user it must be scaled to the design breeding rate.
 
 ## Boundaries
 

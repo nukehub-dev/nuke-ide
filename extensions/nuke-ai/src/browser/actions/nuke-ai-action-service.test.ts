@@ -335,4 +335,39 @@ describe('NukeAiActionService', () => {
         expect(harness.logger.error).toHaveBeenCalledWith(expect.stringContaining('active context'), expect.any(Error));
         expect(harness.messageService.error).toHaveBeenCalledWith(expect.stringContaining('variable unavailable'));
     });
+
+    it('runs a domain command after its context preflight', async () => {
+        const harness = createHarness({ context: { workspaceRoots: ['/workspace'], hasFestimCase: true } });
+
+        await harness.service.executeCommand('nuke.festim.openMcHandoff', 'Import OpenMC Tallies', {
+            kind: 'context',
+            field: 'hasFestimCase',
+            message: 'Open a FESTIM case first.'
+        });
+
+        expect(harness.executeCommand).toHaveBeenCalledWith('nuke.festim.openMcHandoff');
+        expect(harness.messageService.warn).not.toHaveBeenCalled();
+    });
+
+    it('warns without running a domain command when the context is missing', async () => {
+        const harness = createHarness({ context: { workspaceRoots: ['/workspace'], hasFestimCase: false } });
+
+        await harness.service.executeCommand('nuke.festim.openMcHandoff', 'Import OpenMC Tallies', {
+            kind: 'context',
+            field: 'hasFestimCase',
+            message: 'Open a FESTIM case first.'
+        });
+
+        expect(harness.executeCommand).not.toHaveBeenCalled();
+        expect(harness.messageService.warn).toHaveBeenCalledWith('Open a FESTIM case first.');
+    });
+
+    it('reports a domain command failure', async () => {
+        const harness = createHarness({ commandError: new Error('command missing') });
+
+        await harness.service.executeCommand('nuke.festim.openMcHandoff', 'Import OpenMC Tallies');
+
+        expect(harness.logger.error).toHaveBeenCalledWith(expect.stringContaining('Import OpenMC Tallies'), expect.any(Error));
+        expect(harness.messageService.error).toHaveBeenCalledWith(expect.stringContaining('command missing'));
+    });
 });

@@ -33,8 +33,9 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   descriptors through nuke-essentials `NukeActionMenu`. See `docs/dev/context-actions.md`.
 - `src/common/nuke-mesh-handoff-protocol.ts` is the neutral CAD → FESTIM mesh handoff: payload type, manifest suffix
   (`.festim-mesh.json`), type guard, and the `nuke.festim.importCadMesh` / `nuke.cad.meshForFestim` command ids. nuke-cad
-  writes the payload, FESTIM registers the receiving command; neither imports the other. Keep tag ids positive integers and
-  paths absolute.
+  writes the payload, FESTIM registers the receiving command; neither imports the other. Keep tag ids positive, unique,
+  1-based integers and paths absolute; tag maps are sorted by name, `exterior` is only a surface-less fallback, and the
+  optional `warnings` list carries declared-but-unemitted surfaces.
 - Write capabilities preview edits as a `changeSet` and return an `undoToken` after apply; register the reverse handler with the
   singleton `NukeUndoService`. Undo is in-memory and session-scoped; nuke-ai's edit journal is an audit trail, not an undo
   source. See `docs/dev/capability-registry.md`.

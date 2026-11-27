@@ -23,6 +23,9 @@ The Base Visualizer renders 3D geometry and scientific datasets with **native in
 | VTKHDF field export | `.vtkhdf`                                                | Multi-block field export (one block per subdomain); auto-converted to VTK |
 | VTX field export    | `.bp`                                                    | ADIOS2 field export directory; auto-converted to VTK                      |
 
+Temporal field exports additionally offer **Playback** in the field viewer
+header; see [XDMF, VTKHDF, and VTX Field Exports](#xdmf-vtkhdf-and-vtx-field-exports).
+
 > **Priority:** `.h5m` files open with the highest priority. If a statepoint exists in the same folder, NukeIDE may offer to overlay tally results instead.
 >
 > **Note:** With Nuke CAD installed, `.step`, `.stp`, and `.brep` files open in the Nuke CAD viewport by default (its open handler has higher priority). Use **Open With… → Open in Nuke Visualizer** to run this viewer's CAD converter. `.msh` files still open directly in the Visualizer.
@@ -317,7 +320,9 @@ labeled, clickable **ViewCube**, and a faint XZ grid for scale and
 orientation, plus an instant per-step array switch (no reload), with the same
 Color by / Map / legend / background controls as the other viewers and the
 step in the Viewer Settings Playback section. Extraction needs `netCDF4` (or
-`meshio` for the single-step fallback) in the Python environment.
+`meshio` for the single-step fallback) in the Python environment. XDMF,
+VTKHDF, and VTX field exports use the same viewer through **Playback** in the
+field viewer header; see below.
 
 ### Animation Export
 
@@ -390,8 +395,16 @@ their field names, so **Color by → Point: `\<species\>`** colors by
 concentration directly; the viewer selects the first point (or cell) array and
 opens the **Viewer Settings** sidebar on load. The sidebar shows a loading state
 while the field is prepared and switches to the display controls once the
-dataset lands. Temporal files render the latest step (the viewer shows that
-step’s values, with the step times reported in the conversion log).
+dataset lands. Temporal files render the latest step in this full-resolution
+viewer (the viewer shows that step’s values, with the step times reported in
+the conversion log). When the file carries more than one exported time, the
+field viewer header also shows **Playback** (**Time series**): it
+opens the shared time-series viewer with every step sorted by simulation
+time, the same first/prev/slider/next/last controls, species color-by, and
+WebM animation export as the Exodus viewer. Playback uses the decimated series
+payload, so keep the native latest-step viewer open for clip/slice work and
+full-resolution values. Static files never show the action; if the series
+probe fails, the native viewer stays open and the header names the reason.
 VTKHDF multi-block files merge their subdomains into one grid. DOLFINx- and
 FESTIM-written multi-grid XDMF files (a geometry grid plus a temporal
 collection) are read through the manual fallback instead of being rejected by
@@ -519,6 +532,7 @@ python server.py base.export --file model.vtk --format csv --output model.csv
 python server.py base.probe --file model.vti --array cell:flux --path "0.5,0.5,0.5;3.5,0.5,0.5" --samples 100
 python server.py base.convert-gmsh --file mesh.msh
 python server.py base.convert-xdmf --file fields.xdmf
+python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points 5000
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -538,6 +552,10 @@ python server.py base.convert-xdmf --file fields.xdmf
 - `base.convert-xdmf` converts an XDMF/VTKHDF/VTX field export to legacy
   ASCII VTK (latest step); the result path, format, blocks, species scalars,
   and step times are JSON.
+- `base.xdmf-series` extracts the same field export as a time series (all
+  steps by default, sorted by simulation time); `--max-steps` and
+  `--max-points` bound the payload. The JSON matches the Exodus series shape
+  the time-slider viewer consumes.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not

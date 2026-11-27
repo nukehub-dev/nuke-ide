@@ -28,13 +28,15 @@
 /**
  * Drift tab.
  *
- * Authors drift terms (`SoretTerm`, `ElectromigrationTerm`, `AdvectionTerm`)
- * assembled in divergence form (`J = -D ∇c + c v`): Soret (`Q*` in eV,
- * vanishing for a uniform temperature), electromigration (charge `z` and
- * potential in V, vanishing for a uniform potential), and advection (an
- * uploaded `fem.Function` or exactly-`("t",)` velocity callable, with the
- * cell Peclet `Pe = |v|h/D` refinement advisory). A missing `OutflowBC`
- * outlet is flagged; flux BCs constrain the total flux.
+ * Authors drift terms (`SoretTerm`, `ElectromigrationTerm`, `AdvectionTerm`,
+ * `StressDriftTerm`) assembled in divergence form (`J = -D ∇c + c v`): Soret
+ * (`Q*` in eV, vanishing for a uniform temperature), electromigration (charge
+ * `z` and potential in V, vanishing for a uniform potential), stress-assisted
+ * diffusion (`V_H` in m3/mol and `σ_h` in Pa from a supplied stress field,
+ * vanishing for a uniform stress), and advection (an uploaded `fem.Function`
+ * or exactly-`("t",)` velocity callable, with the cell Peclet `Pe = |v|h/D`
+ * refinement advisory). A missing `OutflowBC` outlet is flagged; flux BCs
+ * constrain the total flux.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -65,6 +67,7 @@ import {
     OUTFLOW_OUTLET_HINT,
     parseNumberInput,
     pecletAdvisory,
+    STRESS_DRIFT_HINT,
     uniformDriftWarning,
     validateDriftTerm,
     validateVelocityField,
@@ -191,6 +194,7 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                 steps={[
                     'Add Soret drift for transport down a temperature gradient (heat of transport Q* in eV).',
                     'Add electromigration for a charged species in a potential field (z and potential in V).',
+                    'Add stress-assisted drift for a hydrostatic stress gradient (V_H in m3/mol, σ_h in Pa).',
                     'Add advection for a known velocity field; use an OutflowBC on surfaces where the species leaves.'
                 ]}
             >
@@ -232,12 +236,21 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                             <span className="festim-action-label">Add advection term</span>
                         </button>
                     </Tooltip>
+                    <Tooltip
+                        content="Add a StressDriftTerm: drift along a hydrostatic stress gradient (`v = D V_H/R T ∇σ_h`); FESTIM does not solve mechanics."
+                        position="bottom"
+                    >
+                        <button type="button" className="theia-button secondary festim-action-button" onClick={() => openBuilder('stress')}>
+                            <i className="codicon codicon-add" aria-hidden="true" />
+                            <span className="festim-action-label">Add stress-assisted drift</span>
+                        </button>
+                    </Tooltip>
                 </div>
                 {terms.length === 0 ? (
                     <NukeEmptyState
                         icon="arrow-right"
                         title="No drift term"
-                        message="Add a Soret, electromigration, or advection term to carry a species down a gradient."
+                        message="Add a Soret, electromigration, stress-assisted, or advection term to carry a species down a gradient."
                         hint="Drift assembles in divergence form; an outlet carries the species out with an OutflowBC."
                     />
                 ) : (
@@ -331,6 +344,27 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                                             allowSpatial={true}
                                             callableArgs="x, t, T"
                                             onChange={(value) => updateTerm(term.id, { potential: value as FestimCallableValue })}
+                                        />
+                                    </React.Fragment>
+                                )}
+                                {term.kind === 'stress' && (
+                                    <React.Fragment>
+                                        <p className="festim-hint">{STRESS_DRIFT_HINT}</p>
+                                        <ValueEditor
+                                            label="V_H (m3/mol)"
+                                            unit="Partial molar volume in m3/mol; `V_H = 0` means no drift. FESTIM uses `R` (J/mol/K), not `k_B`."
+                                            value={term.partialMolarVolume ?? 0}
+                                            allowSpatial={true}
+                                            callableArgs="x, t, T"
+                                            onChange={(value) => updateTerm(term.id, { partialMolarVolume: value as FestimCallableValue })}
+                                        />
+                                        <ValueEditor
+                                            label="σ_h (Pa)"
+                                            unit="Hydrostatic stress in Pa, positive in tension; a constant stress has no gradient, so the term is inert."
+                                            value={term.hydrostaticStress ?? 0}
+                                            allowSpatial={true}
+                                            callableArgs="x, t, T"
+                                            onChange={(value) => updateTerm(term.id, { hydrostaticStress: value as FestimCallableValue })}
                                         />
                                     </React.Fragment>
                                 )}
@@ -450,6 +484,8 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
     const [qStar, setQStar] = React.useState<number | FestimCallableValue>(0.1);
     const [charge, setCharge] = React.useState('1');
     const [potential, setPotential] = React.useState<number | FestimCallableValue>(0);
+    const [partialMolarVolume, setPartialMolarVolume] = React.useState<number | FestimCallableValue>(2.0e-6);
+    const [hydrostaticStress, setHydrostaticStress] = React.useState<number | FestimCallableValue>(0);
     const [velocityKind, setVelocityKind] = React.useState<VelocityKind>('callable-t');
     const [velocityFile, setVelocityFile] = React.useState('');
     const [velocityExpr, setVelocityExpr] = React.useState('field');
@@ -487,6 +523,9 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
         } else if (kind === 'electromigration') {
             term.charge = parsedCharge;
             term.potential = potential;
+        } else if (kind === 'stress') {
+            term.partialMolarVolume = partialMolarVolume;
+            term.hydrostaticStress = hydrostaticStress;
         } else {
             term.velocity =
                 velocityKind === 'fem-function'
@@ -534,7 +573,7 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
             <p className="festim-hint">{DIVERGENCE_FORM_HINT}</p>
             <NukeFormRow
                 label="Drift class"
-                hint="Soret follows a temperature gradient; electromigration a potential; advection a prescribed velocity."
+                hint="Soret follows a temperature gradient; electromigration a potential; stress-assisted diffusion a hydrostatic stress gradient; advection a prescribed velocity."
             >
                 <NukeSelect
                     ariaLabel="Drift class"
@@ -542,10 +581,11 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
                     options={[
                         { value: 'soret', label: 'SoretTerm' },
                         { value: 'electromigration', label: 'ElectromigrationTerm' },
-                        { value: 'advection', label: 'AdvectionTerm' }
+                        { value: 'advection', label: 'AdvectionTerm' },
+                        { value: 'stress', label: 'StressDriftTerm' }
                     ]}
                     onChange={(value) => {
-                        if (value === 'soret' || value === 'electromigration' || value === 'advection') {
+                        if (value === 'soret' || value === 'electromigration' || value === 'advection' || value === 'stress') {
                             props.onKindChange(value);
                         }
                     }}
@@ -605,6 +645,27 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
                         allowSpatial={true}
                         callableArgs="x, t, T"
                         onChange={(value) => setPotential(value as FestimCallableValue)}
+                    />
+                </React.Fragment>
+            )}
+            {kind === 'stress' && (
+                <React.Fragment>
+                    <p className="festim-hint">{STRESS_DRIFT_HINT}</p>
+                    <ValueEditor
+                        label="V_H (m3/mol)"
+                        unit="Partial molar volume in m3/mol; `V_H = 0` means no drift."
+                        value={partialMolarVolume}
+                        allowSpatial={true}
+                        callableArgs="x, t, T"
+                        onChange={(value) => setPartialMolarVolume(value as FestimCallableValue)}
+                    />
+                    <ValueEditor
+                        label="σ_h (Pa)"
+                        unit="Hydrostatic stress in Pa, positive in tension; a constant stress has no gradient, so the term is inert."
+                        value={hydrostaticStress}
+                        allowSpatial={true}
+                        callableArgs="x, t, T"
+                        onChange={(value) => setHydrostaticStress(value as FestimCallableValue)}
                     />
                 </React.Fragment>
             )}

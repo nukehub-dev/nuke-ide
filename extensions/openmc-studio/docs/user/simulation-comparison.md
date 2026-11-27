@@ -41,6 +41,18 @@ Click **"Add Depletion"** and select one or more `depletion_results*.h5` files t
 
 ---
 
+## Send a Statepoint to FESTIM
+
+When FESTIM Studio is installed, each loaded statepoint card shows **Send to FESTIM** beside the remove action. It opens FESTIM Studio's **Import OpenMC results** dialog with that statepoint preselected. The **Tallies** tab's detail header has the same action for the selected tally, passing its tally id and first score.
+
+In FESTIM, choose **Preview** to map the tally means onto uniform-per-volume `ParticleSource` / `HeatSource` descriptors, review the descriptor table and `model.py` patch, then confirm **Apply to case...**. FESTIM receives a derived snapshot, not a live link: editing the OpenMC model or statepoint later does not update the FESTIM case.
+
+The import uses the per-volume tally mean. Spatially resolved mesh fields are not part of this handoff. A checkpoint temperature is planned only when its mesh id matches the FESTIM case mesh. Writes land next to the saved `.nuke-festim` project; save the FESTIM case before applying.
+
+Builds without FESTIM Studio hide the action instead of showing a dead row. See [OpenMC Handoff](../../../festim-studio/docs/user/openmc-handoff.md) for the full preview/apply flow and limitations.
+
+---
+
 ## k-Effective Comparison
 
 Once at least one loaded statepoint contains k-effective data, the **k-effective** tab shows:

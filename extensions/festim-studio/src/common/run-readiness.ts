@@ -39,7 +39,14 @@
  * @module festim-studio/common
  */
 
-import { FestimMesh, FestimState, FestimValidationIssue, validateFestimState } from './festim-state-schema';
+import {
+    FestimMesh,
+    FestimState,
+    FestimTCallableValue,
+    FestimValidationIssue,
+    isTimeOnlyFestimExpression,
+    validateFestimState
+} from './festim-state-schema';
 
 /** A single Setup Checklist entry. */
 export interface FestimChecklistItem {
@@ -66,6 +73,27 @@ export interface FestimReadiness {
 /** Whether a value is a finite number. */
 function isFiniteNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** Whether a solver tolerance is a positive constant or a usable t-only callable. */
+function isUsableTolerance(value: unknown): boolean {
+    if (isFiniteNumber(value)) {
+        return value > 0;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    const record = value as Record<string, unknown>;
+    return record['kind'] === 'tCallable' && typeof record['expr'] === 'string' && isTimeOnlyFestimExpression(record['expr']);
+}
+
+/** Display a solver tolerance for the checklist detail. */
+function describeTolerance(value: unknown): string {
+    if (isFiniteNumber(value)) {
+        return String(value);
+    }
+    const expr = typeof value === 'object' && value !== null ? (value as Partial<FestimTCallableValue>).expr : undefined;
+    return typeof expr === 'string' ? `lambda t: ${expr}` : 'invalid';
 }
 
 /** Whether a vertex list has at least two finite, strictly increasing points. */
@@ -138,10 +166,8 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
     const temperatureCount = (state.temperature?.length ?? 0) + (state.heatProblem?.length ?? 0) + (state.coupledProblem?.length ?? 0);
     const settings = state.settings;
     const settingsUsable =
-        isFiniteNumber(settings.atol) &&
-        settings.atol > 0 &&
-        isFiniteNumber(settings.rtol) &&
-        settings.rtol > 0 &&
+        isUsableTolerance(settings.atol) &&
+        isUsableTolerance(settings.rtol) &&
         Number.isInteger(settings.maxIterations) &&
         settings.maxIterations >= 1 &&
         (!settings.transient || (isFiniteNumber(settings.finalTime) && settings.finalTime > 0));
@@ -230,7 +256,7 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
                 firstError('settings') !== undefined
                     ? firstError('settings')?.message
                     : settingsUsable
-                      ? `atol ${settings.atol}, rtol ${settings.rtol}`
+                      ? `atol ${describeTolerance(settings.atol)}, rtol ${describeTolerance(settings.rtol)}`
                       : 'Tolerances or final time missing',
             fixAction: 'settings'
         },

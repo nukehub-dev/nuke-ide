@@ -43,7 +43,7 @@
 
 import * as React from '@theia/core/shared/react';
 import { NukeFormRow, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimBCValue } from '../../../../common/festim-state-schema';
+import type { FestimBCValue, FestimCheckpointImport, FestimMesh } from '../../../../common/festim-state-schema';
 import type { FestimValueDescriptorExt } from './festim-permeation-state';
 import {
     numberInputValue,
@@ -52,10 +52,14 @@ import {
     readConstantValue,
     validateTOnlyExpression
 } from './festim-permeation-state';
+import { CheckpointEditor } from './checkpoint-editor';
 
-type ValueKind = 'constant' | 't-only' | 'spatial' | 'conditional';
+type ValueKind = 'constant' | 't-only' | 'spatial' | 'conditional' | 'checkpoint';
 
-function kindOf(value: FestimValueDescriptorExt | FestimBCValue): ValueKind {
+function kindOf(value: FestimValueDescriptorExt | FestimBCValue, hasCheckpoint: boolean): ValueKind {
+    if (hasCheckpoint) {
+        return 'checkpoint';
+    }
     if (typeof value === 'number') {
         return 'constant';
     }
@@ -81,13 +85,25 @@ export interface ValueEditorProps {
     allowSpatial?: boolean;
     /** Callable args the expression may use (for the hint text). */
     callableArgs?: string;
+    /** When true, offer a checkpoint import (`read_function_from_file`) pick. */
+    allowCheckpoint?: boolean;
+    /** Current checkpoint import (checkpoint pick only). */
+    checkpoint?: FestimCheckpointImport;
+    /** Change handler for the checkpoint import; `value` is set when the pick leaves the checkpoint source. */
+    onCheckpointChange?: (checkpoint: FestimCheckpointImport | undefined, value?: FestimValueDescriptorExt) => void;
+    /** Case meshes for the checkpoint editor. */
+    meshes?: FestimMesh[];
+    /** Default stored function name for the checkpoint import. */
+    checkpointDefaultName?: string;
+    /** Optional native picker for the checkpoint file. */
+    onBrowseCheckpoint?: () => Promise<string | undefined>;
 }
 
 /**
- * Constant vs time-only vs spatial vs conditional editor for one value.
+ * Constant vs time-only vs spatial vs conditional vs checkpoint editor for one value.
  */
 export function ValueEditor(props: ValueEditorProps): React.ReactElement {
-    const kind: ValueKind = kindOf(props.value);
+    const kind: ValueKind = kindOf(props.value, props.checkpoint !== undefined);
     const [constantText, setConstantText] = React.useState<string>(numberInputValue(readConstantValue(props.value as FestimBCValue, 0)));
     const [expression, setExpression] = React.useState<string>(readCallableExpression(props.value as FestimBCValue));
     const argsHint = props.callableArgs ?? 't';
@@ -105,33 +121,53 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                   { value: 'spatial', label: 'Spatial (x/T, ufl)' },
                   { value: 'conditional', label: 'Conditional step (ufl)' }
               ]
-            : [])
+            : []),
+        ...(props.allowCheckpoint === true ? [{ value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }] : [])
     ];
 
     return (
         <div className="festim-value-editor">
             <NukeFormRow label={props.label} hint={hint}>
                 <div className="festim-inline-controls">
-                    <Tooltip content="Pick a constant value, a time-only expression, or a spatial expression." position="bottom">
+                    <Tooltip
+                        content="Pick a constant value, a time-only expression, a spatial expression, or a checkpoint import."
+                        position="bottom"
+                    >
                         <NukeSelect
                             ariaLabel={`${props.label} kind`}
                             value={kind}
                             options={options}
                             onChange={(next) => {
+                                if (next === 'checkpoint') {
+                                    props.onCheckpointChange?.({
+                                        filename: props.checkpoint?.filename ?? '',
+                                        name: props.checkpoint?.name ?? props.checkpointDefaultName,
+                                        timestamp: props.checkpoint?.timestamp ?? 0,
+                                        backend: props.checkpoint?.backend ?? 'adios2',
+                                        meshId: props.checkpoint?.meshId ?? props.meshes?.[0]?.id
+                                    });
+                                    return;
+                                }
+                                let nextValue: FestimValueDescriptorExt;
                                 if (next === 'constant') {
                                     const parsed = parseNumberInput(constantText);
-                                    props.onChange(Number.isFinite(parsed) ? parsed : 0);
+                                    nextValue = Number.isFinite(parsed) ? parsed : 0;
                                 } else if (next === 't-only') {
-                                    props.onChange({ kind: 'tCallable', expr: expression });
+                                    nextValue = { kind: 'tCallable', expr: expression };
                                 } else if (next === 'spatial') {
-                                    props.onChange({ kind: 'spatial', expr: expression });
+                                    nextValue = { kind: 'spatial', expr: expression };
                                 } else {
-                                    props.onChange({ kind: 'conditional', expr: expression });
+                                    nextValue = { kind: 'conditional', expr: expression };
+                                }
+                                if (props.checkpoint !== undefined) {
+                                    props.onCheckpointChange?.(undefined, nextValue);
+                                } else {
+                                    props.onChange(nextValue);
                                 }
                             }}
                         />
                     </Tooltip>
-                    {kind === 'constant' ? (
+                    {kind === 'constant' && (
                         <Tooltip content="Constant magnitude as a finite number." position="bottom">
                             <input
                                 aria-label={`${props.label} constant`}
@@ -148,7 +184,8 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                                 }}
                             />
                         </Tooltip>
-                    ) : (
+                    )}
+                    {(kind === 't-only' || kind === 'spatial' || kind === 'conditional') && (
                         <Tooltip
                             content={
                                 kind === 't-only'
@@ -181,6 +218,17 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                     )}
                 </div>
             </NukeFormRow>
+            {kind === 'checkpoint' && props.onCheckpointChange !== undefined && (
+                <CheckpointEditor
+                    label={`${props.label} checkpoint`}
+                    checkpoint={props.checkpoint}
+                    meshes={props.meshes ?? []}
+                    defaultName={props.checkpointDefaultName}
+                    onChange={props.onCheckpointChange}
+                    onClear={() => props.onCheckpointChange?.(undefined)}
+                    onBrowse={props.onBrowseCheckpoint}
+                />
+            )}
             {(expressionError ?? spatialError) !== undefined && <p className="festim-error">{expressionError ?? spatialError}</p>}
             {kind === 'spatial' && (
                 <p className="festim-hint">

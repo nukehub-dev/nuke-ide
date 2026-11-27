@@ -237,6 +237,58 @@
     margin: 4px 0;
 }
 
+/* Problem-family notice shared by the discontinuous authoring tabs. */
+.festim-dashboard .festim-problem-family-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-left-width: 3px;
+    border-radius: 6px;
+    background: var(--theia-list-hoverBackground);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.festim-dashboard .festim-problem-family-notice.is-warning {
+    border-left-color: var(--theia-editorWarning-foreground, var(--theia-foreground));
+}
+
+.festim-dashboard .festim-problem-family-notice.is-info {
+    border-left-color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-problem-family-notice > .codicon {
+    flex: 0 0 auto;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-problem-family-text {
+    flex: 1 1 220px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-problem-family-notice .festim-action-button {
+    flex: 0 0 auto;
+}
+
+/* Species/implicit-species volume restriction picker. */
+.festim-dashboard .festim-subdomain-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-subdomain-picker .nuke-searchable-multi-select-trigger {
+    max-width: 100%;
+}
+
 /* Run controls stay inside the Run panel so the log and status read as one section. */
 .festim-dashboard .festim-run-actions {
     display: flex;
@@ -1521,6 +1573,30 @@
     margin-top: 10px;
 }
 
+/* Results execution controls: compact MPI hosts disclosure and summary. */
+.festim-dashboard .festim-hosts-disclosure {
+    margin: 8px 0;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-hosts-disclosure > summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-hosts-disclosure[open] > summary {
+    margin-bottom: 6px;
+}
+
+.festim-dashboard .festim-parallel-summary {
+    font-size: 13px;
+    color: var(--theia-foreground);
+}
+
 .festim-dashboard .festim-validation-summary {
     margin-top: 12px;
     padding: 12px 14px;
@@ -1881,4 +1957,331 @@
 .festim-dashboard .festim-nuke-ai-group .theia-button {
     padding: 4px 10px;
     font-size: 12px;
+}
+
+/* OpenMC handoff dialog: one-shot import with preview, patch, and apply. */
+.festim-dashboard .festim-handoff-entry {
+    justify-content: flex-end;
+}
+
+.festim-dashboard .festim-handoff-dialog {
+    width: 100%;
+}
+
+.festim-dashboard .festim-handoff-body {
+    gap: 14px;
+}
+
+.festim-dashboard .festim-handoff-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.festim-dashboard .festim-handoff-block:first-of-type {
+    padding-top: 0;
+    border-top: none;
+}
+
+.festim-dashboard .festim-handoff-block h3,
+.festim-dashboard .festim-handoff-confirm h3,
+.festim-dashboard .festim-handoff-applied h3 {
+    margin: 0;
+    font-size: var(--theia-ui-font-size2);
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-handoff-block h4 {
+    margin: 8px 0 2px;
+    font-size: var(--theia-ui-font-size1);
+    font-weight: 600;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-handoff-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.festim-dashboard .festim-handoff-path-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-handoff-path-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-handoff-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+}
+
+.festim-dashboard .festim-handoff-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-handoff-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+    gap: 6px 8px;
+    align-items: end;
+    padding: 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-handoff-row .nuke-form-row {
+    min-width: 0;
+}
+
+.festim-dashboard .festim-handoff-empty {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-style: italic;
+}
+
+.festim-dashboard .festim-handoff-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+}
+
+.festim-dashboard .festim-handoff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-dashboard .festim-handoff-table th,
+.festim-dashboard .festim-handoff-table td {
+    padding: 5px 8px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.festim-dashboard .festim-handoff-table th {
+    color: var(--theia-descriptionForeground);
+    font-weight: 600;
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-dashboard .festim-handoff-table tr:last-child td {
+    border-bottom: none;
+}
+
+.festim-dashboard .festim-handoff-patch {
+    margin: 0;
+    padding: 10px;
+    max-height: 240px;
+    overflow: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-code-font-size);
+    white-space: pre;
+}
+
+.festim-dashboard .festim-handoff-findings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-handoff-finding-group h4 {
+    text-transform: capitalize;
+}
+
+.festim-dashboard .festim-handoff-finding-group ul {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.festim-dashboard .festim-handoff-finding {
+    padding: 6px 8px;
+    border-left: 3px solid var(--theia-panel-border);
+    background: var(--theia-editor-background);
+    border-radius: 0 var(--nuke-radius-sm) var(--nuke-radius-sm) 0;
+}
+
+.festim-dashboard .festim-handoff-finding.severity-error {
+    border-left-color: var(--theia-errorForeground);
+}
+
+.festim-dashboard .festim-handoff-finding.severity-warning {
+    border-left-color: var(--theia-editorWarning-foreground);
+}
+
+.festim-dashboard .festim-handoff-finding.severity-info {
+    border-left-color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-handoff-finding-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.festim-dashboard .festim-handoff-severity {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-handoff-severity.severity-error {
+    color: var(--theia-errorForeground);
+}
+
+.festim-dashboard .festim-handoff-severity.severity-warning {
+    color: var(--theia-editorWarning-foreground);
+}
+
+.festim-dashboard .festim-handoff-code {
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-handoff-fix {
+    margin: 4px 0 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-dashboard .festim-handoff-summary {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 3px 12px;
+    margin: 0;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-dashboard .festim-handoff-summary dt {
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-handoff-summary dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-handoff-confirm,
+.festim-dashboard .festim-handoff-applied {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder), transparent 92%);
+}
+
+.festim-dashboard .festim-handoff-applied {
+    border-color: var(--theia-inputValidation-successBackground);
+    background: color-mix(in srgb, var(--theia-inputValidation-successBackground), transparent 92%);
+}
+
+.festim-dashboard .festim-handoff-confirm p,
+.festim-dashboard .festim-handoff-applied p {
+    margin: 0;
+}
+
+.festim-dashboard .festim-handoff-paths {
+    margin: 0;
+    padding-left: 18px;
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-code-font-size);
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-handoff-warning,
+.festim-dashboard .festim-handoff-error {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-editorWarning-foreground), transparent 90%);
+    color: var(--theia-foreground);
+}
+
+.festim-dashboard .festim-handoff-error {
+    background: color-mix(in srgb, var(--theia-errorForeground), transparent 90%);
+}
+
+@container (max-width: 720px) {
+    .festim-dashboard .festim-handoff-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .festim-dashboard .festim-handoff-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    }
+
+    .festim-dashboard .festim-handoff-path-row {
+        flex-wrap: wrap;
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-dashboard .festim-handoff-grid,
+    .festim-dashboard .festim-handoff-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-dashboard .festim-handoff-row > .theia-button {
+        justify-self: start;
+    }
+}
+
+/* Checkpoint import editor (temperature, initial conditions, source values). */
+.festim-dashboard .festim-checkpoint-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editorWidget-background, transparent);
+}
+
+.festim-dashboard .festim-checkpoint-advanced {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--theia-editorWidget-border, var(--theia-panel-border));
+}
+
+.festim-dashboard .festim-export-times {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-export-times .festim-hint,
+.festim-dashboard .festim-export-times .festim-warning,
+.festim-dashboard .festim-export-times .festim-error {
+    margin: 0;
 }

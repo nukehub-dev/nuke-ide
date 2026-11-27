@@ -121,6 +121,8 @@ export interface PackageDependency {
     required?: boolean;
     /** Minimum version required */
     minVersion?: string;
+    /** Exclusive upper bound for the supported version line; newer versions warn but remain usable */
+    maxVersion?: string;
     /** Whether this package is only available via conda (not pip), e.g. mpi4py */
     condaOnly?: boolean;
     /** Conda channels to use for this package (defaults to global/preference channels) */
@@ -172,6 +174,12 @@ export interface DependencyCheckResult {
         name: string;
         found: string;
         required: string;
+    }>;
+    /** Packages newer than the supported upper bound (usable but untested) */
+    versionWarnings?: Array<{
+        name: string;
+        found: string;
+        supported: string;
     }>;
     /** Package versions that were found */
     versions: Record<string, string>;

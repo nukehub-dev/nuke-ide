@@ -41,15 +41,18 @@
 import * as React from '@theia/core/shared/react';
 import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState } from '../../../../common/festim-state-schema';
+import { inferCheckpointBackend } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
 import {
     asExportExt,
     DERIVED_EXPORT_KINDS,
     FIELD_EXPORT_KINDS,
     FIELD_FORMATS,
+    formatExportTimesInput,
     gasSpeciesNamesOf,
     isDerivedExportKind,
     nextId,
+    parseExportTimesInput,
     validateDerivedFilename,
     type FestimExportExt
 } from './festim-permeation-state';
@@ -101,6 +104,11 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
     const volumeOptions = state.subdomains
         .filter((entry) => entry.kind === 'volume')
         .map((entry) => ({ value: String(entry.id), label: `Volume ${entry.id}` }));
+    const coordinateSystem = state.mesh[0]?.coordinateSystem ?? 'cartesian';
+    const nonCartesian = coordinateSystem !== 'cartesian';
+    const derivedPickDisabled = nonCartesian && derivedPick !== 'SurfaceFlux';
+    const exportTimeAtol = state.settings.exportTimeAtol ?? 0;
+    const exportTimeRtol = state.settings.exportTimeRtol ?? 1e-5;
 
     const addDerived = (): void => {
         commit((next) => {
@@ -173,12 +181,28 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                             <NukeSelect
                                 ariaLabel="Derived export kind"
                                 value={derivedPick}
-                                options={DERIVED_EXPORT_KINDS.map((kind) => ({ value: kind, label: DERIVED_LABELS[kind] ?? kind }))}
+                                options={DERIVED_EXPORT_KINDS.map((kind) => ({
+                                    value: kind,
+                                    label: DERIVED_LABELS[kind] ?? kind,
+                                    disabled: nonCartesian && kind !== 'SurfaceFlux'
+                                }))}
                                 onChange={setDerivedPick}
                             />
                         </Tooltip>
-                        <Tooltip content="Add the derived export." position="bottom">
-                            <button type="button" className="theia-button secondary festim-action-button" onClick={addDerived}>
+                        <Tooltip
+                            content={
+                                derivedPickDisabled
+                                    ? `${coordinateSystem} meshes support only SurfaceFlux among derived quantities; use a Profile1D/field export for the rest.`
+                                    : 'Add the derived export.'
+                            }
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button"
+                                onClick={addDerived}
+                                disabled={derivedPickDisabled}
+                            >
                                 <i className="codicon codicon-add" aria-hidden="true" />
                                 <span className="festim-action-label">Add derived</span>
                             </button>
@@ -242,6 +266,31 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                                     />
                                 </NukeFormRow>
                                 {filenameError !== undefined && <p className="festim-error">{filenameError}</p>}
+                                {nonCartesian && entry.kind !== 'SurfaceFlux' && (
+                                    <p className="festim-error">
+                                        Derived quantity exports are not implemented on {coordinateSystem} meshes; keep SurfaceFlux or use a
+                                        Profile1D/SpeciesExport field file.
+                                    </p>
+                                )}
+                                {entry.kind === 'CustomQuantity' && (
+                                    <NukeFormRow
+                                        label="CSV title"
+                                        hint="Header title in the derived CSV; defaults to the custom name at codegen."
+                                    >
+                                        <input
+                                            aria-label={`CSV title for export ${entry.id}`}
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            value={ext.title ?? ''}
+                                            placeholder={entry.name ?? 'custom'}
+                                            onChange={(event) =>
+                                                updateExport(entry.id, {
+                                                    title: event.target.value.trim().length > 0 ? event.target.value : undefined
+                                                })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                )}
                                 {entry.kind === 'CustomQuantity' && (
                                     <NukeFormRow
                                         label="Expression"
@@ -342,9 +391,38 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                                         onChange={(event) => updateExport(entry.id, { filename: event.target.value })}
                                     />
                                 </NukeFormRow>
+                                <ExportTimesEditor
+                                    exportId={entry.id}
+                                    label="Times (s)"
+                                    times={entry.times}
+                                    atol={exportTimeAtol}
+                                    rtol={exportTimeRtol}
+                                    onChange={(times) => updateExport(entry.id, { times })}
+                                />
+                                {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
+                                    <NukeFormRow
+                                        label="Checkpoint backend"
+                                        hint="Inferred from the filename extension; the run script passes the matching io4dolfinx backend."
+                                    >
+                                        <span className="festim-placeholder-value" aria-label={`Checkpoint backend for export ${entry.id}`}>
+                                            {inferCheckpointBackend(entry.filename) ?? 'adios2'} (.bp/.h5)
+                                        </span>
+                                    </NukeFormRow>
+                                )}
+                                {state.problemKind === 'discontinuous' &&
+                                    entry.kind === 'CustomFieldExport' &&
+                                    entry.subdomainId !== undefined &&
+                                    entry.times !== undefined &&
+                                    entry.times.length > 0 && (
+                                        <p className="festim-warning">
+                                            Mixed-domain custom fields are evaluated on a submesh; a time-dependent expression is
+                                            unsupported there (dolfinx#3207). Times only select write steps.
+                                        </p>
+                                    )}
                                 {entry.kind === 'Profile1D' && (
                                     <p className="festim-hint">
-                                        In-memory 1D profile. Serial-only: parallel runs truncate it, so the runner stays at `mpirun -np 1`.
+                                        In-memory 1D profile. Parallel runs truncate it; Results warns before a multi-process run and
+                                        prefers the serial path for profiles.
                                     </p>
                                 )}
                                 {entry.kind === 'TemperatureExport' && <p className="festim-hint">Skipped if T is not time-dependent.</p>}
@@ -393,7 +471,7 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                                         </NukeFormRow>
                                     </React.Fragment>
                                 )}
-                                {entry.format === 'checkpoint' && (
+                                {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
                                     <p className="festim-hint">
                                         Checkpoint format (`.bp`/`.h5`) is a restart input for `read_function_from_file`, not a
                                         visualization format.
@@ -462,5 +540,55 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                 )}
             </NukePanel>
         </div>
+    );
+}
+
+/** Comma-separated field-export times with live parsing, count, and near-duplicate warnings. */
+function ExportTimesEditor(props: {
+    exportId: number;
+    label: string;
+    times: number[] | undefined;
+    atol: number;
+    rtol: number;
+    onChange: (times: number[] | undefined) => void;
+}): React.ReactElement {
+    const [text, setText] = React.useState(formatExportTimesInput(props.times));
+    const parsed = parseExportTimesInput(text, props.atol, props.rtol);
+    const preview = parsed.times.slice(0, 4).join(', ');
+    return (
+        <NukeFormRow label={props.label} hint="Comma-separated finite positive times; sorted and deduped. Empty exports every step.">
+            <div className="festim-export-times">
+                <input
+                    aria-label={`Times for export ${props.exportId}`}
+                    className="theia-input festim-text-input"
+                    type="text"
+                    value={text}
+                    placeholder="1, 10, 100"
+                    onChange={(event) => {
+                        const nextText = event.target.value;
+                        setText(nextText);
+                        const next = parseExportTimesInput(nextText, props.atol, props.rtol);
+                        if (next.error === undefined) {
+                            props.onChange(next.times.length > 0 ? next.times : undefined);
+                        }
+                    }}
+                />
+                {parsed.error !== undefined ? (
+                    <p className="festim-error">{parsed.error}</p>
+                ) : parsed.times.length === 0 ? (
+                    <p className="festim-hint">Every step.</p>
+                ) : (
+                    <p className="festim-hint">
+                        {parsed.times.length} time(s): {preview}
+                        {parsed.times.length > 4 ? ', …' : ''}
+                    </p>
+                )}
+                {parsed.warnings.map((warning) => (
+                    <p className="festim-warning" key={warning}>
+                        {warning}
+                    </p>
+                ))}
+            </div>
+        </NukeFormRow>
     );
 }

@@ -179,6 +179,7 @@ python server.py openmc.tally-mesh-vtk /path/to/statepoint.h5 1
 python server.py base.convert-dagmc --file /path/to/model.h5m
 python server.py base.convert-gmsh --file /path/to/mesh.msh
 python server.py base.convert-xdmf --file /path/to/fields.xdmf
+python server.py base.xdmf-series --file /path/to/fields.xdmf --max-steps 50
 ```
 
 `server.py` auto-discovers plugins, builds argparse from registered commands, and routes to the handler.
@@ -332,7 +333,7 @@ python/
         ├── commands/
         │   ├── convert.py     # headless converters (DAGMC, STEP)
         │   ├── exodus.py      # headless Exodus time-series extractor
-        │   ├── xdmf.py        # headless XDMF/VTKHDF/VTX converter
+        │   ├── xdmf.py        # headless XDMF/VTKHDF/VTX converter + series extractor
         │   ├── analysis.py    # integrate / describe / mesh-quality commands
         │   └── export.py      # CSV/VTK/glTF dataset export
         └── lib/
@@ -421,7 +422,7 @@ const result = await this.pythonHelper.executeScriptJson<{
 - CLI commands → `python/plugins/<plugin>/commands/`
 - Unified entry point → `python/server.py`
 
-Converter libs follow the hardened pattern (`DagmcError`/`StepError`/`GmshMeshError`, `find_spec` probes, lazy loaders, validators before heavy imports): `plugins/base/lib/dagmc.py`, `step.py`, and `gmsh_mesh.py` (cached DAGMC, CAD, and Gmsh conversion), `plugins/base/lib/exodus_series.py` (`base.exodus-series`), `plugins/base/lib/xdmf.py` (`base.convert-xdmf`, `XdmfError`, meshio/h5py/vtk probes, hash-cached legacy ASCII VTK plus the Exodus-shaped series extractor), and `plugins/openmc/lib/geometry_viz.py` + `slice_viz.py` (`openmc.geometry-mesh` / `openmc.geometry-slice-vtk`).
+Converter libs follow the hardened pattern (`DagmcError`/`StepError`/`GmshMeshError`, `find_spec` probes, lazy loaders, validators before heavy imports): `plugins/base/lib/dagmc.py`, `step.py`, and `gmsh_mesh.py` (cached DAGMC, CAD, and Gmsh conversion), `plugins/base/lib/exodus_series.py` (`base.exodus-series`), `plugins/base/lib/xdmf.py` (`base.convert-xdmf` and `base.xdmf-series`, `XdmfError`, meshio/h5py/vtk probes, hash-cached legacy ASCII VTK plus the shared-shape series extractor), and `plugins/openmc/lib/geometry_viz.py` + `slice_viz.py` (`openmc.geometry-mesh` / `openmc.geometry-slice-vtk`).
 
 ---
 

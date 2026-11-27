@@ -17,6 +17,21 @@ Schema (version 1):
       ]
     }
 
+Surface entries may also carry an optional ``side`` (``+x``, ``-x``, ``+y``,
+``-y``, ``+z``, ``-z``): the selector then names a volume and the mesher binds
+that volume's outer faces lying in the plane on the requested side. This is how
+a GUI-authored body exposes front/back boundary targets without a face-level
+selector map:
+
+    {
+      "version": 1,
+      "volumes": [{"selector": "tile", "name": "first_wall_tile"}],
+      "surfaces": [
+        {"selector": "tile", "side": "+z", "name": "front", "role": "boundary"},
+        {"selector": "tile", "side": "-z", "name": "back", "role": "boundary"}
+      ]
+    }
+
 Volume entries additionally accept three additive physical-model fields (all
 optional; older manifests without them stay valid and the version is unchanged):
 
@@ -63,6 +78,21 @@ from typing import Any
 from material_data import MATERIAL_FIELDS, MATERIAL_UNITS
 
 CURRENT_VERSION = 1
+
+#: Allowed values for a surface entry's optional ``side`` axis selector.
+SURFACE_SIDES = ("+x", "-x", "+y", "-y", "+z", "-z")
+
+
+def parse_surface_side(side: object) -> tuple[int, int] | None:
+    """Return ``(axis_index, sign)`` for a surface ``side`` value, else None.
+
+    ``+x``/``-x`` map to axis 0, ``+y``/``-y`` to axis 1, and ``+z``/``-z`` to
+    axis 2. Sign is ``1`` for the positive side and ``-1`` for the negative one.
+    """
+    if not isinstance(side, str) or side not in SURFACE_SIDES:
+        return None
+    axis = {"x": 0, "y": 1, "z": 2}[side[1]]
+    return axis, 1 if side[0] == "+" else -1
 
 
 class ManifestValidationError(ValueError):
@@ -305,6 +335,11 @@ def _validate_entry(kind: str, index: int, entry: Any) -> None:
         role = entry.get("role")
         if role is not None and not isinstance(role, str):
             raise ManifestValidationError(f"surfaces[{index}].role must be a string")
+        side = entry.get("side")
+        if side is not None and parse_surface_side(side) is None:
+            raise ManifestValidationError(
+                f"surfaces[{index}].side must be one of {list(SURFACE_SIDES)}"
+            )
 
 
 def document_material_volumes(

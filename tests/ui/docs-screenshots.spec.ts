@@ -40,7 +40,11 @@ interface ScreenshotManifest {
 }
 
 const CAPTURE_ENABLED = process.env.NUKE_DOCS_SCREENSHOTS === '1';
-const REQUIRE_ALL_CAPTURES = process.env.NUKE_DOCS_SCREENSHOTS_PARTIAL !== '1';
+const CAPTURE_ONLY = (process.env.NUKE_DOCS_SCREENSHOTS_ONLY ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+const REQUIRE_ALL_CAPTURES = process.env.NUKE_DOCS_SCREENSHOTS_PARTIAL !== '1' && CAPTURE_ONLY.length === 0;
 const MANIFEST_PATH = path.resolve('docs/screenshots.json');
 // Do not read the manifest when the suite is disabled: a missing or malformed
 // manifest must not break the regular UI smoke suite.
@@ -79,6 +83,26 @@ async function openWorkbench(page: Page): Promise<void> {
         .toBe('#fdfcf9');
 }
 
+/** Select the CAD interpreter; skip the capture when it is unavailable. */
+async function selectCadEnvironment(page: Page): Promise<void> {
+    const name = process.env.NUKE_FESTIM_CAD_ENV ?? 'nuke';
+    const status = page.locator('[id="status-bar-nuke-core.environment"]');
+    await expect(status).toBeVisible({ timeout: 30_000 });
+    if (((await status.textContent()) ?? '').includes(name)) {
+        return;
+    }
+    await status.click();
+    const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
+    try {
+        await expect(row).toBeVisible({ timeout: 180_000 });
+    } catch {
+        test.skip(true, `CAD environment '${name}' is not available.`);
+        return;
+    }
+    await row.click();
+    await expect(status).toContainText(name, { timeout: 60_000 });
+}
+
 /** Wait for fonts and two rendered frames so transitions cannot leak into a capture. */
 async function waitForStable(page: Page): Promise<void> {
     await page.evaluate(async () => {
@@ -115,6 +139,9 @@ interface CaptureOptions {
 }
 
 async function capture(page: Page, id: string, target?: Locator, options?: CaptureOptions): Promise<void> {
+    if (CAPTURE_ONLY.length > 0 && !CAPTURE_ONLY.includes(id)) {
+        return;
+    }
     const entry = entries.get(id);
     if (!entry) {
         throw new Error(`Capture id '${id}' has no entry in docs/screenshots.json.`);
@@ -403,6 +430,7 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
     const errors = collectErrors(page);
     await openWorkbench(page);
+    await selectCadEnvironment(page);
     await warmQuickOpen(page);
     await closeAllEditors(page);
     await openFileByQuickOpen(page, 'cad-pincell.nuke-cad');
@@ -426,6 +454,9 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     const dialog = page.locator('.nuke-dialog:visible').first();
     await expect(dialog).toBeVisible({ timeout: 30_000 });
     await expect(dialog.locator('.nuke-dialog-header')).toBeVisible();
+    if (await errorBanner.isVisible()) {
+        test.skip(true, `CAD backend unavailable: ${((await errorBanner.textContent()) ?? '').trim().slice(0, 200)}`);
+    }
     await capture(page, 'cad-feature-tree');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();

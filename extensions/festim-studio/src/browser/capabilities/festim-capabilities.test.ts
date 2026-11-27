@@ -434,6 +434,50 @@ describe('festim capabilities', () => {
         expect(manager.getState().boundaryConditions[0]).toMatchObject({ kind: 'fixed-concentration' });
     });
 
+    it('defaults discontinuous species subdomains and validates the family', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1], coordinateSystem: 'cartesian' }];
+        state.subdomains = [
+            { id: 1, kind: 'volume', borders: [0, 0.5] },
+            { id: 2, kind: 'volume', borders: [0.5, 1] },
+            { id: 1, kind: 'surface', x: 0 }
+        ];
+        state.species = [{ id: 1, name: 'H', mobile: true, subdomains: [1, 2] }];
+        state.problemKind = 'discontinuous';
+        state.settings.transient = true;
+        state.settings.finalTime = 10;
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+
+        const settingsPreview = await byId
+            .get('nuke.festim.previewSettingsChange')!
+            .invoke({ changes: [{ path: 'rtol', value: 1e-9 }] }, context);
+        expect(settingsPreview.ok).toBe(true);
+
+        const speciesPreview = await byId
+            .get('nuke.festim.previewSpeciesChange')!
+            .invoke({ actions: [{ action: 'add', species: { name: 'D', mobile: true } }] }, context);
+        expect(speciesPreview.ok).toBe(true);
+        const applied = await byId
+            .get('nuke.festim.applySpeciesChange')!
+            .invoke({ proposalId: (speciesPreview.data as { proposalId: string }).proposalId }, context);
+        expect(applied.ok).toBe(true);
+        expect(manager.getState().species.find((entry) => entry.name === 'D')?.subdomains).toEqual([1, 2]);
+
+        const unknown = await byId
+            .get('nuke.festim.previewSpeciesChange')!
+            .invoke({ actions: [{ action: 'update', speciesId: 1, updates: { subdomains: [99] } }] }, context);
+        expect(unknown.ok).toBe(false);
+        expect(unknown.message).toContain('Validation failed');
+    });
+
     it('previews settings and rejects stale snapshots', async () => {
         const state = createDefaultFestimState();
         const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
@@ -457,6 +501,59 @@ describe('festim capabilities', () => {
         const stale = await byId.get('nuke.festim.applySettingsChange')!.invoke({ proposalId }, context);
         expect(stale.ok).toBe(false);
         expect(stale.message).toContain('Settings changed since the preview');
+    });
+
+    it('authors adaptive stepsize and callable tolerances in the settings scope', async () => {
+        const state = createDefaultFestimState();
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+
+        const preview = await byId.get('nuke.festim.previewSettingsChange')!.invoke(
+            {
+                changes: [
+                    { path: 'stepsize.growthFactor', value: 1.2 },
+                    { path: 'stepsize.cutbackFactor', value: 0.5 },
+                    { path: 'stepsize.targetNbIterations', value: 4 },
+                    { path: 'stepsize.maxStepsize', value: { kind: 'tCallable', expr: '10 if t > 1 else 1' } },
+                    { path: 'stepsize.milestones', value: [10, 100] },
+                    { path: 'stepsize.milestoneTolerance', value: 1e-6 },
+                    { path: 'atol', value: { kind: 'tCallable', expr: '1e10 if t < 100 else 1e8' } }
+                ]
+            },
+            context
+        );
+        expect(preview.ok).toBe(true);
+        const applied = await byId
+            .get('nuke.festim.applySettingsChange')!
+            .invoke({ proposalId: (preview.data as { proposalId: string }).proposalId }, context);
+        expect(applied.ok).toBe(true);
+        const settings = manager.getState().settings;
+        expect(settings.stepsize.growthFactor).toBe(1.2);
+        expect(settings.stepsize.cutbackFactor).toBe(0.5);
+        expect(settings.stepsize.targetNbIterations).toBe(4);
+        expect(settings.stepsize.maxStepsize).toEqual({ kind: 'tCallable', expr: '10 if t > 1 else 1' });
+        expect(settings.stepsize.milestones).toEqual([10, 100]);
+        expect(settings.stepsize.milestoneTolerance).toBe(1e-6);
+        expect(settings.atol).toEqual({ kind: 'tCallable', expr: '1e10 if t < 100 else 1e8' });
+
+        const spatial = await byId
+            .get('nuke.festim.previewSettingsChange')!
+            .invoke({ changes: [{ path: 'atol', value: { kind: 'tCallable', expr: '1e10 * x[0]' } }] }, context);
+        expect(spatial.ok).toBe(false);
+        expect(spatial.message).toContain('t-only');
+
+        const badGrowth = await byId
+            .get('nuke.festim.previewSettingsChange')!
+            .invoke({ changes: [{ path: 'stepsize.growthFactor', value: 1 }] }, context);
+        expect(badGrowth.ok).toBe(false);
+        expect(badGrowth.message).toContain('greater than 1');
     });
 
     it('rejects cross-domain proposals and missing proposals', async () => {

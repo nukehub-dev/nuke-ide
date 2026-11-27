@@ -42,15 +42,18 @@
 
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeEmptyState, NukeFormRow, NukePanel, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimState } from '../../../../common/festim-state-schema';
+import type { FestimCheckpointImport, FestimState } from '../../../../common/festim-state-schema';
 import { asNumberValue, nextId, numberInputValue, parseNumberInput, type FestimHeatProblemExt } from './festim-permeation-state';
+import { CheckpointEditor } from './checkpoint-editor';
 
 export interface TemperatureHeatTabProps {
     state: FestimState;
     onChange: (next: FestimState) => void;
+    /** Optional native picker for a checkpoint file. */
+    onBrowseCheckpoint?: () => Promise<string | undefined>;
 }
 
-type TemperaturePreset = 'constant' | 'xt' | 'conditional';
+type TemperaturePreset = 'constant' | 'xt' | 'conditional' | 'checkpoint';
 
 function presetOf(kind: string | undefined): TemperaturePreset {
     if (kind === 'xt') {
@@ -58,6 +61,9 @@ function presetOf(kind: string | undefined): TemperaturePreset {
     }
     if (kind === 'conditional') {
         return 'conditional';
+    }
+    if (kind === 'checkpoint') {
+        return 'checkpoint';
     }
     return 'constant';
 }
@@ -107,9 +113,51 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
             }
             const entry = next.temperature[0];
             entry.kind = nextPreset;
-            if (nextPreset !== 'constant' && entry.expr === undefined) {
+            if (nextPreset === 'checkpoint') {
+                entry.file = entry.file ?? '';
+                entry.checkpointName = entry.checkpointName ?? 'f';
+                entry.checkpointTimestamp = entry.checkpointTimestamp ?? 0;
+                entry.checkpointBackend = entry.checkpointBackend ?? 'adios2';
+                entry.checkpointMeshId = entry.checkpointMeshId ?? next.mesh[0]?.id;
+            } else if (nextPreset !== 'constant' && entry.expr === undefined) {
                 entry.expr = nextPreset === 'xt' ? '573 + 100 * x[0]' : '573 if t < 100 else 773';
             }
+        });
+    };
+
+    const updateTemperatureCheckpoint = (checkpoint: FestimCheckpointImport): void => {
+        commit((next) => {
+            if (next.temperature.length === 0) {
+                next.temperature.push({ id: nextId(next.temperature), kind: 'checkpoint', file: checkpoint.filename });
+            }
+            const entry = next.temperature[0];
+            entry.kind = 'checkpoint';
+            entry.file = checkpoint.filename;
+            entry.checkpointName = checkpoint.name;
+            entry.checkpointTimestamp = checkpoint.timestamp;
+            entry.checkpointBackend = checkpoint.backend;
+            entry.checkpointFamily = checkpoint.family;
+            entry.checkpointOrder = checkpoint.order;
+            entry.checkpointMeshId = checkpoint.meshId;
+            entry.checkpointSourceFormat = undefined;
+        });
+    };
+
+    const clearTemperatureCheckpoint = (): void => {
+        commit((next) => {
+            const entry = next.temperature[0];
+            if (entry === undefined) {
+                return;
+            }
+            entry.kind = 'constant';
+            entry.file = undefined;
+            entry.checkpointName = undefined;
+            entry.checkpointTimestamp = undefined;
+            entry.checkpointBackend = undefined;
+            entry.checkpointFamily = undefined;
+            entry.checkpointOrder = undefined;
+            entry.checkpointMeshId = undefined;
+            entry.checkpointSourceFormat = undefined;
         });
     };
 
@@ -119,18 +167,6 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
             entry.expr = expr;
             if (entry.kind === 'constant') {
                 entry.kind = 'expression';
-            }
-        });
-    };
-
-    const setTemperatureFile = (file: string): void => {
-        commit((next) => {
-            if (next.temperature.length === 0) {
-                next.temperature.push({ id: nextId(next.temperature), kind: 'checkpoint', file });
-            } else {
-                const entry = next.temperature[0];
-                entry.kind = 'checkpoint';
-                entry.file = file;
             }
         });
     };
@@ -228,7 +264,8 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                         options={[
                             { value: 'constant', label: 'Constant' },
                             { value: 'xt', label: 'Spatial + time (x + t)' },
-                            { value: 'conditional', label: 'Conditional step (ufl)' }
+                            { value: 'conditional', label: 'Conditional step (ufl)' },
+                            { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
                         ]}
                         onChange={(value) => setTemperaturePreset(value as TemperaturePreset)}
                     />
@@ -246,7 +283,7 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                         />
                     </NukeFormRow>
                 )}
-                {preset !== 'constant' && (
+                {(preset === 'xt' || preset === 'conditional') && (
                     <NukeFormRow
                         label="Expression (ufl)"
                         hint={
@@ -266,33 +303,29 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                     </NukeFormRow>
                 )}
                 <p className="festim-hint">
-                    Spatial expressions are emitted with `ufl` operators; Python `if` is only allowed in time-only values. A checkpoint
-                    temperature (`read_function_from_file`) is set by file below.
+                    Spatial expressions are emitted with `ufl` operators; Python `if` is only allowed in time-only values. The checkpoint
+                    route reads a `checkpoint` export with `read_function_from_file` and interpolates onto the selected mesh.
                 </p>
-                <NukeFormRow label="Checkpoint file (optional)" hint="read_function_from_file restart input (project-relative).">
-                    <input
-                        aria-label="Temperature checkpoint file"
-                        className="theia-input festim-text-input"
-                        type="text"
-                        value={temperature?.file ?? ''}
-                        placeholder="temperature.bp"
-                        onChange={(event) => {
-                            if (event.target.value.trim().length > 0) {
-                                setTemperatureFile(event.target.value);
-                            } else {
-                                commit((next) => {
-                                    const entry = next.temperature[0];
-                                    if (entry !== undefined) {
-                                        entry.file = undefined;
-                                        if (entry.kind === 'checkpoint') {
-                                            entry.kind = 'constant';
-                                        }
-                                    }
-                                });
-                            }
+                {preset === 'checkpoint' && temperature !== undefined && (
+                    <CheckpointEditor
+                        label="Temperature checkpoint"
+                        checkpoint={{
+                            filename: temperature.file ?? '',
+                            name: temperature.checkpointName ?? 'f',
+                            timestamp: temperature.checkpointTimestamp ?? 0,
+                            backend: temperature.checkpointBackend,
+                            family: temperature.checkpointFamily,
+                            order: temperature.checkpointOrder,
+                            meshId: temperature.checkpointMeshId
                         }}
+                        meshes={state.mesh}
+                        defaultName="f"
+                        sourceFormat={temperature.checkpointSourceFormat}
+                        onChange={updateTemperatureCheckpoint}
+                        onClear={clearTemperatureCheckpoint}
+                        onBrowse={props.onBrowseCheckpoint}
                     />
-                </NukeFormRow>
+                )}
                 {temperature !== undefined && (
                     <Tooltip content="Clear the stored temperature." position="bottom">
                         <button type="button" className="theia-button secondary festim-action-button" onClick={clearTemperature}>

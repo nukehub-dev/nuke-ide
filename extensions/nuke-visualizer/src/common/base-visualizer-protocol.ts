@@ -162,6 +162,25 @@ export interface ExodusSeries {
     steps: ExodusSeriesStep[];
 }
 
+/** Shared series array summary aliases (Exodus and XDMF payloads match). */
+export type FieldSeriesArraySummary = ExodusSeriesArraySummary;
+export type FieldSeriesStepMesh = ExodusSeriesStepMesh;
+export type FieldSeriesValueSummary = ExodusSeriesValueSummary;
+export type FieldSeriesStep = ExodusSeriesStep;
+
+/**
+ * Shared time-series payload emitted by both `base.exodus-series` and
+ * `base.xdmf-series`: per-step decimated mesh snapshots plus per-array value
+ * summaries over the shared geometry. The time-slider viewer consumes this
+ * shape regardless of the source format.
+ */
+export interface FieldSeries {
+    sourceFile: string;
+    nSteps: number;
+    arrays: FieldSeriesArraySummary[];
+    steps: FieldSeriesStep[];
+}
+
 /**
  * Backend RPC service for the base 3D mesh/DAGMC visualizer.
  *
@@ -250,6 +269,18 @@ export interface VisualizerBackendService {
      * @returns Series payload (per-step mesh snapshots + variable summaries)
      */
     getExodusSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<ExodusSeries>;
+
+    /**
+     * Extract an XDMF/VTKHDF/VTX field export time series to headless JSON
+     * (no server). Runs `python server.py base.xdmf-series` via meshio/h5py
+     * or the VTK ADIOS2 reader; a static file returns one step.
+     *
+     * @param filePath Path to the field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`)
+     * @param maxSteps Optional cap on extracted time steps (default: all)
+     * @param maxPoints Optional cap on decimated mesh nodes stored per step
+     * @returns Shared series payload (per-step mesh snapshots + value summaries)
+     */
+    getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries>;
 
     /**
      * Run a whitelisted base-plugin headless command (`base.export`,

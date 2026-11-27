@@ -35,6 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the dashboard tab bar wraps instead of scrolling horizontally
 - festim-studio: Quick Start and validation findings render below the tab header; Results has its own run guide
 - festim-studio: the 1D TDS starter ramps temperature at 0.1 K/s and exports a real desorption-flux series
+- festim-studio: the continuous or discontinuous problem family is selectable, with species volume restrictions and 1D point manifolds
+- festim-studio: imported CAD meshes keep named surfaces as separate surface subdomains, so front and back boundary conditions differ
+- festim-studio: stress-assisted drift (`StressDriftTerm`) is authorable with V_H and σ_h, with inert warnings
+- festim-studio: export-time tolerances and `Stepsize.milestone_tolerance` are authorable in Settings and emitted
+- festim-studio: Results runs MPI cases with guarded process counts, adaptive stepsize, and callable solver tolerances
+- festim-studio: reopening a project keeps the problem family, implicit species, traps, gas species, and run configuration
+- festim-studio: checkpoint imports are authorable for temperature, initial conditions, and particle/heat sources with backend inference and visualization-format refusal
+- festim-studio: field exports accept sorted times with near-duplicate warnings and preflight mixed-domain custom-field time dependence
+- festim-studio: non-Cartesian derived quantities are refused except `SurfaceFlux`, while profile and field exports remain available
+- nuke-cad: named surfaces in the region manifest become distinct FESTIM boundary targets, with a warning when the mesher skips one
+- nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
+- festim-studio: OpenMC tallies and checkpoint temperatures import into the active case with preview, apply, and a patched project copy
+- nuke-ai: preview and apply OpenMC→FESTIM handoffs; preview is MCP read-only, apply is confirmed and never MCP
+- openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
 
 ### Changed
@@ -45,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the rename tooltip anchors to the pencil instead of the project name
+- festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
+- openmc-studio: the environment installs the supported OpenMC 0.15.3–0.16 line and warns on newer builds
 
 ### Fixed
 
@@ -66,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
+- festim-studio: MPI runs fold per-rank derived CSV rows into one canonical profile even when the writer emits a single header
+- nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
 
 ## [0.4.0] - 2026-11-07
 

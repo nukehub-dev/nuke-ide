@@ -56,6 +56,12 @@ import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, isNukeCadMeshHandoff, type NukeCadMes
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import { NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { FestimProjectFile, FestimState, FestimValidationResult, validateFestimState } from '../../../common/festim-state-schema';
+import type {
+    OpenMcHandoffApplyRequest,
+    OpenMcHandoffApplyResult,
+    OpenMcHandoffPreviewRequest,
+    OpenMcHandoffPreviewResult
+} from '../../../common/festim-protocol';
 import { migrateProjectFile } from '../../../common/festim-state-migration';
 import {
     CAD_3D_TEMPLATE_MESH_DIRECTORY,
@@ -83,6 +89,8 @@ import { SettingsTab } from './tabs/settings-tab';
 import { ExportsTab } from './tabs/exports-tab';
 import { ResultsTab, ResultsTabHandle } from './tabs/results-tab';
 import { NewProjectDialog, NewProjectRequest, buildNewProjectState } from '../new-project/new-project-dialog';
+import type { OpenMcHandoffCommandArgs } from '../../../common/openmc-handoff-command';
+import { OpenMcHandoffDialog, type OpenMcHandoffFileKind } from './tabs/openmc-handoff-dialog';
 import '../../icons/festim-icon-classes.css';
 import '../shared/festim-widget.css';
 import './festim-dashboard.css';
@@ -141,6 +149,8 @@ export class FestimDashboardWidget extends ReactWidget {
     private activeTab: FestimDashboardTabId = 'mesh';
     /** New-project template picker visibility. */
     private showNewProjectDialog = false;
+    /** OpenMC handoff dialog arguments; undefined when the dialog is closed. */
+    private openMcHandoffDialog?: OpenMcHandoffCommandArgs;
     /** Whether the quick-start guide was dismissed for this session. */
     private quickStartDismissed = false;
     /** Inline project-name editing state. */
@@ -251,6 +261,104 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Close the New Project template picker without creating anything. */
     public closeNewProjectDialog(): void {
         this.showNewProjectDialog = false;
+        this.update();
+    }
+
+    /**
+     * Open the OpenMC handoff dialog on the Sources & ICs tab.
+     * @param args - Optional statepoint/tally preselection from the palette or OpenMC Studio.
+     */
+    public openOpenMcHandoffDialog(args: OpenMcHandoffCommandArgs = {}): void {
+        this.openMcHandoffDialog = args;
+        this.activeTab = 'sources-ics';
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /** Close the OpenMC handoff dialog without writing anything. */
+    public closeOpenMcHandoffDialog(): void {
+        this.openMcHandoffDialog = undefined;
+        this.update();
+    }
+
+    /** Working directory for handoff writes; undefined until the project is saved. */
+    private handoffWorkingDirectory(): string | undefined {
+        const projectPath = this.stateManager.projectPath;
+        return projectPath !== undefined ? path.dirname(projectPath) : undefined;
+    }
+
+    /** Native picker for the handoff project, statepoint, or checkpoint file. */
+    private async browseHandoffFile(kind: OpenMcHandoffFileKind): Promise<string | undefined> {
+        const filters: Record<string, string[]> =
+            kind === 'openmcProject'
+                ? { 'OpenMC Project': ['nuke-openmc'], 'All Files': ['*'] }
+                : kind === 'openmcStatepoint'
+                  ? { 'OpenMC Statepoint': ['h5'], 'All Files': ['*'] }
+                  : { 'FESTIM Checkpoint': ['bp', 'h5'], 'All Files': ['*'] };
+        const title =
+            kind === 'openmcProject'
+                ? 'Select OpenMC Project'
+                : kind === 'openmcStatepoint'
+                  ? 'Select OpenMC Statepoint'
+                  : 'Select FESTIM Checkpoint';
+        const uri = await this.fileDialogService.showOpenDialog({
+            title,
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters
+        });
+        return uri?.path.toString();
+    }
+
+    /** Native picker for a temperature/IC/source checkpoint import. */
+    private async browseCheckpointFile(): Promise<string | undefined> {
+        const uri = await this.fileDialogService.showOpenDialog({
+            title: 'Select FESTIM Checkpoint',
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters: {
+                'FESTIM Checkpoint': ['bp', 'h5'],
+                'All Files': ['*']
+            }
+        });
+        return uri?.path.toString();
+    }
+
+    /** Preview the handoff through the backend (read-only). */
+    private previewHandoff(request: OpenMcHandoffPreviewRequest): Promise<OpenMcHandoffPreviewResult> {
+        return this.frontendService.previewOpenMcHandoff(request);
+    }
+
+    /** Apply the handoff through the backend (declare-only writes). */
+    private applyHandoff(request: OpenMcHandoffApplyRequest): Promise<OpenMcHandoffApplyResult> {
+        return this.frontendService.applyOpenMcHandoff(request);
+    }
+
+    /**
+     * Adopt a successful handoff: the driver returns the same state written to
+     * the patched copy, so the dashboard never re-parses the file here.
+     */
+    private adoptHandoffResult(result: OpenMcHandoffApplyResult): void {
+        if (!result.success) {
+            return;
+        }
+        this.activeTab = 'sources-ics';
+        if (result.state !== undefined) {
+            this.stateManager.setState(result.state);
+            const patched = result.changedPaths.find((entry) => entry.endsWith('.patched.nuke-festim'));
+            void this.messageService.info(
+                `Applied the OpenMC handoff: ${result.sourceDescriptors?.length ?? 0} source descriptor(s).` +
+                    (patched !== undefined ? ` Patched copy: ${path.basename(patched)}.` : ''),
+                { timeout: 6000 }
+            );
+        } else {
+            void this.messageService.warn(
+                'The OpenMC handoff wrote its files but did not return the updated case. Open the patched copy to review the result.',
+                { timeout: 7000 }
+            );
+        }
         this.update();
     }
 
@@ -908,14 +1016,23 @@ export class FestimDashboardWidget extends ReactWidget {
                                 <SpeciesReactionsTab state={state} onChange={(next) => this.commitState(next)} />
                             )}
                             {this.activeTab === 'sources-ics' && (
-                                <SourcesIcsTab state={state} onChange={(next) => this.commitState(next)} />
+                                <SourcesIcsTab
+                                    state={state}
+                                    onChange={(next) => this.commitState(next)}
+                                    onOpenMcHandoff={() => this.openOpenMcHandoffDialog()}
+                                    onBrowseCheckpoint={() => this.browseCheckpointFile()}
+                                />
                             )}
                             {this.activeTab === 'boundary-conditions' && (
                                 <BoundaryConditionsTab state={state} onChange={(next) => this.commitState(next)} />
                             )}
                             {this.activeTab === 'drift' && <DriftTab state={state} onChange={(next) => this.commitState(next)} />}
                             {this.activeTab === 'temperature-heat' && (
-                                <TemperatureHeatTab state={state} onChange={(next) => this.commitState(next)} />
+                                <TemperatureHeatTab
+                                    state={state}
+                                    onChange={(next) => this.commitState(next)}
+                                    onBrowseCheckpoint={() => this.browseCheckpointFile()}
+                                />
                             )}
                             {this.activeTab === 'enclosures' && <EnclosuresTab state={state} onChange={(next) => this.commitState(next)} />}
                             {this.activeTab === 'interfaces' && <InterfacesTab state={state} onChange={(next) => this.commitState(next)} />}
@@ -958,6 +1075,22 @@ export class FestimDashboardWidget extends ReactWidget {
                     <NewProjectDialog
                         onCancel={() => this.closeNewProjectDialog()}
                         onCreate={(request) => void this.createProjectFromTemplate(request)}
+                    />
+                )}
+                {this.openMcHandoffDialog !== undefined && (
+                    <OpenMcHandoffDialog
+                        key={`${this.openMcHandoffDialog.statepointPath ?? ''}:${this.openMcHandoffDialog.tallyId ?? ''}:${
+                            this.openMcHandoffDialog.score ?? ''
+                        }`}
+                        state={state}
+                        workingDirectory={this.handoffWorkingDirectory()}
+                        projectPath={this.stateManager.projectPath}
+                        initialArgs={this.openMcHandoffDialog}
+                        onCancel={() => this.closeOpenMcHandoffDialog()}
+                        onApplied={(result) => this.adoptHandoffResult(result)}
+                        preview={(request) => this.previewHandoff(request)}
+                        apply={(request) => this.applyHandoff(request)}
+                        onBrowse={(kind) => this.browseHandoffFile(kind)}
                     />
                 )}
             </div>

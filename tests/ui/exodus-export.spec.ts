@@ -69,6 +69,13 @@ test('export dialog confirms the scope and the capture finishes honestly', async
     await expect(firstStep).toBeEnabled();
     await expect(container.getByRole('button', { name: 'Fit view' })).toBeVisible();
 
+    // Reload re-extracts through the backend; reading the `.e` file as JSON
+    // would fail and leave the error panel instead of resetting the steps.
+    await container.getByRole('button', { name: 'Reload series' }).click();
+    await expect(container.locator('.openmc-output-viewer-step-label')).toContainText('Step 1 of 3', { timeout: 60_000 });
+    await expect(firstStep).toBeDisabled();
+    await expect(container.locator('.openmc-output-viewer-viewarea canvas')).toBeVisible();
+
     // The header Export button opens the confirm dialog: step count plus the
     // WYSIWYG color-by scope (per-step re-ranging stays off by design).
     await container.getByRole('button', { name: 'Export animation as WebM' }).click();

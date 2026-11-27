@@ -168,6 +168,8 @@ export interface RunCaseRequest {
     pythonCommand?: string;
     /** MPI launch controls. */
     mpi?: FestimMpiConfig;
+    /** Project state for the backend parallel guards (absent defers to the solver). */
+    state?: FestimState;
     /** Additional CLI arguments. */
     extraArgs?: string[];
     /** Environment variables. */
@@ -196,6 +198,10 @@ export interface RunCaseResult {
     logPath?: string;
     /** Error message if failed. */
     error?: string;
+    /** Human-readable launch summary (for example `4 MPI processes`). */
+    parallelism?: string;
+    /** Non-fatal parallel-launch warnings (Profile1D truncation, per-rank CSV folding). */
+    warnings?: string[];
 }
 
 /** Request to cancel a running job. */
@@ -362,6 +368,8 @@ export interface OpenMcHandoffApplyResult {
     modelPyPatch: string;
     /** Mapped value descriptors written into the patched project state. */
     sourceDescriptors?: OpenMcHandoffSourceDescriptor[];
+    /** Updated case state written to the patched project copy (adopt it without re-reading the file). */
+    state?: FestimState;
     /** Paths written (`model.py` plus `*.patched.nuke-festim`). */
     changedPaths: string[];
     /** Error message if the apply failed. */

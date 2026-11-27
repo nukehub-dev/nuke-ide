@@ -51,6 +51,7 @@ describe('viewer-settings-model binding', () => {
         expect(isViewerSettingsWidgetId('dagmc-viewer-widget:/tmp/native-volumes.vtm')).toBe(true);
         expect(isViewerSettingsWidgetId('tally-native-viewer-widget:/tmp/tally.vti')).toBe(true);
         expect(isViewerSettingsWidgetId('geometry-native-viewer-widget:/tmp/geometry.xml')).toBe(true);
+        expect(isViewerSettingsWidgetId('xdmf-viewer-widget:/tmp/field.xdmf')).toBe(true);
         expect(isViewerSettingsWidgetId('exodus-time-slider-widget:/tmp/series.e')).toBe(true);
     });
 

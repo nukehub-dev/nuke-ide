@@ -11,26 +11,28 @@ Command Palette. The **NukeAI** section is the first section in the sidebar.
 
 ![NukeAI and Diagnostics sections in the Nuke Tools sidebar with the CAD, OpenMC, FESTIM, and statepoint actions](images/nuke-ai-actions.png)
 
-| Action                    | What it asks NukeAI to do                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| Ask About Active Context  | Explain what the active CAD document, OpenMC project, FESTIM case, and dataset let you do next. |
-| Attach Active Context     | Add the `#nukeContext` chip to the active chat.                                                 |
-| Check Active CAD Model    | Summarize the active CAD document, including counts, selection, and warnings.                   |
-| Explain CAD Selection     | Explain the selected solid or solids and any hidden solids.                                     |
-| Validate OpenMC Project   | Validate the active OpenMC project and group issues by severity.                                |
-| Validate FESTIM Case      | Validate the active `.nuke-festim` case and group findings by severity.                         |
-| Diagnose CSG Geometry     | Focus project diagnosis on CSG surfaces, cells, universes, lattices, and findings.              |
-| Diagnose DAGMC Model      | Focus project diagnosis on the DAGMC file, volumes, materials, and graveyard state.             |
-| Explain OpenMC Run        | Summarize the active run status and the recent log tail.                                        |
-| Explain FESTIM Run        | Summarize the active FESTIM run directory, artifacts, and recent log tail.                      |
-| Refresh Active Run Status | Read the active OpenMC run state, working directory, and recent log tail.                       |
-| Explain Active Statepoint | Explain k-effective, batches, tallies, and uncertainty in the active dataset.                   |
-| Review OpenMC Settings    | Summarize the project and review settings; preview a concrete change only.                      |
-| Capture DAGMC View        | Capture the active DAGMC viewport and describe the preview.                                     |
+| Action                    | What it asks NukeAI to do                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Ask About Active Context  | Explain what the active CAD document, OpenMC project, FESTIM case, and dataset let you do next.              |
+| Attach Active Context     | Add the `#nukeContext` chip to the active chat.                                                              |
+| Check Active CAD Model    | Summarize the active CAD document, including counts, selection, and warnings.                                |
+| Explain CAD Selection     | Explain the selected solid or solids and any hidden solids.                                                  |
+| Validate OpenMC Project   | Validate the active OpenMC project and group issues by severity.                                             |
+| Validate FESTIM Case      | Validate the active `.nuke-festim` case and group findings by severity.                                      |
+| Import OpenMC Tallies     | Open FESTIM's OpenMC handoff dialog to preview and apply tally-derived sources and a checkpoint temperature. |
+| Diagnose CSG Geometry     | Focus project diagnosis on CSG surfaces, cells, universes, lattices, and findings.                           |
+| Diagnose DAGMC Model      | Focus project diagnosis on the DAGMC file, volumes, materials, and graveyard state.                          |
+| Explain OpenMC Run        | Summarize the active run status and the recent log tail.                                                     |
+| Explain FESTIM Run        | Summarize the active FESTIM run directory, artifacts, and recent log tail.                                   |
+| Refresh Active Run Status | Read the active OpenMC run state, working directory, and recent log tail.                                    |
+| Explain Active Statepoint | Explain k-effective, batches, tallies, and uncertainty in the active dataset.                                |
+| Review OpenMC Settings    | Summarize the project and review settings; preview a concrete change only.                                   |
+| Capture DAGMC View        | Capture the active DAGMC viewport and describe the preview.                                                  |
 
 Every action is also available in the Command Palette under the `NukeAI:` prefix. The command-palette label names the
 action, and the chat transcript shows the shorter action label. **Review OpenMC Settings** is a Command Palette and
-welcome quick-start action; the other rows also appear in the NukeAI sidebar section.
+welcome quick-start action; the other rows also appear in the NukeAI sidebar section. **Import OpenMC Tallies** opens
+the FESTIM dialog directly instead of starting a chat, so the normal preview and confirmation stay in the domain UI.
 
 Domain actions appear only when that domain extension is installed: CAD rows need nuke-cad, OpenMC rows need OpenMC
 Studio, FESTIM rows need FESTIM Studio, and statepoint/capture rows need the Visualizer. The chat welcome quick actions
@@ -118,6 +120,18 @@ OpenMC run settings, materials, tallies, CSG geometry, and DAGMC volume material
 a **Changes** diff card, applies it only after explicit confirmation with **Apply with NukeAI**, and offers **Undo**
 for an applied change. See [Safe Edits](safe-edits.md) for the supported fields, the confirmation behavior, and
 the in-memory undo lifetime.
+
+## OpenMC results into FESTIM
+
+`nuke_festim_previewOpenMcHandoff` maps tallies from a workspace `.nuke-openmc` project or statepoint onto
+uniform-per-volume FESTIM sources, plans a same-mesh checkpoint temperature, and returns the descriptor table and
+`model.py` patch without writing. `nuke_festim_applyOpenMcHandoff` applies the stored proposal by id after explicit
+confirmation; it writes `model.py` and a patched `.nuke-festim` copy, adopts the returned case state, and returns an
+undo token.
+
+The preview is read-only and available to external MCP. Apply is a confirmed write and is never exposed through MCP.
+The import is a snapshot, not a live link: a mesh-filtered tally keeps its per-volume mean, and a checkpoint
+temperature is planned only on the case mesh. See [OpenMC Handoff](../../festim-studio/docs/user/openmc-handoff.md).
 
 ## The NukeAI agent
 

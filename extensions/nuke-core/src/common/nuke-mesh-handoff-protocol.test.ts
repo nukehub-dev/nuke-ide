@@ -65,4 +65,17 @@ describe('isNukeCadMeshHandoff', () => {
         expect(isNukeCadMeshHandoff(null)).toBe(false);
         expect(isNukeCadMeshHandoff([])).toBe(false);
     });
+
+    it('rejects duplicate or non-integer tag ids', () => {
+        expect(isNukeCadMeshHandoff({ ...VALID, facetTags: { inlet: 1, outlet: 1 } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...VALID, volumeTags: { blanket: 1.5 } })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...VALID, facetTags: { inlet: -1 } })).toBe(false);
+    });
+
+    it('accepts and validates optional handoff warnings', () => {
+        expect(isNukeCadMeshHandoff({ ...VALID, warnings: ['Declared surface back was not emitted.'] })).toBe(true);
+        expect(isNukeCadMeshHandoff({ ...VALID, warnings: [] })).toBe(true);
+        expect(isNukeCadMeshHandoff({ ...VALID, warnings: 'back missing' })).toBe(false);
+        expect(isNukeCadMeshHandoff({ ...VALID, warnings: [''] })).toBe(false);
+    });
 });

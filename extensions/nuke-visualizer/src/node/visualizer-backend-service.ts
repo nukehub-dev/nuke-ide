@@ -38,6 +38,7 @@ import {
     VisualizerClient,
     DagmcModelInfo,
     ExodusSeries,
+    FieldSeries,
     BASE_VISUALIZER_REQUIREMENTS,
     EXODUS_REQUIREMENTS,
     GMSH_REQUIREMENTS,
@@ -51,9 +52,9 @@ import { PythonCommandHelper } from './services/python-command-helper';
  * Node.js backend implementation of the base visualizer RPC service.
  *
  * Runs headless `server.py` conversion/info commands (DAGMC/STEP to VTK,
- * DAGMC model info, Exodus series) and manages visualization server
- * lifecycle. All viewers render natively in the frontend (three.js) —
- * no trame/ParaView server is spawned here.
+ * DAGMC model info, Exodus and XDMF/VTKHDF/VTX series) and manages
+ * visualization server lifecycle. All viewers render natively in the
+ * frontend (three.js) — no trame/ParaView server is spawned here.
  *
  * @see src/common/base-visualizer-protocol.ts for the RPC interface
  * @see src/browser/visualizer-widget.tsx for the frontend consumer
@@ -462,7 +463,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         if (execResult.status !== 0) {
             // Base-plugin commands report errors as a single JSON object on
             // stderr (never a traceback); surface that message when present.
-            const message = this.exodusErrorMessage(execResult.stdout, execResult.stderr, execResult.status);
+            const message = this.seriesErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Exodus');
             this.errorLog(`[Exodus Series] FAILED with status ${execResult.status}. Output: ${message}`);
             throw new Error(message);
         }
@@ -478,11 +479,49 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
     }
 
     /**
-     * Best-effort error text for a failed `base.exodus-series` run: the
-     * stderr JSON payload's `error` when the command honored the base-plugin
-     * contract, else the combined output, else a bare status line.
+     * Extract an XDMF/VTKHDF/VTX field-export time series to headless JSON.
+     * Mirrors {@link getExodusSeries}: detect a Python with the XDMF
+     * requirements, run `base.xdmf-series`, and return the shared payload.
      */
-    private exodusErrorMessage(stdout: string, stderr: string, status: number | null): string {
+    async getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries> {
+        this.log(`Extracting field series: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[Field Series] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.xdmf-series', '--file', filePath];
+        if (maxSteps !== undefined) {
+            args.push('--max-steps', String(maxSteps));
+        }
+        if (maxPoints !== undefined) {
+            args.push('--max-points', String(maxPoints));
+        }
+        this.log(`[Field Series] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
+        if (execResult.status !== 0) {
+            const message = this.seriesErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field');
+            this.errorLog(`[Field Series] FAILED with status ${execResult.status}. Output: ${message}`);
+            throw new Error(message);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as FieldSeries & { error?: string };
+
+        if (result.error) {
+            this.errorLog(`[Field Series] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        return result;
+    }
+
+    /**
+     * Best-effort error text for a failed series run: the stderr JSON
+     * payload's `error` when the command honored the base-plugin contract,
+     * else the combined output, else a bare status line.
+     */
+    private seriesErrorMessage(stdout: string, stderr: string, status: number | null, label: string): string {
         for (const output of [stderr, stdout]) {
             try {
                 const payload = this.parseJsonFromMixedOutput(output) as { error?: unknown };
@@ -494,7 +533,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
             }
         }
         const combined = `${stdout || ''}${stderr || ''}`.trim();
-        return combined || `Exodus series extraction failed with status ${status}`;
+        return combined || `${label} series extraction failed with status ${status}`;
     }
 
     async checkEnvironment(config?: PythonConfig): Promise<EnvironmentInfo> {

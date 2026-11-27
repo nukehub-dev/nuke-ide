@@ -52,4 +52,38 @@ describe('FESTIM state migration', () => {
         const result = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: partial });
         expect(result.project.state.subdomains).toEqual([]);
     });
+
+    it('normalizes the project run configuration on load', () => {
+        const missing = createDefaultFestimState();
+        delete (missing as Partial<typeof missing>).run;
+        expect(normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: missing }).project.state.run).toEqual({
+            processes: 1
+        });
+
+        const authored = createDefaultFestimState();
+        authored.run = { processes: 4, hosts: [' node1 ', 'node1', 'node2'] };
+        expect(normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: authored }).project.state.run).toEqual({
+            processes: 4,
+            hosts: ['node1', 'node2']
+        });
+    });
+
+    it('preserves authored optional sections when normalizing', () => {
+        const authored = createDefaultFestimState();
+        authored.problemKind = 'discontinuous';
+        authored.implicitSpecies = [{ id: 3, name: 'S', subdomains: [1] }];
+        authored.traps = [{ id: 4, name: 'trap' }];
+        authored.discontinuousProblem = [{ id: 1, name: 'discontinuous' }];
+        authored.runtimeCapabilities = { hasRealFunctionSpace: true };
+        authored.gasSpecies = [{ id: 5, name: 'H2', initialPressure: 1e5 }];
+
+        const normalized = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: authored }).project.state;
+
+        expect(normalized.problemKind).toBe('discontinuous');
+        expect(normalized.implicitSpecies).toEqual(authored.implicitSpecies);
+        expect(normalized.traps).toEqual(authored.traps);
+        expect(normalized.discontinuousProblem).toEqual(authored.discontinuousProblem);
+        expect(normalized.runtimeCapabilities).toEqual(authored.runtimeCapabilities);
+        expect(normalized.gasSpecies).toEqual(authored.gasSpecies);
+    });
 });

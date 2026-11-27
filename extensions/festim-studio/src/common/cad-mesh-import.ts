@@ -59,15 +59,21 @@ function projectName(handoff: NukeCadMeshHandoff): string {
     return stem.length > 0 ? stem : 'CAD component';
 }
 
-/** Sorted tag entries with duplicate ids removed, plus the skipped names. */
+/** Sorted tag entries with invalid or duplicate ids removed, plus the skipped names. */
 function uniqueTags(tags: Readonly<Record<string, number>> | undefined): {
     entries: Array<{ name: string; id: number }>;
     duplicates: string[];
+    invalid: string[];
 } {
     const entries: Array<{ name: string; id: number }> = [];
     const duplicates: string[] = [];
+    const invalid: string[] = [];
     const seen = new Set<number>();
     for (const [name, id] of Object.entries(tags ?? {}).sort(([left], [right]) => left.localeCompare(right))) {
+        if (!Number.isInteger(id) || id <= 0) {
+            invalid.push(name);
+            continue;
+        }
         if (seen.has(id)) {
             duplicates.push(name);
             continue;
@@ -75,7 +81,7 @@ function uniqueTags(tags: Readonly<Record<string, number>> | undefined): {
         seen.add(id);
         entries.push({ name, id });
     }
-    return { entries, duplicates };
+    return { entries, duplicates, invalid };
 }
 
 /**
@@ -85,7 +91,7 @@ function uniqueTags(tags: Readonly<Record<string, number>> | undefined): {
  */
 export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCadMeshProject {
     const state = createDefaultFestimState();
-    const warnings: string[] = [];
+    const warnings: string[] = [...(handoff.warnings ?? [])];
     const meshDimension = handoff.meshDimension ?? 3;
     state.metadata.name = projectName(handoff);
     state.metadata.description = handoff.sourceDocument
@@ -107,7 +113,7 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
     ];
 
     const volumeTags = uniqueTags(handoff.volumeTags);
-    const facetTags = uniqueTags(handoff.facetTags);
+    const reportedFacetTags = uniqueTags(handoff.facetTags);
     const hasReportedVolumes = volumeTags.entries.length > 0;
     if (!hasReportedVolumes) {
         warnings.push('The mesh report carries no volume tags; a single volume subdomain with id 1 was assumed.');
@@ -116,24 +122,44 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
     if (volumeTags.duplicates.length > 0) {
         warnings.push(`Skipped duplicate volume tags: ${volumeTags.duplicates.join(', ')}.`);
     }
-    if (facetTags.entries.length === 0) {
-        warnings.push(
-            'The CAD mesh report has no named surfaces. Add surfaces to the CAD region manifest and mesh again before assigning boundary conditions.'
-        );
+    if (volumeTags.invalid.length > 0) {
+        warnings.push(`Skipped invalid volume tags: ${volumeTags.invalid.join(', ')}.`);
     }
-    if (facetTags.duplicates.length > 0) {
-        warnings.push(`Skipped duplicate facet tags: ${facetTags.duplicates.join(', ')}.`);
+    let hasReportedSurfaces = reportedFacetTags.entries.length > 0;
+    let facetEntries = reportedFacetTags.entries;
+    // The mesher emits `exterior` only for a surface-less component. Keep the
+    // two cases mutually exclusive so an authored surface is never widened to
+    // the whole boundary.
+    if (hasReportedSurfaces && facetEntries.some((entry) => entry.name === 'exterior')) {
+        const named = facetEntries.filter((entry) => entry.name !== 'exterior');
+        if (named.length > 0) {
+            warnings.push('Ignored the exterior fallback because the mesh carries named surfaces.');
+            facetEntries = named;
+            hasReportedSurfaces = true;
+        }
+    }
+    if (!hasReportedSurfaces) {
+        warnings.push(
+            'The CAD mesh report has no named surfaces; the exterior fallback (surface id 1) was assumed. Name surfaces in the CAD region manifest and mesh again to target boundaries individually.'
+        );
+        facetEntries = [{ name: 'exterior', id: 1 }];
+    }
+    if (reportedFacetTags.duplicates.length > 0) {
+        warnings.push(`Skipped duplicate facet tags: ${reportedFacetTags.duplicates.join(', ')}.`);
+    }
+    if (reportedFacetTags.invalid.length > 0) {
+        warnings.push(`Skipped invalid facet tags: ${reportedFacetTags.invalid.join(', ')}.`);
     }
 
     const subdomains: FestimSubdomain[] = [
         ...volumeTags.entries.map(({ name, id }) => ({ id, kind: 'volume' as const, name })),
-        ...facetTags.entries.map(({ name, id }) => ({ id, kind: 'surface' as const, name }))
+        ...facetEntries.map(({ name, id }) => ({ id, kind: 'surface' as const, name }))
     ];
     state.subdomains = subdomains;
 
     const regionLinks: FestimRegionLink[] = [
         ...(hasReportedVolumes ? volumeTags.entries.map(({ name, id }) => ({ selector: name, id, kind: 'volume' as const })) : []),
-        ...facetTags.entries.map(({ name, id }) => ({ selector: name, id, kind: 'surface' as const }))
+        ...(hasReportedSurfaces ? facetEntries.map(({ name, id }) => ({ selector: name, id, kind: 'surface' as const })) : [])
     ].sort((left, right) => left.selector.localeCompare(right.selector));
     if (regionLinks.length > 0) {
         state.regionLinks = regionLinks;

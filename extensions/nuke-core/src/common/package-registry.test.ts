@@ -32,7 +32,7 @@
  * (`submodule`, `condaOnly`, `channels`, `extraIndexUrl`, `pipSpec`, `pipArgs`,
  * `condaSpec`) for Python packages shared by nuke-cad, nuke-visualizer, and
  * openmc-studio. Every registry-listed package must carry exactly the registry
- * spec wherever it appears (`required`/`minVersion` stay per-group context),
+ * spec wherever it appears (`required`/`minVersion`/`maxVersion` stay per-group context),
  * and any package name appearing in more than one extension must be registered.
  */
 

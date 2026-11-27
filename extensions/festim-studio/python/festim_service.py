@@ -208,6 +208,31 @@ def _descriptor_expression(descriptor: Any) -> str | None:
     return raw if isinstance(raw, str) else None
 
 
+_T_ONLY_FORBIDDEN = re.compile(r"\b[xXT]\b")
+
+
+def _is_t_only_callable(value: Any) -> bool:
+    """Whether a value is a non-empty, time-only callable descriptor.
+
+    Mirrors the TypeScript ``FestimTCallableValue`` contract: the expression
+    may use Python conditionals but must not reference ``x`` or ``T``.
+    """
+    if not isinstance(value, dict):
+        return False
+    kind = _descriptor_kind(value)
+    if kind is None:
+        return False
+    lowered = kind.lower().replace("_", "").replace("-", "")
+    if lowered not in ("tcallable", "t", "time", "timeonly", "tonly"):
+        return False
+    expr = _descriptor_expression(value)
+    return isinstance(expr, str) and bool(expr.strip()) and not _T_ONLY_FORBIDDEN.search(expr)
+
+
+def _is_positive_tolerance(value: Any) -> bool:
+    return _is_number(value) and math.isfinite(float(value)) and float(value) > 0  # type: ignore[arg-type]
+
+
 def _unwrap_value(entry: Any) -> Any:
     raw = _entry_get(entry, "value", "val", "flux", "strength", "amplitude")
     if raw is not None:
@@ -548,6 +573,41 @@ def _looks_like_callable_descriptor(value: Any) -> bool:
         if key in value:
             return True
     return False
+
+
+def _stress_field_ok(value: Any) -> bool:
+    """Whether a stress-drift coefficient is finite or a non-empty callable.
+
+    A time-only descriptor may not reference ``x`` or ``T``; spatial callables
+    use ``x``/``t``/``T`` and are emitted with the descriptor's arguments.
+    """
+    if _is_number(value):
+        return math.isfinite(float(value))
+    if not isinstance(value, dict):
+        return False
+    expr = _descriptor_expression(value)
+    if not isinstance(expr, str) or not expr.strip():
+        return False
+    kind = _descriptor_kind(value)
+    if kind is not None and str(kind).lower() == "tcallable":
+        return re.search(r"\b[xT]\b", expr) is None
+    return True
+
+
+def _stress_is_uniform(value: Any) -> bool:
+    """Whether a hydrostatic-stress coefficient has no spatial gradient."""
+    if _is_number(value):
+        return True
+    if not isinstance(value, dict):
+        return False
+    kind = _descriptor_kind(value)
+    if kind is not None and str(kind).lower() == "tcallable":
+        return True
+    args = _descriptor_args(value)
+    if args is not None:
+        return all(arg == "t" for arg in args)
+    expr = _descriptor_expression(value)
+    return isinstance(expr, str) and re.search(r"\b[xT]\b", expr) is None
 
 
 def _species_key_set(value: Any) -> set[str] | None:
@@ -1994,6 +2054,23 @@ def _check_sources_and_ics(state: dict[str, Any], findings: list[dict[str, Any]]
             )
         _check_t_only_value(entry, findings, path, "sources")
         _check_species_dependent_double_mapping(entry, findings, path, "sources")
+        checkpoint = _entry_get(entry, "checkpoint")
+        source_dependent = _entry_get(entry, *_SPECIES_DEPENDENT_ALIASES)
+        if isinstance(checkpoint, dict) and (
+            _entry_get(entry, "value") is not None
+            or _entry_get(entry, "implantation") is not None
+            or (isinstance(source_dependent, dict) and bool(source_dependent))
+        ):
+            findings.append(
+                _finding(
+                    "checkpoint-value-conflict",
+                    "warning",
+                    "Source sets both a checkpoint and a value; the checkpoint takes precedence",
+                    "Remove the unused value/implantation or the checkpoint.",
+                    path=path,
+                    category="sources",
+                )
+            )
     for idx, entry in enumerate(
         _entries(state, "initialConditions", "initial_conditions", "initialCondition", "ics")
     ):
@@ -2014,6 +2091,23 @@ def _check_sources_and_ics(state: dict[str, Any], findings: list[dict[str, Any]]
                 )
             )
         _check_species_dependent_double_mapping(entry, findings, path, "initialConditions")
+        checkpoint = _entry_get(entry, "checkpoint")
+        dependent = _entry_get(entry, *_SPECIES_DEPENDENT_ALIASES)
+        if isinstance(checkpoint, dict) and (
+            _entry_get(entry, "value") is not None
+            or (isinstance(dependent, dict) and bool(dependent))
+        ):
+            findings.append(
+                _finding(
+                    "checkpoint-value-conflict",
+                    "warning",
+                    "Initial condition sets both a checkpoint and a value; the "
+                    "checkpoint takes precedence",
+                    "Remove the unused constant/expression value or the checkpoint.",
+                    path=path,
+                    category="initialConditions",
+                )
+            )
 
 
 def _check_species_and_sources(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
@@ -2285,6 +2379,100 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
         kind_raw = _entry_get(entry, "kind", "type", "class")
         kind = str(kind_raw).lower() if kind_raw is not None else ""
         flat_kind = kind.replace("-", "").replace("_", "")
+        settings = _settings_of(state)
+        meshes = _collect_meshes(state)
+        coordinate_system = (_mesh_coordinate_system(meshes[0]) if meshes else None) or "cartesian"
+        run_config = _entry_get(state, "run")
+        run_processes = (
+            _entry_get(run_config, "processes") if isinstance(run_config, dict) else None
+        )
+        parallel_run = (
+            isinstance(run_processes, int)
+            and not isinstance(run_processes, bool)
+            and run_processes > 1
+        )
+        times_raw = _entry_get(entry, "times")
+        valid_times: list[float] = []
+        if times_raw is not None:
+            if not isinstance(times_raw, list) or any(
+                not _is_number(time) or float(time) <= 0
+                for time in times_raw  # type: ignore[arg-type]
+            ):
+                findings.append(
+                    _finding(
+                        "exports.invalid-times",
+                        "error",
+                        "Export times must be finite positive numbers in seconds; "
+                        "empty means every step",
+                        "Use finite positive times (comma-separated in the editor).",
+                        path=f"{path}.times",
+                        category="exports",
+                    )
+                )
+            else:
+                valid_times = [float(time) for time in times_raw]  # type: ignore[arg-type]
+                if valid_times != sorted(set(valid_times)):
+                    findings.append(
+                        _finding(
+                            "exports.unsorted-times",
+                            "warning",
+                            "Export times are unsorted or contain duplicates; the editor "
+                            "sorts and dedupes them",
+                            "Save the case again to normalize the export times.",
+                            path=f"{path}.times",
+                            category="exports",
+                        )
+                    )
+                atol = _entry_get(settings, "exportTimeAtol", "export_time_atol", default=0)
+                rtol = _entry_get(settings, "exportTimeRtol", "export_time_rtol", default=1e-5)
+                atol_value = float(atol) if _is_number(atol) else 0.0
+                rtol_value = float(rtol) if _is_number(rtol) else 1e-5
+                sorted_times = sorted(set(valid_times))
+                for previous, current in zip(sorted_times, sorted_times[1:], strict=False):
+                    if abs(previous - current) <= atol_value + rtol_value * abs(current):
+                        findings.append(
+                            _finding(
+                                "exports.near-duplicate-times",
+                                "warning",
+                                f"Export times {previous} and {current} are within the "
+                                "export-time tolerance; FESTIM matches them to the same step",
+                                "Keep distinct times separated by more than "
+                                "exportTimeAtol + exportTimeRtol*|t|.",
+                                path=f"{path}.times",
+                                category="exports",
+                            )
+                        )
+                        break
+        derived_kinds = {
+            "totalvolume",
+            "averagevolume",
+            "maximumvolume",
+            "minimumvolume",
+            "totalsurface",
+            "averagesurface",
+            "maximumsurface",
+            "minimumsurface",
+            "surfaceflux",
+            "customquantity",
+            "gaspressure",
+        }
+        if (
+            coordinate_system != "cartesian"
+            and flat_kind in derived_kinds
+            and flat_kind != "surfaceflux"
+        ):
+            findings.append(
+                _finding(
+                    "exports.non-cartesian-derived",
+                    "error",
+                    f"Derived quantity exports are not implemented for {coordinate_system} "
+                    "meshes; SurfaceFlux is the only derived export allowed outside Cartesian",
+                    "Use SurfaceFlux, a Profile1D/SpeciesExport/TemperatureExport field "
+                    "file, or a Cartesian mesh.",
+                    path=path,
+                    category="exports",
+                )
+            )
         if "gaspressure" in flat_kind:
             filename = _entry_get(entry, "filename", "file", "path")
             if not has_enclosures or not discontinuous:
@@ -2352,6 +2540,38 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
         volume_id: int | None = (
             volume_ref if isinstance(volume_ref, int) and not isinstance(volume_ref, bool) else None
         )
+        is_custom_field = flat_kind in ("customfieldexport", "customfield")
+        if is_custom_field and discontinuous and (surface_id is not None or volume_id is not None):
+            if valid_times:
+                findings.append(
+                    _finding(
+                        "exports.mixed-domain-times",
+                        "warning",
+                        "times on a mixed-domain CustomFieldExport cannot add time "
+                        "dependence: FESTIM evaluates mixed-domain custom fields on a "
+                        "submesh, where a time-dependent expression is unsupported "
+                        "(dolfinx#3207); times only select write steps",
+                        "Keep the custom-field expression independent of t; times "
+                        "cannot add time dependence to a mixed-domain field.",
+                        path=f"{path}.times",
+                        category="exports",
+                    )
+                )
+            expression = _entry_get(entry, "expr", "expression", "code")
+            if isinstance(expression, str) and re.search(r"\bt\b", expression):
+                findings.append(
+                    _finding(
+                        "exports.mixed-domain-time-expression",
+                        "error",
+                        "CustomFieldExport uses t in a mixed domain/discontinuous case: "
+                        "dolfinx.fem.Expression does not support co-dim 0 submeshes and "
+                        "time is defined on the parent mesh (dolfinx#3207)",
+                        "Remove t from the expression, or export a species/temperature "
+                        "field instead.",
+                        path=f"{path}.expression",
+                        category="exports",
+                    )
+                )
         species_ref = _entry_get(entry, "field", "speciesId", "species", "speciesName")
         species_entry = (
             _resolve_species_entry(state, species_ref) if species_ref is not None else None
@@ -2459,7 +2679,7 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
                     )
                 )
         if flat_kind == "profile1d" or flat_kind == "profile" or flat_kind == "profile1dexport":
-            if manifold_ids:
+            if parallel_run:
                 findings.append(
                     _finding(
                         "exports.profile1d-parallel",
@@ -2586,9 +2806,107 @@ def _normalize_element_immobile(value: Any) -> str | None:
     return None
 
 
+_MAX_MPI_PROCESSES = 128
+
+
+def _check_run_config(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
+    """Validate the project run configuration (orchestration metadata)."""
+    run = state.get("run")
+    if run is None:
+        return
+    if not isinstance(run, dict):
+        findings.append(
+            _finding(
+                "invalid-run-config",
+                "error",
+                "run must be an object with an optional process count and host list",
+                'Use {"processes": 1} or remove the section.',
+                path="run",
+                category="run",
+            )
+        )
+        return
+    processes = _entry_get(run, "processes")
+    if processes is not None and not (
+        isinstance(processes, int)
+        and not isinstance(processes, bool)
+        and 1 <= processes <= _MAX_MPI_PROCESSES
+    ):
+        findings.append(
+            _finding(
+                "invalid-run-processes",
+                "error",
+                f"run.processes must be an integer between 1 and {_MAX_MPI_PROCESSES}",
+                "Use 1 for a plain Python launch or a local MPI rank count up to 128.",
+                path="run.processes",
+                category="run",
+            )
+        )
+    hosts = _entry_get(run, "hosts")
+    if hosts is not None:
+        if not isinstance(hosts, list):
+            findings.append(
+                _finding(
+                    "invalid-run-hosts",
+                    "error",
+                    "run.hosts must be a list of host names",
+                    "Use a list of trimmed, unique host names.",
+                    path="run.hosts",
+                    category="run",
+                )
+            )
+        else:
+            seen: set[str] = set()
+            for host in hosts:
+                if not isinstance(host, str) or not host.strip() or host != host.strip():
+                    findings.append(
+                        _finding(
+                            "invalid-run-hosts",
+                            "error",
+                            "every run host must be a non-empty, trimmed host name",
+                            "Remove empty entries and surrounding whitespace.",
+                            path="run.hosts",
+                            category="run",
+                        )
+                    )
+                    continue
+                if host in seen:
+                    findings.append(
+                        _finding(
+                            "invalid-run-hosts",
+                            "error",
+                            f"host {host!r} is listed more than once",
+                            "Keep each MPI host once.",
+                            path="run.hosts",
+                            category="run",
+                        )
+                    )
+                else:
+                    seen.add(host)
+
+
 def _check_settings_and_scope(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
+    _check_run_config(state, findings)
     settings = _entry_get(state, "settings", "setting", "solverSettings", "solver_settings")
     if isinstance(settings, dict):
+        for tolerance_key, tolerance_code in (("atol", "invalid-atol"), ("rtol", "invalid-rtol")):
+            tolerance = _entry_get(settings, tolerance_key)
+            if (
+                tolerance is None
+                or _is_positive_tolerance(tolerance)
+                or _is_t_only_callable(tolerance)
+            ):
+                continue
+            findings.append(
+                _finding(
+                    tolerance_code,
+                    "error",
+                    f"{tolerance_key} must be a positive number or a time-only callable",
+                    "Use a positive tolerance or a t-only callable descriptor.",
+                    path=f"settings.{tolerance_key}",
+                    category="settings",
+                )
+            )
         stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
         if stepsize is not None and not _is_number(stepsize):
             if isinstance(stepsize, dict):
@@ -2604,6 +2922,200 @@ def _check_settings_and_scope(state: dict[str, Any], findings: list[dict[str, An
                             category="settings",
                         )
                     )
+                growth = _entry_get(stepsize, "growthFactor", "growth_factor")
+                if growth is not None and not (
+                    _is_number(growth)
+                    and math.isfinite(float(growth))  # type: ignore[arg-type]
+                    and float(growth) > 1  # type: ignore[arg-type]
+                ):
+                    findings.append(
+                        _finding(
+                            "invalid-stepsize-growth",
+                            "error",
+                            "stepsize.growthFactor must be a finite number > 1",
+                            "Use a growth factor above 1 (for example 1.2).",
+                            path="settings.stepsize.growthFactor",
+                            category="settings",
+                        )
+                    )
+                cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
+                if cutback is not None and not (
+                    _is_number(cutback)
+                    and math.isfinite(float(cutback))  # type: ignore[arg-type]
+                    and 0 < float(cutback) < 1  # type: ignore[arg-type]
+                ):
+                    findings.append(
+                        _finding(
+                            "invalid-stepsize-cutback",
+                            "error",
+                            "stepsize.cutbackFactor must satisfy 0 < value < 1",
+                            "Use a cutback factor between 0 and 1 (for example 0.5).",
+                            path="settings.stepsize.cutbackFactor",
+                            category="settings",
+                        )
+                    )
+                target = _entry_get(stepsize, "targetNbIterations", "target_nb_iterations")
+                if target is not None and not (
+                    isinstance(target, int) and not isinstance(target, bool) and target >= 1
+                ):
+                    findings.append(
+                        _finding(
+                            "invalid-stepsize-target",
+                            "error",
+                            "stepsize.targetNbIterations must be an integer >= 1",
+                            "Use a positive Newton-iteration target (for example 4).",
+                            path="settings.stepsize.targetNbIterations",
+                            category="settings",
+                        )
+                    )
+                max_stepsize = _entry_get(stepsize, "maxStepsize", "max_stepsize")
+                if max_stepsize is not None:
+                    if _is_number(max_stepsize):
+                        if float(max_stepsize) <= 0:  # type: ignore[arg-type]
+                            findings.append(
+                                _finding(
+                                    "invalid-stepsize-max",
+                                    "error",
+                                    "stepsize.maxStepsize must be positive",
+                                    "Use a positive maximum timestep.",
+                                    path="settings.stepsize.maxStepsize",
+                                    category="settings",
+                                )
+                            )
+                        elif _is_number(initial) and float(max_stepsize) < float(initial):  # type: ignore[arg-type]
+                            findings.append(
+                                _finding(
+                                    "stepsize.max-below-initial",
+                                    "error",
+                                    "stepsize.maxStepsize cannot be smaller than stepsize.initialValue",
+                                    "Raise the maximum timestep or lower the initial timestep.",
+                                    path="settings.stepsize.maxStepsize",
+                                    category="settings",
+                                )
+                            )
+                    elif not _is_t_only_callable(max_stepsize):
+                        findings.append(
+                            _finding(
+                                "invalid-stepsize-max",
+                                "error",
+                                "stepsize.maxStepsize must be a positive number or a t-only callable",
+                                "Use a constant maximum timestep or a t-only callable descriptor.",
+                                path="settings.stepsize.maxStepsize",
+                                category="settings",
+                            )
+                        )
+                milestones = _entry_get(stepsize, "milestones")
+                if milestones is not None:
+                    if not isinstance(milestones, list):
+                        findings.append(
+                            _finding(
+                                "invalid-stepsize-milestones",
+                                "error",
+                                "stepsize.milestones must be a list of positive times",
+                                "Give positive milestone times in seconds.",
+                                path="settings.stepsize.milestones",
+                                category="settings",
+                            )
+                        )
+                    else:
+                        values: list[float] = []
+                        for milestone in milestones:
+                            if not (
+                                _is_number(milestone)
+                                and math.isfinite(float(milestone))  # type: ignore[arg-type]
+                                and float(milestone) > 0  # type: ignore[arg-type]
+                            ):
+                                findings.append(
+                                    _finding(
+                                        "invalid-stepsize-milestones",
+                                        "error",
+                                        "every stepsize milestone must be a finite positive time",
+                                        "Remove non-positive milestones; times are in seconds.",
+                                        path="settings.stepsize.milestones",
+                                        category="settings",
+                                    )
+                                )
+                                continue
+                            values.append(float(milestone))  # type: ignore[arg-type]
+                        sorted_values = sorted(values)
+                        for index in range(1, len(sorted_values)):
+                            previous_value = sorted_values[index - 1]
+                            current_value = sorted_values[index]
+                            if current_value == previous_value:
+                                findings.append(
+                                    _finding(
+                                        "stepsize.milestone-duplicate",
+                                        "warning",
+                                        f"milestone {current_value!r} is listed more than once",
+                                        "Keep each milestone time once; the generator emits a "
+                                        "sorted, unique list.",
+                                        path="settings.stepsize.milestones",
+                                        category="settings",
+                                    )
+                                )
+                            elif current_value - previous_value <= 1e-5 * max(
+                                abs(current_value), abs(previous_value), 1.0
+                            ):
+                                findings.append(
+                                    _finding(
+                                        "stepsize.milestone-overlap",
+                                        "warning",
+                                        f"milestones {previous_value!r} and {current_value!r} are "
+                                        "within the 1e-5 matching tolerance",
+                                        "Space milestones apart, or tighten the milestone "
+                                        "tolerance if the solver must distinguish them.",
+                                        path="settings.stepsize.milestones",
+                                        category="settings",
+                                    )
+                                )
+                        has_growth = _is_number(growth)
+                        has_cutback = _is_number(cutback)
+                        if values and not (has_growth and has_cutback):
+                            findings.append(
+                                _finding(
+                                    "stepsize.milestones-not-adaptive",
+                                    "error",
+                                    "milestones require adaptive stepsize: set both growthFactor "
+                                    "and cutbackFactor",
+                                    "Set growthFactor > 1 and 0 < cutbackFactor < 1, or remove "
+                                    "the milestones.",
+                                    path="settings.stepsize.milestones",
+                                    category="settings",
+                                )
+                            )
+                adaptive = any(_is_number(item) for item in (growth, cutback, target))
+                if adaptive and not (_is_number(growth) and _is_number(cutback)):
+                    findings.append(
+                        _finding(
+                            "stepsize.partial-adaptive",
+                            "warning",
+                            "adaptive stepsize needs both growthFactor and cutbackFactor; FESTIM "
+                            "cannot adapt with only one input",
+                            "Set both factors (and optionally targetNbIterations) for a complete "
+                            "adaptive controller.",
+                            path="settings.stepsize",
+                            category="settings",
+                        )
+                    )
+                milestone_tolerance = _entry_get(
+                    stepsize, "milestoneTolerance", "milestone_tolerance"
+                )
+                if milestone_tolerance is not None and not (
+                    _is_number(milestone_tolerance)
+                    and math.isfinite(float(milestone_tolerance))  # type: ignore[arg-type]
+                    and float(milestone_tolerance) > 0  # type: ignore[arg-type]
+                ):
+                    findings.append(
+                        _finding(
+                            "invalid-milestone-tolerance",
+                            "error",
+                            "stepsize.milestoneTolerance must be a finite number > 0",
+                            "Use the default 1e-5; tighten it when the solver must land exactly "
+                            "on export times.",
+                            path="settings.stepsize.milestoneTolerance",
+                            category="settings",
+                        )
+                    )
             else:
                 findings.append(
                     _finding(
@@ -2615,6 +3127,39 @@ def _check_settings_and_scope(state: dict[str, Any], findings: list[dict[str, An
                         category="settings",
                     )
                 )
+        export_time_atol = _entry_get(settings, "exportTimeAtol", "export_time_atol")
+        if export_time_atol is not None and not (
+            _is_number(export_time_atol)
+            and math.isfinite(float(export_time_atol))  # type: ignore[arg-type]
+            and float(export_time_atol) >= 0  # type: ignore[arg-type]
+        ):
+            findings.append(
+                _finding(
+                    "invalid-export-time-atol",
+                    "error",
+                    "settings.exportTimeAtol must be a finite number >= 0",
+                    "Use the default 0 for long runs, where a relative window can fire exports "
+                    "early.",
+                    path="settings.exportTimeAtol",
+                    category="settings",
+                )
+            )
+        export_time_rtol = _entry_get(settings, "exportTimeRtol", "export_time_rtol")
+        if export_time_rtol is not None and not (
+            _is_number(export_time_rtol)
+            and math.isfinite(float(export_time_rtol))  # type: ignore[arg-type]
+            and float(export_time_rtol) >= 0  # type: ignore[arg-type]
+        ):
+            findings.append(
+                _finding(
+                    "invalid-export-time-rtol",
+                    "error",
+                    "settings.exportTimeRtol must be a finite number >= 0",
+                    "Use a non-negative relative tolerance (1e-5 by default).",
+                    path="settings.exportTimeRtol",
+                    category="settings",
+                )
+            )
         log_level = _entry_get(settings, "logLevel", "log_level")
         if log_level is not None and log_level not in ("INFO", "DEBUG"):
             findings.append(
@@ -2724,6 +3269,114 @@ def _check_settings_and_scope(state: dict[str, Any], findings: list[dict[str, An
     # checks below (problem routing + per-feature validators).
 
 
+def _check_species_subdomains(
+    entry: Any,
+    path: str,
+    prefix: str,
+    problem_kind: str,
+    volume_ids: set[int],
+    findings: list[dict[str, Any]],
+) -> None:
+    """Check one species/implicit-species subdomain restriction for the family."""
+    raw = _entry_get(
+        entry, "subdomains", "subdomainIds", "subdomain_ids", "subdomainsList", "volumes"
+    )
+    name = str(_entry_get(entry, "name", default=path))
+    kind_label = "Implicit species" if prefix.startswith("implicitSpecies") else "Species"
+    if problem_kind != "discontinuous":
+        if isinstance(raw, list) and raw:
+            findings.append(
+                _finding(
+                    f"{prefix}.subdomains-require-discontinuous",
+                    "error",
+                    f"{name} restricts subdomains; only the discontinuous problem "
+                    "family supports per-subdomain species.",
+                    "Select the discontinuous problem family, or remove the subdomain restriction.",
+                    path=f"{path}.subdomains",
+                    category="species",
+                )
+            )
+        return
+    if raw is None:
+        findings.append(
+            _finding(
+                f"{prefix}.subdomains-required",
+                "error",
+                f"{kind_label} {name} must have a list of subdomains defined "
+                "in 'subdomains' attribute for discontinuous problem",
+                "Give the species a subdomains list of volume subdomain ids.",
+                path=path,
+                category="species",
+            )
+        )
+        return
+    if not isinstance(raw, list):
+        findings.append(
+            _finding(
+                f"{prefix}.subdomains-type",
+                "error",
+                "subdomains attribute in Species should be list",
+                "Give subdomains as a list of volume subdomain ids.",
+                path=f"{path}.subdomains",
+                category="species",
+            )
+        )
+        return
+    if not raw:
+        findings.append(
+            _finding(
+                f"{prefix}.subdomains-required",
+                "error",
+                f"{kind_label} {name} must have a list of subdomains defined "
+                "in 'subdomains' attribute for discontinuous problem",
+                "Give the species a subdomains list of volume subdomain ids.",
+                path=f"{path}.subdomains",
+                category="species",
+            )
+        )
+        return
+    seen: set[int] = set()
+    for item in raw:
+        if isinstance(item, dict):
+            item = _entry_get(item, "id", "volumeId", "subdomainId")
+        if not isinstance(item, int) or isinstance(item, bool) or item == 0:
+            findings.append(
+                _finding(
+                    f"{prefix}.subdomains-type",
+                    "error",
+                    f"{name} has an invalid subdomain id {item!r}",
+                    "Use non-zero integer volume subdomain ids.",
+                    path=f"{path}.subdomains",
+                    category="species",
+                )
+            )
+            continue
+        if item in seen:
+            findings.append(
+                _finding(
+                    f"{prefix}.subdomains-duplicate",
+                    "error",
+                    f"{name} lists volume subdomain {item} more than once",
+                    "Keep each volume subdomain id once.",
+                    path=f"{path}.subdomains",
+                    category="species",
+                )
+            )
+        else:
+            seen.add(item)
+        if item not in volume_ids:
+            findings.append(
+                _finding(
+                    f"{prefix}.subdomains-unknown",
+                    "error",
+                    f"{name} references unknown volume subdomain {item}",
+                    "Pick defined volume subdomain ids.",
+                    path=f"{path}.subdomains",
+                    category="species",
+                )
+            )
+
+
 def _check_problem_selection(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
     kind = _raw_problem_kind(state)
     if kind == "changevar":
@@ -2784,47 +3437,23 @@ def _check_problem_selection(state: dict[str, Any], findings: list[dict[str, Any
                     category="subdomains",
                 )
             )
-    if discontinuous:
-        for idx, entry in enumerate(_entries(state, "species")):
-            path = f"species[{idx}]"
-            subs = _species_subdomains_list(entry)
-            raw_subs = _entry_get(entry, "subdomains", "subdomainIds", "subdomain_ids", "volumes")
-            name = str(_entry_get(entry, "name", default=f"species {idx}"))
-            if raw_subs is None:
-                findings.append(
-                    _finding(
-                        "species.subdomains-required",
-                        "error",
-                        f"Species {name} must have a list of subdomains defined "
-                        "in 'subdomains' attribute for discontinuous problem",
-                        "Give the species a subdomains list of volume subdomain ids.",
-                        path=path,
-                        category="species",
-                    )
-                )
-            elif subs is None or len(subs) == 0:
-                findings.append(
-                    _finding(
-                        "species.subdomains-required",
-                        "error",
-                        f"Species {name} must have a list of subdomains defined "
-                        "in 'subdomains' attribute for discontinuous problem",
-                        "Give the species a subdomains list of volume subdomain ids.",
-                        path=path,
-                        category="species",
-                    )
-                )
-            elif not isinstance(raw_subs, list):
-                findings.append(
-                    _finding(
-                        "species.subdomains-type",
-                        "error",
-                        "subdomains attribute in Species should be list",
-                        "Give subdomains as a list of volume subdomain ids.",
-                        path=path,
-                        category="species",
-                    )
-                )
+    volumes, _surfaces = _collect_subdomains(state)
+    volume_ids = {entry_id for entry_id in (_id_of(e) for e in volumes) if entry_id is not None}
+    for idx, entry in enumerate(_entries(state, "species")):
+        _check_species_subdomains(
+            entry, f"species[{idx}]", "species", kind or "continuous", volume_ids, findings
+        )
+    for idx, entry in enumerate(
+        _entries(state, "implicitSpecies", "implicit_species", "implicit", "implicitSpeciesSet")
+    ):
+        _check_species_subdomains(
+            entry,
+            f"implicitSpecies[{idx}]",
+            "implicitSpecies",
+            kind or "continuous",
+            volume_ids,
+            findings,
+        )
 
 
 def _check_enclosures(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
@@ -4610,6 +5239,81 @@ def _check_drift_terms(state: dict[str, Any], findings: list[dict[str, Any]]) ->
                         category="driftTerms",
                     )
                 )
+        elif "stress" in kind:
+            partial_molar_volume = _entry_get(
+                entry, "partialMolarVolume", "partial_molar_volume", "V_H", "v_h"
+            )
+            if partial_molar_volume is None:
+                findings.append(
+                    _finding(
+                        "missing-partial-molar-volume",
+                        "error",
+                        "StressDriftTerm requires the partial molar volume V_H (m3/mol)",
+                        "Provide V_H in m3/mol (for example 2.0e-6 for hydrogen in iron).",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
+            elif not _stress_field_ok(partial_molar_volume):
+                findings.append(
+                    _finding(
+                        "invalid-partial-molar-volume",
+                        "error",
+                        "StressDriftTerm has an invalid partial molar volume V_H",
+                        "Use a finite V_H in m3/mol or a callable of x, t, and/or T.",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
+            elif _is_number(partial_molar_volume) and float(partial_molar_volume) == 0:  # type: ignore[arg-type]
+                findings.append(
+                    _finding(
+                        "zero-velocity",
+                        "warning",
+                        "StressDriftTerm has zero drift velocity (V_H = 0)",
+                        "Use a non-zero partial molar volume.",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
+            hydrostatic_stress = _entry_get(
+                entry, "hydrostaticStress", "hydrostatic_stress", "sigma_h", "sigmaH"
+            )
+            if hydrostatic_stress is None:
+                findings.append(
+                    _finding(
+                        "missing-hydrostatic-stress",
+                        "error",
+                        "StressDriftTerm requires the hydrostatic stress sigma_h (Pa)",
+                        "Provide sigma_h in Pa, positive in tension, from a mechanics solve or a callable.",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
+            elif not _stress_field_ok(hydrostatic_stress):
+                findings.append(
+                    _finding(
+                        "invalid-hydrostatic-stress",
+                        "error",
+                        "StressDriftTerm has an invalid hydrostatic stress sigma_h",
+                        "Use a finite sigma_h in Pa or a callable of x, t, and/or T.",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
+            elif _stress_is_uniform(hydrostatic_stress):
+                findings.append(
+                    _finding(
+                        "uniform-stress",
+                        "warning",
+                        "StressDriftTerm has no stress gradient (sigma_h is spatially uniform); "
+                        "the term is inert",
+                        "Give sigma_h as a function of x, or pass the hydrostatic part of a "
+                        "mechanics stress field.",
+                        path=path,
+                        category="driftTerms",
+                    )
+                )
         elif "advection" in kind:
             velocity = _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
             if velocity is None:
@@ -4725,6 +5429,7 @@ def _check_checkpoint_import(
     path: str,
     category: str,
     source_format: Any = None,
+    require_name: bool = False,
 ) -> None:
     if not isinstance(checkpoint, dict):
         return
@@ -4742,7 +5447,7 @@ def _check_checkpoint_import(
         )
         return
     fmt = str(source_format).lower().strip() if isinstance(source_format, str) else ""
-    lowered = filename.lower()
+    lowered = filename.strip().lower()
     if fmt in VISUALISATION_FORMATS or lowered.endswith((".xdmf", ".vtkhdf", ".vtx")):
         findings.append(
             _finding(
@@ -4756,6 +5461,30 @@ def _check_checkpoint_import(
             )
         )
         return
+    if not lowered.endswith((".bp", ".h5")):
+        findings.append(
+            _finding(
+                "invalid-checkpoint-file",
+                "error",
+                "Checkpoint import does not point at a .bp or .h5 file",
+                "Use the checkpoint file written by a format='checkpoint' export (.bp or .h5).",
+                path=path,
+                category=category,
+            )
+        )
+    name = _entry_get(checkpoint, "name")
+    if require_name and (not isinstance(name, str) or not name.strip()):
+        findings.append(
+            _finding(
+                "missing-checkpoint-name",
+                "error",
+                "Checkpoint import requires the stored function name",
+                "Enter the name the function was written under "
+                "(the species name for concentration restarts).",
+                path=f"{path}.name",
+                category=category,
+            )
+        )
     backend = _entry_get(checkpoint, "backend")
     if backend is not None and str(backend).lower() not in CHECKPOINT_BACKENDS:
         findings.append(
@@ -4765,6 +5494,36 @@ def _check_checkpoint_import(
                 f"Unknown backend {backend!r}, expected one of ['adios2', 'h5py']",
                 "Use adios2 (.bp) or h5py (.h5).",
                 path=path,
+                category=category,
+            )
+        )
+    else:
+        inferred = (
+            "adios2" if lowered.endswith(".bp") else "h5py" if lowered.endswith(".h5") else None
+        )
+        if backend is not None and inferred is not None and str(backend).lower() != inferred:
+            findings.append(
+                _finding(
+                    "checkpoint-backend-mismatch",
+                    "error",
+                    f"Checkpoint backend {str(backend)!r} does not match a "
+                    f"{'.h5' if inferred == 'h5py' else '.bp'} file",
+                    f"Use {inferred} for this file, or change the filename extension.",
+                    path=f"{path}.backend",
+                    category=category,
+                )
+            )
+    timestamp = _entry_get(checkpoint, "timestamp")
+    if timestamp is not None and (
+        not _is_number(timestamp) or float(timestamp) < 0  # type: ignore[arg-type]
+    ):
+        findings.append(
+            _finding(
+                "invalid-checkpoint-timestamp",
+                "error",
+                "Checkpoint timestamp must be a finite non-negative number of seconds",
+                "Use a finite timestamp in seconds (>= 0).",
+                path=f"{path}.timestamp",
                 category=category,
             )
         )
@@ -4806,6 +5565,8 @@ def _check_checkpoints(state: dict[str, Any], findings: list[dict[str, Any]]) ->
         )
         checkpoint = {
             "filename": filename if isinstance(filename, str) else "",
+            "name": _entry_get(entry, "checkpointName", "checkpoint_name", default="f"),
+            "timestamp": _entry_get(entry, "checkpointTimestamp", "checkpoint_timestamp"),
             "backend": _entry_get(entry, "checkpointBackend", "checkpoint_backend", "backend"),
             "family": _entry_get(entry, "checkpointFamily", "checkpoint_family", "family"),
             "order": _entry_get(entry, "checkpointOrder", "checkpoint_order", "order"),
@@ -4816,7 +5577,22 @@ def _check_checkpoints(state: dict[str, Any], findings: list[dict[str, Any]]) ->
         if checkpoint is None:
             continue
         _check_checkpoint_import(
-            checkpoint, findings, f"initialConditions[{idx}]", "initialConditions"
+            checkpoint,
+            findings,
+            f"initialConditions[{idx}]",
+            "initialConditions",
+            require_name=True,
+        )
+    for idx, entry in enumerate(_entries(state, "sources", "source")):
+        checkpoint = _entry_get(entry, "checkpoint")
+        if checkpoint is None:
+            continue
+        _check_checkpoint_import(
+            checkpoint,
+            findings,
+            f"sources[{idx}]",
+            "sources",
+            require_name=True,
         )
 
 
@@ -4901,6 +5677,46 @@ def validate_case(request: dict[str, Any]) -> dict[str, Any]:
 
 def _format_list(numbers: list[float]) -> str:
     return "[" + ", ".join(repr(number) for number in numbers) + "]"
+
+
+def _stepsize_milestones(settings: dict[str, Any], exports: list[Any]) -> list[float]:
+    """Sorted, unique milestones: authored times plus adaptive export times.
+
+    Mirrors the TypeScript ``mergeFestimMilestones`` helper. Export ``times``
+    register as milestones only when the controller is adaptive, because
+    ``F.Stepsize`` refuses milestones without both growth and cutback factors.
+    """
+    stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
+    values: list[float] = []
+    if isinstance(stepsize, dict):
+        authored = _entry_get(stepsize, "milestones")
+        if isinstance(authored, list):
+            values.extend(authored)
+        growth = _entry_get(stepsize, "growthFactor", "growth_factor")
+        cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
+        if _is_number(growth) and _is_number(cutback):
+            for entry in exports:
+                times = _entry_get(entry, "times")
+                if isinstance(times, list):
+                    values.extend(times)
+    unique: set[float] = set()
+    for value in values:
+        if (
+            _is_number(value)
+            and math.isfinite(float(value))  # type: ignore[arg-type]
+            and float(value) > 0  # type: ignore[arg-type]
+        ):
+            unique.add(float(value))  # type: ignore[arg-type]
+    return sorted(unique)
+
+
+def _tolerance_to_python(value: Any, fallback: str) -> str:
+    """Format an atol/rtol value; numeric values keep their existing repr."""
+    if _is_number(value):
+        return repr(value)
+    if value is None:
+        return fallback
+    return _value_to_python(value, default_args="t")
 
 
 def _sanitize_var(name: str, fallback: str) -> str:
@@ -5017,6 +5833,25 @@ def _locator_code(locator: dict[str, Any]) -> str:
     return f"lambda x: ({str(expr).strip()})"
 
 
+def _infer_checkpoint_backend(filename: str) -> str | None:
+    """Infer the io4dolfinx backend from a checkpoint filename."""
+    lowered = filename.strip().lower()
+    if lowered.endswith(".bp"):
+        return "adios2"
+    if lowered.endswith(".h5"):
+        return "h5py"
+    return None
+
+
+def _export_times(entry: Any) -> list[float]:
+    """Sorted, unique, finite, positive export times (empty means every step)."""
+    raw = _entry_get(entry, "times")
+    if not isinstance(raw, list):
+        return []
+    values = {time for time in raw if _is_number(time) and time > 0}  # type: ignore[arg-type]
+    return sorted(values)  # type: ignore[type-var]
+
+
 def _read_function_code(
     filename: str,
     name: str,
@@ -5033,8 +5868,11 @@ def _read_function_code(
         parts.append(f"order={order}")
     if isinstance(mesh_id, int) and not isinstance(mesh_id, bool):
         parts.append("mesh=mesh.mesh")
-    if isinstance(backend, str) and backend:
-        parts.append(f"backend={backend!r}")
+    backend_value = (
+        backend if isinstance(backend, str) and backend else _infer_checkpoint_backend(filename)
+    )
+    if backend_value:
+        parts.append(f"backend={backend_value!r}")
     return "F.read_function_from_file(" + ", ".join(parts) + ")"
 
 
@@ -5594,7 +6432,29 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         vol_var = volume_var_for(vol_ref)
         species_ref = _entry_get(entry, "speciesId", "species_id", "species", "speciesName")
         species_var = species_var_for(species_ref)
+        checkpoint = _entry_get(entry, "checkpoint")
+        checkpoint_code: str | None = None
+        if isinstance(checkpoint, dict):
+            cp_filename = _entry_get(checkpoint, "filename", "file", default="")
+            if isinstance(cp_filename, str) and cp_filename.strip():
+                cp_timestamp = _entry_get(checkpoint, "timestamp", default=0)
+                checkpoint_code = _read_function_code(
+                    cp_filename,
+                    str(_entry_get(checkpoint, "name", default="f") or "f"),
+                    float(cp_timestamp) if _is_number(cp_timestamp) else 0.0,
+                    _entry_get(checkpoint, "family"),
+                    _entry_get(checkpoint, "order"),
+                    _entry_get(checkpoint, "meshId", "mesh_id"),
+                    _entry_get(checkpoint, "backend"),
+                )
         implantation = _entry_get(entry, "implantation")
+        if checkpoint_code is not None:
+            source_lines.append(
+                f"F.HeatSource(value={checkpoint_code}, volume={vol_var})"
+                if "heat" in kind
+                else f"F.ParticleSource(value={checkpoint_code}, volume={vol_var}, species={species_var})"
+            )
+            continue
         if isinstance(implantation, dict) and "heat" not in kind:
             phi = _entry_get(implantation, "phi")
             rp = _entry_get(implantation, "rP", "rp", "Rp", "R_p")
@@ -5821,6 +6681,19 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                 f"F.ElectromigrationTerm(species={species_var}, charge={_value_to_python(charge)}, "
                 f"potential={potential_code}, subdomain={vol_var})"
             )
+        elif "stress" in kind:
+            partial_molar_volume = _entry_get(
+                entry, "partialMolarVolume", "partial_molar_volume", "V_H", "v_h"
+            )
+            hydrostatic_stress = _entry_get(
+                entry, "hydrostaticStress", "hydrostatic_stress", "sigma_h", "sigmaH"
+            )
+            drift_lines.append(
+                f"F.StressDriftTerm(species={species_var}, "
+                f"partial_molar_volume={_value_to_python(partial_molar_volume if partial_molar_volume is not None else 0)}, "
+                f"hydrostatic_stress={_value_to_python(hydrostatic_stress if hydrostatic_stress is not None else 0)}, "
+                f"subdomain={vol_var})"
+            )
         elif "advection" in kind:
             velocity = _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
             if isinstance(velocity, dict) and _looks_like_callable_descriptor(velocity):
@@ -6018,8 +6891,8 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     # Settings
     if include_comments:
         lines.append("# Settings")
-    atol = settings.get("atol") if _is_number(settings.get("atol")) else 1e10
-    rtol = settings.get("rtol") if _is_number(settings.get("rtol")) else 1e-10
+    atol_text = _tolerance_to_python(settings.get("atol"), "10000000000.0")
+    rtol_text = _tolerance_to_python(settings.get("rtol"), "1e-10")
     max_it = _entry_get(settings, "maxIterations", "max_iterations", "max_iterations")
     if not isinstance(max_it, int) or isinstance(max_it, bool):
         max_it = 30
@@ -6032,6 +6905,28 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     convergence_text = (
         f", convergence_criterion={str(convergence)!r}" if isinstance(convergence, str) else ""
     )
+    export_time_atol = _entry_get(settings, "exportTimeAtol", "export_time_atol")
+    if not (
+        _is_number(export_time_atol)
+        and math.isfinite(float(export_time_atol))  # type: ignore[arg-type]
+        and float(export_time_atol) >= 0  # type: ignore[arg-type]
+    ):
+        export_time_atol = 0.0
+    export_time_rtol = _entry_get(settings, "exportTimeRtol", "export_time_rtol")
+    if not (
+        _is_number(export_time_rtol)
+        and math.isfinite(float(export_time_rtol))  # type: ignore[arg-type]
+        and float(export_time_rtol) >= 0  # type: ignore[arg-type]
+    ):
+        export_time_rtol = 1e-5
+    # Emit only non-default tolerances so a default case still runs on FESTIM
+    # builds that predate the export-time keywords.
+    export_times_parts: list[str] = []
+    if float(export_time_atol) != 0.0:  # type: ignore[arg-type]
+        export_times_parts.append(f"export_time_atol={float(export_time_atol)!r}")  # type: ignore[arg-type]
+    if float(export_time_rtol) != 1e-5:  # type: ignore[arg-type]
+        export_times_parts.append(f"export_time_rtol={float(export_time_rtol)!r}")  # type: ignore[arg-type]
+    export_times_text = f", {', '.join(export_times_parts)}" if export_times_parts else ""
     petsc_options = _entry_get(settings, "petscOptions", "petsc_options")
     petsc_options_line = (
         f"    petsc_options={petsc_options!r},"
@@ -6042,9 +6937,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     show_progress_bar = show_progress_bar if isinstance(show_progress_bar, bool) else True
     final_part = f", final_time={final_time!r}" if _is_number(final_time) else ""
     lines.append(
-        f"settings = F.Settings(atol={atol!r}, rtol={rtol!r}, "
+        f"settings = F.Settings(atol={atol_text}, rtol={rtol_text}, "
         f"max_iterations={max_it}, transient={transient!r}{final_part}, "
-        f"element_degree={degree}{convergence_text})"
+        f"element_degree={degree}{convergence_text}{export_times_text})"
     )
     stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
     if stepsize is not None:
@@ -6053,11 +6948,28 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(stepsize, dict):
             initial = _entry_get(stepsize, "initialValue", "initial_value", "initial", "value")
             if _is_number(initial):
+                step_args = [f"initial_value={initial!r}"]
                 growth = _entry_get(stepsize, "growthFactor", "growth_factor")
-                growth_text = f", growth_factor={growth!r}" if _is_number(growth) else ""
-                lines.append(
-                    f"settings.stepsize = F.Stepsize(initial_value={initial!r}{growth_text})"
-                )
+                if _is_number(growth):
+                    step_args.append(f"growth_factor={growth!r}")
+                cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
+                if _is_number(cutback):
+                    step_args.append(f"cutback_factor={cutback!r}")
+                target = _entry_get(stepsize, "targetNbIterations", "target_nb_iterations")
+                if isinstance(target, int) and not isinstance(target, bool):
+                    step_args.append(f"target_nb_iterations={target!r}")
+                max_stepsize = _entry_get(stepsize, "maxStepsize", "max_stepsize")
+                if max_stepsize is not None:
+                    step_args.append(
+                        f"max_stepsize={_value_to_python(max_stepsize, default_args='t')}"
+                    )
+                milestones = _stepsize_milestones(settings, exports)
+                if milestones:
+                    step_args.append(f"milestones={milestones!r}")
+                milestone = _entry_get(stepsize, "milestoneTolerance", "milestone_tolerance")
+                if _is_number(milestone):
+                    step_args.append(f"milestone_tolerance={float(milestone)!r}")  # type: ignore[arg-type]
+                lines.append(f"settings.stepsize = F.Stepsize({', '.join(step_args)})")
     log_level = _entry_get(settings, "logLevel", "log_level")
     if log_level in ("INFO", "DEBUG"):
         lines.append("import dolfinx.log")
@@ -6086,9 +6998,22 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         fmt_raw = _entry_get(entry, "format", "fileFormat", "file_format")
         fmt_text = str(fmt_raw).lower() if isinstance(fmt_raw, str) and fmt_raw else None
         title = _entry_get(entry, "title")
-        times = _entry_get(entry, "times")
-        times_text = f", times={times!r}" if isinstance(times, list) and times else ""
+        export_times = _export_times(entry)
+        times_text = f", times={export_times!r}" if export_times else ""
         title_text = f", title={str(title)!r}" if isinstance(title, str) and title else ""
+        checkpoint_backend_text = ""
+        if fmt_text == "checkpoint":
+            inferred_backend = (
+                _infer_checkpoint_backend(str(filename)) if isinstance(filename, str) else None
+            )
+            backend_value = inferred_backend or "adios2"
+            checkpoint_backend_text = f", backend={backend_value!r}"
+        subdomain_id = _entry_get(entry, "subdomainId", "volumeId")
+        export_subdomain_text = (
+            f", subdomain={volume_var}"
+            if isinstance(subdomain_id, int) and not isinstance(subdomain_id, bool)
+            else ""
+        )
         if kind == "totalvolume":
             fname = str(filename) if isinstance(filename, str) and filename else "inventory.csv"
             export_lines.append(
@@ -6164,10 +7089,10 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             subdomain_id = _entry_get(entry, "subdomainId", "volumeId")
             if isinstance(subdomain_id, int) and not isinstance(subdomain_id, bool):
                 export_lines.append(
-                    f"F.Profile1DExport(field={species_var}, subdomain={volume_var})"
+                    f"F.Profile1DExport(field={species_var}, subdomain={volume_var}{times_text})"
                 )
             else:
-                export_lines.append(f"F.Profile1DExport(field={species_var})")
+                export_lines.append(f"F.Profile1DExport(field={species_var}{times_text})")
         elif kind in ("speciesexport", "species"):
             fname = str(filename) if isinstance(filename, str) and filename else "field.vtkhdf"
             subdomain_id = _entry_get(entry, "subdomainId", "volumeId")
@@ -6178,7 +7103,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             )
             export_lines.append(
                 f"F.SpeciesExport(filename={fname!r}, field=[{species_var}], "
-                f"format={fmt_text!r}{subdomain_text}{times_text})"
+                f"format={fmt_text!r}{subdomain_text}{times_text}{checkpoint_backend_text})"
                 if fmt_text is not None
                 else f"F.SpeciesExport(filename={fname!r}, field=[{species_var}], "
                 f"format='vtkhdf'{subdomain_text}{times_text})"
@@ -6188,7 +7113,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                 str(filename) if isinstance(filename, str) and filename else "temperature.vtkhdf"
             )
             export_lines.append(
-                f"F.TemperatureExport(filename={fname!r}, format={fmt_text!r}{times_text})"
+                f"F.TemperatureExport(filename={fname!r}, format={fmt_text!r}{times_text}{checkpoint_backend_text})"
                 if fmt_text is not None
                 else f"F.TemperatureExport(filename={fname!r}{times_text})"
             )
@@ -6222,8 +7147,10 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                 expr_code = expr_raw.strip()
             else:
                 expr_code = "lambda x: x[0]"
+            format_text = f", format={fmt_text!r}" if fmt_text is not None else ""
             export_lines.append(
-                f"F.CustomFieldExport(filename={fname!r}, expression={expr_code}{times_text})"
+                f"F.CustomFieldExport(filename={fname!r}, expression={expr_code}"
+                f"{format_text}{export_subdomain_text}{times_text}{checkpoint_backend_text})"
             )
         elif kind in ("gaspressure", "gaspressureexport"):
             field_ref = _entry_get(entry, "field", "speciesId", "species", "gasSpecies")
@@ -6249,8 +7176,14 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             reaction_var = "reactions[0]" if reactions else "None"
             if isinstance(reaction_ref, int) and not isinstance(reaction_ref, bool):
                 reaction_var = f"reactions[{reaction_ref}]" if reactions else "None"
+            fname = (
+                str(filename) if isinstance(filename, str) and filename else "reaction_rate.vtkhdf"
+            )
+            format_text = f", format={fmt_text!r}" if fmt_text is not None else ""
             export_lines.append(
-                f"F.ReactionRateExport(reaction={reaction_var}, direction={direction_text!r})"
+                f"F.ReactionRateExport(reaction={reaction_var}, direction={direction_text!r}, "
+                f"filename={fname!r}{format_text}{export_subdomain_text}{times_text}"
+                f"{checkpoint_backend_text})"
             )
         elif kind:
             export_lines.append(f"# Unknown export kind {kind_raw!r} skipped")
@@ -6411,8 +7344,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         heat_lines.append("# Settings (heat)")
         heat_lines.append(
             "heat_settings = F.Settings("
-            f"atol={atol!r}, rtol={rtol!r}, max_iterations={max_it}, "
-            f"transient={transient!r}{final_part}, element_degree={degree})"
+            f"atol={atol_text}, rtol={rtol_text}, max_iterations={max_it}, "
+            f"transient={transient!r}{final_part}, element_degree={degree}"
+            f"{export_times_text})"
         )
         stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
         if stepsize is not None:
@@ -6423,8 +7357,29 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             elif isinstance(stepsize, dict):
                 initial = _entry_get(stepsize, "initialValue", "initial_value", "initial", "value")
                 if _is_number(initial):
+                    step_args = [f"initial_value={initial!r}"]
+                    growth = _entry_get(stepsize, "growthFactor", "growth_factor")
+                    if _is_number(growth):
+                        step_args.append(f"growth_factor={growth!r}")
+                    cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
+                    if _is_number(cutback):
+                        step_args.append(f"cutback_factor={cutback!r}")
+                    target = _entry_get(stepsize, "targetNbIterations", "target_nb_iterations")
+                    if isinstance(target, int) and not isinstance(target, bool):
+                        step_args.append(f"target_nb_iterations={target!r}")
+                    max_stepsize = _entry_get(stepsize, "maxStepsize", "max_stepsize")
+                    if max_stepsize is not None:
+                        step_args.append(
+                            f"max_stepsize={_value_to_python(max_stepsize, default_args='t')}"
+                        )
+                    milestones = _stepsize_milestones(settings, exports)
+                    if milestones:
+                        step_args.append(f"milestones={milestones!r}")
+                    milestone = _entry_get(stepsize, "milestoneTolerance", "milestone_tolerance")
+                    if _is_number(milestone):
+                        step_args.append(f"milestone_tolerance={float(milestone)!r}")  # type: ignore[arg-type]
                     heat_lines.append(
-                        f"heat_settings.stepsize = F.Stepsize(initial_value={initial!r})"
+                        f"heat_settings.stepsize = F.Stepsize({', '.join(step_args)})"
                     )
         heat_lines.append("")
         heat_lines.append("# Heat problem")
@@ -6514,8 +7469,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         )
         coupled_lines.append(
             "heat_settings = F.Settings("
-            f"atol={atol!r}, rtol={rtol!r}, max_iterations={max_it}, "
-            f"transient={transient!r}{final_part}, element_degree={degree})"
+            f"atol={atol_text}, rtol={rtol_text}, max_iterations={max_it}, "
+            f"transient={transient!r}{final_part}, element_degree={degree}"
+            f"{export_times_text})"
         )
         coupled_lines.append("# Hydrogen problem reuses mesh/subdomains/materials above")
         coupled_lines.append("heat_model = F.HeatTransferProblem(")
@@ -6565,11 +7521,13 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def fold_duplicate_csv_rows(text: str) -> tuple[str, int]:
-    """Fold one derived-CSV body that holds repeated identical blocks.
+    """Fold one derived-CSV body that holds repeated per-rank rows.
 
-    Under ``mpirun`` every rank writes the same derived filename, so the
-    file holds N copies of the header-plus-rows block. Returns the first
-    copy and the number of removed lines (unchanged when nothing repeats).
+    Under ``mpirun`` every rank writes the same derived filename. Depending
+    on the writer, the file holds either N copies of the header-plus-rows
+    block or one header followed by each rank's rows. Both are collapsed to
+    the first canonical copy; the number of removed lines is returned
+    (unchanged when nothing repeats).
     """
     trailing_newline = text.endswith("\n")
     lines = text.split("\n")
@@ -6589,7 +7547,18 @@ def fold_duplicate_csv_rows(text: str) -> tuple[str, int]:
         ):
             kept = "\n".join(lines[:block_size]) + ("\n" if trailing_newline else "")
             return kept, total - block_size
-    return text, 0
+    # One header, then identical rows repeated once per rank.
+    seen: set[str] = set()
+    kept_lines = [header]
+    for line in lines[1:]:
+        if line in seen:
+            continue
+        seen.add(line)
+        kept_lines.append(line)
+    if len(kept_lines) == len(lines):
+        return text, 0
+    kept = "\n".join(kept_lines) + ("\n" if trailing_newline else "")
+    return kept, total - len(kept_lines)
 
 
 def _collect_artifacts(root: Path, patterns: list[str]) -> list[str]:
@@ -6611,15 +7580,16 @@ def _collect_artifacts(root: Path, patterns: list[str]) -> list[str]:
 
 
 def run_case(request: dict[str, Any]) -> dict[str, Any]:
-    """Run a case (serial stub: validate, then stage the generated script).
+    """Run a case (staging: validate, then write the generated script).
 
     Solver execution is performed by the backend runner on the generated
-    script; this handler never executes FESTIM in the request.
+    script; this handler never executes FESTIM in the request. The project
+    ``run`` config supplies the process count when ``mpi`` is omitted.
     """
     state, error = _resolve_state(request)
     if error is not None:
         return {"success": False, "error": error}
-    _print_progress("Running FESTIM case (serial stub)")
+    _print_progress("Staging FESTIM case")
     findings = _validate_state(state)
     has_errors = any(finding.get("severity") == "error" for finding in findings)
     if has_errors:
@@ -6629,6 +7599,10 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
             "findings": findings,
         }
     mpi = request.get("mpi") if isinstance(request.get("mpi"), dict) else None
+    if mpi is None and isinstance(state, dict):
+        run_config = _entry_get(state, "run")
+        if isinstance(run_config, dict):
+            mpi = run_config
     processes = mpi.get("processes") if mpi is not None else None
     parallel_notes: list[str] = []
     if isinstance(processes, int) and not isinstance(processes, bool) and processes > 1:
@@ -6694,7 +7668,7 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
         artifacts.extend(_collect_artifacts(output_dir, ["*.csv", "*.vtkhdf", "*.log"]))
     message = (
         "Execution is staged: generated model script is ready; the backend "
-        "runs it serially via the generated script."
+        "runs it locally via the generated script."
     )
     if parallel_notes:
         message = (

@@ -226,10 +226,23 @@ describe('NukeCapabilityCatalog', () => {
         }
     });
 
+    it('allowlists the FESTIM OpenMC handoff preview and excludes its apply from MCP', () => {
+        const preview = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.previewOpenMcHandoff');
+        const apply = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.applyOpenMcHandoff');
+
+        expect(preview).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 21 });
+        expect(apply).toMatchObject({ risk: 'write', chat: true });
+        expect(apply?.mcpReadOnly).toBeUndefined();
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain('nuke.festim.previewOpenMcHandoff');
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain('nuke.festim.applyOpenMcHandoff');
+        expect(isAllowedMcpCapability('nuke.festim.applyOpenMcHandoff')).toBe(false);
+    });
+
     it('keeps the generated chat prompt within its line budget', () => {
         const lines = NUKE_SYSTEM_PROMPT.split('\n');
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        expect(lines.length).toBeLessThanOrEqual(240);
+        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools.
+        expect(lines.length).toBeLessThanOrEqual(244);
         expect(NUKE_SYSTEM_PROMPT).toContain('{{nukeContext}}');
     });
 });

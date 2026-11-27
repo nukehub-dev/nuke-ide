@@ -988,6 +988,257 @@ def test_validate_bad_stepsize() -> None:
     )
 
 
+def test_validate_export_time_and_milestone_tolerances() -> None:
+    """Export-time and milestone tolerances mirror the TS bounds."""
+    ok = _permeation_state()
+    ok["settings"] = dict(
+        ok.get("settings", {}),
+        exportTimeAtol=0,
+        exportTimeRtol=1e-5,
+        stepsize={"initialValue": 1.0, "milestoneTolerance": 1e-5},
+    )
+    assert festim_service.validate_case({"state": ok})["success"] is True
+
+    bad_atol = _permeation_state()
+    bad_atol["settings"] = dict(bad_atol.get("settings", {}), exportTimeAtol=-1)
+    result = festim_service.validate_case({"state": bad_atol})
+    assert result["success"] is False
+    assert any("exportTimeAtol" in message for message in _messages(result))
+
+    bad_rtol = _permeation_state()
+    bad_rtol["settings"] = dict(bad_rtol.get("settings", {}), exportTimeRtol="wide")
+    result = festim_service.validate_case({"state": bad_rtol})
+    assert result["success"] is False
+    assert any("exportTimeRtol" in message for message in _messages(result))
+
+    bad_milestone = _permeation_state()
+    bad_milestone["settings"] = dict(
+        bad_milestone.get("settings", {}),
+        stepsize={"initialValue": 1.0, "milestoneTolerance": 0},
+    )
+    result = festim_service.validate_case({"state": bad_milestone})
+    assert result["success"] is False
+    assert any("milestoneTolerance" in message for message in _messages(result))
+
+
+def test_validate_callable_tolerances() -> None:
+    """atol/rtol accept positive constants or t-only callables; x/T are refused."""
+    callable_state = _permeation_state()
+    callable_state["settings"] = dict(
+        callable_state.get("settings", {}),
+        atol={"kind": "tCallable", "expr": "1e10 if t < 100 else 1e8"},
+        rtol={"kind": "tCallable", "expr": "1e-10"},
+    )
+    assert festim_service.validate_case({"state": callable_state})["success"] is True
+
+    spatial = _permeation_state()
+    spatial["settings"] = dict(
+        spatial.get("settings", {}),
+        atol={"kind": "tCallable", "expr": "1e10 * x[0]"},
+    )
+    result = festim_service.validate_case({"state": spatial})
+    assert result["success"] is False
+    assert "invalid-atol" in {finding.get("code") for finding in result["findings"]}
+
+    negative = _permeation_state()
+    negative["settings"] = dict(negative.get("settings", {}), rtol=0)
+    result = festim_service.validate_case({"state": negative})
+    assert result["success"] is False
+    assert "invalid-rtol" in {finding.get("code") for finding in result["findings"]}
+
+
+def test_validate_adaptive_stepsize_rules() -> None:
+    """Every adaptive stepsize field mirrors the TS validation codes."""
+    valid = _permeation_state()
+    valid["settings"] = dict(
+        valid.get("settings", {}),
+        transient=True,
+        finalTime=3600,
+        stepsize={
+            "initialValue": 0.5,
+            "growthFactor": 1.2,
+            "cutbackFactor": 0.5,
+            "targetNbIterations": 4,
+            "maxStepsize": 10,
+            "milestones": [10, 100],
+            "milestoneTolerance": 1e-6,
+        },
+    )
+    assert festim_service.validate_case({"state": valid})["success"] is True
+
+    bad_growth = _permeation_state()
+    bad_growth["settings"] = dict(
+        bad_growth.get("settings", {}),
+        stepsize={"initialValue": 0.5, "growthFactor": 1, "cutbackFactor": 0.5},
+    )
+    result = festim_service.validate_case({"state": bad_growth})
+    assert "invalid-stepsize-growth" in {finding.get("code") for finding in result["findings"]}
+
+    bad_cutback = _permeation_state()
+    bad_cutback["settings"] = dict(
+        bad_cutback.get("settings", {}),
+        stepsize={"initialValue": 0.5, "growthFactor": 1.2, "cutbackFactor": 1},
+    )
+    result = festim_service.validate_case({"state": bad_cutback})
+    assert "invalid-stepsize-cutback" in {finding.get("code") for finding in result["findings"]}
+
+    bad_target = _permeation_state()
+    bad_target["settings"] = dict(
+        bad_target.get("settings", {}),
+        stepsize={"initialValue": 0.5, "targetNbIterations": 0},
+    )
+    result = festim_service.validate_case({"state": bad_target})
+    assert "invalid-stepsize-target" in {finding.get("code") for finding in result["findings"]}
+
+    max_below_initial = _permeation_state()
+    max_below_initial["settings"] = dict(
+        max_below_initial.get("settings", {}),
+        stepsize={"initialValue": 1.0, "maxStepsize": 0.5},
+    )
+    result = festim_service.validate_case({"state": max_below_initial})
+    assert "stepsize.max-below-initial" in {finding.get("code") for finding in result["findings"]}
+
+    bad_callable_max = _permeation_state()
+    bad_callable_max["settings"] = dict(
+        bad_callable_max.get("settings", {}),
+        stepsize={"initialValue": 1.0, "maxStepsize": {"kind": "tCallable", "expr": "10 * x[0]"}},
+    )
+    result = festim_service.validate_case({"state": bad_callable_max})
+    assert "invalid-stepsize-max" in {finding.get("code") for finding in result["findings"]}
+
+    non_adaptive = _permeation_state()
+    non_adaptive["settings"] = dict(
+        non_adaptive.get("settings", {}),
+        stepsize={"initialValue": 1.0, "milestones": [10]},
+    )
+    result = festim_service.validate_case({"state": non_adaptive})
+    assert "stepsize.milestones-not-adaptive" in {
+        finding.get("code") for finding in result["findings"]
+    }
+
+    near_overlap = _permeation_state()
+    near_overlap["settings"] = dict(
+        near_overlap.get("settings", {}),
+        stepsize={
+            "initialValue": 0.5,
+            "growthFactor": 1.2,
+            "cutbackFactor": 0.5,
+            "milestones": [10, 10.000005],
+        },
+    )
+    result = festim_service.validate_case({"state": near_overlap})
+    assert result["success"] is True
+    assert "stepsize.milestone-overlap" in {finding.get("code") for finding in result["findings"]}
+
+
+def test_validate_run_config() -> None:
+    """The project run configuration validates processes and hosts."""
+    ok = _permeation_state()
+    ok["run"] = {"processes": 2, "hosts": ["node1", "node2"]}
+    assert festim_service.validate_case({"state": ok})["success"] is True
+
+    bad_processes = _permeation_state()
+    bad_processes["run"] = {"processes": 0}
+    result = festim_service.validate_case({"state": bad_processes})
+    assert "invalid-run-processes" in {finding.get("code") for finding in result["findings"]}
+
+    bad_hosts = _permeation_state()
+    bad_hosts["run"] = {"processes": 2, "hosts": [" node1 ", "node1"]}
+    result = festim_service.validate_case({"state": bad_hosts})
+    assert "invalid-run-hosts" in {finding.get("code") for finding in result["findings"]}
+
+    bad_shape = _permeation_state()
+    bad_shape["run"] = "parallel"
+    result = festim_service.validate_case({"state": bad_shape})
+    assert "invalid-run-config" in {finding.get("code") for finding in result["findings"]}
+
+
+def test_validate_stress_drift_fields() -> None:
+    """StressDriftTerm requires V_H and sigma_h and warns on inert inputs."""
+    valid = _drift_state()
+    valid["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": 2e-6,
+            "hydrostaticStress": {"kind": "spatial", "expr": "-1e8 * x[0]", "args": ["x"]},
+        }
+    ]
+    assert festim_service.validate_case({"state": valid})["success"] is True
+
+    missing = _drift_state()
+    missing["driftTerms"] = [{"id": 1, "kind": "stress", "speciesId": 1, "subdomainId": 1}]
+    result = festim_service.validate_case({"state": missing})
+    assert result["success"] is False
+    messages = _messages(result)
+    assert any("partial molar volume" in message for message in messages)
+    assert any("hydrostatic stress" in message for message in messages)
+
+    zero = _drift_state()
+    zero["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": 0,
+            "hydrostaticStress": -1e8,
+        }
+    ]
+    result = festim_service.validate_case({"state": zero})
+    assert result["success"] is True
+    codes = {finding.get("code") for finding in result["findings"]}
+    assert "zero-velocity" in codes
+    assert "uniform-stress" in codes
+
+    time_only = _drift_state()
+    time_only["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": 2e-6,
+            "hydrostaticStress": {"kind": "tCallable", "expr": "-1e8 * t"},
+        }
+    ]
+    result = festim_service.validate_case({"state": time_only})
+    assert result["success"] is True
+    assert "uniform-stress" in {finding.get("code") for finding in result["findings"]}
+
+    temperature_only = _drift_state()
+    temperature_only["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": 2e-6,
+            "hydrostaticStress": {"kind": "callable", "expr": "-1e8 + 0.0 * T", "args": ["T"]},
+        }
+    ]
+    result = festim_service.validate_case({"state": temperature_only})
+    assert result["success"] is True
+    assert "uniform-stress" not in {finding.get("code") for finding in result["findings"]}
+
+    spatial_time_only = _drift_state()
+    spatial_time_only["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": {"kind": "tCallable", "expr": "2e-6 * x[0]"},
+            "hydrostaticStress": {"kind": "spatial", "expr": "-1e8 * x[0]", "args": ["x"]},
+        }
+    ]
+    result = festim_service.validate_case({"state": spatial_time_only})
+    assert result["success"] is False
+    assert any("partial molar volume" in message for message in _messages(result))
+
+
 def test_validate_bad_coordinate_system() -> None:
     """An unknown coordinate system mirrors the coordinate error."""
     state = _permeation_state()
@@ -1262,6 +1513,14 @@ def test_fold_duplicate_csv_rows() -> None:
     assert removed2 == 0
 
 
+def test_fold_duplicate_csv_rows_single_header() -> None:
+    """One header with repeated per-rank rows folds to one row set."""
+    text = "t(s),Total\n0.0,0.5\n1.0,0.4\n0.0,0.5\n1.0,0.4\n"
+    folded, removed = festim_service.fold_duplicate_csv_rows(text)
+    assert folded == "t(s),Total\n0.0,0.5\n1.0,0.4\n"
+    assert removed == 2
+
+
 def test_validate_driver_state_flag(tmp_path: Path) -> None:
     """The standalone driver accepts a --state file."""
     state_file = tmp_path / "state.json"
@@ -1328,6 +1587,9 @@ def test_validate_xdmf_and_coordinate_dimension_rules() -> None:
         {"id": 1, "kind": "volume", "material": "W"},
         {"id": 2, "kind": "surface", "x": 0},
         {"id": 3, "kind": "surface", "x": 1},
+    ]
+    ok["exports"] = [
+        {"id": 1, "kind": "species-export", "filename": "field.vtkhdf", "format": "vtkhdf"}
     ]
     assert festim_service.validate_case({"state": ok})["success"] is True
     bad_spherical = dict(ok)
@@ -1533,6 +1795,18 @@ def test_validate_checkpoint_backend_and_viz_refusal() -> None:
     result = festim_service.validate_case({"state": state})
     assert result["success"] is False
     assert any("interpolated onto mesh nodes" in message for message in _messages(result))
+    source_format = _drift_state()
+    source_format["temperature"] = [
+        {
+            "id": 1,
+            "kind": "checkpoint",
+            "file": "state.bp",
+            "checkpointSourceFormat": "vtx",
+        }
+    ]
+    result = festim_service.validate_case({"state": source_format})
+    assert result["success"] is False
+    assert any("interpolated onto mesh nodes" in message for message in _messages(result))
     backend = _drift_state()
     backend["initialConditions"] = [
         {"id": 1, "kind": "concentration", "checkpoint": {"filename": "state.bp", "backend": "vtx"}}
@@ -1559,6 +1833,216 @@ def test_validate_checkpoint_backend_and_viz_refusal() -> None:
         }
     ]
     assert festim_service.validate_case({"state": ok})["success"] is True
+
+
+def test_validate_source_and_ic_checkpoint_fields() -> None:
+    """Source/IC checkpoints require a name and validate backend/timestamp."""
+    ok = _permeation_state()
+    ok["initialConditions"] = [
+        {
+            "id": 1,
+            "kind": "concentration",
+            "volumeId": 1,
+            "speciesId": 1,
+            "checkpoint": {
+                "filename": "state.h5",
+                "name": "H",
+                "timestamp": 1,
+                "backend": "h5py",
+                "family": "P",
+                "order": 1,
+                "meshId": 1,
+            },
+        }
+    ]
+    ok["sources"][0]["checkpoint"] = {
+        "filename": "source.bp",
+        "name": "H",
+        "timestamp": 2,
+        "backend": "adios2",
+    }
+    result = festim_service.validate_case({"state": ok})
+    assert result["success"] is True
+    assert "checkpoint-value-conflict" in {finding.get("code") for finding in result["findings"]}
+
+    missing_name = _permeation_state()
+    missing_name["initialConditions"] = [
+        {
+            "id": 1,
+            "kind": "concentration",
+            "volumeId": 1,
+            "speciesId": 1,
+            "checkpoint": {"filename": "state.bp"},
+        }
+    ]
+    result = festim_service.validate_case({"state": missing_name})
+    assert "missing-checkpoint-name" in {finding.get("code") for finding in result["findings"]}
+
+    mismatch = _permeation_state()
+    mismatch["sources"][0]["checkpoint"] = {
+        "filename": "state.h5",
+        "name": "H",
+        "backend": "adios2",
+    }
+    result = festim_service.validate_case({"state": mismatch})
+    assert "checkpoint-backend-mismatch" in {finding.get("code") for finding in result["findings"]}
+
+    timestamp = _permeation_state()
+    timestamp["initialConditions"] = [
+        {
+            "id": 1,
+            "kind": "concentration",
+            "volumeId": 1,
+            "speciesId": 1,
+            "checkpoint": {"filename": "state.bp", "name": "H", "timestamp": -1},
+        }
+    ]
+    result = festim_service.validate_case({"state": timestamp})
+    assert "invalid-checkpoint-timestamp" in {finding.get("code") for finding in result["findings"]}
+
+    bad_file = _permeation_state()
+    bad_file["initialConditions"] = [
+        {
+            "id": 1,
+            "kind": "concentration",
+            "volumeId": 1,
+            "speciesId": 1,
+            "checkpoint": {"filename": "state.txt", "name": "H"},
+        }
+    ]
+    result = festim_service.validate_case({"state": bad_file})
+    assert "invalid-checkpoint-file" in {finding.get("code") for finding in result["findings"]}
+
+
+def test_validate_export_times_and_post_processing_guards() -> None:
+    """Export times are positive/sorted/deduped; derived and mixed-domain guards fire."""
+    unsorted = _permeation_state()
+    unsorted["exports"] = [
+        {
+            "id": 1,
+            "kind": "species-export",
+            "filename": "field.vtkhdf",
+            "format": "vtkhdf",
+            "times": [10, 1, 10],
+        }
+    ]
+    result = festim_service.validate_case({"state": unsorted})
+    assert "exports.unsorted-times" in {finding.get("code") for finding in result["findings"]}
+
+    invalid = _permeation_state()
+    invalid["exports"] = [
+        {
+            "id": 1,
+            "kind": "species-export",
+            "filename": "field.vtkhdf",
+            "format": "vtkhdf",
+            "times": [0, -1],
+        }
+    ]
+    result = festim_service.validate_case({"state": invalid})
+    assert "exports.invalid-times" in {finding.get("code") for finding in result["findings"]}
+
+    near = _permeation_state()
+    near["exports"] = [
+        {
+            "id": 1,
+            "kind": "species-export",
+            "filename": "field.vtkhdf",
+            "format": "vtkhdf",
+            "times": [1, 1.000001],
+        }
+    ]
+    result = festim_service.validate_case({"state": near})
+    assert "exports.near-duplicate-times" in {finding.get("code") for finding in result["findings"]}
+
+    cylindrical = _permeation_state()
+    cylindrical["mesh"][0]["coordinateSystem"] = "cylindrical"
+    result = festim_service.validate_case({"state": cylindrical})
+    assert "exports.non-cartesian-derived" in {
+        finding.get("code") for finding in result["findings"]
+    }
+    cylindrical["exports"] = [
+        {"id": 1, "kind": "surface-flux", "filename": "flux.csv", "surfaceId": 2, "speciesId": 1}
+    ]
+    result = festim_service.validate_case({"state": cylindrical})
+    assert "exports.non-cartesian-derived" not in {
+        finding.get("code") for finding in result["findings"]
+    }
+
+    mixed = _manifold_state()
+    mixed["exports"] = [
+        {
+            "id": 1,
+            "kind": "custom-field-export",
+            "filename": "custom.vtkhdf",
+            "format": "vtkhdf",
+            "expression": "x[0]",
+            "subdomainId": 2,
+            "times": [1, 2],
+        }
+    ]
+    result = festim_service.validate_case({"state": mixed})
+    codes = {finding.get("code") for finding in result["findings"]}
+    assert "exports.mixed-domain-times" in codes
+    assert "exports.mixed-domain-time-expression" not in codes
+    mixed["exports"][0]["expression"] = "t * x[0]"
+    result = festim_service.validate_case({"state": mixed})
+    assert "exports.mixed-domain-time-expression" in {
+        finding.get("code") for finding in result["findings"]
+    }
+
+
+def test_validate_profile_parallel_finding_requires_mpi() -> None:
+    """A serial manifold case does not get the Profile1D parallel finding."""
+    state = _manifold_state()
+    state["exports"] = [{"id": 1, "kind": "profile1d", "speciesId": 1}]
+    result = festim_service.validate_case({"state": state})
+    assert "exports.profile1d-parallel" not in {
+        finding.get("code") for finding in result["findings"]
+    }
+    state["run"] = {"processes": 2}
+    result = festim_service.validate_case({"state": state})
+    assert "exports.profile1d-parallel" in {finding.get("code") for finding in result["findings"]}
+
+
+def test_generate_model_py_source_checkpoint_and_export_times() -> None:
+    """Source checkpoints take precedence and field exports emit times/backends."""
+    state = _permeation_state()
+    state["sources"][0]["checkpoint"] = {
+        "filename": "source.h5",
+        "name": "H",
+        "timestamp": 1,
+        "backend": "h5py",
+        "family": "P",
+        "order": 1,
+        "meshId": 1,
+    }
+    state["exports"] = [
+        {
+            "id": 1,
+            "kind": "species-export",
+            "filename": "state.h5",
+            "format": "checkpoint",
+            "times": [10, 1, 10],
+        },
+        {
+            "id": 2,
+            "kind": "temperature-export",
+            "filename": "temperature.bp",
+            "format": "checkpoint",
+            "times": [2],
+        },
+        {"id": 3, "kind": "profile1d", "speciesId": 1, "times": [3]},
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "read_function_from_file" in model_py
+    assert "backend='h5py'" in model_py
+    assert "times=[1, 10]" in model_py
+    assert "times=[2]" in model_py
+    assert "backend='adios2'" in model_py
+    assert "F.Profile1DExport(field=H, times=[3])" in model_py
 
 
 def test_validate_log_level() -> None:
@@ -1627,6 +2111,127 @@ def test_generate_model_py_xdmf_drift_checkpoint() -> None:
     assert "dolfinx.log.set_log_level" in model_py
     assert model_py.index("MeshFromXDMF") < model_py.index("HydrogenTransportProblem")
     assert model_py.index("SoretTerm") < model_py.index("HydrogenTransportProblem")
+
+
+def test_generate_model_py_stress_drift_and_export_tolerances() -> None:
+    """Generation emits StressDriftTerm, export-time tolerances, and milestone tolerance."""
+    state = _drift_state()
+    state["settings"] = dict(
+        state.get("settings", {}),
+        exportTimeAtol=1e-6,
+        exportTimeRtol=0,
+        stepsize={"initialValue": 0.5, "milestoneTolerance": 1e-6},
+    )
+    state["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": 2e-6,
+            "hydrostaticStress": {"kind": "spatial", "expr": "-1e8 * x[0]", "args": ["x"]},
+        },
+        {
+            "id": 2,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": {"kind": "callable", "expr": "2e-6 + 0.0 * T", "args": ["T"]},
+            "hydrostaticStress": {"kind": "tCallable", "expr": "-1e8 * t"},
+        },
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "F.StressDriftTerm(" in model_py
+    assert "partial_molar_volume=2e-06" in model_py
+    assert "hydrostatic_stress=lambda x: -1e8 * x[0]" in model_py
+    assert "hydrostatic_stress=lambda t: -1e8 * t" in model_py
+    assert "export_time_atol=1e-06" in model_py
+    assert "export_time_rtol=0.0" in model_py
+    assert "milestone_tolerance=1e-06" in model_py
+    assert model_py.index("F.StressDriftTerm(") < model_py.index("HydrogenTransportProblem")
+
+
+def test_generate_model_py_export_time_defaults() -> None:
+    """Absent export-time tolerances use FESTIM's defaults without emitting the keywords."""
+    state = _permeation_state()
+    state["settings"].pop("exportTimeAtol", None)
+    state["settings"].pop("exportTimeRtol", None)
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "export_time_atol=" not in model_py
+    assert "export_time_rtol=" not in model_py
+
+
+def test_generate_model_py_adaptive_stepsize_and_callable_tolerances() -> None:
+    """Generation emits every stepsize field, merged milestones, and t-only tolerances."""
+    state = _permeation_state()
+    state["settings"] = dict(
+        state.get("settings", {}),
+        atol={"kind": "tCallable", "expr": "1e10 if t < 100 else 1e8"},
+        rtol={"kind": "tCallable", "expr": "1e-10"},
+        transient=True,
+        finalTime=3600,
+        stepsize={
+            "initialValue": 0.5,
+            "growthFactor": 1.2,
+            "cutbackFactor": 0.5,
+            "targetNbIterations": 4,
+            "maxStepsize": {"kind": "tCallable", "expr": "10 if t > 1 else 1"},
+            "milestones": [100, 10, 10],
+            "milestoneTolerance": 1e-6,
+        },
+    )
+    state["exports"] = [
+        {"id": 1, "kind": "total-volume", "filename": "inventory.csv", "times": [10, 1000]}
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "atol=lambda t: 1e10 if t < 100 else 1e8" in model_py
+    assert "rtol=lambda t: 1e-10" in model_py
+    assert "initial_value=0.5" in model_py
+    assert "growth_factor=1.2" in model_py
+    assert "cutback_factor=0.5" in model_py
+    assert "target_nb_iterations=4" in model_py
+    assert "max_stepsize=lambda t: 10 if t > 1 else 1" in model_py
+    assert "milestones=[10.0, 100.0, 1000.0]" in model_py
+    assert "milestone_tolerance=1e-06" in model_py
+
+    numeric = festim_service.generate_model_py({"state": _permeation_state()})
+    numeric_py = str(numeric["modelPy"])
+    assert "atol=10000000000.0" in numeric_py
+    assert "rtol=1e-10" in numeric_py
+
+
+def test_run_case_uses_state_run_config() -> None:
+    """The staging path honors the project run configuration when mpi is omitted."""
+    state = _permeation_state()
+    state["run"] = {"processes": 3}
+    result = festim_service.run_case({"state": state})
+    assert result["success"] is True
+    assert "mpirun -np 3" in result["message"]
+
+
+def test_generate_model_py_stress_drift_callable() -> None:  # noqa: D103
+    state = _drift_state()
+    state["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "stress",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "partialMolarVolume": {"kind": "callable", "expr": "2e-6 + 0.0 * T", "args": ["T"]},
+            "hydrostaticStress": {"kind": "spatial", "expr": "-1e8 * x[0]", "args": ["x"]},
+        }
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "partial_molar_volume=lambda T: 2e-6 + 0.0 * T" in model_py
+    assert "hydrostatic_stress=lambda x: -1e8 * x[0]" in model_py
 
 
 # ---------------------------------------------------------------------------
@@ -1764,6 +2369,150 @@ def test_validate_changevar_refused() -> None:
     assert any(
         "DiscontinuousChangeVar is not supported" in message for message in _messages(result)
     )
+
+
+def test_validate_discontinuous_species_subdomains_valid() -> None:
+    """A discontinuous species with existing volume ids validates."""
+    result = festim_service.validate_case({"state": _discontinuous_state()})
+    assert result["success"] is True
+    assert not any(
+        finding.get("code", "").startswith("species.subdomains") for finding in result["findings"]
+    )
+
+
+def _with_problem_kind(state: dict, kind: str) -> dict:
+    state["problemKind"] = kind
+    return state
+
+
+def _continuous_enclosure() -> dict:
+    state = _permeation_state()
+    state["enclosures"] = [
+        {
+            "id": 1,
+            "volume": 1e-3,
+            "temperature": 500.0,
+            "species": [{"name": "H2", "initialPressure": 1e5}],
+            "openings": [{"kind": "pump", "pumpingSpeed": 1e-4}],
+        }
+    ]
+    return state
+
+
+def _continuous_interface() -> dict:
+    state = _permeation_state()
+    state["interfaces"] = [{"id": 1, "subdomains": [1, 1], "method": "penalty"}]
+    return state
+
+
+def _continuous_manifold() -> dict:
+    state = _permeation_state()
+    state["subdomains"][0]["dim"] = 0
+    return state
+
+
+def _continuous_species_restriction() -> dict:
+    state = _permeation_state()
+    state["species"][0]["subdomains"] = [1]
+    return state
+
+
+def _continuous_implicit_restriction() -> dict:
+    state = _permeation_state()
+    state["implicitSpecies"] = [{"id": 1, "name": "sites", "n": 1e22, "subdomains": [1]}]
+    return state
+
+
+def _changevar() -> dict:
+    return _with_problem_kind(_discontinuous_state(), "changevar")
+
+
+def _missing_species_subdomains() -> dict:
+    state = _discontinuous_state()
+    state["species"] = [{"id": 1, "name": "H", "mobile": True}]
+    return state
+
+
+def _empty_species_subdomains() -> dict:
+    state = _discontinuous_state()
+    state["species"][0]["subdomains"] = []
+    return state
+
+
+def _duplicate_species_subdomains() -> dict:
+    state = _interface_base_state()
+    state["species"][0]["subdomains"] = [1, 1]
+    return state
+
+
+def _unknown_species_subdomains() -> dict:
+    state = _discontinuous_state()
+    state["species"][0]["subdomains"] = [99]
+    return state
+
+
+def _missing_implicit_subdomains() -> dict:
+    state = _discontinuous_state()
+    state["implicitSpecies"] = [{"id": 1, "name": "sites", "n": 1e22}]
+    return state
+
+
+def _drift_on_point_manifold() -> dict:
+    state = _manifold_state()
+    state["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "soret",
+            "speciesId": 2,
+            "subdomainId": 2,
+            "qStar": 0.2,
+        }
+    ]
+    return state
+
+
+def _manifold_facet_collision() -> dict:
+    state = _discontinuous_state()
+    state["subdomains"].append({"id": 2, "kind": "volume", "dim": 0})
+    return state
+
+
+def _interface_facet_collision() -> dict:
+    state = _discontinuous_state()
+    state["interfaces"] = [{"id": 2, "subdomains": [1, 1], "method": "penalty"}]
+    return state
+
+
+@pytest.mark.parametrize(
+    ("build", "code"),
+    [
+        (_continuous_enclosure, "enclosures.requires-discontinuous"),
+        (_continuous_interface, "interfaces.requires-discontinuous"),
+        (_continuous_manifold, "subdomains.manifold-requires-discontinuous"),
+        (_continuous_species_restriction, "species.subdomains-require-discontinuous"),
+        (_continuous_implicit_restriction, "implicitSpecies.subdomains-require-discontinuous"),
+        (_changevar, "problem.changevar-refused"),
+        (_missing_species_subdomains, "species.subdomains-required"),
+        (_empty_species_subdomains, "species.subdomains-required"),
+        (_duplicate_species_subdomains, "species.subdomains-duplicate"),
+        (_unknown_species_subdomains, "species.subdomains-unknown"),
+        (_missing_implicit_subdomains, "implicitSpecies.subdomains-required"),
+        (_drift_on_point_manifold, "drift.terms.point-manifold"),
+        (_manifold_facet_collision, "subdomains.facet-duplicate"),
+        (_interface_facet_collision, "subdomains.facet-duplicate"),
+    ],
+    ids=lambda value: value.__name__ if callable(value) else str(value),
+)
+def test_validate_problem_family_finding_codes(build, code: str) -> None:
+    """Each problem-family rule emits the shared code as an error finding."""
+    result = festim_service.validate_case({"state": build()})
+    assert result["success"] is False
+    matching = [
+        finding
+        for finding in result["findings"]
+        if finding.get("code") == code and finding.get("severity") == "error"
+    ]
+    assert matching, f"missing {code} in {[finding.get('code') for finding in result['findings']]}"
 
 
 def test_validate_enclosure_volume_species() -> None:
@@ -2300,6 +3049,19 @@ def test_generate_model_py_discontinuous_interfaces_enclosures() -> None:
     assert "F.GasPressure(" in model_py
     assert model_py.index("F.Interface(") < model_py.index("HydrogenTransportProblemDiscontinuous")
     assert model_py.index("F.Enclosure(") < model_py.index("HydrogenTransportProblemDiscontinuous")
+
+
+def test_generate_model_py_point_manifold_and_species_subdomains() -> None:
+    """The run path emits species subdomains and a dim=0 point manifold."""
+    state = _manifold_state()
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "F.Species('H', mobile=True, subdomains=[vol_1])" in model_py
+    assert "F.Species('Hg', mobile=True, subdomains=[vol_2])" in model_py
+    assert "dim=0" in model_py
+    assert "np.isclose" in model_py
+    assert "HydrogenTransportProblemDiscontinuous" in model_py
 
 
 def test_run_case_interior_manifold_parallel_refused() -> None:

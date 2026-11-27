@@ -828,6 +828,7 @@ def apply_handoff(request: dict[str, Any]) -> dict[str, Any]:
         "findings": preview.get("findings", []),
         "modelPyPatch": patch,
         "sourceDescriptors": preview.get("sourceDescriptors", []),
+        "state": updated,
         "changedPaths": [str(model_py_path), str(project_copy_path)],
     }
 

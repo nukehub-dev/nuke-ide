@@ -40,6 +40,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import mesh_repair
+from region_manifest import parse_surface_side
 
 # Optional heavy dependencies. The module must remain importable without them.
 try:
@@ -285,6 +286,88 @@ def _apply_size_fields(
             warnings.append(f"Could not apply background size field: {exc}")
 
 
+def _planar_faces_on_side(
+    face_boxes: dict[int, tuple[float, float, float, float, float, float]],
+    axis: int,
+    sign: int,
+    tolerance: float,
+) -> set[int]:
+    """Return face tags lying in the outer plane along one axis.
+
+    ``face_boxes`` maps a face tag to its ``(xmin, ymin, zmin, xmax, ymax,
+    zmax)`` bounding box. A face belongs to a side when it is flat along the
+    axis (zero extent within ``tolerance``) and sits at the extreme coordinate
+    of the supplied face set — the top or bottom cap of a box, not its side
+    walls whose boxes span the full extent.
+    """
+    if not face_boxes:
+        return set()
+    if sign >= 0:
+        extreme = max(box[axis + 3] for box in face_boxes.values())
+    else:
+        extreme = min(box[axis] for box in face_boxes.values())
+    selected: set[int] = set()
+    for tag, box in face_boxes.items():
+        if abs(box[axis + 3] - box[axis]) > tolerance:
+            continue
+        coordinate = box[axis + 3] if sign >= 0 else box[axis]
+        if abs(coordinate - extreme) <= tolerance:
+            selected.add(tag)
+    return selected
+
+
+def _resolve_surface_face_tags(
+    entry: dict[str, Any],
+    selector_map: dict[str, list[int]],
+    warnings: list[str],
+) -> list[int]:
+    """Resolve a manifest surface entry to 1-based gmsh face tags.
+
+    Without ``side`` the selector must already name 2D face tags (script
+    selectors). With ``side`` the selector names a volume and the bound faces
+    are that volume's outer planar faces on the requested axis side, which is
+    how GUI-authored bodies expose front/back boundary targets.
+    """
+    selector = entry.get("selector")
+    name = entry.get("name") or selector
+    tags = list(selector_map.get(selector, []))
+    side = entry.get("side")
+    parsed = parse_surface_side(side)
+    if parsed is None:
+        return tags
+    if gmsh is None:
+        return []
+    if not tags:
+        return []
+    axis, sign = parsed
+    face_boxes: dict[int, tuple[float, float, float, float, float, float]] = {}
+    for solid_tag in tags:
+        try:
+            upward, downward = gmsh.model.getAdjacencies(3, int(solid_tag))
+        except Exception:
+            continue
+        boundary = list(upward) + list(downward)
+        for face_tag in boundary:
+            try:
+                box = gmsh.model.getBoundingBox(2, int(face_tag))
+            except Exception:
+                continue
+            face_boxes[int(face_tag)] = tuple(float(value) for value in box)  # type: ignore[assignment]
+    try:
+        model_box = gmsh.model.getBoundingBox(-1, -1)
+        diagonal = math.dist(model_box[:3], model_box[3:])
+    except Exception:
+        diagonal = 1.0
+    tolerance = max(1e-9, diagonal * 1e-5)
+    selected = sorted(_planar_faces_on_side(face_boxes, axis, sign, tolerance))
+    if not selected:
+        warnings.append(
+            f"Manifest surface '{name}' side '{side}' matched no planar outer faces of "
+            f"selector '{selector}'; sideset '{name}' will be empty."
+        )
+    return selected
+
+
 def _assign_physical_groups(
     manifest: Any | None,
     selector_map: dict[str, list[int]] | None,
@@ -316,8 +399,9 @@ def _assign_physical_groups(
         for entry in manifest.surfaces:
             selector = entry.get("selector")
             name = entry.get("name") or selector
-            tags = selector_map.get(selector, [])
-            if not tags:
+            selector_tags = selector_map.get(selector, [])
+            tags = _resolve_surface_face_tags(entry, selector_map, warnings)
+            if not tags and not selector_tags:
                 warnings.append(
                     f"Manifest surface selector '{selector}' not found in selector map; "
                     f"sideset '{name}' will be skipped."
@@ -455,12 +539,14 @@ def _imprint_and_resolve_coms_via_gmsh(
             for entry in manifest.surfaces:
                 selector = entry.get("selector")
                 name = entry.get("name") or selector
-                tags = selector_map.get(selector, [])
+                selector_tags = selector_map.get(selector, [])
+                tags = _resolve_surface_face_tags(entry, selector_map, warnings)
                 if not tags:
-                    warnings.append(
-                        f"Manifest surface '{name}' selector '{selector}' is not present "
-                        "in the selector map; netgen sideset skipped."
-                    )
+                    if not selector_tags:
+                        warnings.append(
+                            f"Manifest surface '{name}' selector '{selector}' is not present "
+                            "in the selector map; netgen sideset skipped."
+                        )
                     continue
                 for tag in tags:
                     com = tuple(float(c) for c in gmsh.model.occ.getCenterOfMass(2, int(tag)))
@@ -1469,6 +1555,19 @@ def mesh_step(
         sidesets = _extract_sidesets(mesh, tets)
         if include_exterior_sideset and not sidesets:
             sidesets = _exterior_sideset(tets)
+            declared_surfaces = [
+                str(entry.get("name") or entry.get("selector"))
+                for entry in (manifest.surfaces if manifest is not None else [])
+                if entry.get("name") or entry.get("selector")
+            ]
+            if declared_surfaces:
+                warnings.append(
+                    "The region manifest declares surface(s) "
+                    + ", ".join(f"'{name}'" for name in declared_surfaces)
+                    + ", but the mesh emitted no sidesets; the exterior fallback covers every "
+                    "boundary face. Check the surface selectors (and any 'side') before "
+                    "assigning boundary conditions."
+                )
             if not sidesets:
                 warnings.append(
                     "Exterior sideset requested, but the volume mesh has no boundary faces."

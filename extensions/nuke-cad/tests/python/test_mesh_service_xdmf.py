@@ -343,3 +343,62 @@ def test_cli_help_shows_no_xdmf() -> None:
     proc = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     assert "--no-xdmf" in proc.stdout
+
+
+def test_planar_faces_on_side_selects_front_and_back_caps() -> None:
+    """Side resolution picks the caps of a box, never its side walls."""
+    # Box spanning x/y -5..5 / -3..3 and z 0..4, plus one mid-plane face.
+    faces = {
+        1: (-5.0, -3.0, 4.0, 5.0, 3.0, 4.0),  # +z cap
+        2: (-5.0, -3.0, 0.0, 5.0, 3.0, 0.0),  # -z cap
+        3: (-5.0, -3.0, 0.0, -5.0, 3.0, 4.0),  # -x wall (spans z)
+        4: (-5.0, -3.0, 2.0, 5.0, 3.0, 2.0),  # internal mid-plane
+    }
+    assert mesh_service._planar_faces_on_side(faces, 2, 1, 1e-6) == {1}
+    assert mesh_service._planar_faces_on_side(faces, 2, -1, 1e-6) == {2}
+    assert mesh_service._planar_faces_on_side({}, 2, 1, 1e-6) == set()
+
+
+def test_resolve_surface_face_tags_leaves_side_less_entries_alone() -> None:
+    """A side-less surface entry keeps the selector's 2D tags."""
+    tags = mesh_service._resolve_surface_face_tags(
+        {"selector": "clad.outer", "name": "clad_outer"}, {"clad.outer": [4, 5]}, []
+    )
+    assert tags == [4, 5]
+
+
+def test_resolve_surface_face_tags_maps_a_side_to_the_body_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `side` selector binds the cap face adjacent to the named volume."""
+    boxes = {
+        11: (-5.0, -3.0, 4.0, 5.0, 3.0, 4.0),  # +z cap
+        12: (-5.0, -3.0, 0.0, 5.0, 3.0, 0.0),  # -z cap
+        13: (-5.0, -3.0, 0.0, -5.0, 3.0, 4.0),  # -x wall
+    }
+
+    class FakeGmsh:
+        class model:
+            @staticmethod
+            def getAdjacencies(dim: int, tag: int) -> tuple[list[int], list[int]]:
+                assert (dim, tag) == (3, 1)
+                return [], [11, 12, 13]
+
+            @staticmethod
+            def getBoundingBox(
+                dim: int, tag: int
+            ) -> tuple[float, float, float, float, float, float]:
+                if (dim, tag) == (-1, -1):
+                    return (-5.0, -3.0, 0.0, 5.0, 3.0, 4.0)
+                assert dim == 2
+                return boxes[tag]
+
+    monkeypatch.setattr(mesh_service, "gmsh", FakeGmsh)
+    warnings: list[str] = []
+    assert mesh_service._resolve_surface_face_tags(
+        {"selector": "tile", "side": "+z", "name": "front"}, {"tile": [1]}, warnings
+    ) == [11]
+    assert mesh_service._resolve_surface_face_tags(
+        {"selector": "tile", "side": "-z", "name": "back"}, {"tile": [1]}, warnings
+    ) == [12]
+    assert warnings == []

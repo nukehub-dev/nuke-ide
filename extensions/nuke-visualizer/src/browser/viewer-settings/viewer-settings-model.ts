@@ -435,6 +435,7 @@ export const VIEWER_SETTINGS_WIDGET_IDS: readonly string[] = [
     'tally-native-viewer-widget',
     'dagmc-viewer-widget',
     'geometry-native-viewer-widget',
+    'xdmf-viewer-widget',
     'exodus-time-slider-widget',
     'nuke-visualizer.widget'
 ];

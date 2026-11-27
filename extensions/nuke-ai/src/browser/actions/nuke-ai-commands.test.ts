@@ -53,9 +53,17 @@ class FakeCommandRegistry {
 
 function createHarness(): {
     registry: FakeCommandRegistry;
-    actions: { ask: ReturnType<typeof vi.fn>; attachContext: ReturnType<typeof vi.fn> };
+    actions: {
+        ask: ReturnType<typeof vi.fn>;
+        attachContext: ReturnType<typeof vi.fn>;
+        executeCommand: ReturnType<typeof vi.fn>;
+    };
 } {
-    const actions = { ask: vi.fn(async () => undefined), attachContext: vi.fn(async () => undefined) };
+    const actions = {
+        ask: vi.fn(async () => undefined),
+        attachContext: vi.fn(async () => undefined),
+        executeCommand: vi.fn(async () => undefined)
+    };
     const registry = new FakeCommandRegistry();
     const contribution = new NukeAiCommandContribution(actions as unknown as NukeAiActionService);
     contribution.registerCommands(registry as unknown as CommandRegistry);
@@ -70,7 +78,7 @@ describe('NukeAI commands', () => {
             ...NUKE_AI_ACTIONS.map((action) => action.command.id),
             NukeAiCommands.PREVIEW_SETTINGS.id
         ]);
-        expect(registry.handlers.size).toBe(20);
+        expect(registry.handlers.size).toBe(21);
     });
 
     it('uses unique command ids and the NukeAI category', () => {
@@ -102,6 +110,20 @@ describe('NukeAI commands', () => {
         }
 
         expect(actions.ask).toHaveBeenCalledTimes(18);
+        expect(actions.attachContext).not.toHaveBeenCalled();
+    });
+
+    it('opens the FESTIM handoff dialog through the domain command with the FESTIM preflight', async () => {
+        const { registry, actions } = createHarness();
+
+        await registry.execute(NukeAiCommands.IMPORT_FESTIM_TALLIES.id);
+
+        expect(actions.executeCommand).toHaveBeenCalledWith(
+            'nuke.festim.openMcHandoff',
+            'Import OpenMC Tallies',
+            expect.objectContaining({ kind: 'context', field: 'hasFestimCase' })
+        );
+        expect(actions.ask).not.toHaveBeenCalled();
         expect(actions.attachContext).not.toHaveBeenCalled();
     });
 

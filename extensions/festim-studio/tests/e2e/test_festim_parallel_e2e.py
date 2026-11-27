@@ -19,6 +19,7 @@ Skips cleanly in the minimal profile (pytest + numpy only).
 
 from __future__ import annotations
 
+import csv
 import os
 import shutil
 import subprocess
@@ -176,7 +177,16 @@ def test_serial_vs_mpirun_csv_dedup_e2e(tmp_path) -> None:
     assert serial_value == pytest.approx(0.5, abs=1e-8)
     if parallel_csv is None:
         pytest.skip("mpirun not available — serial-only coverage of this test")
-    assert parallel_csv == serial_csv
+    # MPI reductions differ in the last bit; compare the folded profile
+    # numerically and require the same row count (duplicates folded).
+    serial_rows = list(csv.reader(serial_csv.splitlines()))
+    parallel_rows = list(csv.reader(parallel_csv.splitlines()))
+    assert parallel_rows[0] == serial_rows[0]
+    assert len(parallel_rows) == len(serial_rows)
+    for serial_row, parallel_row in zip(serial_rows[1:], parallel_rows[1:], strict=True):
+        assert len(parallel_row) == len(serial_row)
+        for serial_cell, parallel_cell in zip(serial_row, parallel_row, strict=True):
+            assert float(parallel_cell) == pytest.approx(float(serial_cell), rel=1e-12, abs=1e-15)
     assert parallel_value == pytest.approx(serial_value, abs=1e-8)
 
 

@@ -60,6 +60,9 @@
     {
       "name": "openmc",
       "required": true,
+      "pipSpec": "openmc>=0.15.3,<0.17",
+      "minVersion": "0.15.3",
+      "maxVersion": "0.17",
       "extraIndexUrl": "https://shimwell.github.io/wheels"
     },
     {

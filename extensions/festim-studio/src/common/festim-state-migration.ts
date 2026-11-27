@@ -36,7 +36,7 @@
  * @module festim-studio/common
  */
 
-import { FESTIM_STATE_SCHEMA_VERSION, FestimProjectFile } from './festim-state-schema';
+import { FESTIM_STATE_SCHEMA_VERSION, FestimProjectFile, normalizeFestimRunConfig } from './festim-state-schema';
 import type { FestimState } from './festim-state-schema';
 
 /** A single migration step: upgrades a project file from one schema version to the next. */
@@ -101,6 +101,7 @@ export function migrateProjectFile(project: FestimProjectFile): FestimProjectMig
 export function normalizeProjectFile(project: FestimProjectFile): FestimProjectMigrationResult {
     const state = project.state ?? ({} as FestimState);
     const normalized: FestimState = {
+        ...state,
         metadata: state.metadata ?? ({ version: FESTIM_STATE_SCHEMA_VERSION } as FestimState['metadata']),
         mesh: state.mesh ?? [],
         subdomains: state.subdomains ?? [],
@@ -112,6 +113,7 @@ export function normalizeProjectFile(project: FestimProjectFile): FestimProjectM
         boundaryConditions: state.boundaryConditions ?? [],
         temperature: state.temperature ?? [],
         settings: state.settings ?? ({ transient: false } as FestimState['settings']),
+        run: normalizeFestimRunConfig(state.run),
         exports: state.exports ?? [],
         enclosures: state.enclosures ?? [],
         interfaces: state.interfaces ?? [],

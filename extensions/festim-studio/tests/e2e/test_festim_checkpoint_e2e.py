@@ -48,7 +48,9 @@ Skips cleanly in the minimal profile (pytest + numpy only).
 
 from __future__ import annotations
 
+import csv
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -245,6 +247,59 @@ def test_checkpoint_restart_on_new_mesh_e2e(tmp_path: Path) -> None:
     for x_value, c_value in pairs:
         exact = 1.0 - x_value
         assert abs(c_value - exact) < 5e-3, (x_value, c_value, exact)
+
+
+def test_generated_model_restart_on_new_mesh_e2e(tmp_path: Path) -> None:
+    """The state/codegen path restarts a checkpoint written on a coarse mesh.
+
+    The checkpoint is written on 51 nodes, then a generated ``model.py`` with a
+    101-node mesh and the checkpoint initial condition is executed as a short
+    transient (FESTIM refuses initial conditions in a steady solve); the
+    inventory CSV must reproduce the linear profile integral (0.5).
+    """
+    _require_profile()
+    pytest.importorskip("festim", reason="FESTIM is not installed in this environment")
+    pytest.importorskip("dolfinx", reason="DOLFINx is not installed in this environment")
+    import festim_service
+
+    _solve_steady(tmp_path, 51, "state.h5")
+    assert (tmp_path / "state.h5").is_file()
+
+    state = _checkpoint_state(tmp_path)
+    state["mesh"][0]["vertices"] = [i / 100 for i in range(101)]
+    state["temperature"] = [{"id": 1, "kind": "constant", "value": 500}]
+    state["initialConditions"][0]["checkpoint"]["filename"] = str(tmp_path / "state.h5")
+    # The checkpoint is the exact steady profile, so one short transient step
+    # preserves the profile while exercising the restart path.
+    state["settings"] = {
+        "atol": 1e-10,
+        "rtol": 1e-10,
+        "maxIterations": 30,
+        "transient": True,
+        "finalTime": 1e-3,
+        "elementDegree": 1,
+        "stepsize": {"initialValue": 1e-3},
+    }
+    state["exports"] = [
+        {"id": 1, "kind": "TotalVolume", "speciesId": 1, "filename": "restart_inventory.csv"}
+    ]
+    generated = festim_service.generate_model_py({"state": state})
+    assert generated["success"] is True
+    script = tmp_path / "model.py"
+    script.write_text(str(generated["modelPy"]), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    with (tmp_path / "restart_inventory.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.reader(handle))
+    assert len(rows) >= 2
+    value = float(rows[-1][1])
+    assert abs(value - 0.5) < 5e-3, value
 
 
 def test_viz_format_read_back_refused_e2e(tmp_path: Path) -> None:

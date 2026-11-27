@@ -46,6 +46,7 @@ import * as React from '@theia/core/shared/react';
 import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState, FestimTCallableValue } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
+import { ProblemFamilyNotice } from './problem-family-notice';
 import {
     asEnclosureExt,
     ENCLOSED_VALUE_REFUSED_HINT,
@@ -135,6 +136,7 @@ export function EnclosuresTab(props: EnclosuresTabProps): React.ReactElement {
 
     return (
         <div className="festim-tab-pane">
+            <ProblemFamilyNotice state={state} onChange={props.onChange} />
             <FestimGuide
                 icon="globe"
                 title="How to model a gas enclosure"

@@ -6,8 +6,8 @@ No-code graphical workbench for finite-element hydrogen and tritium transport si
 inside NukeIDE. The durable artifact is a NukeIDE-owned `.nuke-festim` project schema; the extension
 generates a standalone `model.py` because FESTIM exposes a Python API only. The extension ships the
 frozen `0.1.0` schema, state and migration services, the thirteen-tab dashboard, validated project
-templates, the serial run path, native field-viewer handoff, and NukeAI read/authoring capabilities;
-physics sections grow additively.
+templates, the project run path (1 MPI process by default, guarded `mpirun -np N` above that), native
+field-viewer handoff, and NukeAI read/authoring capabilities; physics sections grow additively.
 
 ## Ownership
 
@@ -21,10 +21,13 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   See `src/common/festim-state-schema.ts`.
 - Schema migration (`src/common/festim-state-migration.ts`) owns `MIGRATIONS` (empty for the current
   version), `migrateProjectFile()` (chained steps, guard-capped), and `normalizeProjectFile()`
-  (fills missing sections with empty defaults). Bump the schema version only with a no-op migration.
+  (fills missing sections with empty defaults while preserving every authored optional section: family,
+  implicit species, traps, gas species, runtime capabilities, run config). Bump the schema version only with a no-op migration.
 - Ids satisfy `id != 0` and are unique per namespace (volume and surface subdomain namespaces are
-  separate). `validateFestimState()` enforces this plus structural/settings sanity; full physics
-  validation lives in the backend validator. See `src/common/festim-state-schema.ts`.
+  separate; codim-1 manifolds and interfaces share the surface/facet namespace). `validateFestimState()`
+  enforces this plus the continuous/discontinuous family contract, species/implicit volume restrictions,
+  codimension rules, and facet uniqueness; full physics validation lives in the backend validator. See
+  `src/common/festim-state-schema.ts`.
 - State management (`src/browser/festim-state-manager.ts`) exposes `FestimStateManager` with
   `onStateChange` / `onStateReload` / `onDirtyChange` / `onProjectPathChange`, deep-copy
   `getState()`, `setState()`, `startProject()` / `reset()`, subdomain CRUD, `hasProject` /
@@ -40,8 +43,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   Quick Start guide (inside tab content; Results has its own run guide). See `docs/user/getting-started.md`.
 - CAD mesh handoff: `nuke.festim.importCadMesh` receives nuke-core's neutral payload and `nuke.festim.importCadMeshFile`
   opens a `.festim-mesh.json`; `src/common/cad-mesh-import.ts` builds the scaffold (MeshFromXDMF, tagged subdomains,
-  region links, H, 573 K, zero initial concentration, VTKHDF and TotalVolume exports). A surface-less CAD mesh carries one `exterior` facet tag from
-  nuke-cad, so the scaffold always has a boundary-condition surface. Mesh → **From CAD** offers both, plus a button that
+  region links, H, 573 K, zero initial concentration, VTKHDF and TotalVolume exports). Named facet tags become distinct
+  surface subdomains, so `front`/`back` CAD surfaces take separate boundary conditions; `exterior` is used only when the
+  facet map is empty (and is ignored if a payload mixes it with named tags), zero/duplicate ids are skipped with warnings,
+  and payload `warnings` from the CAD mesher are surfaced. Mesh → **From CAD** offers both, plus a button that
   runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in `src/common/cad-component-3d-mesh.ts`
   (generated from `resources/cad-component-3d/`) and materializes it with `FileService`, so it works before an
   environment is selected.
@@ -69,11 +74,18 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - RPC surface (`src/common/festim-protocol.ts`) is `FestimBackendService` (Symbol) at
   `FESTIM_BACKEND_PATH = '/services/festim-studio'` with `validate` (`ValidateRequest` /
   `ValidateResult`), `generateModelPy` (`GenerateModelPyRequest` / `GenerateModelPyResult`),
-  `runCase` (`RunCaseRequest` / `RunCaseResult`), `cancelJob` (`CancelJobRequest`), and
-  `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`). Codegen reports skipped sections
-  (`FestimCodegenReport`), never silently dropping them.
+  `runCase` (`RunCaseRequest` / `RunCaseResult`), `cancelJob` (`CancelJobRequest`),
+  `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`), and `previewOpenMcHandoff` /
+  `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`). The apply result carries the updated
+  `FestimState` written to the patched copy. Codegen reports skipped sections (`FestimCodegenReport`),
+  never silently dropping them.
+- OpenMC handoff: `nuke.festim.openMcHandoff` opens `tabs/openmc-handoff-dialog.tsx` from Sources → **From OpenMC**,
+  the Command Palette, or OpenMC Studio's **Send to FESTIM**; preview returns descriptors + patch, apply writes
+  `model.py` + `<stem>.patched.nuke-festim` and adopts the returned state. NukeAI exposes preview/apply (apply never MCP).
+  See `docs/user/openmc-handoff.md`.
 - Python requirements live in `src/common/packages.json` (single source of truth, groups `core` and
-  `health`). `festim` is a required conda dependency; shared entries (`h5py`, `meshio`, `numpy`, `mpi4py`) match `nuke-core`'s
+  `health`). `festim >=2.2,<2.3` is a required conda dependency with `minVersion: "2.2"` and
+  `maxVersion: "2.3"`; shared entries (`h5py`, `meshio`, `numpy`, `mpi4py`) match `nuke-core`'s
   `package-registry.json` spec-for-spec; FEniCSx support is a conda range (`fenics-dolfinx >=0.8,<0.12`), never version-string parsed in TypeScript. The MPI `h5py` build requirement for the field-file writer is recorded in `applications/docker/environment.yml` comments.
 - Python export (`src/browser/script-generator/python-exporter.ts`) is pure
   (`FestimPythonExporter.generate(request | state)`): it emits the faithful header
@@ -82,57 +94,76 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   temperature/heat, drift, enclosures/interfaces, settings, exports). Volumes are
   constructed with `material=None` and bound after the material section; `python/festim_service.py`
   carries the run-path mirror, so change both generators together and validate on the full profile.
-- Process launch (`src/common/festim-run-command.ts`) is pure: `buildFestimRunCommand({ python,
-script, mpi })` wraps with `mpirun -np N` when `processes > 1`; `describeFestimParallelism` summarizes
-  the launch for logs, and `isSerialFestimRun` / `describeSerialFestimBanner` classify the serial
-  `processes: 1` banner for the Results view. The backend runner enforces the parallel guards
-  (`checkParallelGuards`: interior manifolds refuse under `mpirun` with the documented explanation,
-  `Profile1D` warns about silent per-rank truncation, per-rank derived CSV duplication folds to one
-  canonical CSV after the run while the export `value` stays correct), and failed runs map onto the
-  troubleshooting playbook (`diagnoseRunFailure` over `FESTIM_TROUBLESHOOTING`). Artifact collection filters
-  by modification time from the run start (with a coarse-mtime tolerance), so unrelated files in the working
-  directory never appear in Results; the UI caps the list and surfaces the failing error line.
-- Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version.
-  `petscOptions` defaults to the curated slice (`FESTIM_DEFAULT_PETSC_OPTIONS`, the upstream defaults
-  without the environment-dependent linear-solver selection or SNES overrides); `validateFestimState`
-  refuses `snes_atol`/`snes_rtol`/`snes_max_it` there (they stay sourced from Settings) and refuses
-  stray handoff fields. `normalizeElementImmobile` maps `P` to `CG`; `convergenceCriterion`,
-  `showProgressBar` (default `true`), and `logLevel` (`INFO`/`DEBUG`) are validated, and the Python
-  service mirrors the same rules before the solver dependency gate.
+- Process launch (`src/common/festim-run-command.ts`) is pure: `buildFestimRunCommand({ python, script, mpi })` wraps
+  `mpirun -np N` for `processes > 1`; `describeFestimParallelism`/`describeSerialFestimBanner` build the log summary.
+  `FestimState.run` (`processes` 1–128, optional trimmed unique `hosts`) is orchestration metadata, never FESTIM
+  `Settings`; Results persists it, forwards `mpi`, and renders `checkParallelGuards` findings shared with the Node runner.
+  See `docs/dev/state-model.md`.
+- Artifact collection filters by modification time from the run start, so unrelated files never appear in Results; failed
+  runs map onto the troubleshooting playbook (`diagnoseRunFailure` over `FESTIM_TROUBLESHOOTING`).
+- Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version. `petscOptions` keeps the
+  curated slice and refuses SNES keys. `atol`/`rtol` are positive constants or `t`-only callables; the full `Stepsize`
+  surface (growth, cutback, target iterations, max step, milestones, tolerance) is authored, validated, and emitted by both
+  generators. See `docs/dev/state-model.md` and `docs/user/coverage.md`.
 - CAD ingestion (`src/common/festim-state-schema.ts`, `python-exporter.ts`): mesh kinds `mesh1d|xdmf|dolfinx` keep the fixed order (mesh → … → drift → problem); `MeshFromXDMF` locals map the two-file volume+facet tag names (meshio `Grid` or `XDMFFile` `mesh`/`mesh_tags`) with `regionLinks` (CAD selector → `id`, deterministic sorted ids, remesh-stability audit) and coordinate-predicate locators whose fallback claims all entities only when a single bare subdomain exists.
-- Drift and restarts (same files): `SoretTerm` (`Q*` eV), `ElectromigrationTerm` (`z`, potential V), `AdvectionTerm` (`VelocityField` exactly-`("t",)` guard, deprecated `advection_terms` accepted with warning), divergence-form + `Pe = |v|h/D` advisory, `OutflowBC` outlet hint; checkpoint fields (`filename`, `name`, `timestamp`, `mesh`, `backend` `adios2|h5py`, `family`/`order`) map to `read_function_from_file` (viz-format read-back refused by dofmap); solver logs (`INFO`/`DEBUG`) map to the troubleshooting playbook (`FESTIM_TROUBLESHOOTING`).
+- Drift and restarts (same files): `SoretTerm` (`Q*` eV), `ElectromigrationTerm` (`z`, potential V), `StressDriftTerm`
+  (`partialMolarVolume` m3/mol, `hydrostaticStress` Pa positive in tension; supplied field, constant/`x`/`t`/`T` callable,
+  zero-`V_H` and uniform-stress warnings, no `fem.Function` upload), `AdvectionTerm` (`VelocityField` exactly-`("t",)` guard,
+  deprecated `advection_terms` accepted with warning), divergence-form + `Pe = |v|h/D` advisory, `OutflowBC` outlet hint;
+  checkpoint fields (`filename`, `name`, `timestamp`, `mesh`, `backend` `adios2|h5py`, `family`/`order`) map to
+  `read_function_from_file` (viz-format read-back refused by dofmap); solver logs (`INFO`/`DEBUG`) map to the
+  troubleshooting playbook (`FESTIM_TROUBLESHOOTING`).
+- Checkpoint imports use the shared `CheckpointEditor` (filename + picker, backend inferred from `.bp`/`.h5`, same-mesh default,
+  explicit interpolation warning, advanced name/timestamp/family/order, clear action). Temperature, initial conditions, and
+  `ParticleSource`/`HeatSource` accept checkpoints; Dirichlet/flux BCs do not (their constructors convert constants/callables,
+  not `fem.Function`). IC/source checkpoints require the stored name and warn when `value` is also set.
+- Field exports author **Times (s)** (finite positive, sorted/deduped, near-duplicate warning, empty = every step) for species,
+  temperature, custom fields, reaction rates, and the 1D profile; checkpoint backends are inferred and emitted explicitly.
+  Non-Cartesian derived quantities are refused except `SurfaceFlux`; mixed-domain `CustomFieldExport` time dependence is preflighted.
 - Dashboard tabs (`src/browser/widgets/festim-dashboard/tabs/`) own the full-physics UI: `tab-registry.ts`
   exports the `DashboardTabContribution` symbol, the sorted registry, and static tab metadata (Mesh, Materials,
   Species & Reactions, Sources & ICs, Boundary Conditions, Drift, Temperature & Heat, Enclosures, Interfaces,
   Manifolds, Settings, Exports, Results).
   `MeshTab` edits `vertices`/`coordinateSystem` plus 1D `borders`/`x`; `MaterialsTab` edits single/dict
   Arrhenius maps with the Sievert≠Henry warning; `SpeciesReactionsTab` edits mobile/immobile/implicit species
-  and all four reaction classes; `SourcesIcsTab` edits particle/heat sources and initial conditions;
+  and all four reaction classes; `SourcesIcsTab` edits particle/heat sources and initial conditions and opens
+  the OpenMC handoff (**From OpenMC**);
   `BoundaryConditionsTab` edits all eight BC classes; `TemperatureHeatTab` edits analytic presets, heat, and
-  coupled problems; `SettingsTab` edits `atol`/`rtol`/`maxIterations`/`transient`/`finalTime`/`elementDegree`/
-  `elementImmobile`/`convergenceCriterion`/`stepsize.initialValue` plus `petscOptions` (validated JSON, SNES
-  keys rejected) and `showProgressBar` plus a `logLevel` (`INFO`/`DEBUG`) picker; `ExportsTab` edits the derived suite and field formats; `ResultsTab`
-  puts the Run panel first and drives validate / Save & Run / run / cancel through `FestimFrontendService` (serial) with an
-  inline validation report, CSV chart, log tail, and `model.py` preview (Copy/Download). See `docs/dev/state-model.md`.
+  coupled problems; `SettingsTab` edits the problem family, constant-or-time-dependent `atol`/`rtol`,
+  `maxIterations`, `transient`, `finalTime`, `elementDegree`, `elementImmobile`, `convergenceCriterion`,
+  the full `stepsize` surface (`initialValue`, `growthFactor`, `cutbackFactor`, `targetNbIterations`,
+  `maxStepsize` constant/callable, `milestones`, `milestoneTolerance`), `exportTimeAtol`/`exportTimeRtol`,
+  `petscOptions` (validated JSON, SNES keys rejected), `showProgressBar`, and a `logLevel` (`INFO`/`DEBUG`)
+  picker; `ExportsTab` edits the derived suite and field formats; `ResultsTab`
+  puts the Execution controls and Run panel first and drives validate / Save & Run / run / cancel through
+  `FestimFrontendService` with an inline validation report, CSV chart, log tail, and `model.py` preview
+  (Copy/Download). See `docs/dev/state-model.md`.
+- Discontinuous authoring: Settings' **Problem family** pick (`NukeSelect`) and the shared
+  `ProblemFamilyNotice` on Enclosures/Interfaces/Manifolds switch to the discontinuous family and fill only
+  empty species/implicit-species subdomain lists with all volume ids. `SpeciesReactionsTab` edits each
+  restriction with `SearchableMultiSelect` and a **Use all volumes** recovery; `ManifoldsTab` adds a
+  codim-1 point manifold (`dim=0`) only on 1D meshes. Validation codes stay in parity with
+  `_check_problem_selection`; see `docs/dev/state-model.md`.
 - Shared in-tab guides live in `tabs/festim-guide.tsx` (`FestimGuide`) and render a blue banner with an optional numbered
   recipe on Mesh, Materials, Species & Reactions, Sources & ICs, Boundary Conditions, Drift, Temperature & Heat,
   Enclosures, Interfaces, Manifolds, Settings, Exports, and Results.
 - Dashboard widget never solves physics or calls codegen directly: tab edits commit state copies via `setState()`,
   and runs/previews go through `FestimFrontendService` (plus the pure `FestimPythonExporter` for the preview
   text). Species links are by `speciesId`; boundary values are `number | { kind: 'tCallable', expr }` (time-only
-  rejects `x`/`T`); the Results runner is always `processes: 1`; field exports open in the native VTK viewer from the
-  artifact chips.
+  rejects `x`/`T`); the Results runner uses `FestimState.run` (`processes` 1–128 plus optional hosts, `mpirun -np N`
+  above 1); field exports open in the native VTK viewer from the artifact chips.
 - AI reads (`nuke.festim.summarizeCase`/`validateCase`/`getRunStatus`/`diagnoseRun`) read the loaded state via
   the optional `FestimStateManager` (counts, mesh class, BC inventory, stepsize, export inventory, material dict
   counts, reaction inventory, heat/coupled presence) and triage
   run logs via optional `FileService` (SNES diverge → dt/mesh guidance; zero solution → `atol` guidance with
   `1e10`/`1e-10` starting point); without the state manager they resolve `ok: false`. The context contribution
-  publishes `activeFestimCase` from the state manager project path with in-memory fallback. See
-  `docs/dev/architecture.md`.
+  publishes `activeFestimCase` from the state manager project path with in-memory fallback. The OpenMC handoff pair
+  (`previewOpenMcHandoff`/`applyOpenMcHandoff`) stores proposals, rejects stale state, and registers scoped undo.
+  See `docs/dev/architecture.md`.
 - Dashboard tabs own the full-physics UI: `MaterialsTab` edits single/dict Arrhenius maps (paired keys equal), the
   thermal triple, and the curated fusion library (W/EUROFER97/Be/PbLi/SiC with law/units citations);
-  `SpeciesReactionsTab` edits mobile/immobile/implicit species, the `Trap` triplet builder, and all four
-  reaction classes (Stoichiometry via duplicate reactants, `argToSpecies` guard); `SourcesIcsTab` edits particle/
+  `SpeciesReactionsTab` edits mobile/immobile/implicit species, each species' volume-subdomain restriction in
+  the discontinuous family, the `Trap` triplet builder, and all four reaction classes (Stoichiometry via duplicate reactants, `argToSpecies` guard); `SourcesIcsTab` edits particle/
   heat sources (implantation Gaussian, species-dependent values, heat `T` rejection) and initial conditions;
   `BoundaryConditionsTab` edits all eight BC classes (pressure dispatch with `GasSpecies` refused, weak penalty);
   `TemperatureHeatTab` edits analytic presets, the standalone heat problem, steady handoff, and coupled transient
@@ -147,16 +178,19 @@ script, mpi })` wraps with `mpirun -np N` when `processes > 1`; `describeFestimP
   `temperature` constant/`tCallable`, dict/list `surfaces`, `openings[]` positive-in with exactly-2 connection species);
   the steady lone-`PrescribedFlowRate` guard, area-measurability, and dolfinx ≥ 0.11 probe banner live in
   `tabs/festim-permeation-state.ts`.
-- Interfaces tab (`InterfacesTab`) authors `FestimInterfaceExt` (exactly-two `subdomains`, LTE `method` `penalty|nitsche`
+- Interfaces tab (`InterfacesTab`) authors `FestimInterfaceExt` (exactly-two `subdomains` from volume ids, facet-unique `id` via `nextFacetId`,
+  LTE `method` `penalty|nitsche`
   - `penaltyTerm`, reaction side `reactantIds`/`productIds`, `kPlus`/`kMinus` with the detailed-balance ratio warning).
-- Manifolds tab (`ManifoldsTab`) authors codim-1/codim-2 `dim` on subdomains, tangential-transport/placement guards,
-  and a dialog builder that writes the paired bulk `ParticleFluxBC` + manifold `ParticleSource` (`speciesDependentValue`
-  `c_bulk`/`c_man`, `J/λ` conversion) exchange; `OutflowBC` stays allowed on codim-2 boundaries.
+- Manifolds tab (`ManifoldsTab`) authors codim-1/codim-2 `dim` on subdomains, codim-1 point manifolds
+  (`dim=0`) on 1D meshes, tangential-transport/placement guards, and a dialog builder that writes the paired bulk
+  `ParticleFluxBC` + manifold `ParticleSource` (`speciesDependentValue` `c_bulk`/`c_man`, `J/λ` conversion) exchange;
+  `OutflowBC` stays allowed on codim-2 boundaries. Facet ids come from `nextFacetId` (surfaces, manifolds, interfaces).
 - `nuke.festim.summarizeCase` counts enclosures, interfaces, and manifolds (`dim`-set subdomains) alongside the existing
   inventories; reads stay structural over the schema-owned shapes.
-- Drift tab (`DriftTab`) authors `SoretTerm`, `ElectromigrationTerm`, and `AdvectionTerm` in divergence form via `setState()` copies:
+- Drift tab (`DriftTab`) authors `SoretTerm`, `ElectromigrationTerm`, `StressDriftTerm`, and `AdvectionTerm` in divergence form via `setState()` copies:
   `Q*` (eV) constant/`x`/`t`/`T` callable with the uniform-`T` warning, `z` plus potential (V) constant/`x`/`t`/`T` callable with the
-  uniform-potential warning, and advection with `fem.Function` upload or exactly-`("t",)` velocity callable (`velocityMagnitude` feeds the
+  uniform-potential warning, `V_H` (m3/mol) plus supplied `σ_h` (Pa, positive in tension) with zero-`V_H`/uniform-stress warnings and
+  the no-mechanics note, and advection with `fem.Function` upload or exactly-`("t",)` velocity callable (`velocityMagnitude` feeds the
   `Pe = |v|h/D` advisory, zero-velocity warnings, `OutflowBC` outlet hint through the shared dialog builder).
 - Mesh tab ingestion (`MeshTab`): `MeshFromXDMF` panel (volume/facet files, `Grid` vs `mesh`/`mesh_tags` tag toggle, subdomain `id`
   must equal tag values, no-locator note) and DOLFINx `Mesh` panel (external variable, locator vocabulary `x-le`/`x-ge`/`x-eq`/`x-between`/

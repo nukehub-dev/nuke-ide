@@ -131,6 +131,16 @@ changes nothing. Apply re-checks that the project metadata still matches the pre
 fields, and offers **Undo**. Undo restores those fields only while they still hold the applied values; preview
 again after any other metadata edit.
 
+## FESTIM OpenMC handoff
+
+`nuke_festim_previewOpenMcHandoff` maps tallies from a workspace `.nuke-openmc` project or statepoint onto
+uniform-per-volume FESTIM sources and can plan a same-mesh checkpoint temperature. It returns the descriptor table,
+findings, and `model.py` patch without writing. Apply only the returned proposal id with
+`nuke_festim_applyOpenMcHandoff` after explicit confirmation; it writes `model.py` and a patched `.nuke-festim`
+copy, adopts the returned case state, and offers **Undo**. The preview is read-only and available through MCP; apply
+is never exposed through MCP. A mesh-filtered tally keeps its per-volume mean, and a checkpoint temperature is
+planned only on the case mesh.
+
 ## Project creation and Python export
 
 Creating a project from a template and exporting the project as Python write files; both are confirmed but not

@@ -4,7 +4,7 @@ Welcome to the `festim-studio` documentation. This extension is a graphical work
 
 ## Current state
 
-The extension ships the full project workflow: a frozen `0.1.0` schema, schema migration, state manager, JSON-RPC contract, pure Python exporter, template picker, save/open lifecycle, the thirteen-tab dashboard, serial runs, and NukeAI read/authoring capabilities. New projects start from a validated template or a blank state, open in the dashboard, and save as `.nuke-festim` files; generated `model.py` (plus `heat_model.py` / `coupled_model.py`) remains an export, never the durable artifact.
+The extension ships the full project workflow: a frozen `0.1.0` schema, schema migration, state manager, JSON-RPC contract, pure Python exporter, template picker, save/open lifecycle, the thirteen-tab dashboard, guarded local runs (1 MPI process by default), OpenMC tally/checkpoint handoff, and NukeAI read/authoring capabilities. New projects start from a validated template or a blank state, open in the dashboard, and save as `.nuke-festim` files; generated `model.py` (plus `heat_model.py` / `coupled_model.py`) remains an export, never the durable artifact.
 
 ## Choose your path
 
@@ -25,6 +25,7 @@ docs/
 │   ├── index.md
 │   ├── getting-started.md
 │   ├── simulation-dashboard.md
+│   ├── openmc-handoff.md
 │   └── coverage.md
 └── dev/                   # Developer guides
     ├── index.md

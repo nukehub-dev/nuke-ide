@@ -183,6 +183,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_festim_validateCase: 'FESTIM case validation',
     nuke_festim_getRunStatus: 'FESTIM run status',
     nuke_festim_diagnoseRun: 'FESTIM run diagnosis',
+    nuke_festim_previewOpenMcHandoff: 'OpenMC handoff preview',
+    nuke_festim_applyOpenMcHandoff: 'OpenMC handoff applied',
     nuke_festim_previewFestimChange: 'FESTIM change preview',
     nuke_festim_applyFestimChange: 'FESTIM change applied',
     nuke_festim_previewMaterialChange: 'FESTIM material preview',

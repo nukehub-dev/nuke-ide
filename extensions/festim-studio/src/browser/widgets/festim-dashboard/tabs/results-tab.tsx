@@ -28,15 +28,17 @@
 /**
  * Results tab.
  *
- * Runs and stops the case through the frontend service (always serial,
- * `mpirun -np 1`), streams the log tail, and previews the generated
- * `model.py` with copy/download. Flow mirrors the OpenMC simulation tab:
- * a setup checklist with a readiness pill, a progress section, and a
- * filterable/maximizable log console. Export authoring lives in the Exports
- * tab; this tab shows the export inventory read-only and charts inventory CSVs
- * from the files the run writes. Field files (`.vtkhdf` / `.vtx` / `.xdmf`)
- * appear in the artifact chips; clicking one opens the native VTK viewer,
- * which converts the latest step and exposes its point arrays for colour-by.
+ * Runs and stops the case through the frontend service using the project run
+ * configuration (`processes: 1` is a plain Python launch; `N > 1` wraps the
+ * run in `mpirun -np N` with the shared parallel guards), streams the log
+ * tail, and previews the generated `model.py` with copy/download. Flow mirrors
+ * the OpenMC simulation tab: a setup checklist with a readiness pill, a
+ * progress section, and a filterable/maximizable log console. Export authoring
+ * lives in the Exports tab; this tab shows the export inventory read-only and
+ * charts inventory CSVs from the files the run writes. Field files (`.vtkhdf`
+ * / `.vtx` / `.xdmf`) appear in the artifact chips; clicking one opens the
+ * native VTK viewer, which converts the latest step and exposes its point
+ * arrays for colour-by.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -48,8 +50,10 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import type { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { NukeEmptyState, NukePanel, NukeSection, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimState, FestimValidationResult } from '../../../../common/festim-state-schema';
+import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import type { FestimRunConfig, FestimState, FestimValidationResult } from '../../../../common/festim-state-schema';
+import { normalizeFestimHosts, normalizeFestimRunConfig } from '../../../../common/festim-state-schema';
+import { checkParallelGuards, describeFestimParallelism, describeSerialFestimBanner } from '../../../../common/festim-run-command';
 import { computeReadinessFromChecklist, computeSetupChecklist } from '../../../../common/run-readiness';
 import type { FestimFrontendService } from '../../../festim-frontend-service';
 import type { FestimEnvironmentService, FestimEnvironmentStatus } from '../../../festim-environment-service';
@@ -86,7 +90,7 @@ export interface ResultsTabProps {
 
 /** Imperative run controls exposed to the dashboard tab-bar toolbar. */
 export interface ResultsTabHandle {
-    /** Save the project when needed, generate `model.py`, and start the serial run. */
+    /** Save the project when needed, generate `model.py`, and start the run. */
     saveAndRun: () => Promise<void>;
     /** Cancel the active job. */
     stop: () => Promise<void>;
@@ -144,8 +148,11 @@ function NativeCsvChart({
         }
         return Number(value.toPrecision(3)).toString();
     };
-    const xTicks = [xMin, xMin + xSpan / 2, xMax];
-    const yTicks = [yMin, yMin + ySpan / 2, yMax];
+    // A half-span increment can collapse into the endpoint at large magnitudes
+    // (the gap falls below the double's ULP), so drop repeated tick values.
+    const uniqueTicks = (values: number[]): number[] => [...new Set(values)];
+    const xTicks = uniqueTicks([xMin, xMin + xSpan / 2, xMax]);
+    const yTicks = uniqueTicks([yMin, yMin + ySpan / 2, yMax]);
     return (
         <figure className="festim-chart">
             <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${yLabel} versus ${xLabel}`} className="festim-chart-svg">
@@ -246,6 +253,11 @@ function parseTimeProgress(logText: string, finalTime: number | undefined): { t:
 
 export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(function ResultsTab(props, ref): React.ReactElement {
     const state = props.state;
+    const runConfig = React.useMemo(() => normalizeFestimRunConfig(state.run), [state.run]);
+    const runGuards = React.useMemo(() => checkParallelGuards(state, runConfig), [state, runConfig]);
+    const serialBanner = React.useMemo(() => describeSerialFestimBanner(runConfig), [runConfig]);
+    const parallelism = describeFestimParallelism(runConfig);
+    const [hostsText, setHostsText] = React.useState<string>((runConfig.hosts ?? []).join(', '));
     const [isRunning, setIsRunning] = React.useState(false);
     const [isSaving, setIsSaving] = React.useState(false);
     const [jobId, setJobId] = React.useState<string | undefined>(undefined);
@@ -300,6 +312,26 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             const combined = previous.length > 0 ? `${previous}\n${text}` : text;
             return combined.length > 20000 ? combined.slice(-20000) : combined;
         });
+    };
+
+    /** Persist one run-configuration edit (processes and optional MPI hosts). */
+    const updateRunConfig = (updates: Partial<FestimRunConfig>): void => {
+        const next = JSON.parse(JSON.stringify(state)) as FestimState;
+        next.run = normalizeFestimRunConfig({ ...next.run, ...updates });
+        props.onChange(next);
+    };
+
+    /** MPI launch controls forwarded to the backend for this run. */
+    const runMpi = React.useMemo(() => {
+        const processes = runConfig.processes ?? 1;
+        const hosts = runConfig.hosts ?? [];
+        return hosts.length > 0 ? { processes, hosts } : { processes };
+    }, [runConfig]);
+
+    /** Persist a comma-separated host list as trimmed, unique names. */
+    const updateHosts = (text: string): void => {
+        setHostsText(text);
+        updateRunConfig({ hosts: normalizeFestimHosts(text.split(',')) });
     };
 
     const loadChart = async (files: string[]): Promise<void> => {
@@ -443,16 +475,22 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             if (generated.warnings !== undefined && generated.warnings.length > 0) {
                 appendLog(`Warnings: ${generated.warnings.join('; ')}\n`);
             }
-            appendLog('Running model.py (serial, mpirun -np 1)...\n');
+            appendLog(`Running model.py (${describeFestimParallelism(runMpi)})...\n`);
             startRunPolling();
             const result = await props.frontendService.runCase({
                 workingDirectory: directory,
                 scriptPath: generated.modelPyPath,
                 pythonCommand: environmentStatus.pythonCommand,
-                mpi: { processes: 1 },
+                mpi: runMpi,
+                state,
                 jobId: currentJobId
             });
             stopRunPolling();
+            if (result.warnings !== undefined && result.warnings.length > 0) {
+                for (const warning of result.warnings) {
+                    appendLog(`Parallel note: ${warning}\n`);
+                }
+            }
             if (result.stdout !== undefined && result.stdout.length > 0) {
                 appendLog(result.stdout);
             }
@@ -492,6 +530,10 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     /** Save an unsaved project, then run the case in the saved directory. */
     const saveAndRun = async (): Promise<void> => {
         if (isRunning || isSaving) {
+            return;
+        }
+        if (runGuards.refused !== undefined) {
+            props.messageService.warn(runGuards.refused, { timeout: 6000 });
             return;
         }
         if (!environmentReady) {
@@ -637,7 +679,8 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 title="How to run a simulation"
                 steps={[
                     'Validate the case, then fix any error findings shown below.',
-                    'Save & Run writes the project and model.py, then launches the serial solver.',
+                    'Save & Run writes the project and model.py, then launches the solver (1 MPI process by default).',
+                    'Set Processes above 1 for mpirun -np N; review the parallel hazards before running.',
                     'Watch the run log and inspect the inventory or profile chart when the run completes.'
                 ]}
             >
@@ -822,9 +865,97 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             </NukeSection>
 
             <NukePanel title="Run">
-                <NukeSection title="Run / stop (serial)" icon="play">
+                <NukeSection title="Execution" icon="server-process">
+                    <NukeFormRow
+                        label="Processes"
+                        hint="Local MPI ranks. 1 runs a plain Python launch; N > 1 wraps the run in mpirun -np N (maximum 128)."
+                    >
+                        <Tooltip content="Process count for this run. 1 keeps the serial path; N > 1 uses mpirun -np N." position="bottom">
+                            <input
+                                aria-label="Processes"
+                                className="theia-input festim-number-input"
+                                type="text"
+                                inputMode="numeric"
+                                value={String(runConfig.processes ?? 1)}
+                                onChange={(event) => {
+                                    const parsed = Number.parseInt(event.target.value, 10);
+                                    if (Number.isFinite(parsed)) {
+                                        updateRunConfig({ processes: Math.max(1, Math.min(128, parsed)) });
+                                    }
+                                }}
+                            />
+                        </Tooltip>
+                    </NukeFormRow>
+                    <details className="festim-hosts-disclosure">
+                        <summary>
+                            MPI hosts (optional)
+                            {runConfig.hosts !== undefined && runConfig.hosts.length > 0 && (
+                                <span className="festim-hint"> — {runConfig.hosts.join(', ')}</span>
+                            )}
+                        </summary>
+                        <NukeFormRow
+                            label="Hosts"
+                            hint="Comma-separated host list passed as mpirun --host a,b. Hosts are trimmed and deduplicated; they apply only when Processes > 1."
+                        >
+                            <Tooltip content="Optional MPI host list, for example node1, node2." position="bottom">
+                                <input
+                                    aria-label="MPI hosts"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={hostsText}
+                                    placeholder="node1, node2"
+                                    onChange={(event) => updateHosts(event.target.value)}
+                                    onBlur={() => setHostsText((runConfig.hosts ?? []).join(', '))}
+                                />
+                            </Tooltip>
+                        </NukeFormRow>
+                    </details>
+                    <p className="festim-hint festim-parallel-summary">
+                        <strong>{parallelism}</strong>
+                        {runConfig.hosts !== undefined && runConfig.hosts.length > 0 && ` · hosts ${runConfig.hosts.join(', ')}`}
+                    </p>
+                    {serialBanner !== undefined && <p className="festim-hint">{serialBanner}</p>}
+                    {runGuards.refused !== undefined && (
+                        <div className="festim-info-banner festim-run-failure" role="alert">
+                            <i className="codicon codicon-error" aria-hidden="true" />
+                            <div>
+                                <strong>Parallel run blocked</strong>
+                                <p>{runGuards.refused}</p>
+                                <div className="festim-inline-controls">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => updateRunConfig({ processes: 1 })}
+                                    >
+                                        <span className="festim-action-label">Run serially</span>
+                                    </button>
+                                    {props.onJumpToTab !== undefined && (
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-action-button"
+                                            onClick={() => props.onJumpToTab?.('manifolds')}
+                                        >
+                                            <span className="festim-action-label">Review manifolds</span>
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    {runGuards.warnings.map((warning) => {
+                        const foldingNote = warning.toLowerCase().includes('duplicated rows');
+                        return (
+                            <p key={warning} className={foldingNote ? 'festim-hint' : 'festim-warning'}>
+                                {foldingNote ? 'Per-rank CSV folding: ' : ''}
+                                {warning}
+                            </p>
+                        );
+                    })}
+                </NukeSection>
+                <NukeSection title="Run / stop" icon="play">
                     <p className="festim-hint">
-                        Runs generate `model.py` then execute it locally with `mpirun -np 1`. Parallel guards stay outside this editor.
+                        Runs generate `model.py` then execute it locally. 1 MPI process by default; `N &gt; 1` uses `mpirun -np N` and the
+                        parallel guards above. The backend enforces the same guards at launch.
                     </p>
                     <div className="summary-cards">
                         <div className="summary-card">
@@ -874,9 +1005,11 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             content={
                                 !environmentReady
                                     ? 'Select a Python environment with FESTIM and DOLFINx before running.'
-                                    : props.projectDirectory === undefined
-                                      ? 'Save the project, then generate model.py and run the case.'
-                                      : 'Generate model.py and run the case.'
+                                    : runGuards.refused !== undefined
+                                      ? 'Resolve the parallel hazard below (or run serially) before starting.'
+                                      : props.projectDirectory === undefined
+                                        ? 'Save the project, then generate model.py and run the case.'
+                                        : 'Generate model.py and run the case.'
                             }
                             position="bottom"
                         >
@@ -884,7 +1017,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 type="button"
                                 className="theia-button primary festim-run-button"
                                 onClick={() => void saveAndRun()}
-                                disabled={isRunning || isSaving || !environmentReady}
+                                disabled={isRunning || isSaving || !environmentReady || runGuards.refused !== undefined}
                             >
                                 <i className={`codicon codicon-${isSaving ? 'sync codicon-spin' : 'play'}`} aria-hidden="true" />
                                 <span className="festim-action-label">
@@ -965,7 +1098,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                 <strong>Run needs a project file</strong>
                                 <p>
                                     <strong>Save &amp; Run</strong> writes the <code>.nuke-festim</code> project, generates{' '}
-                                    <code>model.py</code>, and runs it serially. The working directory follows the saved project file.
+                                    <code>model.py</code>, and runs it locally. The working directory follows the saved project file.
                                 </p>
                             </div>
                         </div>
@@ -1164,7 +1297,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                     {entry.kind === 'SpeciesExport' &&
                                         'Field file. Click the artifact above to render it in the native VTK viewer and colour by the exported field.'}
                                     {entry.kind === 'Profile1D' &&
-                                        'In-memory 1D profile. Serial-only: parallel runs truncate it, so the runner stays at `mpirun -np 1`.'}
+                                        'In-memory 1D profile. Parallel runs truncate it; Results warns before a multi-process run and prefers the serial path for profiles.'}
                                 </p>
                                 {entry.speciesId !== undefined && (
                                     <p className="festim-hint">

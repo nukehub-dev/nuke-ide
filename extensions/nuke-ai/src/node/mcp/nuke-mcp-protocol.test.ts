@@ -107,7 +107,8 @@ describe('read-only capability filtering', () => {
             'nuke.festim.summarizeCase',
             'nuke.festim.validateCase',
             'nuke.festim.getRunStatus',
-            'nuke.festim.diagnoseRun'
+            'nuke.festim.diagnoseRun',
+            'nuke.festim.previewOpenMcHandoff'
         ]);
         expect(isAllowedMcpCapability('nuke.cad.summarizeDocument')).toBe(true);
         expect(isAllowedMcpCapability('nuke.cad.exportDagmc')).toBe(false);

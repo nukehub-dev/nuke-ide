@@ -50,10 +50,10 @@ The five starter templates open already validated (the 1D cases are pinned to th
 
 - Hover or click the project name in the header, then click the pencil. The inline form edits both the name and description; Enter saves, Escape cancels. The Theia tab title follows the project name and dirty state.
 - The header icons save (disk), open a project (folder), and start a new project (plus). Validate, Run, and Stop also appear in the widget's tab-bar toolbar while the dashboard is active, and in the Results Run panel.
-- Open **Results** and use the Run panel actions: **Validate** checks the case, then **Save & Run** writes the project and `model.py` and starts the serial solver. **Stop** appears while a job is active.
+- Open **Results** and use the Run panel actions: **Validate** checks the case, then **Save & Run** writes the project and `model.py` and starts the solver (1 MPI process by default; set **Processes** above 1 for `mpirun -np N`). **Stop** appears while a job is active.
 - The same **Validate** action renders the full findings list with severities and fixes, and reports the error/warning counts.
 
-![FESTIM Results tab with the environment card, setup checklist, and serial run controls](images/festim-results.png)
+![FESTIM Results tab with the environment card, setup checklist, and run controls](images/festim-results.png)
 
 ---
 
@@ -74,6 +74,18 @@ See [Coverage and Limitations](coverage.md) for exactly which FESTIM classes the
 
 ---
 
+## Author a discontinuous case
+
+1. **Mesh.** Add the volume subdomains the case needs; an interface couples two distinct volumes, and a point manifold needs a 1D mesh.
+2. **Settings → Problem family.** Pick **Discontinuous (HydrogenTransportProblemDiscontinuous)**, or use **Switch to discontinuous** on the Enclosures, Interfaces, or Manifolds tab. Empty species and implicit-species subdomain lists fill with all volume ids; authored restrictions are kept.
+3. **Species & Reactions.** Check each species' **Volume subdomains** picker. A species needs at least one volume; **Use all volumes** restores the full list after a clear.
+4. **Enclosures / Interfaces / Manifolds.** Add the enclosure (gas species, surfaces, openings), the LTE or reaction interface, and the manifold. On a 1D mesh use **Add point manifold** for the codim-1 point (`dim = 0`); it carries storage, sources, reactions, and exchange, but no tangential drift.
+5. **Results.** **Validate** must not ask for the discontinuous family, and the **model.py preview** shows `F.HydrogenTransportProblemDiscontinuous` with `subdomains=[...]` on each restricted species.
+
+Enclosures, interfaces, and manifolds need dolfinx ≥ 0.11; the enclosure runtime probe explains the boundary when the environment is older.
+
+---
+
 ## View 3D field results
 
 FESTIM solves 1D, 2D, and 3D domains. For a 3D case, mesh the component volume in nuke-cad (volume + facet XDMF with 1-based tags), pick **MeshFromXDMF** in the Mesh tab, add a `SpeciesExport`/`TemperatureExport` with the `vtkhdf`, `xdmf`, or `vtx` format in Exports, and run. After the run, click the field-file chip in the Results **Artifacts** row; the native VTK viewer converts the file and renders it, with **Color by → Point: `H`** (or the exported species) for the concentration field. Temporal files show their latest step. A FESTIM case is a material volume such as a monoblock, blanket module, or first-wall tile — not a whole tokamak or stellarator assembly.
@@ -88,21 +100,22 @@ Choose **Tools → FESTIM Studio → Open Project...** or open a `*.nuke-festim`
 
 ## Project commands
 
-| Command                   | ID                              | What it does today                                        |
-| ------------------------- | ------------------------------- | --------------------------------------------------------- |
-| New FESTIM Project        | `nuke.festim.newProject`        | Opens the template picker and creates the project state   |
-| Open FESTIM Project...    | `nuke.festim.openProject`       | Prompts for a `.nuke-festim` file and loads it            |
-| Save FESTIM Project       | `nuke.festim.saveProject`       | Saves to the current path, or prompts for one             |
-| Save FESTIM Project As... | `nuke.festim.saveProjectAs`     | Saves under a new path                                    |
-| Import CAD Mesh...        | `nuke.festim.importCadMeshFile` | Opens a `.festim-mesh.json` handoff and builds a scaffold |
-| Generate model.py         | `nuke.festim.generateModelPy`   | Writes `model.py` next to the project file                |
-| Validate FESTIM Case      | `nuke.festim.validateCase`      | Runs the backend validator without starting the solver    |
-| Run FESTIM Case           | `nuke.festim.runCase`           | Generates and runs the case serially                      |
-| Stop FESTIM Case          | `nuke.festim.stopCase`          | Cancels the active backend job                            |
-| Open FESTIM Dashboard     | `nuke.festim.openDashboard`     | Reveals the dashboard                                     |
-| Preview model.py          | `nuke.festim.openModelPy`       | Reveals the dashboard on the Results tab                  |
+| Command                   | ID                              | What it does today                                                    |
+| ------------------------- | ------------------------------- | --------------------------------------------------------------------- |
+| New FESTIM Project        | `nuke.festim.newProject`        | Opens the template picker and creates the project state               |
+| Open FESTIM Project...    | `nuke.festim.openProject`       | Prompts for a `.nuke-festim` file and loads it                        |
+| Save FESTIM Project       | `nuke.festim.saveProject`       | Saves to the current path, or prompts for one                         |
+| Save FESTIM Project As... | `nuke.festim.saveProjectAs`     | Saves under a new path                                                |
+| Import CAD Mesh...        | `nuke.festim.importCadMeshFile` | Opens a `.festim-mesh.json` handoff and builds a scaffold             |
+| Import OpenMC Tallies...  | `nuke.festim.openMcHandoff`     | Previews OpenMC tally sources/checkpoint temperature and applies them |
+| Generate model.py         | `nuke.festim.generateModelPy`   | Writes `model.py` next to the project file                            |
+| Validate FESTIM Case      | `nuke.festim.validateCase`      | Runs the backend validator without starting the solver                |
+| Run FESTIM Case           | `nuke.festim.runCase`           | Generates and runs the case (run config: 1 MPI process by default)    |
+| Stop FESTIM Case          | `nuke.festim.stopCase`          | Cancels the active backend job                                        |
+| Open FESTIM Dashboard     | `nuke.festim.openDashboard`     | Reveals the dashboard                                                 |
+| Preview model.py          | `nuke.festim.openModelPy`       | Reveals the dashboard on the Results tab                              |
 
-All eleven are also listed in the Nuke Tools sidebar under **FESTIM Studio**; the three environment commands sit under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
+All twelve are also listed in the Nuke Tools sidebar under **FESTIM Studio**; the three environment commands sit under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
 
 ---
 
@@ -115,5 +128,6 @@ When a workspace is open and a case is loaded, NukeAI can inspect and edit it th
 - `nuke_festim_getRunStatus` — run state and a bounded log tail (never starts a run).
 - `nuke_festim_diagnoseRun` — SNES log triage with dt/mesh and absolute-tolerance guidance.
 - `nuke_festim_previewMaterialChange` / `nuke_festim_applyMaterialChange` (`previewSpeciesChange`, `previewBcChange`, `previewSettingsChange`, `previewMeshChange`, `previewEnclosureChange` and their applies) — preview a diff, confirm, and apply with undo. The generic pair (`previewFestimChange` with a `scope`) routes the same scopes.
+- `nuke_festim_previewOpenMcHandoff` / `nuke_festim_applyOpenMcHandoff` — import OpenMC tallies as uniform-per-volume sources and plan a same-mesh checkpoint temperature; preview, confirm, and apply with undo. See [OpenMC Handoff](openmc-handoff.md).
 
 Paths must be absolute and inside the workspace. The model never authors raw `model.py`, shell commands, or solver files.

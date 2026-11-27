@@ -32,10 +32,12 @@ import {
     colorByOptions,
     ExodusSeriesModelError,
     ExodusSeriesPayload,
+    FieldSeriesPayload,
     formatStepLabel,
     hasColorByArray,
     nextStepIndex,
     parseExodusSeries,
+    parseFieldSeries,
     previousStepIndex,
     stepAt,
     stepCount,
@@ -197,6 +199,14 @@ describe('color-by options', () => {
         expect(hasColorByArray(series, 'Cell: stress')).toBe(true);
         expect(hasColorByArray(series, 'Point: keff')).toBe(false);
         expect(hasColorByArray(series, 'bogus')).toBe(false);
+    });
+});
+
+describe('shared field series payload', () => {
+    it('parses the same payload through the format-neutral alias', () => {
+        const series: FieldSeriesPayload = parseFieldSeries(makeSeries());
+        expect(series.nSteps).toBe(3);
+        expect(series.arrays[0].name).toBe('temperature');
     });
 });
 

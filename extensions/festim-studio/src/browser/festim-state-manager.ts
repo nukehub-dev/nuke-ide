@@ -498,7 +498,7 @@ export class FestimStateManager {
     }
 
     /**
-     * Add a drift term (Soret, electromigration, or advection).
+     * Add a drift term (Soret, electromigration, advection, or stress).
      * @param term - The {@link FestimDriftTerm} to add.
      */
     addDriftTerm(term: FestimDriftTerm): void {
@@ -582,6 +582,9 @@ export class FestimStateManager {
      * @param speciesId - Target species id (concentration checkpoints only).
      */
     addCheckpoint(checkpoint: FestimCheckpointImport, volumeId?: number, speciesId?: number): void {
+        if (checkpoint.name === undefined || checkpoint.name.trim().length === 0) {
+            throw new Error('Checkpoint imports require the stored function name.');
+        }
         const entry = {
             id: this.getNextInitialConditionId(),
             kind: 'concentration' as const,

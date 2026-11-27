@@ -28,11 +28,18 @@
 import { describe, it, expect } from 'vitest';
 import {
     FESTIM_DEFAULT_PETSC_OPTIONS,
+    FESTIM_MAX_MPI_PROCESSES,
     FESTIM_STATE_SCHEMA_VERSION,
     assignRegionLinkIds,
     createDefaultFestimState,
     createDefaultFestimSettings,
+    isAdaptiveFestimStepsize,
+    mergeFestimMilestones,
     normalizeElementImmobile,
+    normalizeFestimHosts,
+    normalizeFestimMilestones,
+    normalizeFestimRunConfig,
+    supportsFestimMilestones,
     validateFestimState
 } from './festim-state-schema';
 
@@ -50,6 +57,14 @@ function createValidState() {
     state.settings.finalTime = 10;
     state.settings.stepsize = { initialValue: 0.5 };
     state.exports.push({ id: 1, kind: 'TotalVolume', speciesId: 1, filename: 'total.csv' });
+    return state;
+}
+
+/** Build a minimal valid populated 1D discontinuous case (species restricted to the single volume). */
+function createValidDiscontinuousState() {
+    const state = createValidState();
+    state.problemKind = 'discontinuous';
+    state.species[0].subdomains = [1];
     return state;
 }
 
@@ -80,6 +95,10 @@ describe('FESTIM state schema', () => {
         expect(state.settings).toEqual(createDefaultFestimSettings());
         expect(state.settings.convergenceCriterion).toBe('residual');
         expect(state.settings.elementDegree).toBe(1);
+        expect(state.settings.exportTimeAtol).toBe(0);
+        expect(state.settings.exportTimeRtol).toBe(1e-5);
+        expect(state.settings.stepsize.milestoneTolerance).toBe(1e-5);
+        expect(state.run).toEqual({ processes: 1 });
     });
 
     it('seeds the curated PETSc defaults into new settings', () => {
@@ -154,6 +173,156 @@ describe('FESTIM state schema', () => {
         expect(result.valid).toBe(false);
         expect(result.issues.some((issue) => issue.code === 'invalid-atol')).toBe(true);
         expect(result.issues.some((issue) => issue.code === 'missing-final-time')).toBe(true);
+    });
+
+    it('validates export-time and milestone tolerances', () => {
+        const ok = createValidState();
+        expect(validateFestimState(ok).valid).toBe(true);
+
+        const negativeAtol = createValidState();
+        negativeAtol.settings.exportTimeAtol = -1;
+        expect(validateFestimState(negativeAtol).issues.some((issue) => issue.code === 'invalid-export-time-atol')).toBe(true);
+
+        const nanRtol = createValidState();
+        nanRtol.settings.exportTimeRtol = Number.NaN;
+        expect(validateFestimState(nanRtol).issues.some((issue) => issue.code === 'invalid-export-time-rtol')).toBe(true);
+
+        const zeroMilestone = createValidState();
+        zeroMilestone.settings.stepsize.milestoneTolerance = 0;
+        expect(validateFestimState(zeroMilestone).issues.some((issue) => issue.code === 'invalid-milestone-tolerance')).toBe(true);
+
+        const negativeMilestone = createValidState();
+        negativeMilestone.settings.stepsize.milestoneTolerance = -1e-5;
+        expect(validateFestimState(negativeMilestone).issues.some((issue) => issue.code === 'invalid-milestone-tolerance')).toBe(true);
+    });
+
+    it('accepts callable atol/rtol and rejects x/T references', () => {
+        const callable = createValidState();
+        callable.settings.atol = { kind: 'tCallable', expr: '1e10 if t < 100 else 1e8' };
+        callable.settings.rtol = { kind: 'tCallable', expr: '1e-10' };
+        expect(validateFestimState(callable).valid).toBe(true);
+
+        const spatial = createValidState();
+        spatial.settings.atol = { kind: 'tCallable', expr: '1e10 * x[0]' };
+        const spatialResult = validateFestimState(spatial);
+        expect(spatialResult.valid).toBe(false);
+        expect(spatialResult.issues.some((issue) => issue.code === 'invalid-atol')).toBe(true);
+
+        const thermal = createValidState();
+        thermal.settings.rtol = { kind: 'tCallable', expr: '1e-10 + T' };
+        const thermalResult = validateFestimState(thermal);
+        expect(thermalResult.valid).toBe(false);
+        expect(thermalResult.issues.some((issue) => issue.code === 'invalid-rtol')).toBe(true);
+
+        const empty = createValidState();
+        empty.settings.atol = { kind: 'tCallable', expr: '   ' };
+        expect(validateFestimState(empty).issues.some((issue) => issue.code === 'invalid-atol')).toBe(true);
+    });
+
+    it('validates the full adaptive stepsize controller', () => {
+        const valid = createValidState();
+        valid.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            targetNbIterations: 4,
+            maxStepsize: 10,
+            milestones: [1, 10],
+            milestoneTolerance: 1e-6
+        };
+        expect(validateFestimState(valid).valid).toBe(true);
+
+        const badGrowth = createValidState();
+        badGrowth.settings.stepsize = { initialValue: 0.5, growthFactor: 1, cutbackFactor: 0.5 };
+        expect(validateFestimState(badGrowth).issues.some((issue) => issue.code === 'invalid-stepsize-growth')).toBe(true);
+
+        const badCutback = createValidState();
+        badCutback.settings.stepsize = { initialValue: 0.5, growthFactor: 1.2, cutbackFactor: 1 };
+        expect(validateFestimState(badCutback).issues.some((issue) => issue.code === 'invalid-stepsize-cutback')).toBe(true);
+
+        const badTarget = createValidState();
+        badTarget.settings.stepsize = { initialValue: 0.5, targetNbIterations: 0 };
+        expect(validateFestimState(badTarget).issues.some((issue) => issue.code === 'invalid-stepsize-target')).toBe(true);
+
+        const maxBelowInitial = createValidState();
+        maxBelowInitial.settings.stepsize = { initialValue: 1, maxStepsize: 0.5 };
+        expect(validateFestimState(maxBelowInitial).issues.some((issue) => issue.code === 'stepsize.max-below-initial')).toBe(true);
+
+        const callableMax = createValidState();
+        callableMax.settings.stepsize = { initialValue: 1, maxStepsize: { kind: 'tCallable', expr: '10 if t > 1 else 1' } };
+        expect(validateFestimState(callableMax).valid).toBe(true);
+
+        const badCallableMax = createValidState();
+        badCallableMax.settings.stepsize = { initialValue: 1, maxStepsize: { kind: 'tCallable', expr: '10 * x[0]' } };
+        expect(validateFestimState(badCallableMax).issues.some((issue) => issue.code === 'invalid-stepsize-max')).toBe(true);
+    });
+
+    it('validates milestones, near-overlap, and the adaptive requirement', () => {
+        const milestones = createValidState();
+        milestones.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            milestones: [100, 10, 10]
+        };
+        const milestoneIssues = validateFestimState(milestones).issues;
+        expect(milestoneIssues.some((issue) => issue.code === 'stepsize.milestone-duplicate')).toBe(true);
+
+        const nearOverlap = createValidState();
+        nearOverlap.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            milestones: [10, 10.000005]
+        };
+        expect(validateFestimState(nearOverlap).issues.some((issue) => issue.code === 'stepsize.milestone-overlap')).toBe(true);
+
+        const nonAdaptive = createValidState();
+        nonAdaptive.settings.stepsize = { initialValue: 0.5, milestones: [10] };
+        expect(validateFestimState(nonAdaptive).issues.some((issue) => issue.code === 'stepsize.milestones-not-adaptive')).toBe(true);
+
+        const negative = createValidState();
+        negative.settings.stepsize = { initialValue: 0.5, growthFactor: 1.2, cutbackFactor: 0.5, milestones: [-1] };
+        expect(validateFestimState(negative).issues.some((issue) => issue.code === 'invalid-stepsize-milestones')).toBe(true);
+    });
+
+    it('normalizes milestones and merges adaptive export times without duplicates', () => {
+        const stepsize = { initialValue: 0.5, growthFactor: 1.2, cutbackFactor: 0.5, milestones: [100, 10, 10] };
+        expect(normalizeFestimMilestones([10, 0, -1, Number.NaN, 10, 1])).toEqual([1, 10]);
+        expect(mergeFestimMilestones(stepsize, [{ times: [1, 10, 1000] }, { times: [1000] }])).toEqual([1, 10, 100, 1000]);
+
+        const nonAdaptive = { initialValue: 0.5, milestones: [100, 10] };
+        expect(mergeFestimMilestones(nonAdaptive, [{ times: [1] }])).toEqual([10, 100]);
+        expect(isAdaptiveFestimStepsize(stepsize)).toBe(true);
+        expect(isAdaptiveFestimStepsize({ initialValue: 0.5 })).toBe(false);
+        expect(supportsFestimMilestones(stepsize)).toBe(true);
+        expect(supportsFestimMilestones({ initialValue: 0.5, growthFactor: 1.2 })).toBe(false);
+    });
+
+    it('normalizes and validates the project run configuration', () => {
+        expect(normalizeFestimRunConfig(undefined)).toEqual({ processes: 1 });
+        expect(normalizeFestimRunConfig({ processes: 0 })).toEqual({ processes: 1 });
+        expect(normalizeFestimRunConfig({ processes: 999 })).toEqual({ processes: FESTIM_MAX_MPI_PROCESSES });
+        expect(normalizeFestimRunConfig({ processes: 4, hosts: [' a ', 'a', '', 'b'] })).toEqual({ processes: 4, hosts: ['a', 'b'] });
+        expect(normalizeFestimHosts(['a', ' a ', 'b'])).toEqual(['a', 'b']);
+
+        const ok = createDefaultFestimState();
+        ok.run = { processes: 2, hosts: ['node1', 'node2'] };
+        expect(validateFestimState(ok).valid).toBe(true);
+
+        const badProcesses = createDefaultFestimState();
+        badProcesses.run = { processes: FESTIM_MAX_MPI_PROCESSES + 1 };
+        const processesResult = validateFestimState(badProcesses);
+        expect(processesResult.issues.some((issue) => issue.code === 'invalid-run-processes')).toBe(true);
+
+        const badHosts = createDefaultFestimState();
+        badHosts.run = { processes: 2, hosts: ['node1', ' node1 '] };
+        const hostsResult = validateFestimState(badHosts);
+        expect(hostsResult.issues.filter((issue) => issue.code === 'invalid-run-hosts').length).toBeGreaterThan(0);
+
+        const badShape = createDefaultFestimState();
+        (badShape as unknown as Record<string, unknown>).run = 'parallel';
+        expect(validateFestimState(badShape).issues.some((issue) => issue.code === 'invalid-run-config')).toBe(true);
     });
 
     it('validates a populated 1D case as valid', () => {
@@ -273,6 +442,7 @@ describe('FESTIM state schema', () => {
 
         const cylindrical = createValidState();
         cylindrical.mesh[0].coordinateSystem = 'cylindrical';
+        cylindrical.exports = [{ id: 1, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'flux.csv' }];
         expect(validateFestimState(cylindrical).valid).toBe(true);
     });
 
@@ -611,7 +781,7 @@ describe('FESTIM state schema', () => {
         expect(validateFestimState(gas).issues.some((issue) => issue.code === 'unsupported-gas-pressure-export')).toBe(true);
     });
 
-    it('supports drift and checkpoints, but refuses interfaces, manifolds, and external meshes', () => {
+    it('supports drift and checkpoints, and gates discontinuous sections on the problem family', () => {
         const soret = createValidState();
         soret.driftTerms.push({ id: 1, kind: 'soret', speciesId: 1, qStar: 0.2, subdomainId: 1 });
         soret.boundaryConditions.push({ id: 1, kind: 'outflow', surfaceId: 1, speciesId: 1 });
@@ -621,7 +791,7 @@ describe('FESTIM state schema', () => {
 
         const enclosure = createValidState();
         enclosure.enclosures.push({ id: 1, volumeId: 1 });
-        expect(validateFestimState(enclosure).issues.some((issue) => issue.code === 'enclosures-require-discontinuous')).toBe(true);
+        expect(validateFestimState(enclosure).issues.some((issue) => issue.code === 'enclosures.requires-discontinuous')).toBe(true);
         expect(validateFestimState(enclosure).issues.some((issue) => issue.code === 'unsupported-enclosure')).toBe(false);
 
         const iface = createValidState();
@@ -630,7 +800,9 @@ describe('FESTIM state schema', () => {
 
         const manifold = createValidState();
         manifold.subdomains[0].dim = 1;
-        expect(validateFestimState(manifold).issues.some((issue) => issue.code === 'unsupported-manifold')).toBe(true);
+        expect(validateFestimState(manifold).issues.some((issue) => issue.code === 'subdomains.manifold-requires-discontinuous')).toBe(
+            true
+        );
 
         const external = createValidState();
         (external.mesh[0] as unknown as Record<string, unknown>).kind = 'external';
@@ -656,6 +828,7 @@ describe('FESTIM state schema', () => {
             { id: 1, kind: 'volume', materialId: 1 },
             { id: 1, kind: 'surface' }
         ];
+        xdmf.exports = [{ id: 1, kind: 'SpeciesExport', speciesId: 1, subdomainId: 1, filename: 'field.vtkhdf', format: 'vtkhdf' }];
         expect(validateFestimState(xdmf).valid).toBe(true);
 
         const missing = createValidState();
@@ -684,6 +857,7 @@ describe('FESTIM state schema', () => {
 
         const spherical1d = createValidState();
         spherical1d.mesh[0].coordinateSystem = 'spherical';
+        spherical1d.exports = [{ id: 1, kind: 'Profile1D', speciesId: 1, filename: 'profile.csv' }];
         expect(validateFestimState(spherical1d).valid).toBe(true);
     });
 
@@ -828,6 +1002,124 @@ describe('FESTIM state schema', () => {
         expect(validateFestimState(pe).issues.some((issue) => issue.code === 'high-peclet')).toBe(true);
     });
 
+    it('validates stress-assisted drift fields and inert warnings', () => {
+        const outflow = { id: 2, kind: 'outflow' as const, surfaceId: 1, speciesId: 1 };
+
+        const valid = createValidState();
+        valid.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: 2e-6,
+            hydrostaticStress: { kind: 'spatial', expr: '-1e8 * x[0]', args: ['x'] }
+        });
+        valid.boundaryConditions.push(outflow);
+        expect(validateFestimState(valid).valid).toBe(true);
+
+        const missingVolume = createValidState();
+        missingVolume.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            hydrostaticStress: { kind: 'callable', expr: '-1e8 * x[0]', args: ['x'] }
+        });
+        missingVolume.boundaryConditions.push(outflow);
+        expect(validateFestimState(missingVolume).issues.some((issue) => issue.code === 'missing-partial-molar-volume')).toBe(true);
+
+        const missingStress = createValidState();
+        missingStress.driftTerms.push({ id: 1, kind: 'stress', speciesId: 1, subdomainId: 1, partialMolarVolume: 2e-6 });
+        missingStress.boundaryConditions.push(outflow);
+        expect(validateFestimState(missingStress).issues.some((issue) => issue.code === 'missing-hydrostatic-stress')).toBe(true);
+
+        const zeroVolume = createValidState();
+        zeroVolume.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: 0,
+            hydrostaticStress: { kind: 'spatial', expr: '-1e8 * x[0]', args: ['x'] }
+        });
+        zeroVolume.boundaryConditions.push(outflow);
+        expect(validateFestimState(zeroVolume).issues.some((issue) => issue.code === 'zero-velocity')).toBe(true);
+
+        const uniformStress = createValidState();
+        uniformStress.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: 2e-6,
+            hydrostaticStress: -1e8
+        });
+        uniformStress.boundaryConditions.push(outflow);
+        expect(validateFestimState(uniformStress).issues.some((issue) => issue.code === 'uniform-stress')).toBe(true);
+
+        const timeOnlyStress = createValidState();
+        timeOnlyStress.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: 2e-6,
+            hydrostaticStress: { kind: 'tCallable', expr: '-1e8 * t' }
+        });
+        timeOnlyStress.boundaryConditions.push(outflow);
+        expect(validateFestimState(timeOnlyStress).issues.some((issue) => issue.code === 'uniform-stress')).toBe(true);
+
+        const temperatureStress = createValidState();
+        temperatureStress.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: 2e-6,
+            hydrostaticStress: { kind: 'callable', expr: '-1e8 + 0.0 * T', args: ['T'] }
+        });
+        temperatureStress.boundaryConditions.push(outflow);
+        expect(validateFestimState(temperatureStress).issues.some((issue) => issue.code === 'uniform-stress')).toBe(false);
+
+        const invalidVolume = createValidState();
+        invalidVolume.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: Number.NaN,
+            hydrostaticStress: -1e8
+        });
+        invalidVolume.boundaryConditions.push(outflow);
+        expect(validateFestimState(invalidVolume).issues.some((issue) => issue.code === 'invalid-partial-molar-volume')).toBe(true);
+
+        const spatialTimeOnly = createValidState();
+        spatialTimeOnly.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 1,
+            subdomainId: 1,
+            partialMolarVolume: { kind: 'tCallable', expr: '2e-6 * x[0]' },
+            hydrostaticStress: { kind: 'spatial', expr: '-1e8 * x[0]', args: ['x'] }
+        });
+        spatialTimeOnly.boundaryConditions.push(outflow);
+        expect(validateFestimState(spatialTimeOnly).issues.some((issue) => issue.code === 'invalid-partial-molar-volume')).toBe(true);
+
+        const unknownReferences = createValidState();
+        unknownReferences.driftTerms.push({
+            id: 1,
+            kind: 'stress',
+            speciesId: 99,
+            subdomainId: 99,
+            partialMolarVolume: 2e-6,
+            hydrostaticStress: { kind: 'spatial', expr: '-1e8 * x[0]', args: ['x'] }
+        });
+        unknownReferences.boundaryConditions.push(outflow);
+        const referenceIssues = validateFestimState(unknownReferences).issues;
+        expect(referenceIssues.some((issue) => issue.code === 'unknown-species')).toBe(true);
+        expect(referenceIssues.some((issue) => issue.code === 'unknown-volume')).toBe(true);
+    });
+
     it('validates checkpoint imports and log levels', () => {
         const restart = createValidState();
         restart.initialConditions.push({
@@ -855,6 +1147,17 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(viz).issues.some((issue) => issue.code === 'viz-checkpoint-refused')).toBe(true);
 
+        const vizSource = createValidState();
+        vizSource.temperature = [
+            {
+                id: 1,
+                kind: 'checkpoint',
+                file: 'state.bp',
+                checkpointSourceFormat: 'vtx'
+            }
+        ];
+        expect(validateFestimState(vizSource).issues.some((issue) => issue.code === 'viz-checkpoint-refused')).toBe(true);
+
         const backend = createValidState();
         backend.initialConditions.push({ id: 1, kind: 'concentration', checkpoint: { filename: 'state.bp', backend: 'vtx' as 'adios2' } });
         expect(validateFestimState(backend).issues.some((issue) => issue.code === 'invalid-checkpoint-backend')).toBe(true);
@@ -866,9 +1169,128 @@ describe('FESTIM state schema', () => {
         expect(validateFestimState(log).issues.some((issue) => issue.code === 'invalid-log-level')).toBe(true);
     });
 
+    it('validates source and initial-condition checkpoint imports', () => {
+        const restart = createValidState();
+        restart.initialConditions.push({
+            id: 1,
+            kind: 'concentration',
+            volumeId: 1,
+            speciesId: 1,
+            checkpoint: { filename: 'state.h5', name: 'H', timestamp: 1, backend: 'h5py', family: 'P', order: 1, meshId: 1 }
+        });
+        restart.sources[0].checkpoint = { filename: 'source.bp', name: 'H', timestamp: 2, backend: 'adios2' };
+        const restartResult = validateFestimState(restart);
+        expect(restartResult.valid).toBe(true);
+        expect(restartResult.issues.some((issue) => issue.code === 'checkpoint-value-conflict')).toBe(true);
+
+        const missingName = createValidState();
+        missingName.initialConditions.push({
+            id: 1,
+            kind: 'concentration',
+            volumeId: 1,
+            speciesId: 1,
+            checkpoint: { filename: 'state.bp' }
+        });
+        expect(validateFestimState(missingName).issues.some((issue) => issue.code === 'missing-checkpoint-name')).toBe(true);
+
+        const mismatch = createValidState();
+        mismatch.sources[0].checkpoint = { filename: 'state.h5', name: 'H', backend: 'adios2' };
+        expect(validateFestimState(mismatch).issues.some((issue) => issue.code === 'checkpoint-backend-mismatch')).toBe(true);
+
+        const timestamp = createValidState();
+        timestamp.initialConditions.push({
+            id: 1,
+            kind: 'concentration',
+            volumeId: 1,
+            speciesId: 1,
+            checkpoint: { filename: 'state.bp', name: 'H', timestamp: -1 }
+        });
+        expect(validateFestimState(timestamp).issues.some((issue) => issue.code === 'invalid-checkpoint-timestamp')).toBe(true);
+
+        const badFile = createValidState();
+        badFile.initialConditions.push({
+            id: 1,
+            kind: 'concentration',
+            volumeId: 1,
+            speciesId: 1,
+            checkpoint: { filename: 'state.txt', name: 'H' }
+        });
+        expect(validateFestimState(badFile).issues.some((issue) => issue.code === 'invalid-checkpoint-file')).toBe(true);
+    });
+
+    it('guards export times and non-Cartesian derived quantities', () => {
+        const unsorted = createValidState();
+        unsorted.exports = [
+            {
+                id: 1,
+                kind: 'SpeciesExport',
+                speciesId: 1,
+                subdomainId: 1,
+                filename: 'field.vtkhdf',
+                format: 'vtkhdf',
+                times: [10, 1, 10]
+            }
+        ];
+        expect(validateFestimState(unsorted).issues.some((issue) => issue.code === 'exports.unsorted-times')).toBe(true);
+
+        const invalid = createValidState();
+        invalid.exports = [{ id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'field.vtkhdf', format: 'vtkhdf', times: [0, -1] }];
+        expect(validateFestimState(invalid).issues.some((issue) => issue.code === 'exports.invalid-times')).toBe(true);
+
+        const near = createValidState();
+        near.exports = [
+            {
+                id: 1,
+                kind: 'SpeciesExport',
+                speciesId: 1,
+                filename: 'field.vtkhdf',
+                format: 'vtkhdf',
+                times: [1, 1.000001]
+            }
+        ];
+        expect(validateFestimState(near).issues.some((issue) => issue.code === 'exports.near-duplicate-times')).toBe(true);
+
+        const cylindrical = createValidState();
+        cylindrical.mesh[0].coordinateSystem = 'cylindrical';
+        expect(validateFestimState(cylindrical).issues.some((issue) => issue.code === 'exports.non-cartesian-derived')).toBe(true);
+
+        const cylindricalFlux = createValidState();
+        cylindricalFlux.mesh[0].coordinateSystem = 'cylindrical';
+        cylindricalFlux.exports = [{ id: 1, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'flux.csv' }];
+        expect(validateFestimState(cylindricalFlux).issues.some((issue) => issue.code === 'exports.non-cartesian-derived')).toBe(false);
+
+        const mixedDomain = createValidDiscontinuousState();
+        mixedDomain.exports = [
+            {
+                id: 1,
+                kind: 'CustomFieldExport',
+                expression: 'x[0]',
+                filename: 'custom.vtkhdf',
+                format: 'vtkhdf',
+                subdomainId: 1,
+                times: [1, 2]
+            }
+        ];
+        const mixedIssues = validateFestimState(mixedDomain).issues;
+        expect(mixedIssues.some((issue) => issue.code === 'exports.mixed-domain-times')).toBe(true);
+        expect(mixedIssues.some((issue) => issue.code === 'exports.mixed-domain-time-expression')).toBe(false);
+
+        const timeDependent = createValidDiscontinuousState();
+        timeDependent.exports = [
+            {
+                id: 1,
+                kind: 'CustomFieldExport',
+                expression: 't * x[0]',
+                filename: 'custom.vtkhdf',
+                format: 'vtkhdf',
+                subdomainId: 1
+            }
+        ];
+        expect(validateFestimState(timeDependent).issues.some((issue) => issue.code === 'exports.mixed-domain-time-expression')).toBe(true);
+    });
+
     it('validates enclosures with a discontinuous problem and gas species', () => {
-        const state = createValidState();
-        state.problemKind = 'discontinuous';
+        const state = createValidDiscontinuousState();
         state.gasSpecies = [{ id: 1, name: 'H2', initialPressure: 1e5 }];
         state.enclosures = [
             {
@@ -883,14 +1305,12 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(state).valid).toBe(true);
 
-        const badVolume = createValidState();
-        badVolume.problemKind = 'discontinuous';
+        const badVolume = createValidDiscontinuousState();
         badVolume.gasSpecies = [{ id: 1, name: 'H2' }];
         badVolume.enclosures = [{ id: 1, volume: 0, speciesIds: [1], temperature: 500, openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }] }];
         expect(validateFestimState(badVolume).issues.some((issue) => issue.code === 'invalid-enclosure-volume')).toBe(true);
 
-        const noSpecies = createValidState();
-        noSpecies.problemKind = 'discontinuous';
+        const noSpecies = createValidDiscontinuousState();
         noSpecies.enclosures = [{ id: 1, volume: 1e-3, temperature: 500, openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }] }];
         expect(validateFestimState(noSpecies).issues.some((issue) => issue.code === 'missing-gas-species')).toBe(true);
     });
@@ -902,10 +1322,9 @@ describe('FESTIM state schema', () => {
             { id: 1, volume: 1e-3, speciesIds: [1], temperature: 500, openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }] }
         ];
         continuous.settings.transient = true;
-        expect(validateFestimState(continuous).issues.some((issue) => issue.code === 'enclosures-require-discontinuous')).toBe(true);
+        expect(validateFestimState(continuous).issues.some((issue) => issue.code === 'enclosures.requires-discontinuous')).toBe(true);
 
-        const probe = createValidState();
-        probe.problemKind = 'discontinuous';
+        const probe = createValidDiscontinuousState();
         probe.runtimeCapabilities = { hasRealFunctionSpace: false };
         probe.gasSpecies = [{ id: 1, name: 'H2' }];
         probe.enclosures = [{ id: 1, volume: 1e-3, speciesIds: [1], temperature: 500, openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }] }];
@@ -913,8 +1332,7 @@ describe('FESTIM state schema', () => {
     });
 
     it('checks enclosure contact surfaces and area measurability', () => {
-        const state = createValidState();
-        state.problemKind = 'discontinuous';
+        const state = createValidDiscontinuousState();
         state.settings.transient = true;
         state.gasSpecies = [{ id: 1, name: 'H2' }];
         state.enclosures = [
@@ -922,8 +1340,7 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(state).issues.some((issue) => issue.code === 'unknown-contact-surface')).toBe(true);
 
-        const listForm = createValidState();
-        listForm.problemKind = 'discontinuous';
+        const listForm = createValidDiscontinuousState();
         listForm.settings.transient = true;
         listForm.gasSpecies = [{ id: 1, name: 'H2' }];
         listForm.enclosures = [
@@ -931,8 +1348,7 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(listForm).issues.some((issue) => issue.code === 'missing-surface-areas')).toBe(true);
 
-        const dictForm = createValidState();
-        dictForm.problemKind = 'discontinuous';
+        const dictForm = createValidDiscontinuousState();
         dictForm.settings.transient = true;
         dictForm.gasSpecies = [{ id: 1, name: 'H2' }];
         dictForm.enclosures = [
@@ -949,8 +1365,7 @@ describe('FESTIM state schema', () => {
     });
 
     it('enforces steady-determined pressures and enclosure connections', () => {
-        const loneFlow = createValidState();
-        loneFlow.problemKind = 'discontinuous';
+        const loneFlow = createValidDiscontinuousState();
         loneFlow.settings.transient = false;
         loneFlow.gasSpecies = [{ id: 1, name: 'H2' }];
         loneFlow.enclosures = [
@@ -958,8 +1373,7 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(loneFlow).issues.some((issue) => issue.code === 'undetermined-pressure')).toBe(true);
 
-        const pumpDetermined = createValidState();
-        pumpDetermined.problemKind = 'discontinuous';
+        const pumpDetermined = createValidDiscontinuousState();
         pumpDetermined.settings.transient = false;
         pumpDetermined.gasSpecies = [{ id: 1, name: 'H2' }];
         pumpDetermined.enclosures = [
@@ -967,8 +1381,7 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(pumpDetermined).valid).toBe(true);
 
-        const badConnection = createValidState();
-        badConnection.problemKind = 'discontinuous';
+        const badConnection = createValidDiscontinuousState();
         badConnection.settings.transient = true;
         badConnection.gasSpecies = [{ id: 1, name: 'H2' }];
         badConnection.enclosures = [
@@ -984,8 +1397,7 @@ describe('FESTIM state schema', () => {
     });
 
     it('requires weak enforcement with a penalty for gas-coupled Henry and Sieverts pressures', () => {
-        const coupled = createValidState();
-        coupled.problemKind = 'discontinuous';
+        const coupled = createValidDiscontinuousState();
         coupled.settings.transient = true;
         coupled.gasSpecies = [{ id: 1, name: 'H2' }];
         coupled.enclosures = [
@@ -1011,8 +1423,7 @@ describe('FESTIM state schema', () => {
         });
         expect(validateFestimState(coupled).valid).toBe(true);
 
-        const strong = createValidState();
-        strong.problemKind = 'discontinuous';
+        const strong = createValidDiscontinuousState();
         strong.settings.transient = true;
         strong.gasSpecies = [{ id: 1, name: 'H2' }];
         strong.enclosures = [
@@ -1036,8 +1447,7 @@ describe('FESTIM state schema', () => {
         });
         expect(validateFestimState(strong).issues.some((issue) => issue.code === 'missing-penalty')).toBe(true);
 
-        const surface = createValidState();
-        surface.problemKind = 'discontinuous';
+        const surface = createValidDiscontinuousState();
         surface.settings.transient = true;
         surface.gasSpecies = [{ id: 1, name: 'H2' }];
         surface.enclosures = [
@@ -1065,8 +1475,7 @@ describe('FESTIM state schema', () => {
     });
 
     it('refuses space-dependent enclosed scalars and checks gas-constant and repeated species', () => {
-        const spatial = createValidState();
-        spatial.problemKind = 'discontinuous';
+        const spatial = createValidDiscontinuousState();
         spatial.settings.transient = true;
         spatial.gasSpecies = [{ id: 1, name: 'H2' }];
         spatial.enclosures = [
@@ -1080,8 +1489,7 @@ describe('FESTIM state schema', () => {
         ];
         expect(validateFestimState(spatial).issues.some((issue) => issue.code === 'enclosed-value-space-time')).toBe(true);
 
-        const repeated = createValidState();
-        repeated.problemKind = 'discontinuous';
+        const repeated = createValidDiscontinuousState();
         repeated.settings.transient = true;
         repeated.gasSpecies = [{ id: 1, name: 'H2' }];
         repeated.enclosures = [
@@ -1089,5 +1497,230 @@ describe('FESTIM state schema', () => {
             { id: 2, volume: 1e-3, speciesIds: [1], temperature: 500, openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }] }
         ];
         expect(validateFestimState(repeated).issues.some((issue) => issue.code === 'gas-species-shared')).toBe(true);
+    });
+});
+
+/** A valid discontinuous fixture with an interface, a point manifold, and an enclosure. */
+function createDiscontinuousFixture() {
+    const state = createDefaultFestimState();
+    state.mesh.push({ id: 1, kind: 'mesh1d', coordinateSystem: 'cartesian', vertices: [0, 0.5, 1] });
+    state.materials.push({ id: 1, name: 'W', d0: 1e-10, eD: 0.5, solubilityLaw: 'sievert', kS0: 1e20, eKS: 0.3 });
+    state.subdomains.push(
+        { id: 1, kind: 'volume', borders: [0, 0.5], materialId: 1 },
+        { id: 2, kind: 'volume', borders: [0.5, 1], materialId: 1 },
+        { id: 3, kind: 'volume', dim: 0, x: 0.75, materialId: 1 },
+        { id: 1, kind: 'surface', x: 0 },
+        { id: 2, kind: 'surface', x: 1 }
+    );
+    state.species.push({ id: 1, name: 'H', mobile: true, subdomains: [1, 2] });
+    state.sources.push({ id: 1, kind: 'particle', volumeId: 1, speciesId: 1, value: 0 });
+    state.temperature.push({ id: 1, kind: 'constant', value: 500 });
+    state.settings.transient = true;
+    state.settings.finalTime = 10;
+    state.settings.stepsize = { initialValue: 0.5 };
+    state.interfaces.push({ id: 4, subdomains: [1, 2], method: 'penalty', penaltyTerm: 10, mode: 'lte' });
+    state.gasSpecies = [{ id: 1, name: 'H2', initialPressure: 1e5 }];
+    state.enclosures.push({
+        id: 1,
+        volume: 1e-3,
+        speciesIds: [1],
+        temperature: 500,
+        surfaces: [{ surfaceId: 1, area: 1e-4 }],
+        openings: [{ kind: 'pump', pumpingSpeed: 1e-4 }]
+    });
+    state.problemKind = 'discontinuous';
+    return state;
+}
+
+describe('FESTIM problem-family validation', () => {
+    it.each([
+        {
+            label: 'continuous with an enclosure',
+            build: () => {
+                const state = createValidState();
+                state.enclosures.push({ id: 1, volumeId: 1 });
+                return state;
+            },
+            code: 'enclosures.requires-discontinuous'
+        },
+        {
+            label: 'continuous with an interface',
+            build: () => {
+                const state = createValidState();
+                state.interfaces.push({ id: 1, subdomains: [1, 1] });
+                return state;
+            },
+            code: 'interfaces.requires-discontinuous'
+        },
+        {
+            label: 'continuous with a manifold dim',
+            build: () => {
+                const state = createValidState();
+                state.subdomains[0].dim = 1;
+                return state;
+            },
+            code: 'subdomains.manifold-requires-discontinuous'
+        },
+        {
+            label: 'continuous with a species restriction',
+            build: () => {
+                const state = createValidState();
+                state.species[0].subdomains = [1];
+                return state;
+            },
+            code: 'species.subdomains-require-discontinuous'
+        },
+        {
+            label: 'continuous with an implicit-species restriction',
+            build: () => {
+                const state = createValidState();
+                state.implicitSpecies = [{ id: 1, n: 1e23, subdomains: [1] }];
+                return state;
+            },
+            code: 'implicitSpecies.subdomains-require-discontinuous'
+        },
+        {
+            label: 'change of variable',
+            build: () => {
+                const state = createValidState();
+                (state as unknown as Record<string, unknown>).problemKind = 'changevar';
+                return state;
+            },
+            code: 'problem.changevar-refused'
+        },
+        {
+            label: 'discontinuous without species subdomains',
+            build: () => {
+                const state = createValidState();
+                state.problemKind = 'discontinuous';
+                return state;
+            },
+            code: 'species.subdomains-required'
+        },
+        {
+            label: 'discontinuous with empty species subdomains',
+            build: () => {
+                const state = createValidDiscontinuousState();
+                state.species[0].subdomains = [];
+                return state;
+            },
+            code: 'species.subdomains-required'
+        },
+        {
+            label: 'discontinuous with duplicate species subdomains',
+            build: () => {
+                const state = createValidDiscontinuousState();
+                state.species[0].subdomains = [1, 1];
+                return state;
+            },
+            code: 'species.subdomains-duplicate'
+        },
+        {
+            label: 'discontinuous with unknown species subdomains',
+            build: () => {
+                const state = createValidDiscontinuousState();
+                state.species[0].subdomains = [99];
+                return state;
+            },
+            code: 'species.subdomains-unknown'
+        },
+        {
+            label: 'discontinuous without implicit-species subdomains',
+            build: () => {
+                const state = createValidDiscontinuousState();
+                state.implicitSpecies = [{ id: 1, n: 1e23 }];
+                return state;
+            },
+            code: 'implicitSpecies.subdomains-required'
+        },
+        {
+            label: 'drift on a point manifold',
+            build: () => {
+                const state = createDiscontinuousFixture();
+                state.driftTerms.push({ id: 1, kind: 'soret', speciesId: 1, qStar: 0.2, subdomainId: 3 });
+                return state;
+            },
+            code: 'drift.terms.point-manifold'
+        },
+        {
+            label: 'manifold id sharing the facet namespace',
+            build: () => {
+                const state = createDiscontinuousFixture();
+                state.subdomains.push({ id: 2, kind: 'volume', dim: 0, x: 0.25 });
+                return state;
+            },
+            code: 'subdomains.facet-duplicate'
+        },
+        {
+            label: 'interface id sharing the facet namespace',
+            build: () => {
+                const state = createDiscontinuousFixture();
+                state.interfaces = [{ id: 1, subdomains: [1, 2], method: 'penalty', penaltyTerm: 10, mode: 'lte' }];
+                return state;
+            },
+            code: 'subdomains.facet-duplicate'
+        }
+    ])('$label', ({ build, code }) => {
+        expect(validateFestimState(build()).issues.some((issue) => issue.code === code)).toBe(true);
+    });
+
+    it('accepts a valid discontinuous fixture with an interface, a point manifold, and an enclosure', () => {
+        const result = validateFestimState(createDiscontinuousFixture());
+        expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+        expect(result.valid).toBe(true);
+    });
+
+    it('accepts a restricted species whose volumes exist', () => {
+        const state = createDiscontinuousFixture();
+        state.species[0].subdomains = [1];
+        expect(validateFestimState(state).valid).toBe(true);
+    });
+
+    it('applies codimension rules for 1D, 2D, and 3D meshes', () => {
+        const volumeAllowed: Record<number, number[]> = { 1: [1, 0], 2: [2, 1], 3: [3, 2] };
+        const surfaceAllowed: Record<number, number[]> = { 1: [0], 2: [1, 0], 3: [2, 1] };
+        const buildState = (meshDim: number, kind: 'volume' | 'surface', dim: number) => {
+            const state = createDefaultFestimState();
+            state.mesh = [{ id: 1, kind: 'dolfinx', dolfinxMesh: 'mesh', coordinateSystem: 'cartesian', meshDimension: meshDim }];
+            state.subdomains =
+                kind === 'volume'
+                    ? [{ id: 1, kind: 'volume', dim }]
+                    : [
+                          { id: 1, kind: 'volume' },
+                          { id: 2, kind: 'surface', dim }
+                      ];
+            return state;
+        };
+        for (const meshDim of [1, 2, 3]) {
+            for (const dim of [0, 1, 2, 3]) {
+                const volumeHasCodimError = validateFestimState(buildState(meshDim, 'volume', dim)).issues.some(
+                    (issue) => issue.code === 'subdomains.codim' || issue.code === 'subdomains.dim-negative'
+                );
+                expect(volumeHasCodimError, `volume dim=${dim} on ${meshDim}D`).toBe(!volumeAllowed[meshDim].includes(dim));
+                const surfaceHasCodimError = validateFestimState(buildState(meshDim, 'surface', dim)).issues.some(
+                    (issue) => issue.code === 'subdomains.codim' || issue.code === 'subdomains.dim-negative'
+                );
+                expect(surfaceHasCodimError, `surface dim=${dim} on ${meshDim}D`).toBe(!surfaceAllowed[meshDim].includes(dim));
+            }
+        }
+    });
+
+    it('rejects a point manifold once the mesh dimension exceeds one', () => {
+        const state = createDiscontinuousFixture();
+        state.mesh = [{ id: 1, kind: 'dolfinx', dolfinxMesh: 'mesh', coordinateSystem: 'cartesian', meshDimension: 3 }];
+        state.subdomains = state.subdomains.filter((entry) => entry.id !== 3 || entry.kind === 'surface');
+        state.subdomains.push({ id: 3, kind: 'volume', dim: 0 });
+        const result = validateFestimState(state);
+        expect(result.issues.some((issue) => issue.code === 'subdomains.codim')).toBe(true);
+    });
+
+    it('counts a manifold surface once in the facet namespace', () => {
+        const unique = createDiscontinuousFixture();
+        unique.subdomains.push({ id: 5, kind: 'surface', dim: 0, x: 0.25 });
+        expect(validateFestimState(unique).issues.some((issue) => issue.code === 'subdomains.facet-duplicate')).toBe(false);
+
+        const collision = createDiscontinuousFixture();
+        collision.subdomains.push({ id: 4, kind: 'surface', dim: 0, x: 0.25 });
+        expect(validateFestimState(collision).issues.some((issue) => issue.code === 'subdomains.facet-duplicate')).toBe(true);
     });
 });

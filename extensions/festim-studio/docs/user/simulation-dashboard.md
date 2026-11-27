@@ -30,21 +30,21 @@ The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable 
 
 ### Tabs
 
-| Tab                     | What It Covers                                                                                                              |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Mesh**                | 1D vertices and presets, disconnected blocks, 2D/3D XDMF/DOLFINx ingestion, coordinate system, 1D volume/surface subdomains |
-| **Materials**           | Single or per-species Arrhenius materials, solubility law, thermal triple, fusion library                                   |
-| **Species & Reactions** | Mobile/immobile species, implicit species, `Trap` builder, all four reaction classes                                        |
-| **Sources & ICs**       | Particle/heat sources (constant, implantation, expression, species-dependent), initial concentrations/temperatures          |
-| **Boundary Conditions** | All eight boundary-condition classes with pressure dispatch and weak-enforcement penalty                                    |
-| **Drift**               | Soret, electromigration, and advection terms (divergence form, `Pe` advisory, `OutflowBC` outlet hint)                      |
-| **Temperature & Heat**  | Analytic temperature presets, standalone heat problem, steady handoff, coupled transient                                    |
-| **Enclosures**          | Gas enclosures, gas species, surfaces (list/dict), pump/reservoir/flow/connection openings                                  |
-| **Interfaces**          | LTE penalty/Nitsche coupling, `InterfaceReaction` kinetics with detailed-balance pre-flight                                 |
-| **Manifolds**           | Codim-1 manifold volumes, codim-2 boundaries, bulk↔manifold exchange builder                                                |
-| **Settings**            | Solver tolerances, transient time, element degrees, convergence criterion, stepsize, PETSc passthrough                      |
-| **Exports**             | Full derived suite, custom quantities/fields, reaction rates, field files, 1D profile (GasPressure disabled)                |
-| **Results**             | Export inventory (read-only), serial run/stop, log tail, CSV/profile chart, `model.py` preview                              |
+| Tab                     | What It Covers                                                                                                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Mesh**                | 1D vertices and presets, disconnected blocks, 2D/3D XDMF/DOLFINx ingestion, coordinate system, 1D volume/surface subdomains                                                                                        |
+| **Materials**           | Single or per-species Arrhenius materials, solubility law, thermal triple, fusion library                                                                                                                          |
+| **Species & Reactions** | Mobile/immobile species with volume-subdomain restrictions, implicit species, `Trap` builder, all four reaction classes                                                                                            |
+| **Sources & ICs**       | Particle/heat sources (constant, implantation, expression, species-dependent, checkpoint), initial concentrations/temperatures (constant, spatial, species-dependent, checkpoint)                                  |
+| **Boundary Conditions** | All eight boundary-condition classes with pressure dispatch and weak-enforcement penalty                                                                                                                           |
+| **Drift**               | Soret, electromigration, stress-assisted, and advection terms (divergence form, `Pe` advisory, `OutflowBC` outlet hint)                                                                                            |
+| **Temperature & Heat**  | Analytic temperature presets, checkpoint import, standalone heat problem, steady handoff, coupled transient                                                                                                        |
+| **Enclosures**          | Gas enclosures, gas species, surfaces (list/dict), pump/reservoir/flow/connection openings                                                                                                                         |
+| **Interfaces**          | LTE penalty/Nitsche coupling, `InterfaceReaction` kinetics with detailed-balance pre-flight                                                                                                                        |
+| **Manifolds**           | Codim-1 manifold volumes, codim-1 point manifolds on 1D meshes, codim-2 boundaries, bulk↔manifold exchange builder                                                                                                 |
+| **Settings**            | Problem family (continuous/discontinuous), constant/time-dependent tolerances, transient time, element degrees, convergence criterion, full adaptive stepsize, milestones, export-time matching, PETSc passthrough |
+| **Exports**             | Full derived suite, custom quantities/fields, reaction rates, field files with export times, 1D profile (GasPressure disabled)                                                                                     |
+| **Results**             | Execution controls (MPI processes and hosts), export inventory (read-only), run/stop, log tail, CSV/profile chart, `model.py` preview                                                                              |
 
 ### Narrow Panels
 
@@ -97,7 +97,7 @@ The **From CAD** section is the one-click handoff:
 - **Mesh active CAD document** runs nuke-cad’s **Mesh for FESTIM (XDMF)** action, builds the FEM volume/facet pair, and opens the result here as a new project.
 - **Import CAD mesh…** reads a `<stem>.festim-mesh.json` manifest written beside a previous XDMF pair (also available as **Tools → FESTIM Studio → Import CAD Mesh…**).
 
-Either path creates a **scaffold**: the `MeshFromXDMF` source, one volume subdomain per volume tag, one surface subdomain per facet tag, region links, a mobile `H` species, a 573 K constant temperature, zero initial concentration per volume, and `hydrogen.vtkhdf` plus `hydrogen_inventory.csv` exports. Assign materials, boundary conditions, and sources, then run; the artifact chip opens the field in the native VTK viewer. Named CAD surfaces become surface subdomains; when the CAD manifest names none, the mesh carries one `exterior` surface subdomain covering every boundary face, so a boundary condition is always authorable. The **3D layered component** starter uses the same path with a bundled mesh and a complete two-material permeation case.
+Either path creates a **scaffold**: the `MeshFromXDMF` source, one volume subdomain per volume tag, one surface subdomain per facet tag, region links, a mobile `H` species, a 573 K constant temperature, zero initial concentration per volume, and `hydrogen.vtkhdf` plus `hydrogen_inventory.csv` exports. Assign materials, boundary conditions, and sources, then run; the artifact chip opens the field in the native VTK viewer. Named CAD surfaces become surface subdomains, so a front surface and a back surface take independent boundary conditions (for example a fixed concentration on the plasma side and a particle flux on the coolant side); the region links keep the CAD selector names next to each subdomain id. When the CAD manifest names none, the mesh carries one `exterior` surface subdomain covering every boundary face, so a boundary condition is always authorable; `exterior` is never mixed with named surfaces. A declared surface the mesher did not emit is reported as a warning instead of disappearing from the scaffold. The **3D layered component** starter uses the same path with a bundled mesh and a complete two-material permeation case.
 
 ![FESTIM Mesh tab for the 3D layered component with the From CAD actions and project-relative XDMF volume and facet files](images/festim-cad-mesh.png)
 
@@ -121,6 +121,8 @@ Materials author as single-species floats or per-species dict maps (keyed by spe
 
 A mobile species diffuses with the material `D`; an immobile species evolves only via reactions and sources. An **implicit species** carries the empty trap-site density `n` (float or `x`/`t` callable) and obeys no transport equation. Its **Others** field lists the trapped species subtracted from `n`; leave it empty for a constant site density. The **Trap** builder (mobile species, `k_0`/`E_k`/`p_0`/`E_p`, `n`, volume) writes the explicit triplet — immobile species, implicit species, Arrhenius reaction.
 
+In the **discontinuous** problem family each species and implicit species carries a **Volume subdomains** picker. Switching the family fills every empty list with all volume ids; a species needs at least one volume, and **Use all volumes** restores the full list after a clear. The continuous family hides the picker and validation flags any leftover restriction. Selection is by volume `id`, never by label.
+
 ### Reactions
 
 | Class                 | Fields                                                                                          |
@@ -138,15 +140,30 @@ Duplicate reactants mean stoichiometry: listing a species twice squares its rate
 
 ### Particle sources
 
-Pick a **Constant**, an **Implantation Gaussian** (`phi`, `Rp`, `sigma` → `phi/(sigma sqrt(2 pi)) exp(-((x-Rp)/sigma)^2/2)` emitted with `ufl`), a **Spatial expression** (`ufl` operators), or a **Species-dependent value** (species pick + contribution).
+Pick a **Constant**, an **Implantation Gaussian** (`phi`, `Rp`, `sigma` → `phi/(sigma sqrt(2 pi)) exp(-((x-Rp)/sigma)^2/2)` emitted with `ufl`), a **Spatial expression** (`ufl` operators), a **Species-dependent value** (species pick + contribution), or a **Checkpoint import** (`read_function_from_file`). `ParticleSource` accepts a `fem.Function` value, so a checkpoint takes precedence over the stored constant/expression/implantation; keeping both shows a precedence warning.
+
+**From OpenMC** opens the preview/apply handoff for tally means and a same-mesh checkpoint temperature; see [OpenMC Handoff](openmc-handoff.md).
 
 ### Heat sources
 
-A volumetric value (W/m³) plus an optional spatial expression. Temperature-dependent values are rejected.
+A volumetric value (W/m³), an optional spatial expression, or a checkpoint import. Temperature-dependent values are rejected. `HeatSource` also accepts a `fem.Function`, so the checkpoint value is emitted as the source value.
 
 ### Initial conditions
 
-**Concentration** and **temperature** entries accept constants, spatial expressions (`x`/`T` only, `t` rejected), and species-dependent values. Temperature accepts `x` only.
+**Concentration** and **temperature** entries pick one **Value source**: a constant, a spatial expression (`x`/`T` only, `t` rejected), a species-dependent value (concentration only), or a **Checkpoint import**. The checkpoint writes `condition.checkpoint` and takes precedence over the stored `value`; setting both warns because exactly one source is active. Temperature accepts `x` only. Initial-condition and source checkpoints require the stored function name (the species name for concentration restarts).
+
+### Checkpoint imports
+
+The shared editor reads a restart field with `read_function_from_file`:
+
+| Field               | Behavior                                                                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Checkpoint file** | `.bp` or `.h5`, project-relative or absolute; **Browse…** opens a native picker. Visualisation formats (`.vtx`/`.vtkhdf`/`.xdmf`) are refused because they store mesh-node values, not a dofmap.    |
+| **Mesh**            | **Same mesh** by default (uses the case mesh). Picking another mesh interpolates the checkpoint with `read_function_from_file(..., mesh=...)` and warns that the checkpoint mesh must be available. |
+| **Backend**         | `adios2` for `.bp`, `h5py` for `.h5`; the filename sets it, and a mismatch is reported.                                                                                                             |
+| **Advanced**        | Stored name (`f` for temperature), timestamp (s, finite ≥ 0), function-space family (`P`), order, and the read-only source format.                                                                  |
+
+**Clear checkpoint** returns the owner to its non-checkpoint value source. Boundary-condition classes (`FixedConcentrationBC`, `ParticleFluxBC`, the flux/Dirichlet family) do not accept a checkpoint: their constructors convert a constant or callable, not a `fem.Function`, so the option stays out of the BC editor.
 
 ---
 
@@ -173,13 +190,16 @@ A value picks **Constant**, **Time-dependent (t-only)**, **Spatial (x/T, ufl)**,
 
 Drift terms assemble in **divergence form** (`J = -D ∇c + c v`); flux boundary conditions constrain the total flux, untagged boundaries are no-flux, and outlets carry the species out with an **`OutflowBC`** (the tab flags a missing outlet).
 
-| Class                    | Fields                                                                                                                                                                                                                                                                      |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **SoretTerm**            | Species, subdomain, `Q*` (eV) as a constant or an `x`/`t`/`T` callable (`v = -D Q*/k_B T² ∇T`); warns when `T` is spatially uniform (the term vanishes) or when `Q* = 0` (zero drift velocity).                                                                             |
-| **ElectromigrationTerm** | Species, subdomain, charge `z` (`+1` for a proton, `-1` for an electron), potential `φ` (V) as a constant or an `x`/`t`/`T` callable (`v = -z D/k_B T ∇φ`); warns for a spatially uniform potential or `z = 0`.                                                             |
-| **AdvectionTerm**        | Species, subdomain, velocity as an uploaded `fem.Function` or exactly-`callable(t)` (x-bearing callables are refused), `velocityMagnitude` (m/s) feeding the cell Peclet `Pe = \|v\| h/D` advisory (refine where `Pe` is large — no stabilisation), zero-velocity warnings. |
+| Class                    | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SoretTerm**            | Species, subdomain, `Q*` (eV) as a constant or an `x`/`t`/`T` callable (`v = -D Q*/k_B T² ∇T`); warns when `T` is spatially uniform (the term vanishes) or when `Q* = 0` (zero drift velocity).                                                                                                                                                                                                                                                                                                                                                |
+| **ElectromigrationTerm** | Species, subdomain, charge `z` (`+1` for a proton, `-1` for an electron), potential `φ` (V) as a constant or an `x`/`t`/`T` callable (`v = -z D/k_B T ∇φ`); warns for a spatially uniform potential or `z = 0`.                                                                                                                                                                                                                                                                                                                                |
+| **StressDriftTerm**      | Species, subdomain, partial molar volume `V_H` (m³/mol) and hydrostatic stress `σ_h` (Pa, positive in tension) as constants or `x`/`t`/`T` callables (`v = D V_H/(R T) ∇σ_h`); warns for `V_H = 0` and for a constant (uniform) stress, which has no gradient and makes the term inert. FESTIM does not solve mechanics: supply `σ_h` from a separate mechanics solve on the same mesh, or as a callable; a computed `fem.Function` is assigned in the script before `initialise()` because the schema stores the constant/callable form only. |
+| **AdvectionTerm**        | Species, subdomain, velocity as an uploaded `fem.Function` or exactly-`callable(t)` (x-bearing callables are refused), `velocityMagnitude` (m/s) feeding the cell Peclet `Pe = \|v\| h/D` advisory (refine where `Pe` is large — no stabilisation), zero-velocity warnings.                                                                                                                                                                                                                                                                    |
 
 The **Add** dialog opens the right editor per drift class and can also append the matching `OutflowBC` outlet. The deprecated `advectionTerms` alias is kept and merged at codegen with a warning.
+
+Stress-assisted drift uses a **supplied** hydrostatic stress field: FESTIM does not solve mechanics. Compute the stress in a separate solve on the same mesh and pass its hydrostatic part, or give a constant/`x`/`t`/`T` callable. The schema keeps the constant/callable form; to use a computed `dolfinx.fem.Function`, assign it in the generated script before `initialise()`. The class requires `festim 2.2` or newer.
 
 ---
 
@@ -187,7 +207,7 @@ The **Add** dialog opens the right editor per drift class and can also append th
 
 ### Analytic temperature
 
-Presets: **Constant** (K), **Spatial + time (x + t)** (for example `573 + 100 * x[0]`), **Conditional step** (for example `ufl.conditional(t < 100, 573, 773)`). Spatial forms use `ufl` operators; only `t`-only forms may use Python conditionals. A **checkpoint file** feeds `read_function_from_file` restart input.
+Presets: **Constant** (K), **Spatial + time (x + t)** (for example `573 + 100 * x[0]`), **Conditional step** (for example `ufl.conditional(t < 100, 573, 773)`), and **Checkpoint import** (`read_function_from_file`). Spatial forms use `ufl` operators; only `t`-only forms may use Python conditionals. The checkpoint route uses the shared editor above: the stored name defaults to `f` (the heat solution), the mesh defaults to the case mesh, and the advanced timestamp/family/order must match the checkpoint export. An empty file is reported as `missing-checkpoint-file`, and a visualisation filename is refused.
 
 ### Standalone heat problem
 
@@ -195,7 +215,7 @@ The `HeatTransferProblem` solves T on its own (degree-1, read-only). Sources acc
 
 ### Steady handoff and coupled transient
 
-Steady handoff passes `heat.u` to the hydrogen job on the same mesh; a mismatched mesh is refused with the `read_function_from_file` pointer. The **coupled transient** problem runs sequentially per step with equal final times and `dt = min(dt_heat, dt_hydrogen)`; matching meshes share `heat.u`, non-matching meshes interpolate with `nmm_interpolate` (emits `coupled_model.py`). `HydrogenTransportProblemDiscontinuous` / `…DiscontinuousChangeVar` stay an explained boundary.
+Steady handoff passes `heat.u` to the hydrogen job on the same mesh; a mismatched mesh is refused with the `read_function_from_file` pointer. The **coupled transient** problem runs sequentially per step with equal final times and `dt = min(dt_heat, dt_hydrogen)`; matching meshes share `heat.u`, non-matching meshes interpolate with `nmm_interpolate` (emits `coupled_model.py`). The coupled run stays on the continuous `HydrogenTransportProblem`; the discontinuous families are refused there with an explanation.
 
 ---
 
@@ -216,7 +236,9 @@ An **Enclosure** solves each gas pressure `P` as one global DOF,
 
 The tab carries a banner: enclosures belong to the discontinuous problem
 family and need dolfinx ≥ 0.11 (real function spaces); the run probes
-`dolfinx.__version__` at runtime instead of version-string parsing. A
+`dolfinx.__version__` at runtime instead of version-string parsing. While the
+case is continuous, the top notice warns and offers **Switch to
+discontinuous**; after the switch it confirms the family. A
 steady case with a lone `PrescribedFlowRate` opening shows a finding —
 steady state there leaves the pressure undetermined (`ValueError`) — until
 a pump or reservoir opening is added. Surfaces coupled to a live gas
@@ -233,7 +255,8 @@ penalty (Boundary Conditions).
 | **InterfaceReaction** | Reactants on the first subdomain, products on the second; `k_plus` / `k_minus` with the detailed-balance pre-flight (the ratio must match the two solubilities or equilibrium is never reached); duplicate species in a side list are squared. |
 
 Surface kinetics on a boundary surface stay `SurfaceReactionBC` (Boundary
-Conditions): an interface always couples two volumes.
+Conditions): an interface always couples two volumes. The top notice offers
+**Switch to discontinuous** while the case is continuous.
 
 ---
 
@@ -242,31 +265,67 @@ Conditions): an interface always couples two volumes.
 Codim-1 `VolumeSubdomain(dim = mesh_dim-1)` volumes carry tangential
 transport (the normal drift component is ignored); codim-2
 `SurfaceSubdomain(dim = mesh_dim-2)` boundaries only accept
-`FixedConcentrationBC` / `OutflowBC`. A manifold must sit wholly interior
-or wholly exterior; without a codim-2 boundary (`ft=None`) manifold ends
-get natural zero-flux and Dirichlet is refused. **Bulk↔manifold exchange**
-builds the coupled pair — a bulk-side `ParticleFluxBC` plus a
-manifold-side `ParticleSource` with `species_dependent_value` (`c_bulk` /
-`c_man`) — converting flux (H/m²/s) to a volumetric source (H/m³/s) with
-`J/λ`; manifold species may be areal or line densities. Inside the
-discontinuous problem only integral exports run on manifolds, and a
-manifold never shares facets with an interface.
+`FixedConcentrationBC` / `OutflowBC`. On a 1D mesh the codim-1 manifold is a
+**point manifold** (`dim = 0`): it carries storage, sources, reactions, and
+exchange but no tangential transport, so drift terms on it are refused. A
+manifold must sit wholly interior or wholly exterior; without a codim-2
+boundary (`ft=None`) manifold ends get natural zero-flux and Dirichlet is
+refused. **Bulk↔manifold exchange** builds the coupled pair — a bulk-side
+`ParticleFluxBC` plus a manifold-side `ParticleSource` with
+`species_dependent_value` (`c_bulk` / `c_man`) — converting flux (H/m²/s) to
+a volumetric source (H/m³/s) with `J/λ`; manifold species may be areal or
+line densities. Inside the discontinuous problem only integral exports run
+on manifolds, and a manifold never shares facets with an interface. The top
+notice offers **Switch to discontinuous** while the case is continuous.
 
 ---
 
 ## Settings Tab
 
-| Setting                    | Meaning                                                                                             |
-| -------------------------- | --------------------------------------------------------------------------------------------------- |
-| **atol** / **rtol**        | Absolute/relative tolerances. `1e10`/`1e-10` is a common starting point for tritium concentrations. |
-| **maxIterations**          | Maximum nonlinear iterations per step.                                                              |
-| **Transient / Final time** | Transient problems require a final time (s).                                                        |
-| **Stepsize initial value** | First timestep (s). Adaptive growth/cutback stays outside this editor.                              |
-| **Element degree**         | Finite-element degree (1 by default).                                                               |
-| **Immobile element**       | Immobile-species element (`CG` default, `DG` / `P→CG` supported).                                   |
-| **Convergence criterion**  | SNES test (`residual` default, `incremental` supported).                                            |
-| **Show progress bar**      | Maps to `show_progress_bar`; streams the run log tail in Results while the job runs.                |
-| **PETSc options**          | Validated JSON passthrough (string/number/boolean values). Empty means curated defaults.            |
+| Setting                      | Meaning                                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Problem family**           | `Continuous (HydrogenTransportProblem)` or `Discontinuous (HydrogenTransportProblemDiscontinuous)`.                                              |
+| **atol** / **rtol**          | Absolute/relative tolerances as a constant or **Time-dependent (t-only)** expression. `1e10`/`1e-10` is a common starting point.                 |
+| **maxIterations**            | Maximum nonlinear iterations per step.                                                                                                           |
+| **Transient / Final time**   | Transient problems require a final time (s).                                                                                                     |
+| **Stepsize initial value**   | First timestep (s).                                                                                                                              |
+| **Growth factor**            | Adaptive growth factor; must be greater than 1.                                                                                                  |
+| **Cutback factor**           | Adaptive cutback factor; must satisfy 0 < value < 1.                                                                                             |
+| **Target Newton iterations** | Newton iterations the controller aims for; above it cuts back, below it grows.                                                                   |
+| **Maximum stepsize**         | Optional upper bound: enable **Limit maximum stepsize**, then set a constant (>= the initial value) or a **Time-dependent (t-only)** expression. |
+| **Milestones**               | Comma-separated positive times, sorted and deduplicated. Adaptive export `times` are added automatically without duplicates.                     |
+| **Milestone tolerance**      | `numpy.isclose` relative tolerance for hitting milestones (`> 0`, default `1e-5`); tighten it when export times matter.                          |
+| **Element degree**           | Finite-element degree (1 by default).                                                                                                            |
+| **Immobile element**         | Immobile-species element (`CG` default, `DG` / `P→CG` supported).                                                                                |
+| **Convergence criterion**    | SNES test (`residual` default, `incremental` supported).                                                                                         |
+| **Export time matching**     | `export_time_atol` (s) / `export_time_rtol` for matching export `times`; `atol + rtol*\|t\|`, defaults `0` / `1e-5`.                             |
+| **Show progress bar**        | Maps to `show_progress_bar`; streams the run log tail in Results while the job runs.                                                             |
+| **PETSc options**            | Validated JSON passthrough (string/number/boolean values). Empty means curated defaults.                                                         |
+
+The **Problem family** pick is the first Settings section. Switching to
+discontinuous fills every empty species/implicit-species subdomain list with
+all volume ids and keeps the authored content; switching back to continuous
+keeps the data and lets validation flag the sections that need the family.
+`HydrogenTransportProblemDiscontinuousChangeVar` is refused with an
+explanation, never generated.
+
+Export times (and milestones) match when the current time is within
+`atol + rtol * |t|` of the requested value. The relative part grows with the
+current time, so at `t = 1e8` s the default `rtol = 1e-5` gives a `1e3` s
+window and an export can fire several steps early. For long runs, set
+`export_time_atol` and set `export_time_rtol` to 0. With an adaptive
+stepsize, also tighten the milestone tolerance so the solver lands on the
+requested times.
+
+Adaptive stepsize follows `F.Stepsize`: growth and cutback work together,
+`target_nb_iterations` chooses when to grow or cut back, and `max_stepsize`
+caps the step as a constant or a time-dependent expression. Milestones need
+an adaptive controller (both factors); export `times` are registered as
+milestones automatically when it is adaptive, sorted and deduplicated.
+`growth`/`cutback`/`target` values outside their rules and a maximum step below
+the initial value show inline errors. `atol`/`rtol` as **Time-dependent
+(t-only)** expressions must return a number and reject `x`/`T`; generated code
+uses `atol=lambda t: ...`.
 
 `snes_atol` / `snes_rtol` / `snes_max_it` are always taken from Settings; duplicates in the passthrough are rejected inline.
 
@@ -283,15 +342,17 @@ manifold never shares facets with an interface.
 | **SurfaceFlux**                                                                 | Surface flux CSV (`t(s),value`); the one derived quantity allowed outside Cartesian |
 | **CustomQuantity**                                                              | Callable kwargs A/B/n/T/D/`D_<species>`/x/t → CSV                                   |
 
-Derived filenames must end `.csv`/`.txt` with a `t(s)` header.
+Derived filenames must end `.csv`/`.txt` with a `t(s)` header. **CustomQuantity** also takes a **CSV title** (`title=...`); the other derived titles come from the class. On cylindrical or spherical meshes every derived quantity except **SurfaceFlux** is refused with the FESTIM explanation (derived integration is Cartesian-only); profile and field exports stay available.
 
 ### Field exports and profile
 
 Field exports write whole-field files per timestep across `vtx` / `vtkhdf` / `xdmf` / `checkpoint`. `CustomFieldExport` takes a callable over `t`, `x`, `T` plus species values. `ReactionRateExport` picks `both` / `forward` / `backward` and a reaction. `Profile1DExport` is the in-memory 1D profile. `checkpoint` (`.bp`/`.h5`) is a restart input for `read_function_from_file`, never a visualization format.
 
+**Times (s)** takes comma-separated finite positive times, sorts and dedupes them, and shows the count plus a preview; empty means every step. Times within the export-time tolerance (`exportTimeAtol + exportTimeRtol*|t|`) warn because FESTIM matches them to the same step. The times are emitted on `SpeciesExport`, `TemperatureExport`, `CustomFieldExport`, `ReactionRateExport`, and `Profile1DExport`, and adaptive milestones pick them up. For `checkpoint` exports the backend is inferred from the filename (`.bp` → adios2, `.h5` → h5py) and emitted explicitly. In a discontinuous problem a `CustomFieldExport` on a subdomain is evaluated on a submesh, where a `t`-dependent expression is unsupported (dolfinx#3207); times only select write steps, so the expression must stay time-independent.
+
 **Viewing field exports:** after a run, click the field-file chip in the Results **Artifacts** row (or open the written `.xdmf`, `.vtkhdf`, or `.bp` file in the Explorer). The native VTK viewer converts it (cached) and renders it with species colour-by (for example **Color by → Point: `H`**). Species exports keep the species name; a temperature export appears under DOLFINx's default function name `f`. Multi-subdomain VTKHDF files merge into one grid; temporal files render the latest step; derived CSVs and the 1D profile reuse the existing charts.
 
-**Profile1DExport** is serial-only: parallel runs truncate it, so the runner stays at `mpirun -np 1`. **GasPressure** writes the live (Pa) pressure of the picked gas species and is enabled once an enclosure exists (see the Enclosures tab).
+**Profile1DExport** collects only the local rank's portion under `mpirun`; Results warns before a multi-process run and prefers the serial path for profiles. **GasPressure** writes the live (Pa) pressure of the picked gas species and is enabled once an enclosure exists (see the Enclosures tab).
 
 ---
 
@@ -307,7 +368,9 @@ The **Environment** card checks only the Nuke Core–selected interpreter. It sh
 
 ### Run and stop
 
-The Run panel holds **Validate**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally (serial), streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
+The Run panel starts with an **Execution** section: **Processes** (1–128, persisted in the project) and an optional **MPI hosts** disclosure for `mpirun --host a,b`. The summary reads **Serial (1 MPI process)** with the serial banner, or **N MPI processes** with the host list. Above 1 process the preflight uses the backend's parallel guards: a `Profile1D` export warns that parallel profiles are silently truncated, derived CSVs note that per-rank rows fold to one canonical file, and interior manifolds block the run with the `initialise()` explanation plus **Run serially** and **Review manifolds** actions. The settings survive save/reopen; `N > 1` launches `mpirun -np N`, `1` keeps the plain Python launch.
+
+The Run panel holds **Validate**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally, streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
 
 ### Chart and preview
 
@@ -317,7 +380,7 @@ The chart reads the first CSV the run writes (preferring a profile CSV when pres
 
 ## NukeAI authoring
 
-NukeAI can edit Materials, Species & Reactions (name/mobility), Boundary Conditions, Settings, Mesh (kind, XDMF files and tag names, vertices, graded refinement, coordinate system), and Enclosures (volume, gas species, temperature, surfaces, openings, gas constant) through preview/apply: the preview returns a `changeSet` diff, you confirm, and apply returns an undo token. `petscOptions` stays in the Settings tab. The model never writes raw `model.py` or shell commands. See [Getting Started](getting-started.md) for the tool list.
+NukeAI can edit Materials, Species & Reactions (name/mobility), Boundary Conditions, Settings (tolerances including time-dependent `atol`/`rtol`, the full stepsize controller, milestones, and milestone tolerance), Mesh (kind, XDMF files and tag names, vertices, graded refinement, coordinate system), and Enclosures (volume, gas species, temperature, surfaces, openings, gas constant) through preview/apply: the preview returns a `changeSet` diff, you confirm, and apply returns an undo token. `petscOptions` stays in the Settings tab. The model never writes raw `model.py` or shell commands. See [Getting Started](getting-started.md) for the tool list.
 
 ---
 

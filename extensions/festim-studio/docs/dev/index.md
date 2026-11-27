@@ -21,14 +21,15 @@ src/
 │   ├── festim-state-schema.ts       # 0.1.0 schema + defaults + validation
 │   ├── festim-state-migration.ts    # migrateProjectFile + normalizeProjectFile
 │   ├── festim-run-command.ts        # pure MPI launch builder
+│   ├── openmc-handoff-command.ts    # nuke.festim.openMcHandoff id + argument parser
 │   ├── project-templates.ts         # pure buildFestimProjectTemplate starters
 │   └── packages.json / packages.ts  # Python requirements (single source)
 ├── browser/                         # Frontend code
 │   ├── festim-frontend-module.ts    # DI bindings + open handler + tools + menus
 │   ├── festim-state-manager.ts      # client-side state store
 │   ├── festim-frontend-service.ts   # RPC pass-through
-│   ├── commands/                    # project lifecycle, run, and view commands
-│   ├── capabilities/                # reads + scoped preview/apply (incl. mesh/enclosures) + proposal service + context
+│   ├── commands/                    # project lifecycle, run, view, and OpenMC handoff commands
+│   ├── capabilities/                # reads + scoped preview/apply + OpenMC handoff pair + proposal services + context
 │   ├── script-generator/            # pure python-exporter
 │   ├── widgets/festim-dashboard/    # dashboard ReactWidget + tabs
 │   ├── widgets/new-project/         # template picker dialog

@@ -95,6 +95,25 @@ describe('toHandoffPreviewResult / toHandoffApplyResult', () => {
         expect(result.findings).toEqual([]);
         expect(result.modelPyPatch).toBe('');
         expect(result.changedPaths).toEqual([]);
+        expect(result.state).toBeUndefined();
+    });
+
+    it('carries the updated state from a successful apply', () => {
+        const state = createDefaultFestimState();
+        state.sources.push({ id: 1, kind: 'particle', name: 'openmc_flux', volumeId: 1, value: 2.5e13, speciesId: 1 });
+        state.temperature = [{ id: 1, kind: 'checkpoint', file: 'state.h5', checkpointName: 'f', checkpointTimestamp: 0 }];
+        const result = toHandoffApplyResult({
+            success: true,
+            findings: [],
+            modelPyPatch: '# patch\n',
+            sourceDescriptors: [{ id: 1, kind: 'particle', value: 2.5e13 }],
+            state,
+            changedPaths: ['/workspace/model.py', '/workspace/case.patched.nuke-festim']
+        });
+        expect(result.state).toEqual(state);
+        expect(result.state?.sources[0].name).toBe('openmc_flux');
+        expect(result.state?.temperature[0].kind).toBe('checkpoint');
+        expect(result.changedPaths).toHaveLength(2);
     });
 });
 

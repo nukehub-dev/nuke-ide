@@ -60,6 +60,8 @@ export type NukeMeshTagMap = Readonly<Record<string, number>>;
  *
  * Paths are absolute so the receiving project can run from any working
  * directory; tag ids are the 1-based integers written into the XDMF meshtags.
+ * Each id is unique within its map and maps sorted by name, so a receiving
+ * scaffold creates one deterministically ordered subdomain per tag.
  */
 export interface NukeCadMeshHandoff {
     readonly version: typeof NUKE_MESH_HANDOFF_VERSION;
@@ -79,13 +81,15 @@ export interface NukeCadMeshHandoff {
     readonly volumeTags?: NukeMeshTagMap;
     /** Facet sideset name → subdomain id. */
     readonly facetTags?: NukeMeshTagMap;
+    /** Non-fatal caveats from the CAD mesher (for example a declared surface it did not emit). */
+    readonly warnings?: readonly string[];
     /** Topological dimension of the volume mesh (2 or 3). */
     readonly meshDimension?: 2 | 3;
     /** Coordinate system declared by the mesher. */
     readonly coordinateSystem?: 'cartesian' | 'cylindrical' | 'spherical';
 }
 
-/** Validate a tag map: non-empty names and positive integer ids. */
+/** Validate a tag map: non-empty names, positive integer ids, and unique ids. */
 function isTagMap(value: unknown): value is NukeMeshTagMap {
     if (value === undefined) {
         return true;
@@ -93,12 +97,25 @@ function isTagMap(value: unknown): value is NukeMeshTagMap {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         return false;
     }
+    const ids = new Set<number>();
     for (const [name, id] of Object.entries(value as Record<string, unknown>)) {
-        if (name.trim().length === 0 || !Number.isInteger(id) || (id as number) <= 0) {
+        if (name.trim().length === 0 || !Number.isInteger(id) || (id as number) <= 0 || ids.has(id as number)) {
             return false;
         }
+        ids.add(id as number);
     }
     return true;
+}
+
+/** Validate the optional handoff warnings: non-empty strings only. */
+function isWarningList(value: unknown): value is readonly string[] {
+    if (value === undefined) {
+        return true;
+    }
+    if (!Array.isArray(value)) {
+        return false;
+    }
+    return value.every((warning) => typeof warning === 'string' && warning.trim().length > 0);
 }
 
 /** Whether a parsed manifest is a supported CAD → FESTIM handoff payload. */
@@ -129,5 +146,5 @@ export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandof
     if (candidate.meshDimension !== undefined && candidate.meshDimension !== 2 && candidate.meshDimension !== 3) {
         return false;
     }
-    return isTagMap(candidate.volumeTags) && isTagMap(candidate.facetTags);
+    return isTagMap(candidate.volumeTags) && isTagMap(candidate.facetTags) && isWarningList(candidate.warnings);
 }

@@ -89,7 +89,28 @@ describe('buildFestimCadMeshProject', () => {
         expect(state.settings.finalTime).toBe(3600);
     });
 
-    it('falls back to one volume when the report has no tags', () => {
+    it('creates two named surface subdomains from two facet tags without the exterior fallback', () => {
+        const { state, warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { tile: 1 },
+            facetTags: { front: 2, back: 1 }
+        });
+        expect(warnings).toEqual([]);
+        expect(state.subdomains).toEqual([
+            { id: 1, kind: 'volume', name: 'tile' },
+            { id: 1, kind: 'surface', name: 'back' },
+            { id: 2, kind: 'surface', name: 'front' }
+        ]);
+        expect(state.regionLinks).toEqual([
+            { selector: 'back', id: 1, kind: 'surface' },
+            { selector: 'front', id: 2, kind: 'surface' },
+            { selector: 'tile', id: 1, kind: 'volume' }
+        ]);
+        expect(state.subdomains.some((entry) => entry.kind === 'surface' && entry.name === 'exterior')).toBe(false);
+        expect(validateFestimState(state).issues.filter((issue) => issue.category === 'mesh')).toEqual([]);
+    });
+
+    it('falls back to one volume and one exterior surface when the report has no tags', () => {
         const { state, warnings } = buildFestimCadMeshProject({
             ...HANDOFF,
             volumeTags: undefined,
@@ -97,19 +118,23 @@ describe('buildFestimCadMeshProject', () => {
         });
         expect(warnings[0]).toContain('no volume tags');
         expect(warnings.some((warning) => warning.includes('no named surfaces'))).toBe(true);
-        expect(state.subdomains).toEqual([{ id: 1, kind: 'volume', name: 'volume' }]);
+        expect(state.subdomains).toEqual([
+            { id: 1, kind: 'volume', name: 'volume' },
+            { id: 1, kind: 'surface', name: 'exterior' }
+        ]);
         expect(state.regionLinks).toBeUndefined();
         expect(state.initialConditions[0].volumeId).toBe(1);
     });
 
-    it('skips duplicate tag ids and keeps the mesh/region-link validation clean', () => {
+    it('skips duplicate or invalid tag ids and keeps the mesh/region-link validation clean', () => {
         const { state, warnings } = buildFestimCadMeshProject({
             ...HANDOFF,
             volumeTags: { blanket: 1, armour: 1 },
-            facetTags: { inlet: 3, outlet: 3 }
+            facetTags: { inlet: 3, outlet: 3, leak: 0 }
         });
         expect(warnings.some((warning) => warning.includes('duplicate volume tags'))).toBe(true);
         expect(warnings.some((warning) => warning.includes('duplicate facet tags'))).toBe(true);
+        expect(warnings.some((warning) => warning.includes('invalid facet tags'))).toBe(true);
         expect(state.subdomains).toEqual([
             { id: 1, kind: 'volume', name: 'armour' },
             { id: 3, kind: 'surface', name: 'inlet' }
@@ -117,5 +142,26 @@ describe('buildFestimCadMeshProject', () => {
         const result = validateFestimState(state);
         const meshIssues = result.issues.filter((issue) => issue.category === 'mesh');
         expect(meshIssues).toEqual([]);
+    });
+
+    it('ignores an exterior tag that shares the map with named surfaces', () => {
+        const { state, warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            volumeTags: { tile: 1 },
+            facetTags: { exterior: 1, front: 2 }
+        });
+        expect(warnings.some((warning) => warning.includes('Ignored the exterior fallback'))).toBe(true);
+        expect(state.subdomains).toEqual([
+            { id: 1, kind: 'volume', name: 'tile' },
+            { id: 2, kind: 'surface', name: 'front' }
+        ]);
+    });
+
+    it('surfaces handoff warnings from the CAD mesher', () => {
+        const { warnings } = buildFestimCadMeshProject({
+            ...HANDOFF,
+            warnings: ["The CAD region manifest declares surface 'back', but the mesher did not emit it."]
+        });
+        expect(warnings[0]).toContain("declares surface 'back'");
     });
 });

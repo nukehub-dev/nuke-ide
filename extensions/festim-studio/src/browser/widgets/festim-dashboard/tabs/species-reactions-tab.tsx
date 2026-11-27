@@ -51,6 +51,7 @@ import {
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState } from '../../../../common/festim-state-schema';
+import { volumeSubdomainIds } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
 import {
     asNumberValue,
@@ -58,6 +59,7 @@ import {
     nextId,
     numberInputValue,
     parseNumberInput,
+    problemKindOf,
     trapsOf,
     TRITIUM_HALF_LIFE_SECONDS,
     validateArgToSpecies,
@@ -106,6 +108,21 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
     const volumeOptions = state.subdomains
         .filter((entry) => entry.kind === 'volume')
         .map((entry) => ({ value: String(entry.id), label: `Volume ${entry.id}` }));
+    const volumeIds = volumeSubdomainIds(state);
+    const materialNameOf = (materialId: number | undefined): string | undefined =>
+        materialId !== undefined ? state.materials.find((material) => material.id === materialId)?.name : undefined;
+    const speciesSubdomainOptions = state.subdomains
+        .filter((entry) => entry.kind === 'volume')
+        .map((entry) => {
+            const material = materialNameOf(entry.materialId) ?? entry.material;
+            return {
+                id: entry.id,
+                label:
+                    entry.name !== undefined && entry.name.trim().length > 0 ? `${entry.name} (volume ${entry.id})` : `Volume ${entry.id}`,
+                description: material
+            };
+        });
+    const discontinuous = problemKindOf(state) === 'discontinuous';
     const speciesOptions = state.species.map((entry) => ({ value: String(entry.id), label: entry.name }));
     const immobileSpeciesOptions = state.species
         .filter((entry) => !entry.mobile)
@@ -114,14 +131,61 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
     const implicitSpecies = implicitSpeciesOf(state);
     const traps = trapsOf(state);
 
+    const speciesSubdomainEditor = (
+        label: string,
+        selected: number[],
+        onChange: (ids: number[]) => void,
+        scope: string
+    ): React.ReactElement => (
+        <NukeFormRow
+            label="Volume subdomains"
+            hint="Required in the discontinuous family: the species only solves on these volume subdomains."
+        >
+            <div className="festim-subdomain-picker">
+                <SearchableMultiSelect
+                    options={speciesSubdomainOptions}
+                    selectedIds={selected.map(String)}
+                    onChange={(ids) => onChange(ids.map(Number))}
+                    placeholder="Select volume subdomains…"
+                    searchPlaceholder="Search volumes…"
+                    emptyMessage="No volume subdomains"
+                    maxHeight={180}
+                />
+                {selected.length === 0 && (
+                    <React.Fragment>
+                        <p className="festim-error">{label} needs at least one volume subdomain.</p>
+                        <Tooltip content="Select every volume subdomain for this restriction." position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button"
+                                aria-label={`Use all volumes for ${scope}`}
+                                disabled={volumeIds.length === 0}
+                                onClick={() => onChange([...volumeIds])}
+                            >
+                                <i className="codicon codicon-check-all" aria-hidden="true" />
+                                <span className="festim-action-label">Use all volumes</span>
+                            </button>
+                        </Tooltip>
+                    </React.Fragment>
+                )}
+                {volumeIds.length === 0 && <p className="festim-warning">Add at least one volume subdomain on the Mesh tab first.</p>}
+            </div>
+        </NukeFormRow>
+    );
+
     const addSpecies = (mobile: boolean): void => {
         commit((next) => {
             const id = nextId(next.species);
-            next.species.push({ id, name: `Species-${id}`, mobile });
+            next.species.push({
+                id,
+                name: `Species-${id}`,
+                mobile,
+                ...(discontinuous ? { subdomains: volumeSubdomainIds(next) } : {})
+            });
         });
     };
 
-    const updateSpecies = (id: number, updates: { name?: string; mobile?: boolean }): void => {
+    const updateSpecies = (id: number, updates: { name?: string; mobile?: boolean; subdomains?: number[] }): void => {
         commit((next) => {
             const species = next.species.find((candidate) => candidate.id === id);
             if (species !== undefined) {
@@ -130,6 +194,9 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                 }
                 if (updates.mobile !== undefined) {
                     species.mobile = updates.mobile;
+                }
+                if (updates.subdomains !== undefined) {
+                    species.subdomains = updates.subdomains;
                 }
             }
         });
@@ -144,11 +211,16 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
     const addImplicitSpecies = (): void => {
         commit((next) => {
             const id = nextId(next.implicitSpecies ?? []);
-            (next.implicitSpecies ??= []).push({ id, name: `Implicit-${id}`, n: 1e24 });
+            (next.implicitSpecies ??= []).push({
+                id,
+                name: `Implicit-${id}`,
+                n: 1e24,
+                ...(discontinuous ? { subdomains: volumeSubdomainIds(next) } : {})
+            });
         });
     };
 
-    const updateImplicitSpecies = (id: number, updates: { name?: string; n?: number; others?: number[] }): void => {
+    const updateImplicitSpecies = (id: number, updates: { name?: string; n?: number; others?: number[]; subdomains?: number[] }): void => {
         commit((next) => {
             const entry = (next.implicitSpecies ?? []).find((candidate) => candidate.id === id);
             if (entry !== undefined) {
@@ -160,6 +232,9 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                 }
                 if (updates.others !== undefined) {
                     entry.others = updates.others;
+                }
+                if (updates.subdomains !== undefined) {
+                    entry.subdomains = updates.subdomains;
                 }
             }
         });
@@ -332,6 +407,13 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                                         onChange={(value) => updateSpecies(species.id, { mobile: value === 'mobile' })}
                                     />
                                 </NukeFormRow>
+                                {discontinuous &&
+                                    speciesSubdomainEditor(
+                                        species.name,
+                                        species.subdomains ?? [],
+                                        (ids) => updateSpecies(species.id, { subdomains: ids }),
+                                        `species ${species.id}`
+                                    )}
                             </div>
                         ))}
                         <div className="festim-inline-controls">
@@ -432,6 +514,13 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                                 <span className="festim-hint">Add an immobile species to subtract occupied trap sites from n.</span>
                             )}
                         </NukeFormRow>
+                        {discontinuous &&
+                            speciesSubdomainEditor(
+                                entry.name ?? `Implicit species ${entry.id}`,
+                                entry.subdomains ?? [],
+                                (ids) => updateImplicitSpecies(entry.id, { subdomains: ids }),
+                                `implicit species ${entry.id}`
+                            )}
                     </NukeSection>
                 ))}
                 <div className="festim-inline-controls">

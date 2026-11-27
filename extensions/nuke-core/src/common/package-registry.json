@@ -1,6 +1,7 @@
 {
-  "$comment": "Canonical install specs for Python packages shared by the extension packages.json files (nuke-cad, nuke-visualizer, openmc-studio). Any package listed here must carry exactly these spec fields (submodule, condaOnly, channels, extraIndexUrl, pipSpec, pipArgs, condaSpec) wherever it appears; `required`/`minVersion` stay per-group context. Enforced by package-registry.test.ts. See extensions/AGENTS.md.",
+  "$comment": "Canonical install specs for Python packages shared by the extension packages.json files (nuke-cad, nuke-visualizer, openmc-studio). Any package listed here must carry exactly these spec fields (submodule, condaOnly, channels, extraIndexUrl, pipSpec, pipArgs, condaSpec) wherever it appears; `required`/`minVersion`/`maxVersion` stay per-group context. Enforced by package-registry.test.ts. See extensions/AGENTS.md.",
   "openmc": {
+    "pipSpec": "openmc>=0.15.3,<0.17",
     "extraIndexUrl": "https://shimwell.github.io/wheels"
   },
   "moab": {

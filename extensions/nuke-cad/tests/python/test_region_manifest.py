@@ -4,7 +4,13 @@ import json
 from pathlib import Path
 
 import pytest
-from region_manifest import CURRENT_VERSION, ManifestValidationError, RegionManifest
+from region_manifest import (
+    CURRENT_VERSION,
+    SURFACE_SIDES,
+    ManifestValidationError,
+    RegionManifest,
+    parse_surface_side,
+)
 
 
 def test_empty_manifest() -> None:
@@ -305,3 +311,38 @@ def test_copy_entries_propagate_with_parent_link() -> None:
     # Unknown sources propagate to nothing; the manifest itself is untouched.
     assert manifest.copy_entries("ghost", ["ghost_1"]) == []
     assert len(manifest.volumes) == 1
+
+
+def test_surface_side_values() -> None:
+    """Surface sides map to an axis index and sign; unknown values are refused."""
+    assert parse_surface_side("+x") == (0, 1)
+    assert parse_surface_side("-y") == (1, -1)
+    assert parse_surface_side("+z") == (2, 1)
+    assert parse_surface_side("-z") == (2, -1)
+    assert parse_surface_side("+w") is None
+    assert parse_surface_side(None) is None
+    assert SURFACE_SIDES == ("+x", "-x", "+y", "-y", "+z", "-z")
+
+
+def test_valid_named_surface_sides() -> None:
+    data = {
+        "version": CURRENT_VERSION,
+        "volumes": [{"selector": "tile", "name": "first_wall_tile"}],
+        "surfaces": [
+            {"selector": "tile", "side": "+z", "name": "front", "role": "boundary"},
+            {"selector": "tile", "side": "-z", "name": "back", "role": "boundary"},
+        ],
+    }
+    manifest = RegionManifest.from_dict(data)
+    assert manifest.surfaces == data["surfaces"]
+    assert manifest.surface_names() == {"front", "back"}
+
+
+def test_invalid_surface_side_raises() -> None:
+    with pytest.raises(ManifestValidationError, match="side must be one of"):
+        RegionManifest.from_dict(
+            {
+                "version": CURRENT_VERSION,
+                "surfaces": [{"selector": "tile", "side": "top", "name": "front"}],
+            }
+        )

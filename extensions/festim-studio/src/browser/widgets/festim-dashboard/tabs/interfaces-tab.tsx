@@ -53,11 +53,12 @@ import {
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimInterface, FestimState } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
+import { ProblemFamilyNotice } from './problem-family-notice';
 import {
     asInterfaceExt,
     DETAILED_BALANCE_HINT,
     interfaceDetailedBalanceRatio,
-    nextId,
+    nextFacetId,
     numberInputValue,
     parseNumberInput,
     validateInterface,
@@ -87,20 +88,22 @@ export function InterfacesTab(props: InterfacesTabProps): React.ReactElement {
         props.onChange(next);
     };
 
-    const subdomainOptions = state.subdomains.map((entry) => ({
-        value: String(entry.id),
-        label: entry.kind === 'volume' ? `Volume ${entry.id}` : `Surface ${entry.id}`
-    }));
+    const subdomainOptions = state.subdomains
+        .filter((entry) => entry.kind === 'volume')
+        .map((entry) => ({
+            value: String(entry.id),
+            label: entry.name !== undefined && entry.name.trim().length > 0 ? `${entry.name} (volume ${entry.id})` : `Volume ${entry.id}`
+        }));
     const speciesOptions = state.species.map((entry) => ({ value: String(entry.id), label: entry.name }));
 
     const addInterface = (): void => {
         commit((next) => {
-            const id = nextId(next.interfaces);
-            const firstTwo = next.subdomains.slice(0, 2).map((entry) => entry.id);
+            const id = nextFacetId(next);
+            const volumes = next.subdomains.filter((entry) => entry.kind === 'volume').slice(0, 2);
             const entry = {
                 id,
                 name: `Interface-${id}`,
-                subdomains: firstTwo,
+                subdomains: volumes.map((subdomain) => subdomain.id),
                 method: 'penalty',
                 penaltyTerm: 10,
                 mode: 'lte'
@@ -126,6 +129,7 @@ export function InterfacesTab(props: InterfacesTabProps): React.ReactElement {
 
     return (
         <div className="festim-tab-pane">
+            <ProblemFamilyNotice state={state} onChange={props.onChange} />
             <FestimGuide
                 icon="link"
                 title="How to couple interfaces"

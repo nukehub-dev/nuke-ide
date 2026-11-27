@@ -34,7 +34,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { OutputViewerContribution } from '../output-viewer/output-viewer-registry';
 import { isVtkhdfFileName, isVtxFileName, isXdmfFileName } from '../output-viewer/output-file-patterns';
 import { VisualizerBackendService } from '../../common/base-visualizer-protocol';
-import { NativeVtkViewerWidget } from '../plugins/openmc/widgets/native-vtk-viewer-widget';
+import { XdmfViewerWidget } from '../output-viewer/xdmf-viewer-widget';
 import { parseLegacyVtkAscii, readVtkText } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
 import { ViewerSettingsWidget } from '../viewer-settings/viewer-settings-widget';
 import { OpenViewerSettingsCommand } from '../viewer-settings/viewer-settings-contribution';
@@ -57,6 +57,10 @@ export const VTX_CLAIM_SCORE = 600;
  * field names, so `PointData[species]` maps to colour-by directly. VTKHDF
  * subdomains merge into one grid (block names ride in the conversion JSON);
  * conversion failure lands in the tab's error panel (`failPendingLoad`).
+ *
+ * After the native dataset lands, {@link XdmfViewerWidget} probes the shared
+ * series extractor; multi-step files gain a **Playback** header action that
+ * opens the time-series widget without replacing the full-resolution view.
  *
  * The registry claim wins over the generic `VisualizerOpenHandler` fallback,
  * which stays untouched for every other file kind.
@@ -98,13 +102,14 @@ export class XdmfViewerContribution implements OutputViewerContribution {
 
     async open(uri: URI): Promise<void> {
         const sourcePath = uri.path.toString();
-        const widget = await this.widgetManager.getOrCreateWidget<NativeVtkViewerWidget>(NativeVtkViewerWidget.ID, {
-            id: `${NativeVtkViewerWidget.ID}:${sourcePath}`
+        const widget = await this.widgetManager.getOrCreateWidget<XdmfViewerWidget>(XdmfViewerWidget.ID, {
+            id: `${XdmfViewerWidget.ID}:${sourcePath}`
         });
         if (!widget.isAttached) {
             this.shell.addWidget(widget, { area: 'main' });
         }
         this.shell.activateWidget(widget.id);
+        widget.setSource(uri);
         widget.beginPendingLoad(uri.path.base, `Preparing field data…`);
         let vtkPath: string;
         let vtkText: string;
@@ -129,6 +134,9 @@ export class XdmfViewerContribution implements OutputViewerContribution {
         } catch {
             // The viewer's own parse already reported any real failure.
         }
+        // Probe without blocking the settings flow: the native latest-step
+        // view is already usable, and a probe failure only adds a header note.
+        void widget.probeTimeSeries();
         try {
             await this.commands.executeCommand(OpenViewerSettingsCommand.id);
             // Opening the sidebar makes it the active widget; reactivate the

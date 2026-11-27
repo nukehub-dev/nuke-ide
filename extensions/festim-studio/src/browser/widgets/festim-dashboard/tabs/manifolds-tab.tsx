@@ -55,6 +55,7 @@ import {
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState, FestimSubdomain } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
+import { ProblemFamilyNotice } from './problem-family-notice';
 import {
     manifoldDimsOf,
     MANIFOLD_EXPORT_HINT,
@@ -64,6 +65,7 @@ import {
     MANIFOLD_TRANSPORT_HINT,
     manifoldExchangeSource,
     manifoldsOf,
+    nextFacetId,
     nextId,
     numberInputValue,
     parseNumberInput
@@ -95,14 +97,19 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
     const addManifold = (kind: 'volume' | 'surface', dim: number): void => {
         commit((next) => {
             const firstMaterial = next.materials[0];
-            const entry: FestimSubdomain = { id: nextId(next.subdomains), kind, dim };
+            const entry: FestimSubdomain = { id: nextFacetId(next), kind, dim };
             if (kind === 'volume' && firstMaterial !== undefined) {
                 entry.material = firstMaterial.name;
                 entry.materialId = firstMaterial.id;
             }
+            if (kind === 'volume' && dim === 0) {
+                entry.x = next.mesh?.[0]?.vertices?.[0] ?? 0;
+            }
             next.subdomains.push(entry);
         });
     };
+
+    const addPointManifold = (): void => addManifold('volume', 0);
 
     const removeManifold = (id: number): void => {
         commit((next) => {
@@ -147,12 +154,15 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
 
     return (
         <div className="festim-tab-pane">
+            <ProblemFamilyNotice state={state} onChange={props.onChange} />
             <FestimGuide
                 icon="symbol-structure"
                 title="How to add manifolds"
                 steps={[
                     'Add a codim-1 manifold volume for tangential transport on an interface or grain boundary.',
-                    'Optionally add a codim-2 manifold boundary for a Dirichlet or outflow condition on the manifold edge.',
+                    meshDim === 1
+                        ? 'On a 1D mesh the codim-1 manifold is a point: add the point manifold and give it storage, sources, or reactions.'
+                        : 'Optionally add a codim-2 manifold boundary for a Dirichlet or outflow condition on the manifold edge.',
                     'Use the exchange builder to pair the bulk flux with the manifold source, then check the J/λ unit note.'
                 ]}
             >
@@ -165,16 +175,31 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                     mesh_dim-2` {codim2 !== undefined ? `(${codim2})` : '(not available below a 2-D mesh)'}. {MANIFOLD_TRANSPORT_HINT}
                 </p>
                 <div className="festim-inline-controls">
-                    <Tooltip content={`Add a codim-1 manifold volume with dim=${codim1}.`} position="bottom">
-                        <button
-                            type="button"
-                            className="theia-button secondary festim-action-button"
-                            onClick={() => addManifold('volume', codim1)}
-                        >
-                            <i className="codicon codicon-add" aria-hidden="true" />
-                            <span className="festim-action-label">Add codim-1 manifold volume</span>
-                        </button>
-                    </Tooltip>
+                    {meshDim === 1 ? (
+                        <Tooltip content="Add a codim-1 point manifold with dim=0." position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button"
+                                aria-label="Add point manifold"
+                                onClick={addPointManifold}
+                            >
+                                <i className="codicon codicon-add" aria-hidden="true" />
+                                <span className="festim-action-label">Add point manifold</span>
+                            </button>
+                        </Tooltip>
+                    ) : (
+                        <Tooltip content={`Add a codim-1 manifold volume with dim=${codim1}.`} position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button"
+                                aria-label="Add codim-1 manifold volume"
+                                onClick={() => addManifold('volume', codim1)}
+                            >
+                                <i className="codicon codicon-add" aria-hidden="true" />
+                                <span className="festim-action-label">Add codim-1 manifold volume</span>
+                            </button>
+                        </Tooltip>
+                    )}
                     <Tooltip
                         content={
                             codim2 !== undefined
@@ -186,6 +211,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                         <button
                             type="button"
                             className="theia-button secondary festim-action-button"
+                            aria-label="Add codim-2 boundary"
                             onClick={() => addManifold('surface', codim2 ?? 0)}
                             disabled={codim2 === undefined}
                         >
@@ -197,6 +223,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                         <button
                             type="button"
                             className="theia-button secondary festim-action-button"
+                            aria-label="Bulk↔manifold exchange"
                             onClick={() => setExchangeOpen(true)}
                             disabled={volumeManifolds.length === 0}
                         >
@@ -215,6 +242,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                 )}
                 {manifolds.map((entry) => {
                     const dim = entry.dim ?? codim1;
+                    const point = entry.kind === 'volume' && dim === 0;
                     const dimError =
                         dim !== codim1 && dim !== codim2
                             ? `dim=${dim} matches neither codim-1 (${codim1}) nor codim-2 (${codim2 ?? 'n/a'}) for this ${meshDim}-D mesh.`
@@ -225,7 +253,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                             <div className="festim-card-header">
                                 <span className="festim-card-title">
                                     {entry.kind === 'volume' ? 'VolumeSubdomain' : 'SurfaceSubdomain'} {entry.id}
-                                    {dim === codim1 ? ' (codim-1)' : dim === codim2 ? ' (codim-2)' : ''}
+                                    {point ? ' (codim-1 point)' : dim === codim1 ? ' (codim-1)' : dim === codim2 ? ' (codim-2)' : ''}
                                 </span>
                                 <Tooltip content={`Remove manifold ${entry.id}.`} position="bottom">
                                     <button
@@ -249,6 +277,23 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                                     onChange={(event) => updateDim(entry.id, event.target.value)}
                                 />
                             </NukeFormRow>
+                            {entry.kind === 'volume' && meshDim === 1 && dim === 0 && (
+                                <NukeFormRow label="Position x (m)" hint="Point-manifold coordinate along the 1D mesh.">
+                                    <input
+                                        aria-label={`Manifold ${entry.id} position`}
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="decimal"
+                                        value={numberInputValue(entry.x)}
+                                        onChange={(event) => {
+                                            const parsed = parseNumberInput(event.target.value);
+                                            if (Number.isFinite(parsed)) {
+                                                updateManifold(entry.id, { x: parsed });
+                                            }
+                                        }}
+                                    />
+                                </NukeFormRow>
+                            )}
                             <NukeFormRow label="Placement" hint={MANIFOLD_PLACEMENT_HINT}>
                                 <NukeSelect
                                     ariaLabel={`Manifold ${entry.id} placement`}
@@ -262,9 +307,11 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                                 />
                             </NukeFormRow>
                             <p className="festim-hint">
-                                {entry.kind === 'volume'
-                                    ? 'Codim-1 manifold volume: storage, sources, reactions, and tangential transport. Fluxes arrive via the paired exchange builder above; manifold species may be areal or line densities.'
-                                    : 'Codim-2 manifold boundary: only FixedConcentrationBC and OutflowBC are allowed; without it, the manifold end gets natural zero-flux.'}
+                                {point
+                                    ? 'Codim-1 point manifold: it carries storage, sources, reactions, and exchange, but no tangential transport — drift terms are refused on a dim=0 volume.'
+                                    : entry.kind === 'volume'
+                                      ? 'Codim-1 manifold volume: storage, sources, reactions, and tangential transport. Fluxes arrive via the paired exchange builder above; manifold species may be areal or line densities.'
+                                      : 'Codim-2 manifold boundary: only FixedConcentrationBC and OutflowBC are allowed; without it, the manifold end gets natural zero-flux.'}
                             </p>
                         </NukeSection>
                     );
@@ -275,7 +322,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                 </p>
                 <p className="festim-hint">{MANIFOLD_EXPORT_HINT}</p>
                 {state.interfaces.length > 0 && <p className="festim-warning">{MANIFOLD_INTERFACE_OVERLAP_HINT}</p>}
-                {!hasBoundary && volumeManifolds.length > 0 && (
+                {!hasBoundary && volumeManifolds.length > 0 && codim2 !== undefined && (
                     <p className="festim-warning">
                         No codim-2 boundary is authored yet (ft=None): manifold ends get natural zero-flux and Dirichlet is refused. Add a
                         codim-2 boundary or keep the zero-flux ends.

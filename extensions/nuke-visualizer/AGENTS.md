@@ -80,16 +80,16 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Analysis commands `base.integrate` / `base.describe` / `base.mesh-quality` live in
   `python/plugins/base/commands/analysis.py` (pure numpy in `lib/analysis.py`, lazy VTK); `base.export` lives in
   `commands/export.py` + `lib/export.py` (CSV/VTK/glTF). Register both in `base/plugin.py`.
-- Exodus series (`python/plugins/base/lib/exodus_series.py`, `base.exodus-series` → `ExodusTimeSliderWidget` for
-  `*.e`/`*.exo*`) uses the shared ViewCube, a Fit view action, an XZ grid, and one dismissible animation-export
-  notice; see `docs/dev/output-viewers.md`.
-- XDMF/VTKHDF/VTX field exports (`python/plugins/base/lib/xdmf.py`, `base.convert-xdmf` → native VTK viewer for
-  `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`) use `XdmfError`, reader probes, and hash caching; multi-grid XDMF (DOLFINx/FESTIM)
-  falls back from meshio to manual XML + `h5py`; VTKHDF Lagrange cell ids are normalized to legacy VTK ids; species
-  scalars keep their field names verbatim and VTKHDF subdomains merge into one grid; the XDMF contribution selects the
-  first point/cell array for colour-by and opens **Viewer Settings**; generic viewers keep their Solid Color default;
-  the settings panel shows a loading state and re-reads the viewer until the dataset lands; temporal files render the
-  latest step; see `docs/dev/output-viewers.md`.
+- Shared time series: `base.exodus-series` (`lib/exodus_series.py`) and `base.xdmf-series` (`lib/xdmf.py`) emit
+  `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
+  both. Never fork a second time slider; see `docs/dev/output-viewers.md`.
+- XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):
+  `XdmfError`, reader probes, hash caching; multi-grid XDMF falls back to manual XML + `h5py`; VTKHDF Lagrange ids
+  normalize and subdomains merge; species names stay verbatim; the contribution colour-bys the first array and opens
+  **Viewer Settings**; generic viewers keep Solid Color. See `docs/dev/output-viewers.md`.
+- Field playback: `XdmfViewerWidget` keeps the full-resolution latest step, probes `getFieldSeries`, and shows a
+  **Playback** header action for >1 step (opens the time-series widget); probe failure keeps the viewer open with an
+  inline notice. Static files never show the action.
 - Headless geometry (`geometry_viz.py::extract_csg_mesh`, `slice_viz.py` via `openmc.geometry-mesh` /
   `openmc.geometry-slice-vtk` into `widgets/geometry-native/` and `widgets/tally-native/`); see `docs/dev/python-backends.md`.
 - Tally series (`openmc.tally-series` in `commands/tally_series.py` + `lib/tally_series.py`) reads sibling

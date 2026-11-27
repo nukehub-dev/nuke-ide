@@ -109,7 +109,7 @@ describe('NukeChatAgent', () => {
         expect(prompt).toContain('sourceRejectionFraction');
         expect(prompt).toMatch(/filters,\s+triggers, and derivatives are preserved/);
         expect(prompt).toMatch(
-            /Applying a\s+previewed settings, material, tally, CAD feature, sketch, topology, import, assembly, or drawing\s+change also requires explicit confirmation/i
+            /Applying a\s+previewed settings, material, tally, CAD feature, sketch, topology, import, assembly, drawing, or OpenMC handoff\s+change also requires explicit confirmation/i
         );
     });
 
@@ -260,7 +260,7 @@ describe('NukeChatAgent', () => {
         const lines = promptTemplate().split('\n');
 
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        // Raised from 230 for the OpenMC project-creation, Python-export, CSG, and DAGMC tool families.
-        expect(lines.length).toBeLessThanOrEqual(240);
+        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools.
+        expect(lines.length).toBeLessThanOrEqual(244);
     });
 });

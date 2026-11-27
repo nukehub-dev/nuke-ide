@@ -55,8 +55,16 @@ import type {
     FestimDriftTerm,
     FestimTemperatureDefinition,
     FestimCheckpointImport,
+    FestimExport,
     FestimGasSpecies,
-    FestimOpening
+    FestimOpening,
+    FestimSettings
+} from '../../common/festim-state-schema';
+import {
+    checkpointExportBackend,
+    inferCheckpointBackend,
+    mergeFestimMilestones,
+    normalizeFestimExportTimes
 } from '../../common/festim-state-schema';
 
 /** Options controlling how the Python script is generated. */
@@ -474,9 +482,14 @@ export class FestimPythonExporter {
 
     /** Whether generated code needs `numpy` (locator predicates over `x`). */
     private needsNumpy(state: FestimState): boolean {
+        const meshKind = state.mesh[0]?.kind;
+        const oneDimensional = meshKind === undefined || meshKind === 'mesh1d';
         for (const subdomain of state.subdomains ?? []) {
             const locator = subdomain.locator;
             if (locator !== undefined && (locator.kind === 'isclose' || locator.kind === 'x-eq' || locator.kind === 'x-between')) {
+                return true;
+            }
+            if (oneDimensional && subdomain.dim !== undefined) {
                 return true;
             }
         }
@@ -533,10 +546,25 @@ export class FestimPythonExporter {
         if (checkpoint.meshId !== undefined) {
             args.push(`mesh=${this.meshVar(checkpoint.meshId)}.mesh`);
         }
-        if (checkpoint.backend !== undefined) {
-            args.push(`backend=${formatString(checkpoint.backend)}`);
+        const backend = checkpoint.backend ?? inferCheckpointBackend(checkpoint.filename);
+        if (backend !== undefined) {
+            args.push(`backend=${formatString(backend)}`);
         }
         return `F.read_function_from_file(${args.join(', ')})`;
+    }
+
+    /** Checkpoint-format backend argument for a field export (`undefined` for visualisation formats). */
+    private checkpointBackendArg(exp: FestimExport): string | undefined {
+        if ((exp.format ?? '').toLowerCase() !== 'checkpoint') {
+            return undefined;
+        }
+        return `backend=${formatString(checkpointExportBackend(exp.filename))}`;
+    }
+
+    /** Sorted, unique export-times argument (`undefined` when every step is exported). */
+    private exportTimesArg(times: readonly number[] | undefined): string | undefined {
+        const values = normalizeFestimExportTimes(times);
+        return values.length > 0 ? `times=[${values.map((time) => formatNumber(time)).join(', ')}]` : undefined;
     }
 
     /** Checkpoint import carried by a temperature entry. */
@@ -751,9 +779,18 @@ export class FestimPythonExporter {
         }
         const meshKind = state.mesh[0]?.kind ?? 'mesh1d';
         for (const subdomain of state.subdomains) {
+            const dimSet = Number.isInteger(subdomain.dim);
             if (meshKind === 'mesh1d') {
                 if (subdomain.kind === 'volume') {
-                    if (Array.isArray(subdomain.borders) && subdomain.borders.length === 2) {
+                    if (dimSet) {
+                        const xPoint =
+                            typeof subdomain.x === 'number' && Number.isFinite(subdomain.x) ? subdomain.x : (subdomain.borders?.[0] ?? 0);
+                        lines.push(
+                            `${this.volumeVar(subdomain.id)} = F.VolumeSubdomain(id=${subdomain.id}, material=None, dim=${subdomain.dim}, locator=lambda x: np.isclose(x[0], ${formatNumber(
+                                xPoint
+                            )}))`
+                        );
+                    } else if (Array.isArray(subdomain.borders) && subdomain.borders.length === 2) {
                         const [x0, x1] = subdomain.borders;
                         lines.push(
                             `${this.volumeVar(subdomain.id)} = F.VolumeSubdomain1D(id=${subdomain.id}, borders=(${formatNumber(x0)}, ${formatNumber(
@@ -765,7 +802,14 @@ export class FestimPythonExporter {
                         lines.push(`${this.volumeVar(subdomain.id)} = None`);
                     }
                 } else {
-                    if (typeof subdomain.x === 'number' && Number.isFinite(subdomain.x)) {
+                    if (dimSet) {
+                        const xPoint = typeof subdomain.x === 'number' && Number.isFinite(subdomain.x) ? subdomain.x : 0;
+                        lines.push(
+                            `${this.surfaceVar(subdomain.id)} = F.SurfaceSubdomain(id=${subdomain.id}, dim=${subdomain.dim}, locator=lambda x: np.isclose(x[0], ${formatNumber(
+                                xPoint
+                            )}))`
+                        );
+                    } else if (typeof subdomain.x === 'number' && Number.isFinite(subdomain.x)) {
                         lines.push(
                             `${this.surfaceVar(subdomain.id)} = F.SurfaceSubdomain1D(id=${subdomain.id}, x=${formatNumber(subdomain.x)})`
                         );
@@ -778,6 +822,9 @@ export class FestimPythonExporter {
             }
             if (subdomain.kind === 'volume') {
                 const args: string[] = [`id=${subdomain.id}`, 'material=None'];
+                if (dimSet) {
+                    args.push(`dim=${subdomain.dim}`);
+                }
                 if (meshKind === 'dolfinx' && subdomain.locator !== undefined) {
                     args.push(`locator=${this.locatorCode(subdomain.locator)}`);
                 }
@@ -787,6 +834,9 @@ export class FestimPythonExporter {
                 lines.push(`${this.volumeVar(subdomain.id)} = F.VolumeSubdomain(${args.join(', ')})`);
             } else {
                 const args: string[] = [`id=${subdomain.id}`];
+                if (dimSet) {
+                    args.push(`dim=${subdomain.dim}`);
+                }
                 if (meshKind === 'dolfinx' && subdomain.locator !== undefined) {
                     args.push(`locator=${this.locatorCode(subdomain.locator)}`);
                 }
@@ -1109,14 +1159,21 @@ export class FestimPythonExporter {
         }
         for (const source of state.sources) {
             const volume = source.volumeId !== undefined && Number.isInteger(source.volumeId) ? this.volumeVar(source.volumeId) : 'None';
+            const checkpoint = valueField(source, 'checkpoint') as FestimCheckpointImport | undefined;
+            const checkpointValue =
+                checkpoint !== undefined && typeof checkpoint.filename === 'string' && checkpoint.filename.trim().length > 0
+                    ? this.checkpointCode(checkpoint)
+                    : undefined;
             if (source.kind === 'heat') {
-                const value = formatValue(valueField(source, 'value'), '0.0  # missing heat source value');
+                const value = checkpointValue ?? formatValue(valueField(source, 'value'), '0.0  # missing heat source value');
                 lines.push(`${this.sourceVar(source.id)} = F.HeatSource(value=${value}, volume=${volume})`);
                 continue;
             }
             const implantation = source.implantation;
             let value: string;
-            if (
+            if (checkpointValue !== undefined) {
+                value = checkpointValue;
+            } else if (
                 implantation !== undefined &&
                 isFiniteNumberLocal(implantation.phi) &&
                 isFiniteNumberLocal(implantation.rP) &&
@@ -1133,7 +1190,7 @@ export class FestimPythonExporter {
             const args: string[] = [`value=${value}`, `volume=${volume}`, `species=${species}`];
             const dependent = valueField(source, 'speciesDependentValue', 'species_dependent_value') as
                 Record<string, number | FestimCallableValue> | undefined;
-            if (dependent !== undefined && isRecordValue(dependent)) {
+            if (checkpointValue === undefined && dependent !== undefined && isRecordValue(dependent)) {
                 const items = Object.entries(dependent).map(([key, entry]) => `${formatString(key)}: ${formatValue(entry)}`);
                 args.push(`species_dependent_value={${items.join(', ')}}`);
             }
@@ -1280,8 +1337,9 @@ export class FestimPythonExporter {
     }
 
     /**
-     * Generate the drift-terms section (Soret, electromigration, advection in
-     * divergence form, with the canonical `drift_terms` problem argument).
+     * Generate the drift-terms section (Soret, electromigration, stress, and
+     * advection in divergence form, with the canonical `drift_terms` problem
+     * argument).
      * @param state - The current {@link FestimState}.
      * @param includeComments - Whether to emit section comments.
      * @returns An array of code lines.
@@ -1325,6 +1383,18 @@ export class FestimPythonExporter {
                 const potential = formatValue(valueField(term, 'potential'), '0.0  # missing potential');
                 lines.push(
                     `${this.driftVar(term.id)} = F.ElectromigrationTerm(species=${species}, charge=${charge}, potential=${potential}, subdomain=${subdomain})${nameComment}`
+                );
+            } else if (term.kind === 'stress') {
+                const partialMolarVolume = valueField(term, 'partialMolarVolume', 'partial_molar_volume');
+                const hydrostaticStress = valueField(term, 'hydrostaticStress', 'hydrostatic_stress');
+                if (partialMolarVolume === undefined) {
+                    lines.push(`# ${this.driftVar(term.id)} is missing the partial molar volume V_H; using 0.0`);
+                }
+                if (hydrostaticStress === undefined) {
+                    lines.push(`# ${this.driftVar(term.id)} is missing the hydrostatic stress sigma_h; using 0.0`);
+                }
+                lines.push(
+                    `${this.driftVar(term.id)} = F.StressDriftTerm(species=${species}, partial_molar_volume=${formatValue(partialMolarVolume, '0.0')}, hydrostatic_stress=${formatValue(hydrostaticStress, '0.0')}, subdomain=${subdomain})${nameComment}`
                 );
             } else if (term.kind === 'advection') {
                 const velocityRaw = valueField(term, 'velocity') as unknown;
@@ -1732,6 +1802,43 @@ export class FestimPythonExporter {
     }
 
     /**
+     * Build the `F.Stepsize` expression for the settings section.
+     * @param state - The current {@link FestimState}.
+     * @param settings - Solver settings.
+     * @returns The constructor expression, or undefined when no stepsize is authored.
+     */
+    private stepsizeCode(state: FestimState, settings: FestimSettings): string | undefined {
+        const stepsize = settings.stepsize;
+        if (stepsize === undefined || typeof stepsize.initialValue !== 'number') {
+            return undefined;
+        }
+        const args = [`initial_value=${formatNumber(stepsize.initialValue)}`];
+        if (isFiniteNumberLocal(stepsize.growthFactor)) {
+            args.push(`growth_factor=${formatNumber(stepsize.growthFactor)}`);
+        }
+        if (isFiniteNumberLocal(stepsize.cutbackFactor)) {
+            args.push(`cutback_factor=${formatNumber(stepsize.cutbackFactor)}`);
+        }
+        if (isFiniteNumberLocal(stepsize.targetNbIterations)) {
+            args.push(`target_nb_iterations=${stepsize.targetNbIterations}`);
+        }
+        if (stepsize.maxStepsize !== undefined) {
+            const maxStepsize = formatScalarValue(stepsize.maxStepsize, '');
+            if (maxStepsize.length > 0) {
+                args.push(`max_stepsize=${maxStepsize}`);
+            }
+        }
+        const milestones = mergeFestimMilestones(stepsize, state.exports);
+        if (milestones.length > 0) {
+            args.push(`milestones=[${milestones.map((milestone) => formatNumber(milestone)).join(', ')}]`);
+        }
+        if (isFiniteNumberLocal(stepsize.milestoneTolerance)) {
+            args.push(`milestone_tolerance=${formatNumber(stepsize.milestoneTolerance)}`);
+        }
+        return `F.Stepsize(${args.join(', ')})`;
+    }
+
+    /**
      * Generate the settings section.
      * @param state - The current {@link FestimState}.
      * @param includeComments - Whether to emit section comments.
@@ -1743,25 +1850,38 @@ export class FestimPythonExporter {
             lines.push('# Settings');
         }
         const settings = state.settings;
+        const exportTimeAtol =
+            typeof settings.exportTimeAtol === 'number' && Number.isFinite(settings.exportTimeAtol) ? settings.exportTimeAtol : 0;
+        const exportTimeRtol =
+            typeof settings.exportTimeRtol === 'number' && Number.isFinite(settings.exportTimeRtol) ? settings.exportTimeRtol : 1e-5;
         const args: string[] = [
-            `atol=${formatNumber(settings.atol)}`,
-            `rtol=${formatNumber(settings.rtol)}`,
+            `atol=${formatScalarValue(settings.atol, '1e10')}`,
+            `rtol=${formatScalarValue(settings.rtol, '1e-10')}`,
             `max_iterations=${settings.maxIterations}`,
             `transient=${settings.transient ? 'True' : 'False'}`,
             `element_degree=${settings.elementDegree}`,
             `convergence_criterion=${formatString(settings.convergenceCriterion)}`
         ];
+        // FESTIM defaults match these values; omit them so older 2.2 builds without
+        // the keyword still run an unmodified case.
+        if (exportTimeAtol !== 0) {
+            args.push(`export_time_atol=${formatNumber(exportTimeAtol)}`);
+        }
+        if (exportTimeRtol !== 1e-5) {
+            args.push(`export_time_rtol=${formatNumber(exportTimeRtol)}`);
+        }
         if (settings.transient) {
             if (typeof settings.finalTime === 'number' && Number.isFinite(settings.finalTime)) {
                 args.push(`final_time=${formatNumber(settings.finalTime)}`);
             }
-            if (settings.stepsize !== undefined && typeof settings.stepsize.initialValue === 'number') {
-                args.push(`stepsize=F.Stepsize(initial_value=${formatNumber(settings.stepsize.initialValue)})`);
+            const stepsize = this.stepsizeCode(state, settings);
+            if (stepsize !== undefined) {
+                args.push(`stepsize=${stepsize}`);
             }
         }
         lines.push(`model.settings = F.Settings(${args.join(', ')})`);
         if (settings.transient) {
-            lines.push('# model.settings.stepsize milestones: export times are auto-registered as milestones');
+            lines.push('# model.settings.stepsize milestones merge authored times and export times (sorted, unique)');
         }
         const logLevel = (settings as { logLevel?: string }).logLevel;
         if (logLevel === 'INFO' || logLevel === 'DEBUG') {
@@ -1873,7 +1993,8 @@ export class FestimPythonExporter {
                 if (volume !== undefined) {
                     args.push(`subdomain=${volume}`);
                 }
-                args.push(`title=${formatString(exp.title ?? exp.name ?? 'custom')}`);
+                const title = exp.title !== undefined && exp.title.trim().length > 0 ? exp.title : (exp.name ?? 'custom');
+                args.push(`title=${formatString(title)}`);
                 args.push(`filename=${formatString(filename)}`);
                 lines.push(`${this.exportVar(exp.id)} = F.CustomQuantity(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
@@ -1884,6 +2005,17 @@ export class FestimPythonExporter {
                 const args: string[] = [`filename=${formatString(filename)}`, `expression=lambda ${params}: (${expr})`];
                 if (exp.format !== undefined) {
                     args.push(`format='${exp.format}'`);
+                }
+                if (subdomain !== undefined) {
+                    args.push(`subdomain=${subdomain}`);
+                }
+                const timesArg = this.exportTimesArg(exp.times);
+                if (timesArg !== undefined) {
+                    args.push(timesArg);
+                }
+                const backendArg = this.checkpointBackendArg(exp);
+                if (backendArg !== undefined) {
+                    args.push(backendArg);
                 }
                 lines.push(`${this.exportVar(exp.id)} = F.CustomFieldExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
@@ -1899,6 +2031,17 @@ export class FestimPythonExporter {
                 if (exp.format !== undefined) {
                     args.push(`format='${exp.format}'`);
                 }
+                if (subdomain !== undefined) {
+                    args.push(`subdomain=${subdomain}`);
+                }
+                const timesArg = this.exportTimesArg(exp.times);
+                if (timesArg !== undefined) {
+                    args.push(timesArg);
+                }
+                const backendArg = this.checkpointBackendArg(exp);
+                if (backendArg !== undefined) {
+                    args.push(backendArg);
+                }
                 lines.push(`${this.exportVar(exp.id)} = F.ReactionRateExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
             } else if (normalized === 'gaspressure') {
@@ -1909,8 +2052,9 @@ export class FestimPythonExporter {
                 if (subdomain !== undefined) {
                     args.push(`subdomain=${subdomain}`);
                 }
-                if (Array.isArray(exp.times) && exp.times.length > 0) {
-                    args.push(`times=[${exp.times.map((time) => formatNumber(time)).join(', ')}]`);
+                const timesArg = this.exportTimesArg(exp.times);
+                if (timesArg !== undefined) {
+                    args.push(timesArg);
                 }
                 lines.push(`${this.exportVar(exp.id)} = F.Profile1DExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
@@ -1920,11 +2064,27 @@ export class FestimPythonExporter {
                 if (subdomain !== undefined) {
                     args.push(`subdomain=${subdomain}`);
                 }
+                const timesArg = this.exportTimesArg(exp.times);
+                if (timesArg !== undefined) {
+                    args.push(timesArg);
+                }
+                const backendArg = this.checkpointBackendArg(exp);
+                if (backendArg !== undefined) {
+                    args.push(backendArg);
+                }
                 lines.push(`${this.exportVar(exp.id)} = F.SpeciesExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
             } else if (normalized === 'temperatureexport') {
                 const filename = exp.filename ?? `temperature_${exp.id}.vtkhdf`;
                 const args: string[] = [`filename=${formatString(filename)}`, `format='${exp.format ?? 'vtkhdf'}'`];
+                const timesArg = this.exportTimesArg(exp.times);
+                if (timesArg !== undefined) {
+                    args.push(timesArg);
+                }
+                const backendArg = this.checkpointBackendArg(exp);
+                if (backendArg !== undefined) {
+                    args.push(backendArg);
+                }
                 lines.push(`${this.exportVar(exp.id)} = F.TemperatureExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
             } else {
@@ -1987,14 +2147,40 @@ export class FestimPythonExporter {
             heatArgs.push(`initial_condition=${this.initialConditionVar(temperatureIc.id)}`);
         }
         if (heatSettings !== undefined) {
-            heatArgs.push(
-                `settings=F.Settings(atol=${formatNumber(heatSettings.atol)}, rtol=${formatNumber(heatSettings.rtol)}, max_iterations=${heatSettings.maxIterations}, transient=${heatSettings.transient ? 'True' : 'False'}, element_degree=1, convergence_criterion=${formatString(heatSettings.convergenceCriterion)})`
-            );
+            const heatExportTimeAtol =
+                typeof heatSettings.exportTimeAtol === 'number' && Number.isFinite(heatSettings.exportTimeAtol)
+                    ? heatSettings.exportTimeAtol
+                    : 0;
+            const heatExportTimeRtol =
+                typeof heatSettings.exportTimeRtol === 'number' && Number.isFinite(heatSettings.exportTimeRtol)
+                    ? heatSettings.exportTimeRtol
+                    : 1e-5;
+            const heatSettingsArgs = [
+                `atol=${formatScalarValue(heatSettings.atol, '1e10')}`,
+                `rtol=${formatScalarValue(heatSettings.rtol, '1e-10')}`,
+                `max_iterations=${heatSettings.maxIterations}`,
+                `transient=${heatSettings.transient ? 'True' : 'False'}`,
+                'element_degree=1',
+                `convergence_criterion=${formatString(heatSettings.convergenceCriterion)}`
+            ];
+            if (heatExportTimeAtol !== 0) {
+                heatSettingsArgs.push(`export_time_atol=${formatNumber(heatExportTimeAtol)}`);
+            }
+            if (heatExportTimeRtol !== 1e-5) {
+                heatSettingsArgs.push(`export_time_rtol=${formatNumber(heatExportTimeRtol)}`);
+            }
+            heatArgs.push(`settings=F.Settings(${heatSettingsArgs.join(', ')})`);
         }
         if (includeComments) {
             lines.push('# HeatTransferProblem element degree is hard-coded to 1 (read-only)');
         }
         lines.push(`heat_model = F.HeatTransferProblem(${heatArgs.join(', ')})`);
+        if (heatSettings?.transient === true) {
+            const stepsize = this.stepsizeCode(state, heatSettings);
+            if (stepsize !== undefined) {
+                lines.push(`heat_model.settings.stepsize = ${stepsize}`);
+            }
+        }
         lines.push('');
         const heatExports = state.exports.filter((exp) => {
             const normalized = normalizeExportKind(exp.kind);

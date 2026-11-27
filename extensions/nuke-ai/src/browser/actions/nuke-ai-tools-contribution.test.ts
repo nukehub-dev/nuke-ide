@@ -67,11 +67,11 @@ function visibleLabels(items: readonly NukeToolsItem[]): string[] {
 }
 
 describe('NukeAiToolsContribution', () => {
-    it('registers ten contextual actions, one run action, eight diagnostics actions, and two external MCP controls', () => {
+    it('registers eleven contextual actions, one run action, eight diagnostics actions, and two external MCP controls', () => {
         const items = registeredItems();
 
-        expect(items).toHaveLength(21);
-        expect(items.filter((item) => item.category.length === 1)).toHaveLength(10);
+        expect(items).toHaveLength(22);
+        expect(items.filter((item) => item.category.length === 1)).toHaveLength(11);
         expect(items.filter((item) => item.category.join('/') === 'NukeAI/Run')).toHaveLength(1);
         expect(items.filter((item) => item.category.join('/') === 'NukeAI/Diagnostics')).toHaveLength(8);
         expect(items.filter((item) => item.category.join('/') === 'NukeAI/External MCP')).toHaveLength(2);
@@ -91,7 +91,7 @@ describe('NukeAiToolsContribution', () => {
         }
     });
 
-    it('maps the ten actions to their NukeAI commands and codicons', () => {
+    it('maps the eleven actions to their NukeAI commands and codicons', () => {
         const items = registeredItems().filter((item) => item.category.length === 1);
 
         expect(items.map((item) => item.commandId)).toEqual([
@@ -101,6 +101,7 @@ describe('NukeAiToolsContribution', () => {
             NukeAiCommands.EXPLAIN_SELECTION.id,
             NukeAiCommands.VALIDATE_OPENMC.id,
             NukeAiCommands.VALIDATE_FESTIM.id,
+            NukeAiCommands.IMPORT_FESTIM_TALLIES.id,
             NukeAiCommands.EXPLAIN_RUN.id,
             NukeAiCommands.EXPLAIN_FESTIM_RUN.id,
             NukeAiCommands.EXPLAIN_STATEPOINT.id,
@@ -113,6 +114,7 @@ describe('NukeAiToolsContribution', () => {
             'selection',
             'checklist',
             'checklist',
+            'cloud-download',
             'debug-alt',
             'debug-alt',
             'graph',
@@ -179,6 +181,7 @@ describe('NukeAiToolsContribution', () => {
             expect.arrayContaining([
                 'Ask About Active Context',
                 'Validate FESTIM Case',
+                'Import OpenMC Tallies',
                 'Explain FESTIM Run',
                 'Diagnose FESTIM Case',
                 'Diagnose FESTIM Run'

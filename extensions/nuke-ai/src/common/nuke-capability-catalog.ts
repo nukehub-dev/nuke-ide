@@ -877,6 +877,28 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         domain: 'festim',
         risk: 'write',
         chat: true
+    },
+    {
+        id: 'nuke.festim.previewOpenMcHandoff',
+        toolName: 'nuke_festim_previewOpenMcHandoff',
+        title: 'OpenMC handoff preview',
+        summary:
+            'Maps OpenMC tallies from a workspace .nuke-openmc project or statepoint onto uniform-per-volume FESTIM sources, plans a same-mesh checkpoint temperature, and returns the descriptor table and model.py patch without writing.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 21
+    },
+    {
+        id: 'nuke.festim.applyOpenMcHandoff',
+        toolName: 'nuke_festim_applyOpenMcHandoff',
+        title: 'OpenMC handoff apply',
+        summary:
+            'Applies a previewed OpenMC handoff by proposal id: writes model.py and a patched .nuke-festim copy, adopts the returned case state, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
     }
 ] satisfies readonly NukeCapabilityCatalogEntry[];
 

@@ -167,6 +167,73 @@ describe('FESTIM Python exporter', () => {
         expect(transientOutput).toContain('F.Stepsize(initial_value=0.5)');
     });
 
+    it('emits the full adaptive stepsize controller', () => {
+        const state = createPopulatedState();
+        state.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            targetNbIterations: 4,
+            maxStepsize: 10,
+            milestones: [1000, 10],
+            milestoneTolerance: 1e-6
+        };
+        const output = exporter.generate(state);
+        expect(output).toContain(
+            'F.Stepsize(initial_value=0.5, growth_factor=1.2, cutback_factor=0.5, target_nb_iterations=4, max_stepsize=10, milestones=[10, 1000], milestone_tolerance=0.000001)'
+        );
+
+        const callableMax = createPopulatedState();
+        callableMax.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            maxStepsize: { kind: 'tCallable', expr: '10 if t > 1 else 1' }
+        };
+        expect(exporter.generate(callableMax)).toContain(
+            'F.Stepsize(initial_value=0.5, growth_factor=1.2, cutback_factor=0.5, max_stepsize=lambda t: (10 if t > 1 else 1))'
+        );
+    });
+
+    it('auto-registers adaptive export times as milestones without duplicates', () => {
+        const state = createPopulatedState();
+        state.settings.stepsize = {
+            initialValue: 0.5,
+            growthFactor: 1.2,
+            cutbackFactor: 0.5,
+            milestones: [10, 100]
+        };
+        state.exports.push({
+            id: 31,
+            kind: 'SpeciesExport',
+            speciesId: 5,
+            filename: 'field.vtkhdf',
+            format: 'vtkhdf',
+            times: [1, 10, 100]
+        });
+        const output = exporter.generate(state);
+        expect(output).toContain('milestones=[1, 10, 100]');
+        expect(output).not.toContain('milestones=[1, 10, 100, 10]');
+
+        const nonAdaptive = createPopulatedState();
+        nonAdaptive.settings.stepsize = { initialValue: 0.5, milestones: [10] };
+        nonAdaptive.exports.push({ id: 31, kind: 'SpeciesExport', speciesId: 5, filename: 'field.vtkhdf', format: 'vtkhdf', times: [1] });
+        expect(exporter.generate(nonAdaptive)).toContain('milestones=[10]');
+    });
+
+    it('emits callable atol/rtol as t-only lambdas and keeps numeric values unchanged', () => {
+        const numeric = exporter.generate(createPopulatedState());
+        expect(numeric).toContain('atol=10000000000');
+        expect(numeric).toContain('rtol=1e-10');
+
+        const callable = createPopulatedState();
+        callable.settings.atol = { kind: 'tCallable', expr: '1e10 if t < 100 else 1e8' };
+        callable.settings.rtol = { kind: 'tCallable', expr: '1e-10' };
+        const output = exporter.generate(callable);
+        expect(output).toContain('atol=lambda t: (1e10 if t < 100 else 1e8)');
+        expect(output).toContain('rtol=lambda t: (1e-10)');
+    });
+
     it('emits reactions and traps but not drift, enclosures, interfaces, or XDMF', () => {
         const state = createPopulatedState();
         state.species.push({ id: 6, name: 'Trapped-H', mobile: false });
@@ -408,6 +475,58 @@ describe('FESTIM Python exporter', () => {
         expect(output.indexOf('# Drift terms')).toBeLessThan(output.indexOf('model = F.HydrogenTransportProblem('));
     });
 
+    it('emits stress-assisted drift with constant and callable coefficients', () => {
+        const state = createPopulatedState();
+        state.driftTerms = [
+            {
+                id: 1,
+                kind: 'stress',
+                speciesId: 5,
+                subdomainId: 3,
+                partialMolarVolume: 2e-6,
+                hydrostaticStress: { kind: 'spatial', expr: '-1e8 * x[0]', args: ['x'] }
+            },
+            {
+                id: 2,
+                kind: 'stress',
+                speciesId: 5,
+                subdomainId: 3,
+                partialMolarVolume: { kind: 'callable', expr: '2e-6 + 0.0 * T', args: ['T'] },
+                hydrostaticStress: { kind: 'tCallable', expr: '-1e8 * t' }
+            }
+        ];
+        state.boundaryConditions.push({ id: 31, kind: 'outflow', surfaceId: 3, speciesId: 5 });
+        const output = exporter.generate(state);
+        expect(output).toContain(
+            'F.StressDriftTerm(species=species_5, partial_molar_volume=0.000002, hydrostatic_stress=lambda x: (-1e8 * x[0]), subdomain=volume_3)'
+        );
+        expect(output).toContain(
+            'F.StressDriftTerm(species=species_5, partial_molar_volume=lambda T: (2e-6 + 0.0 * T), hydrostatic_stress=lambda t: (-1e8 * t), subdomain=volume_3)'
+        );
+        expect(output).toContain('drift_terms=[drift_1, drift_2]');
+        expect(output.indexOf('F.StressDriftTerm')).toBeLessThan(output.indexOf('model = F.HydrogenTransportProblem('));
+    });
+
+    it('emits export-time matching and milestone tolerances', () => {
+        const state = createPopulatedState();
+        state.settings.exportTimeAtol = 1e-6;
+        state.settings.exportTimeRtol = 0;
+        state.settings.stepsize = { initialValue: 0.5, milestoneTolerance: 1e-6 };
+        const output = exporter.generate(state);
+        expect(output).toContain('export_time_atol=0.000001');
+        expect(output).toContain('export_time_rtol=0');
+        expect(output).toContain('F.Stepsize(initial_value=0.5, milestone_tolerance=0.000001)');
+    });
+
+    it('omits default export-time tolerances so older 2.2 builds still run', () => {
+        const state = createPopulatedState();
+        delete state.settings.exportTimeAtol;
+        delete state.settings.exportTimeRtol;
+        const output = exporter.generate(state);
+        expect(output).not.toContain('export_time_atol=');
+        expect(output).not.toContain('export_time_rtol=');
+    });
+
     it('emits checkpoint restarts and the DOLFINx log level', () => {
         const state = createPopulatedState();
         state.initialConditions.push({
@@ -439,6 +558,110 @@ describe('FESTIM Python exporter', () => {
         expect(output).toContain('dolfinx.log.set_log_level(dolfinx.log.LogLevel.DEBUG)');
     });
 
+    it('emits all advanced checkpoint fields for temperature and initial conditions', () => {
+        const state = createPopulatedState();
+        state.initialConditions.push({
+            id: 3,
+            kind: 'concentration',
+            volumeId: 3,
+            speciesId: 5,
+            checkpoint: { filename: 'state.h5', name: 'H', timestamp: 10, backend: 'h5py', family: 'P', order: 2, meshId: 3 }
+        });
+        state.temperature = [
+            {
+                id: 2,
+                kind: 'checkpoint',
+                file: 'heat.bp',
+                checkpointName: 'f',
+                checkpointTimestamp: 5,
+                checkpointBackend: 'adios2',
+                checkpointFamily: 'P',
+                checkpointOrder: 2,
+                checkpointMeshId: 3
+            }
+        ];
+        const output = exporter.generate(state);
+        expect(output).toContain(
+            'F.read_function_from_file(filename="state.h5", name="H", timestamp=10, family="P", order=2, mesh=mesh_3.mesh, backend="h5py")'
+        );
+        expect(output).toContain(
+            'model.temperature = F.read_function_from_file(filename="heat.bp", name="f", timestamp=5, family="P", order=2, mesh=mesh_3.mesh, backend="adios2")'
+        );
+    });
+
+    it('emits source checkpoint values ahead of the stored value', () => {
+        const state = createPopulatedState();
+        state.sources[0].checkpoint = {
+            filename: 'source.h5',
+            name: 'H',
+            timestamp: 4,
+            backend: 'h5py',
+            family: 'P',
+            order: 1,
+            meshId: 3
+        };
+        state.sources[0].value = 1e10;
+        const output = exporter.generate(state);
+        expect(output).toContain(
+            'F.ParticleSource(value=F.read_function_from_file(filename="source.h5", name="H", timestamp=4, family="P", order=1, mesh=mesh_3.mesh, backend="h5py"), volume=volume_3, species=species_5)'
+        );
+        expect(output).not.toContain('F.ParticleSource(value=10000000000');
+    });
+
+    it('emits field-export times and infers the checkpoint backend', () => {
+        const state = createPopulatedState();
+        state.exports = [
+            {
+                id: 31,
+                kind: 'SpeciesExport',
+                speciesId: 5,
+                subdomainId: 3,
+                filename: 'state.h5',
+                format: 'checkpoint',
+                times: [100, 1, 10, 10]
+            },
+            {
+                id: 33,
+                kind: 'TemperatureExport',
+                filename: 'temperature.bp',
+                format: 'checkpoint',
+                times: [2]
+            },
+            {
+                id: 35,
+                kind: 'CustomFieldExport',
+                expression: 'H',
+                filename: 'custom.bp',
+                format: 'checkpoint',
+                subdomainId: 3,
+                times: [3]
+            },
+            { id: 37, kind: 'Profile1D', speciesId: 5, times: [4, 2] },
+            {
+                id: 39,
+                kind: 'ReactionRateExport',
+                reactionId: 1,
+                direction: 'both',
+                filename: 'rate.h5',
+                format: 'checkpoint',
+                subdomainId: 3,
+                times: [5]
+            }
+        ];
+        state.reactions.push({ id: 1, kind: 'decay', reactants: [5], halfLife: 1, volumeId: 3 });
+        const output = exporter.generate(state);
+        expect(output).toContain('times=[1, 10, 100]');
+        expect(output).toContain('backend="h5py"');
+        expect(output).toContain('F.TemperatureExport(filename="temperature.bp", format=\'checkpoint\', times=[2], backend="adios2")');
+        expect(output).toContain(
+            'F.CustomFieldExport(filename="custom.bp", expression=lambda x, t, T: (H), format=\'checkpoint\', subdomain=volume_3, times=[3], backend="adios2")'
+        );
+        expect(output).toContain('F.Profile1DExport(field=species_5, times=[2, 4])');
+        expect(output).toContain(
+            'F.ReactionRateExport(reaction=reaction_1, direction="both", filename="rate.h5", format=\'checkpoint\', subdomain=volume_3, times=[5], backend="h5py")'
+        );
+    });
+
     it('emits disconnected Mesh1D blocks', () => {
         const state = createPopulatedState();
         state.mesh[0].vertices = undefined;
@@ -448,6 +671,34 @@ describe('FESTIM Python exporter', () => {
         ];
         const output = exporter.generate(state);
         expect(output).toContain('F.Mesh1D(vertices=[[0, 0.01], [0.012, 0.02]]');
+    });
+
+    it('emits the discontinuous problem class and species subdomain restrictions', () => {
+        const state = createPopulatedState();
+        state.problemKind = 'discontinuous';
+        state.species[0].subdomains = [3];
+        const output = exporter.generate(state);
+        expect(output).toContain('model = F.HydrogenTransportProblemDiscontinuous(');
+        expect(output).toContain('species_5 = F.Species(name="H", mobile=True, subdomains=[volume_3])');
+    });
+
+    it('emits point manifolds and codimension dims', () => {
+        const state = createPopulatedState();
+        state.problemKind = 'discontinuous';
+        state.subdomains.push({ id: 4, kind: 'volume', dim: 0, x: 0.01, materialId: 3 });
+        const output = exporter.generate(state);
+        expect(output).toContain('import numpy as np');
+        expect(output).toContain('volume_4 = F.VolumeSubdomain(id=4, material=None, dim=0, locator=lambda x: np.isclose(x[0], 0.01))');
+
+        const xdmf = createDefaultFestimState();
+        xdmf.mesh = [{ id: 1, kind: 'xdmf', volumeFile: 'v.xdmf', facetFile: 'f.xdmf', coordinateSystem: 'cartesian', meshDimension: 3 }];
+        xdmf.subdomains = [
+            { id: 1, kind: 'volume', dim: 2 },
+            { id: 1, kind: 'surface', dim: 1 }
+        ];
+        const xdmfOutput = exporter.generate(xdmf);
+        expect(xdmfOutput).toContain('volume_1 = F.VolumeSubdomain(id=1, material=None, dim=2)');
+        expect(xdmfOutput).toContain('surface_1 = F.SurfaceSubdomain(id=1, dim=1)');
     });
 
     it('emits gas species, enclosures and openings after drift in fixed order', () => {

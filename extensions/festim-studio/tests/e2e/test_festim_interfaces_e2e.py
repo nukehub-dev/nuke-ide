@@ -99,7 +99,9 @@ def test_interface_reaction_matches_analytic_e2e() -> None:
     import numpy as np
 
     if not hasattr(F, "InterfaceReaction"):
-        pytest.skip("this FESTIM build does not export F.InterfaceReaction (post-2.2rc2 source)")
+        pytest.skip(
+            "this FESTIM build does not export F.InterfaceReaction (requires festim 2.2 or newer)"
+        )
 
     model, (vol1, vol2), (spec_a, spec_b) = _build_two_slabs(1.0, 0.5)
     model.initialise()

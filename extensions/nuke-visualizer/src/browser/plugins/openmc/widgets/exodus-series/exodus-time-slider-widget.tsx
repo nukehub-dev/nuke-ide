@@ -92,24 +92,24 @@ import { detectMissingDependencies } from '../dependency-hints';
 import '../output-viewer.css';
 
 /**
- * Native Exodus time-slider widget.
+ * Native time-series widget for the shared base-plugin series payload.
  *
- * Renders a `base.exodus-series` payload — the headless replacement for the
- * trame `reader.TimestepValues` -> `view.ViewTime` slider in
- * `python/plugins/base/commands/serve.py` — as a client-side time index:
+ * Renders `base.exodus-series` (Exodus-II) and `base.xdmf-series`
+ * (XDMF/VTKHDF/VTX field exports) as a client-side time index:
  * first/prev/slider/next/last stepping plus an instant per-step array
- * switch (no server restart; the instant color-by path applied to time). Coloring
- * state lives in the viewer-core toolbar model and the legend gradient
- * samples the shared viewer-core colormap library. The current step's
- * decimated mesh (`stepPositions`) renders as a three.js point cloud colored
- * per-vertex through the shared scalar-mapping pipeline;
- * `OpenMCExodusViewerContribution` claims `*.e`/`*.exo*` files into this
- * widget via `VisualizerBackendService.getExodusSeries`.
+ * switch (no server restart; the instant color-by path applied to time).
+ * Coloring state lives in the viewer-core toolbar model and the legend
+ * gradient samples the shared viewer-core colormap library. The current
+ * step's decimated mesh (`stepPositions`) renders as a three.js point cloud
+ * colored per-vertex through the shared scalar-mapping pipeline;
+ * `OpenMCExodusViewerContribution` claims `*.e`/`*.exo*` files directly, and
+ * `XdmfViewerContribution` opens it from the native field viewer when a
+ * series probe reports more than one step.
  */
 @injectable()
 export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSettingsHost {
     static readonly ID: string = 'exodus-time-slider-widget';
-    static readonly LABEL: string = 'Exodus Time Slider';
+    static readonly LABEL: string = 'Time Series';
 
     @inject(FileService)
     protected readonly fileService!: FileService;
@@ -118,6 +118,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     protected readonly messageService!: MessageService;
 
     protected fileUri: URI | undefined;
+    /** Optional backend reload source (field exports extract from the source, not a JSON file). */
+    protected seriesLoader: (() => Promise<string>) | undefined;
     protected series: ExodusSeriesPayload | undefined;
     protected stepIndex = 0;
     protected toolbar: ViewerToolbarState = { ...createDefaultToolbarState(), showScalarBar: true };
@@ -175,18 +177,61 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
             }
             this.isLoading = false;
             this.error = error instanceof Error ? error.message : String(error);
-            this.messageService.error(`Failed to load Exodus series: ${this.error}`);
+            this.messageService.error(`Failed to load time series: ${this.error}`);
             this.update();
         }
     }
 
-    /** Load an already-read series JSON payload (used after FileService reads). */
-    setSeriesText(text: string, sourceUri?: URI): void {
+    /**
+     * Reload the series through a backend extractor. Field exports open the
+     * widget from their source file, so the default JSON-file reload cannot
+     * read them; the opener supplies the matching extractor instead.
+     */
+    setSeriesLoader(loader: () => Promise<string>): void {
+        this.seriesLoader = loader;
+        this.update();
+    }
+
+    /** Reload through the backend loader, or the JSON series file when none is set. */
+    async reloadSeries(): Promise<void> {
+        const loader = this.seriesLoader;
+        if (!loader) {
+            if (this.fileUri) {
+                await this.setSeriesFile(this.fileUri);
+            }
+            return;
+        }
+        const token = ++this.loadToken;
+        this.isLoading = true;
+        this.error = undefined;
+        this.update();
+        try {
+            const text = await loader();
+            if (token !== this.loadToken) {
+                return;
+            }
+            this.setSeriesText(text, this.fileUri);
+        } catch (error) {
+            if (token !== this.loadToken) {
+                return;
+            }
+            this.isLoading = false;
+            this.error = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Failed to reload time series: ${this.error}`);
+            this.update();
+        }
+    }
+
+    /**
+     * Load an already-read series JSON payload (used after FileService reads
+     * or after a backend extractor returns the shared payload).
+     */
+    setSeriesText(text: string, sourceUri?: URI, titleLabel = ExodusTimeSliderWidget.LABEL): void {
         if (sourceUri) {
             this.fileUri = sourceUri;
             this.id = `${ExodusTimeSliderWidget.ID}:${sourceUri.path.toString()}`;
-            this.title.label = `${ExodusTimeSliderWidget.LABEL}: ${sourceUri.path.base}`;
-            this.title.caption = `${ExodusTimeSliderWidget.LABEL}: ${sourceUri.path.toString()}`;
+            this.title.label = `${titleLabel}: ${sourceUri.path.base}`;
+            this.title.caption = `${titleLabel}: ${sourceUri.path.toString()}`;
         }
         this.isLoading = true;
         this.error = undefined;
@@ -206,7 +251,7 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
             const message =
                 error instanceof ExodusSeriesModelError ? error.message : error instanceof Error ? error.message : String(error);
             this.error = message;
-            this.messageService.error(`Failed to parse Exodus series: ${message}`);
+            this.messageService.error(`Failed to parse time series: ${message}`);
         }
         this.update();
     }
@@ -655,8 +700,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
                     <button
                         className="theia-button secondary"
                         aria-label="Reload series"
-                        onClick={() => this.fileUri && this.setSeriesFile(this.fileUri)}
-                        disabled={this.isLoading || exporting || !this.fileUri}
+                        onClick={() => void this.reloadSeries()}
+                        disabled={this.isLoading || exporting || (!this.fileUri && !this.seriesLoader)}
                     >
                         <i className={codicon('refresh')}></i>
                     </button>
@@ -1012,8 +1057,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
                         </div>
                         <p className="dep-summary">
                             This viewer needs <strong>{missingDeps.join(', ')}</strong>, which the configured Python environment does not
-                            provide (series extraction reads Exodus-II files via <code>netCDF4</code>, with a single-step{' '}
-                            <code>meshio</code> fallback).
+                            provide. Series extraction reads Exodus-II via <code>netCDF4</code> (single-step <code>meshio</code> fallback)
+                            and XDMF/VTKHDF/VTX via <code>meshio</code>, <code>h5py</code>, and <code>vtk</code>.
                         </p>
                         <ul className="dep-actions">
                             <li>Install the missing packages into the configured environment.</li>

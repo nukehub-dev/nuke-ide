@@ -16,6 +16,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   `detect_graveyard` / `create_graveyard_box` (preferred) / `tag_graveyard`, and `refacet` re-creates it. See `docs/dev/python-backends.md`.
 - Depletion DAGMC sync + volumes: `run_depletion.py` syncs DAGMC universes (`init_lib` → `sync_dagmc_universes` → `finalize_lib`)
   before `CoupledOperator`, and depletable materials must carry `VOLUMES`. See `docs/dev/python-backends.md`.
+- Python requirements live in `src/common/packages.json`; the supported OpenMC line is `>=0.15.3,<0.17` with
+  `minVersion`/`maxVersion` (newer manual installs warn but remain usable). Mirror the range in
+  `applications/docker/environment.yml` and bump it with the OpenMC API audit.
 - `openmc` binary resolution is 4-step: `$OPENMC_ROOT/bin/openmc`, `PATH` (with env dirs prepended), beside the selected Python,
   sibling `bin/`/`Scripts`. See `src/node/openmc-runner-service.ts` and `docs/dev/architecture.md`.
 - Runner output: 1 MB in-memory tail cap, batched client streaming (200 ms / 256 KB), and a 3 s mover shifting `tracks*.h5` /
@@ -86,7 +89,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
 - The Simulation dashboard validation/run toolbar renders `openmc.validation` / `openmc.run` actions from nuke-core's neutral
   context-action registry; missing commands are omitted. The DAGMC Editor header renders `visualizer.dagmc` actions through
   the shared `NukeActionMenu` (Diagnose Statepoint only after a statepoint loads); both surfaces keep the commands enabled
-  and let their existing preflight warnings explain missing state. See `nuke-core/docs/dev/context-actions.md`.
+  and let their existing preflight warnings explain missing state. Simulation Comparison statepoint cards and the tally detail header show
+  **Send to FESTIM** only when the `nuke.festim.openMcHandoff` command is registered; `contributions/festim-handoff.ts` owns the command id
+  and argument builder, never a FESTIM import. See `nuke-core/docs/dev/context-actions.md`.
 
 ## Work Guidance
 

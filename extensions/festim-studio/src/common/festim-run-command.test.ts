@@ -29,8 +29,10 @@ import { describe, it, expect } from 'vitest';
 import {
     buildFestimMpiLaunchPrefix,
     buildFestimRunCommand,
+    checkParallelGuards,
     describeFestimParallelism,
     describeSerialFestimBanner,
+    isMultiProcessMpi,
     isSerialFestimRun
 } from './festim-run-command';
 
@@ -92,5 +94,67 @@ describe('FESTIM run command construction', () => {
         expect(isSerialFestimRun({ processes: 2 })).toBe(false);
         expect(describeSerialFestimBanner({ processes: 1 })).toContain('Serial');
         expect(describeSerialFestimBanner({ processes: 2 })).toBe(undefined);
+    });
+
+    it('trims, drops empty, and deduplicates MPI hosts', () => {
+        expect(buildFestimMpiLaunchPrefix({ processes: 3, hosts: [' node1 ', 'node1', '', 'node2'] })).toEqual([
+            'mpirun',
+            '-np',
+            '3',
+            '--host',
+            'node1,node2'
+        ]);
+    });
+
+    it('ignores a host list on a serial launch', () => {
+        expect(buildFestimMpiLaunchPrefix({ processes: 1, hosts: ['node1'] })).toEqual([]);
+        expect(buildFestimRunCommand({ python: 'python', script: 'model.py', mpi: { processes: 1, hosts: ['node1'] } })).toEqual({
+            command: 'python',
+            args: ['model.py']
+        });
+    });
+
+    it('ignores non-integer process counts', () => {
+        expect(buildFestimMpiLaunchPrefix({ processes: 2.5 })).toEqual([]);
+        expect(isMultiProcessMpi({ processes: 2.5 })).toBe(false);
+        expect(isMultiProcessMpi({ processes: 2 })).toBe(true);
+        expect(isMultiProcessMpi({ processes: 1 })).toBe(false);
+        expect(describeFestimParallelism({ processes: 2.5 })).toBe('Serial (1 MPI process)');
+    });
+
+    it('passes serial launches silently through the parallel guards', () => {
+        const state = {
+            subdomains: [{ id: 1, kind: 'volume', dim: 0, placement: 'interior' }],
+            exports: [{ id: 1, kind: 'Profile1D' }]
+        };
+        expect(checkParallelGuards(state, { processes: 1 })).toEqual({ warnings: [] });
+        expect(checkParallelGuards(state, undefined)).toEqual({ warnings: [] });
+    });
+
+    it('refuses interior manifolds under mpirun with the documented explanation', () => {
+        const state = { subdomains: [{ id: 1, kind: 'volume', dim: 0, placement: 'interior' }] };
+        const guards = checkParallelGuards(state, { processes: 2 });
+        expect(guards.refused).toContain('Interior manifolds');
+        expect(guards.refused).toContain('initialise() raises an error under mpirun');
+        expect(guards.refused).toContain('Run serially');
+    });
+
+    it('allows boundary manifolds under mpirun', () => {
+        const state = { subdomains: [{ id: 1, kind: 'volume', dim: 1, placement: 'exterior' }] };
+        expect(checkParallelGuards(state, { processes: 2 }).refused).toBe(undefined);
+    });
+
+    it('warns about Profile1D truncation and per-rank CSV duplication', () => {
+        const state = {
+            subdomains: [],
+            exports: [
+                { id: 1, kind: 'Profile1D', speciesId: 1 },
+                { id: 2, kind: 'TotalVolume', filename: 'inventory.csv' }
+            ]
+        };
+        const guards = checkParallelGuards(state, { processes: 4 });
+        expect(guards.refused).toBe(undefined);
+        expect(guards.warnings.some((warning) => warning.includes('Profile1DExport'))).toBe(true);
+        expect(guards.warnings.some((warning) => warning.includes('canonical'))).toBe(true);
     });
 });

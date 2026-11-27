@@ -43,6 +43,44 @@ import type { GeometryBuildResult } from './nuke-cad-protocol';
 export interface FestimMeshHandoffResult {
     readonly handoff?: NukeCadMeshHandoff;
     readonly error?: string;
+    /** Non-fatal caveats carried into the payload (declared surfaces the mesher did not emit). */
+    readonly warnings?: readonly string[];
+}
+
+/** Sorted, validated tag map plus the first validation failure. */
+interface TagMapResult {
+    readonly tags?: Record<string, number>;
+    readonly error?: string;
+}
+
+/**
+ * Sort a report tag map by name and refuse invalid ids.
+ *
+ * The CAD mesher writes 1-based tag ids that must survive verbatim: this only
+ * orders the keys and validates them, it never renumbers. Zero, negative,
+ * fractional, empty-name, and duplicate-id entries are refused so a receiving
+ * scaffold cannot silently lose or mis-target a boundary condition.
+ */
+function sortedTagMap(tags: Readonly<Record<string, number>> | undefined, kind: 'volume' | 'facet'): TagMapResult {
+    if (tags === undefined) {
+        return {};
+    }
+    const ids = new Set<number>();
+    const entries: Array<[string, number]> = [];
+    for (const [name, id] of Object.entries(tags).sort(([left], [right]) => left.localeCompare(right))) {
+        if (name.trim().length === 0) {
+            return { error: `The ${kind} tag map contains an empty name.` };
+        }
+        if (!Number.isInteger(id) || id <= 0) {
+            return { error: `The ${kind} tag '${name}' has id ${String(id)}; tag ids must be positive integers.` };
+        }
+        if (ids.has(id)) {
+            return { error: `The ${kind} tag '${name}' repeats id ${id}; tag ids must be unique.` };
+        }
+        ids.add(id);
+        entries.push([name, id]);
+    }
+    return { tags: Object.fromEntries(entries) };
 }
 
 /**
@@ -85,6 +123,39 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
     if (result.xdmfPath === undefined || result.facetXdmfPath === undefined || xdmf === undefined) {
         return { error: 'The build did not write an XDMF volume/facet pair.' };
     }
+    const volumes = sortedTagMap(result.meshReport?.volumeTags, 'volume');
+    if (volumes.error !== undefined) {
+        return { error: volumes.error };
+    }
+    const facets = sortedTagMap(result.meshReport?.facetTags, 'facet');
+    if (facets.error !== undefined) {
+        return { error: facets.error };
+    }
+    const warnings: string[] = [];
+    // `exterior` is the mesher's fallback for a surface-less component. It must
+    // never share a facet map with named surfaces: a scaffold would then carry a
+    // boundary condition target covering faces the author already named.
+    let facetTags = facets.tags;
+    if (facetTags !== undefined) {
+        const named = Object.fromEntries(Object.entries(facetTags).filter(([name]) => name !== 'exterior'));
+        if (Object.keys(named).length > 0) {
+            if (Object.keys(named).length !== Object.keys(facetTags).length) {
+                warnings.push('The mesh report mixed the exterior fallback with named surfaces; the exterior tag was ignored.');
+            }
+            facetTags = named;
+        }
+    }
+    const declaredNames = (result.regionManifest?.surfaces ?? [])
+        .map((surface) => (surface.name !== undefined && surface.name.trim().length > 0 ? surface.name.trim() : surface.selector.trim()))
+        .filter((name) => name.length > 0);
+    const emittedNames = new Set(Object.keys(facetTags ?? {}));
+    for (const name of declaredNames) {
+        if (!emittedNames.has(name)) {
+            warnings.push(
+                `The CAD region manifest declares surface '${name}', but the mesher did not emit it; no boundary condition can target it.`
+            );
+        }
+    }
     const blockDimension = result.meshReport?.blocks.find((block) => block.dimension === 2 || block.dimension === 3)?.dimension;
     const meshDimension = blockDimension === 2 || blockDimension === 3 ? blockDimension : undefined;
     return {
@@ -96,10 +167,12 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
             meshName: xdmf.meshName,
             volumeMeshtagsName: xdmf.volumeTagName,
             surfaceMeshtagsName: xdmf.facetTagName,
-            ...(result.meshReport?.volumeTags !== undefined ? { volumeTags: result.meshReport.volumeTags } : {}),
-            ...(result.meshReport?.facetTags !== undefined ? { facetTags: result.meshReport.facetTags } : {}),
+            ...(volumes.tags !== undefined ? { volumeTags: volumes.tags } : {}),
+            ...(facetTags !== undefined && Object.keys(facetTags).length > 0 ? { facetTags } : {}),
+            ...(warnings.length > 0 ? { warnings } : {}),
             ...(meshDimension !== undefined ? { meshDimension } : {}),
             coordinateSystem: 'cartesian'
-        }
+        },
+        ...(warnings.length > 0 ? { warnings } : {})
     };
 }

@@ -51,17 +51,25 @@ import {
     type FestimInitialConditionExt,
     type FestimSourceExt
 } from './festim-permeation-state';
-import type { FestimCallableValue } from '../../../../common/festim-state-schema';
+import type { FestimCallableValue, FestimCheckpointImport } from '../../../../common/festim-state-schema';
 import { ValueEditor } from './value-editor';
+import { CheckpointEditor } from './checkpoint-editor';
 
 export interface SourcesIcsTabProps {
     state: FestimState;
     onChange: (next: FestimState) => void;
+    /** Open the OpenMC-to-source handoff dialog. */
+    onOpenMcHandoff?: () => void;
+    /** Optional native picker for a checkpoint file. */
+    onBrowseCheckpoint?: () => Promise<string | undefined>;
 }
 
-type ParticleValueKind = 'constant' | 'implantation' | 'expression' | 'speciesDependent';
+type ParticleValueKind = 'constant' | 'implantation' | 'expression' | 'speciesDependent' | 'checkpoint';
 
 function particleValueKindOf(source: FestimSourceExt): ParticleValueKind {
+    if (source.checkpoint !== undefined) {
+        return 'checkpoint';
+    }
     if (source.implantation !== undefined) {
         return 'implantation';
     }
@@ -87,6 +95,15 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
         .filter((entry) => entry.kind === 'volume')
         .map((entry) => ({ value: String(entry.id), label: `Volume ${entry.id}` }));
     const speciesOptions = state.species.map((entry) => ({ value: String(entry.id), label: entry.name }));
+    const speciesNameOf = (speciesId: number | undefined): string | undefined =>
+        speciesId !== undefined ? state.species.find((entry) => entry.id === speciesId)?.name : undefined;
+    const defaultCheckpoint = (name: string | undefined): FestimCheckpointImport => ({
+        filename: '',
+        name,
+        timestamp: 0,
+        backend: 'adios2',
+        meshId: state.mesh[0]?.id
+    });
 
     const addSource = (kind: 'particle' | 'heat'): void => {
         commit((next) => {
@@ -159,6 +176,19 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                 Sources drive the transport equation; initial conditions set the starting field. Both are optional when the case starts at
                 zero with no volumetric source.
             </FestimGuide>
+            {props.onOpenMcHandoff !== undefined && (
+                <div className="festim-inline-controls festim-handoff-entry">
+                    <Tooltip
+                        content="Import OpenMC tally results as uniform-per-volume sources, or plan a checkpoint temperature, after a preview."
+                        position="bottom"
+                    >
+                        <button type="button" className="theia-button secondary festim-action-button" onClick={props.onOpenMcHandoff}>
+                            <i className="codicon codicon-cloud-download" aria-hidden="true" />
+                            <span className="festim-action-label">From OpenMC</span>
+                        </button>
+                    </Tooltip>
+                </div>
+            )}
             <NukePanel title="Particle sources">
                 {state.sources.filter((entry) => entry.kind === 'particle').length === 0 && (
                     <NukeEmptyState
@@ -217,27 +247,37 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                             { value: 'constant', label: 'Constant' },
                                             { value: 'implantation', label: 'Implantation Gaussian' },
                                             { value: 'expression', label: 'Spatial expression (ufl)' },
-                                            { value: 'speciesDependent', label: 'Species-dependent' }
+                                            { value: 'speciesDependent', label: 'Species-dependent' },
+                                            { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
                                         ]}
                                         onChange={(value) => {
                                             const kind = value as ParticleValueKind;
-                                            if (kind === 'implantation') {
+                                            if (kind === 'checkpoint') {
                                                 updateSource(source.id, {
+                                                    checkpoint: source.checkpoint ?? defaultCheckpoint(speciesNameOf(source.speciesId))
+                                                });
+                                            } else if (kind === 'implantation') {
+                                                updateSource(source.id, {
+                                                    checkpoint: undefined,
                                                     implantation: source.implantation ?? { phi: 1e20, rP: 5e-4, sigma: 1e-4 }
                                                 });
                                             } else if (kind === 'constant') {
                                                 updateSource(source.id, {
+                                                    checkpoint: undefined,
                                                     implantation: undefined,
                                                     value: typeof source.value === 'number' ? source.value : 0
                                                 });
                                             } else if (kind === 'expression') {
                                                 updateSource(source.id, {
+                                                    checkpoint: undefined,
                                                     implantation: undefined,
                                                     value:
                                                         source.value !== undefined && typeof source.value === 'object'
                                                             ? source.value
                                                             : { kind: 'callable', expr: '1e20', args: ['x'] }
                                                 });
+                                            } else {
+                                                updateSource(source.id, { checkpoint: undefined, implantation: undefined });
                                             }
                                         }}
                                     />
@@ -356,6 +396,28 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                         onChange={(mapping) => updateSource(source.id, { speciesDependentValue: mapping })}
                                     />
                                 )}
+                                {valueKind === 'checkpoint' && source.checkpoint !== undefined && (
+                                    <CheckpointEditor
+                                        label={`Source ${source.id} checkpoint`}
+                                        checkpoint={source.checkpoint}
+                                        meshes={state.mesh}
+                                        defaultName={speciesNameOf(source.speciesId)}
+                                        onChange={(checkpoint) => updateSource(source.id, { checkpoint })}
+                                        onClear={() => updateSource(source.id, { checkpoint: undefined })}
+                                        onBrowse={props.onBrowseCheckpoint}
+                                    />
+                                )}
+                                {valueKind === 'checkpoint' &&
+                                    source.checkpoint !== undefined &&
+                                    (source.value !== undefined ||
+                                        source.implantation !== undefined ||
+                                        (source.speciesDependentValue !== undefined &&
+                                            Object.keys(source.speciesDependentValue).length > 0)) && (
+                                        <p className="festim-warning">
+                                            The checkpoint value takes precedence; the stored constant/expression/implantation/species
+                                            mapping is ignored by codegen.
+                                        </p>
+                                    )}
                             </NukeSection>
                         );
                     })}
@@ -413,10 +475,18 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                 </NukeFormRow>
                                 <ValueEditor
                                     label="Heat value (W/m^3)"
-                                    unit="Constant or spatial expression over x and t. T references are rejected."
+                                    unit="Constant, spatial expression over x and t, or a checkpoint import. T references are rejected."
                                     value={source.value ?? 0}
                                     onChange={(value) => updateSource(source.id, { value })}
                                     allowSpatial
+                                    allowCheckpoint
+                                    checkpoint={source.checkpoint}
+                                    onCheckpointChange={(checkpoint, value) =>
+                                        updateSource(source.id, value === undefined ? { checkpoint } : { checkpoint, value })
+                                    }
+                                    meshes={state.mesh}
+                                    checkpointDefaultName="f"
+                                    onBrowseCheckpoint={props.onBrowseCheckpoint}
                                     callableArgs="x, t"
                                 />
                                 {temperatureError !== undefined && <p className="festim-error">{temperatureError}</p>}
@@ -444,11 +514,13 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                 )}
                 {state.initialConditions.map((condition) => {
                     const valueKind =
-                        condition.speciesDependentValue !== undefined && Object.keys(condition.speciesDependentValue).length > 0
-                            ? 'speciesDependent'
-                            : condition.value !== undefined && typeof condition.value === 'object'
-                              ? 'expression'
-                              : 'constant';
+                        condition.checkpoint !== undefined
+                            ? 'checkpoint'
+                            : condition.speciesDependentValue !== undefined && Object.keys(condition.speciesDependentValue).length > 0
+                              ? 'speciesDependent'
+                              : condition.value !== undefined && typeof condition.value === 'object'
+                                ? 'expression'
+                                : 'constant';
                     return (
                         <NukeSection key={condition.id} title={`IC ${condition.id}`} icon="clock">
                             <div className="festim-card-header">
@@ -501,18 +573,33 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                     />
                                 </NukeFormRow>
                             )}
-                            <NukeFormRow label="Value shape" hint="Constant, spatial expression, or species-dependent.">
+                            <NukeFormRow
+                                label="Value source"
+                                hint="One source is active: constant, spatial expression, species-dependent (concentration), or checkpoint."
+                            >
                                 <NukeSelect
                                     ariaLabel={`Value shape for IC ${condition.id}`}
                                     value={valueKind}
                                     options={[
                                         { value: 'constant', label: 'Constant' },
                                         { value: 'expression', label: 'Spatial expression (ufl)' },
-                                        { value: 'speciesDependent', label: 'Species-dependent' }
+                                        ...(condition.kind === 'concentration'
+                                            ? [{ value: 'speciesDependent', label: 'Species-dependent' }]
+                                            : []),
+                                        { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
                                     ]}
                                     onChange={(value) => {
-                                        if (value === 'expression') {
+                                        if (value === 'checkpoint') {
                                             updateInitialCondition(condition.id, {
+                                                checkpoint:
+                                                    condition.checkpoint ??
+                                                    defaultCheckpoint(
+                                                        condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)
+                                                    )
+                                            });
+                                        } else if (value === 'expression') {
+                                            updateInitialCondition(condition.id, {
+                                                checkpoint: undefined,
                                                 value:
                                                     condition.value !== undefined && typeof condition.value === 'object'
                                                         ? condition.value
@@ -520,8 +607,11 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                             });
                                         } else if (value === 'constant') {
                                             updateInitialCondition(condition.id, {
+                                                checkpoint: undefined,
                                                 value: typeof condition.value === 'number' ? condition.value : 0
                                             });
+                                        } else {
+                                            updateInitialCondition(condition.id, { checkpoint: undefined });
                                         }
                                     }}
                                 />
@@ -579,10 +669,41 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                     onChange={(mapping) => updateInitialCondition(condition.id, { speciesDependentValue: mapping })}
                                 />
                             )}
+                            {valueKind === 'checkpoint' && condition.checkpoint !== undefined && (
+                                <CheckpointEditor
+                                    label={`IC ${condition.id} checkpoint`}
+                                    checkpoint={condition.checkpoint}
+                                    meshes={state.mesh}
+                                    defaultName={condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)}
+                                    onChange={(checkpoint) => updateInitialCondition(condition.id, { checkpoint })}
+                                    onClear={() => updateInitialCondition(condition.id, { checkpoint: undefined })}
+                                    onBrowse={props.onBrowseCheckpoint}
+                                />
+                            )}
+                            {valueKind === 'checkpoint' &&
+                                condition.checkpoint !== undefined &&
+                                (condition.value !== undefined ||
+                                    (condition.speciesDependentValue !== undefined &&
+                                        Object.keys(condition.speciesDependentValue).length > 0)) && (
+                                    <p className="festim-warning">
+                                        The checkpoint value takes precedence; keep exactly one value source. The stored value/expression is
+                                        ignored by codegen.
+                                    </p>
+                                )}
                         </NukeSection>
                     );
                 })}
                 <div className="festim-inline-controls">
+                    <Tooltip content="Add an initial concentration (atoms/m^3)." position="bottom">
+                        <button
+                            type="button"
+                            className="theia-button secondary festim-action-button"
+                            onClick={() => addInitialCondition('concentration')}
+                        >
+                            <i className="codicon codicon-add" aria-hidden="true" />
+                            <span className="festim-action-label">Add concentration IC</span>
+                        </button>
+                    </Tooltip>
                     <Tooltip content="Add an initial temperature (x-only)." position="bottom">
                         <button
                             type="button"

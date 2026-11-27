@@ -20,6 +20,9 @@ All files under `docs/`.
 - Every PNG under `docs/` or `extensions/*/docs/` is declared in `docs/screenshots.json`, captured by
   `tests/ui/docs-screenshots.spec.ts` from committed `tests/ui/fixtures/` in one fixed light theme, and
   regenerated with `yarn docs:screenshots` (or `--skip-build` after `yarn build:browser`); never hand-edit images.
+  Regeneration is manual: CI runs `docs:screenshots:check`, not the capture. A full run re-captures every image,
+  so target the affected group with `NUKE_DOCS_SCREENSHOTS_FILTER=<test title>` and/or
+  `NUKE_DOCS_SCREENSHOTS_ONLY=<ids>` to avoid unrelated image churn.
 - The pipeline quantizes fresh captures to 256-color indexed PNGs; `yarn docs:screenshots:optimize` skips
   already-indexed images, so repeated compression cannot degrade them. Keep the manifest curated and remove
   screenshots that no longer document a workflow.

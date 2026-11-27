@@ -86,6 +86,74 @@ describe('buildFestimMeshHandoff', () => {
         });
     });
 
+    it('keeps 1-based ids and sorts two named surfaces by name', () => {
+        const result = buildFestimMeshHandoff('/work/tile.nuke-cad', {
+            ...BUILD,
+            meshReport: { ...REPORT, volumeTags: { tile: 1 }, facetTags: { front: 2, back: 1 } },
+            regionManifest: {
+                version: 1,
+                volumes: [{ selector: 'tile', name: 'tile' }],
+                surfaces: [
+                    { selector: 'tile', side: '+z', name: 'front' },
+                    { selector: 'tile', side: '-z', name: 'back' }
+                ]
+            }
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.handoff?.facetTags).toEqual({ back: 1, front: 2 });
+        expect(Object.keys(result.handoff?.facetTags ?? {})).toEqual(['back', 'front']);
+        expect(result.warnings).toBeUndefined();
+    });
+
+    it('warns when a declared surface is not emitted instead of dropping it silently', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            meshReport: { ...REPORT, volumeTags: { tile: 1 }, facetTags: { front: 1 } },
+            regionManifest: {
+                version: 1,
+                volumes: [{ selector: 'tile', name: 'tile' }],
+                surfaces: [
+                    { selector: 'tile', side: '+z', name: 'front' },
+                    { selector: 'tile', side: '-z', name: 'back' }
+                ]
+            }
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.handoff?.facetTags).toEqual({ front: 1 });
+        expect(result.warnings?.join('\n')).toContain("declares surface 'back'");
+        expect(result.handoff?.warnings).toEqual(result.warnings);
+    });
+
+    it('drops an exterior fallback that shares the map with named surfaces', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            meshReport: { ...REPORT, facetTags: { exterior: 1, front: 2 } }
+        });
+        expect(result.handoff?.facetTags).toEqual({ front: 2 });
+        expect(result.warnings?.join('\n')).toContain('exterior fallback');
+    });
+
+    it('omits an empty facet map so FESTIM uses its exterior fallback', () => {
+        const result = buildFestimMeshHandoff(undefined, {
+            ...BUILD,
+            meshReport: { ...REPORT, volumeTags: { tile: 1 }, facetTags: {} }
+        });
+        expect(result.handoff?.facetTags).toBeUndefined();
+        expect(result.handoff?.volumeTags).toEqual({ tile: 1 });
+    });
+
+    it('refuses duplicate or zero tag ids', () => {
+        expect(
+            buildFestimMeshHandoff(undefined, { ...BUILD, meshReport: { ...REPORT, facetTags: { inlet: 1, outlet: 1 } } }).error
+        ).toContain('repeats id 1');
+        expect(buildFestimMeshHandoff(undefined, { ...BUILD, meshReport: { ...REPORT, volumeTags: { armour: 0 } } }).error).toContain(
+            'positive integers'
+        );
+        expect(buildFestimMeshHandoff(undefined, { ...BUILD, meshReport: { ...REPORT, facetTags: { inlet: -2 } } }).error).toContain(
+            'positive integers'
+        );
+    });
+
     it('reports a failed build, mesh failure, or missing XDMF output', () => {
         expect(buildFestimMeshHandoff(undefined, { ...BUILD, success: false, error: 'no solids' }).error).toBe('no solids');
         expect(buildFestimMeshHandoff(undefined, { ...BUILD, meshSuccess: false, meshError: 'mesher failed' }).error).toBe('mesher failed');

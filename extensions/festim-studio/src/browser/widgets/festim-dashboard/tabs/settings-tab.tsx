@@ -28,31 +28,54 @@
 /**
  * Settings tab.
  *
- * Edits the solver settings (`atol`/`rtol`/`maxIterations`, transient
- * end-time, element degree, immobile-species element, convergence criterion,
- * stepsize initial value), the progress-bar mapping, and the curated PETSc
- * options passthrough. SNES tolerances stay sourced from Settings;
- * duplicates in the passthrough are rejected inline.
+ * Edits the solver settings (`atol`/`rtol` as constants or time-only
+ * callables, `maxIterations`, transient end-time, element degree, immobile
+ * element, convergence criterion, the full adaptive stepsize controller
+ * including growth/cutback/target/maximum/milestones, export-time matching
+ * tolerances), the progress-bar mapping, and the curated PETSc options
+ * passthrough. SNES tolerances stay sourced from Settings; duplicates in the
+ * passthrough are rejected inline.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
 
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimState } from '../../../../common/festim-state-schema';
+import type { FestimState, FestimStepsize, FestimTCallableValue } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
-import { validateFestimState } from '../../../../common/festim-state-schema';
+import { isAdaptiveFestimStepsize, normalizeFestimMilestones, validateFestimState } from '../../../../common/festim-state-schema';
+import type { FestimValueDescriptorExt } from './festim-permeation-state';
 import {
+    applyProblemFamily,
     formatPetscOptions,
     numberInputValue,
     parseNumberInput,
     parsePetscOptionsJson,
+    problemKindOf,
+    speciesSubdomainDefaults,
     validatePetscOptionsJson
 } from './festim-permeation-state';
+import { ValueEditor } from './value-editor';
 
 export interface SettingsTabProps {
     state: FestimState;
     onChange: (next: FestimState) => void;
+}
+
+/** Format a milestone list for the comma-separated input. */
+function formatMilestoneText(milestones: number[] | undefined): string {
+    return (milestones ?? []).join(', ');
+}
+
+/** Read a `ValueEditor` result as a tolerance or maximum-stepsize value. */
+function readTimeValue(next: FestimValueDescriptorExt): number | FestimTCallableValue | undefined {
+    if (typeof next === 'number') {
+        return next;
+    }
+    if (next.kind === 'tCallable') {
+        return { kind: 'tCallable', expr: next.expr };
+    }
+    return undefined;
 }
 
 export function SettingsTab(props: SettingsTabProps): React.ReactElement {
@@ -61,6 +84,7 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
     const [petscText, setPetscText] = React.useState<string>(formatPetscOptions(settings.petscOptions ?? {}));
     const [petscTouched, setPetscTouched] = React.useState(false);
     const [advancedCollapsed, setAdvancedCollapsed] = React.useState(false);
+    const [milestonesText, setMilestonesText] = React.useState<string>(formatMilestoneText(settings.stepsize?.milestones));
     const petscError = petscTouched ? validatePetscOptionsJson(petscText) : undefined;
     const settingsIssues = React.useMemo(
         () =>
@@ -70,6 +94,14 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
         [state]
     );
     const firstSettingsIssue = settingsIssues[0];
+    const toleranceIssues = settingsIssues.filter((issue) => issue.path === 'settings.atol' || issue.path === 'settings.rtol');
+    const exportTimeIssues = settingsIssues.filter((issue) => issue.path?.startsWith('settings.exportTime') === true);
+    const milestoneIssues = settingsIssues.filter((issue) => issue.path === 'settings.stepsize.milestoneTolerance');
+    const stepsizeIssues = settingsIssues.filter(
+        (issue) => issue.path?.startsWith('settings.stepsize') === true && issue.path !== 'settings.stepsize.milestoneTolerance'
+    );
+    const stepsize = settings.stepsize ?? { initialValue: 1 };
+    const adaptive = isAdaptiveFestimStepsize(stepsize);
     const settingsDotClass = settingsIssues.some((issue) => issue.severity === 'error')
         ? 'error'
         : settingsIssues.some((issue) => issue.severity === 'warning')
@@ -88,15 +120,65 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
         props.onChange(next);
     };
 
-    const updateSettings = (updates: Partial<typeof settings> & { stepsizeInitialValue?: number }): void => {
+    const updateSettings = (
+        updates: Partial<typeof settings> & { stepsizeInitialValue?: number; stepsizeMilestoneTolerance?: number }
+    ): void => {
         commit((next) => {
             if (updates.stepsizeInitialValue !== undefined) {
                 next.settings.stepsize = { ...next.settings.stepsize, initialValue: updates.stepsizeInitialValue };
             }
+            if (updates.stepsizeMilestoneTolerance !== undefined) {
+                next.settings.stepsize = { ...next.settings.stepsize, milestoneTolerance: updates.stepsizeMilestoneTolerance };
+            }
             const rest = { ...updates } as Partial<typeof settings>;
             delete (rest as { stepsizeInitialValue?: number }).stepsizeInitialValue;
+            delete (rest as { stepsizeMilestoneTolerance?: number }).stepsizeMilestoneTolerance;
             next.settings = { ...next.settings, ...rest };
         });
+    };
+
+    /** Persist one stepsize-controller edit. */
+    const updateStepsize = (updates: Partial<FestimStepsize>): void => {
+        commit((next) => {
+            next.settings.stepsize = { ...next.settings.stepsize, ...updates };
+        });
+    };
+
+    /** Persist an atol/rtol edit as a constant or a t-only callable. */
+    const updateTolerance = (field: 'atol' | 'rtol', next: FestimValueDescriptorExt): void => {
+        const value = readTimeValue(next);
+        if (value === undefined) {
+            return;
+        }
+        updateSettings(field === 'atol' ? { atol: value } : { rtol: value });
+    };
+
+    /** Persist a maximum-stepsize edit as a constant or a t-only callable. */
+    const updateMaxStepsize = (next: FestimValueDescriptorExt): void => {
+        const value = readTimeValue(next);
+        if (value !== undefined) {
+            updateStepsize({ maxStepsize: value });
+        }
+    };
+
+    /** Parse, normalize, and persist the milestone list while keeping raw input text. */
+    const updateMilestones = (text: string): void => {
+        setMilestonesText(text);
+        const tokens = text
+            .split(',')
+            .map((token) => token.trim())
+            .filter((token) => token.length > 0);
+        const parsed = tokens.map((token) => Number(token));
+        if (parsed.every((value) => Number.isFinite(value))) {
+            updateStepsize({ milestones: normalizeFestimMilestones(parsed) });
+        }
+    };
+
+    const problemKind = problemKindOf(state);
+    const volumeIds = speciesSubdomainDefaults(state);
+    const switchProblemFamily = (value: string): void => {
+        const kind = value === 'discontinuous' ? 'discontinuous' : 'continuous';
+        commit((next) => applyProblemFamily(next, kind));
     };
 
     return (
@@ -107,44 +189,74 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                 steps={[
                     'Start from atol 1e10 and rtol 1e-10 for concentrations in the 1e10–1e20 atoms/m³ range.',
                     'Enable Transient and set a final time plus an initial stepsize for time-dependent cases.',
+                    'Adaptive stepsize: set growth and cutback factors, a target Newton count, and optional maximum step and milestones.',
+                    'Match export times with an absolute window on long runs; the default relative window widens with time.',
                     'Raise max iterations or refine the timestep when SNES fails to converge.',
                     'Use PETSc options only for advanced overrides; SNES tolerances stay sourced from these settings.'
                 ]}
             >
                 Settings control the nonlinear solve. Validation and the Run log report convergence problems with a suggested fix.
             </FestimGuide>
+            <NukePanel title="Problem family">
+                <NukeSection title="Family" icon="symbol-class">
+                    <NukeFormRow
+                        label="Problem family"
+                        hint="Continuous solves one mesh; discontinuous solves per-subdomain spaces and hosts enclosures, interfaces, and manifolds."
+                    >
+                        <Tooltip
+                            content="Continuous (HydrogenTransportProblem) or Discontinuous (HydrogenTransportProblemDiscontinuous)."
+                            position="bottom"
+                        >
+                            <NukeSelect
+                                ariaLabel="Problem family"
+                                value={problemKind}
+                                options={[
+                                    { value: 'continuous', label: 'Continuous (HydrogenTransportProblem)' },
+                                    { value: 'discontinuous', label: 'Discontinuous (HydrogenTransportProblemDiscontinuous)' }
+                                ]}
+                                onChange={switchProblemFamily}
+                            />
+                        </Tooltip>
+                    </NukeFormRow>
+                    {problemKind === 'discontinuous' ? (
+                        <p className="festim-hint">
+                            Every species and implicit species carries at least one volume subdomain. Switching fills empty lists with all
+                            volumes and keeps your authored content; the Species & Reactions tab edits each restriction.
+                        </p>
+                    ) : (
+                        <p className="festim-hint">
+                            Enclosures, interfaces, and manifolds require the discontinuous family. Their tabs show the same switch and
+                            validation explains anything that still needs it.
+                        </p>
+                    )}
+                    {problemKind === 'discontinuous' && volumeIds.length === 0 && (
+                        <p className="festim-error">
+                            No volume subdomains are defined. Add at least one volume on the Mesh tab, then use all volumes for each
+                            species.
+                        </p>
+                    )}
+                </NukeSection>
+            </NukePanel>
             <NukePanel title="Solver">
                 <NukeSection title="Tolerances" icon="settings-gear">
-                    <NukeFormRow label="atol" hint="Absolute tolerance (concentrations near 1e10–1e20 atoms/m^3 often start at 1e10).">
-                        <input
-                            aria-label="atol"
-                            className="theia-input festim-number-input"
-                            type="text"
-                            inputMode="decimal"
-                            value={numberInputValue(settings.atol)}
-                            onChange={(event) => {
-                                const parsed = parseNumberInput(event.target.value);
-                                if (Number.isFinite(parsed)) {
-                                    updateSettings({ atol: parsed });
-                                }
-                            }}
-                        />
-                    </NukeFormRow>
-                    <NukeFormRow label="rtol" hint="Relative tolerance (1e-10 is a common starting point alongside atol=1e10).">
-                        <input
-                            aria-label="rtol"
-                            className="theia-input festim-number-input"
-                            type="text"
-                            inputMode="decimal"
-                            value={numberInputValue(settings.rtol)}
-                            onChange={(event) => {
-                                const parsed = parseNumberInput(event.target.value);
-                                if (Number.isFinite(parsed)) {
-                                    updateSettings({ rtol: parsed });
-                                }
-                            }}
-                        />
-                    </NukeFormRow>
+                    <ValueEditor
+                        label="atol"
+                        unit="Absolute tolerance. Start near 1e10 for concentrations in the 1e10–1e20 atoms/m^3 range; a time-dependent value is emitted as `lambda t:`."
+                        value={settings.atol}
+                        onChange={(next) => updateTolerance('atol', next)}
+                    />
+                    <ValueEditor
+                        label="rtol"
+                        unit="Relative tolerance (1e-10 is a common starting point alongside atol); a time-dependent value is emitted as `lambda t:`."
+                        value={settings.rtol}
+                        onChange={(next) => updateTolerance('rtol', next)}
+                    />
+                    {toleranceIssues.map((issue) => (
+                        <p key={issue.code} className={issue.severity === 'error' ? 'festim-error' : 'festim-warning'}>
+                            {issue.message}
+                            {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                        </p>
+                    ))}
                     <NukeFormRow label="maxIterations" hint="Maximum nonlinear (SNES) iterations per step.">
                         <input
                             aria-label="Maximum iterations"
@@ -193,7 +305,7 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                     </NukeFormRow>
                     <NukeFormRow
                         label="Stepsize initial value (s)"
-                        hint="First timestep; adaptive growth/cutback fields stay outside this editor."
+                        hint="First timestep. Adaptive runs need growth and cutback factors; milestones are emitted only for an adaptive controller."
                     >
                         <input
                             aria-label="Stepsize initial value"
@@ -209,6 +321,128 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                             }}
                         />
                     </NukeFormRow>
+                    <NukeFormRow label="Growth factor" hint="Adaptive growth factor; must be greater than 1.">
+                        <input
+                            aria-label="Stepsize growth factor"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={numberInputValue(settings.stepsize?.growthFactor)}
+                            placeholder="1.2"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateStepsize({ growthFactor: parsed });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow label="Cutback factor" hint="Adaptive cutback factor; must satisfy 0 < value < 1.">
+                        <input
+                            aria-label="Stepsize cutback factor"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={numberInputValue(settings.stepsize?.cutbackFactor)}
+                            placeholder="0.5"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateStepsize({ cutbackFactor: parsed });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow
+                        label="Target Newton iterations"
+                        hint="Iteration count the controller aims for; above it cuts back, below it grows."
+                    >
+                        <input
+                            aria-label="Target Newton iterations"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="numeric"
+                            value={numberInputValue(settings.stepsize?.targetNbIterations)}
+                            placeholder="4"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateStepsize({ targetNbIterations: Math.max(1, Math.floor(parsed)) });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow label="Maximum stepsize" hint="Optional upper timestep bound; set a constant or a time-dependent value.">
+                        <NukeCheckbox
+                            ariaLabel="Limit maximum stepsize"
+                            checked={settings.stepsize?.maxStepsize !== undefined}
+                            onChange={(checked) => {
+                                updateStepsize({ maxStepsize: checked ? (settings.stepsize?.initialValue ?? 1) : undefined });
+                            }}
+                        >
+                            Limit maximum stepsize
+                        </NukeCheckbox>
+                    </NukeFormRow>
+                    {settings.stepsize?.maxStepsize !== undefined && (
+                        <ValueEditor
+                            label="Maximum stepsize value (s)"
+                            unit="Upper timestep bound. A time-dependent value is emitted as `lambda t:` and must not reference x or T."
+                            value={settings.stepsize.maxStepsize}
+                            onChange={(next) => updateMaxStepsize(next)}
+                        />
+                    )}
+                    <NukeFormRow
+                        label="Milestones (s)"
+                        hint="Comma-separated output times; sorted and deduplicated. Adaptive export times are added automatically without duplicates."
+                    >
+                        <input
+                            aria-label="Milestones"
+                            className="theia-input festim-text-input"
+                            type="text"
+                            value={milestonesText}
+                            placeholder="10, 100, 1000"
+                            onChange={(event) => updateMilestones(event.target.value)}
+                            onBlur={() => setMilestonesText(formatMilestoneText(settings.stepsize?.milestones))}
+                        />
+                    </NukeFormRow>
+                    {adaptive && (
+                        <p className="festim-hint">
+                            Adaptive stepsize: growth ×{settings.stepsize?.growthFactor ?? '—'}, cutback ×
+                            {settings.stepsize?.cutbackFactor ?? '—'}, target {settings.stepsize?.targetNbIterations ?? '—'} Newton
+                            iterations.
+                        </p>
+                    )}
+                    {stepsizeIssues.map((issue) => (
+                        <p key={issue.code} className={issue.severity === 'error' ? 'festim-error' : 'festim-warning'}>
+                            {issue.message}
+                            {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                        </p>
+                    ))}
+                    <NukeFormRow
+                        label="Milestone tolerance"
+                        hint="Adaptive-step `numpy.isclose` milestone tolerance (> 0, default 1e-5); tighten it when export times matter."
+                    >
+                        <input
+                            aria-label="Milestone tolerance"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={numberInputValue(settings.stepsize?.milestoneTolerance)}
+                            placeholder="1e-5"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateSettings({ stepsizeMilestoneTolerance: parsed });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    {milestoneIssues.map((issue) => (
+                        <p key={issue.code} className={issue.severity === 'error' ? 'festim-error' : 'festim-warning'}>
+                            {issue.message}
+                            {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                        </p>
+                    ))}
                     <NukeFormRow label="Element degree" hint="Finite-element degree for mobile species (1 is the default).">
                         <input
                             aria-label="Element degree"
@@ -248,6 +482,55 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                             />
                         </Tooltip>
                     </NukeFormRow>
+                </NukeSection>
+
+                <NukeSection title="Export time matching" icon="calendar">
+                    <p className="festim-hint">
+                        Export `times` (and milestones) match the current time when the difference is at most `atol + rtol * |t|`. The
+                        relative part grows with time: at `t = 1e8` s the default `rtol = 1e-5` gives a `1e3` s window, so an export can
+                        fire several steps early. For long runs, use an absolute tolerance and set `rtol` to 0.
+                    </p>
+                    <NukeFormRow label="export_time_atol (s)" hint="Absolute match window; default 0. Prefer this for long simulations.">
+                        <input
+                            aria-label="Export time atol"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={numberInputValue(settings.exportTimeAtol)}
+                            placeholder="0"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateSettings({ exportTimeAtol: parsed });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    <NukeFormRow
+                        label="export_time_rtol"
+                        hint="Relative match window against the current time; default 1e-5. A large time makes this window wide."
+                    >
+                        <input
+                            aria-label="Export time rtol"
+                            className="theia-input festim-number-input"
+                            type="text"
+                            inputMode="decimal"
+                            value={numberInputValue(settings.exportTimeRtol)}
+                            placeholder="1e-5"
+                            onChange={(event) => {
+                                const parsed = parseNumberInput(event.target.value);
+                                if (Number.isFinite(parsed)) {
+                                    updateSettings({ exportTimeRtol: parsed });
+                                }
+                            }}
+                        />
+                    </NukeFormRow>
+                    {exportTimeIssues.map((issue) => (
+                        <p key={issue.code} className={issue.severity === 'error' ? 'festim-error' : 'festim-warning'}>
+                            {issue.message}
+                            {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                        </p>
+                    ))}
                 </NukeSection>
 
                 <NukeSection
