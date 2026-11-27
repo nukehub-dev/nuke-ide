@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Results adds an honest conservation card and exports a portable Markdown/JSON run report without absolute paths
 - festim-studio: add a first-wall tile benchmark template with a checked inventory reference and an opt-in full-profile run
 - festim-studio: NukeAI explains validation findings, previews and applies scoped finding fixes with confirmation and undo, and summarizes or compares recorded runs
+- festim-studio: Results adds Explain/Fix with AI, a confirmed change review with undo, and read-only run summary/comparison
 - nuke-ai: FESTIM finding-fix and run-insight tools are available in chat, with read-only MCP exposure for previews/insights and no MCP apply path
 - festim-studio: Results adds an honest conservation card and exports a portable Markdown/JSON run report without absolute paths
 

@@ -61,6 +61,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import type { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
+import type { NukeCapabilityResult } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
     NukeCheckbox,
     NukeDialog,
@@ -71,6 +72,8 @@ import {
     NukeSelect,
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
+import type { FestimAiReviewService } from '../../../capabilities/festim-ai-review-service';
+import type { FestimReviewFinding } from '../../../capabilities/festim-ai-prompts';
 import type {
     FestimRunConfig,
     FestimRunHistoryEntry,
@@ -119,6 +122,10 @@ import type { FestimFindingTarget } from './validation-navigation';
 import { checklistTarget, findingTarget, orderedFindings } from './validation-navigation';
 import { buildRunReview } from './run-review';
 import { RunReviewDialog } from './run-review-dialog';
+import { FestimAiReviewPanel } from './ai-review-panel';
+import { FestimAiInsightDialog } from './ai-insight-dialog';
+import type { FestimAiInsightKind } from './ai-review-model';
+import './ai-review.css';
 import { findFirstErrorLineIndex, isRunLogErrorLine, parseRunProgress, type FestimRunProgress } from './run-progress';
 import {
     FESTIM_MAX_QUEUED_RUNS,
@@ -168,6 +175,8 @@ export interface ResultsTabProps {
     contextActions: NukeContextActionRegistry;
     /** Command registry used to execute NukeAI context actions. */
     commands: CommandRegistry;
+    /** Shared finding-fix proposals, apply, undo, and read-only AI insight. */
+    aiReviewService: FestimAiReviewService;
     /** Open a written artifact; XDMF/VTKHDF/VTX route to the native VTK viewer. */
     onOpenArtifact?: (path: string) => void;
     /** Native picker for the restart checkpoint file. */
@@ -191,6 +200,15 @@ export interface ResultsTabHandle {
     stop: () => Promise<void>;
     /** Validate the current case through the backend. */
     validate: () => Promise<void>;
+}
+
+/** One in-flight or finished read-only AI insight dialog. */
+interface FestimAiInsightState {
+    readonly kind: FestimAiInsightKind;
+    readonly loading: boolean;
+    readonly result?: NukeCapabilityResult;
+    readonly error?: string;
+    readonly finding?: FestimReviewFinding;
 }
 
 /** Fix hint shown beside the first missing checklist item. */
@@ -489,6 +507,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [clearHistoryOpen, setClearHistoryOpen] = React.useState(false);
     const [restartOpen, setRestartOpen] = React.useState(false);
     const [runReviewOpen, setRunReviewOpen] = React.useState(false);
+    const [aiInsight, setAiInsight] = React.useState<FestimAiInsightState | undefined>(undefined);
     const [sweepOpen, setSweepOpen] = React.useState(false);
     const [sweepPath, setSweepPath] = React.useState<FestimSweepPath | undefined>(undefined);
     const [sweepValues, setSweepValues] = React.useState<string[]>(['']);
@@ -1547,6 +1566,67 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         navigateToTarget(target);
     };
 
+    /** Read-only finding explanation, run summary, or run comparison dialog. */
+    const openAiInsight = async (
+        kind: FestimAiInsightKind,
+        load: () => Promise<NukeCapabilityResult>,
+        finding?: FestimReviewFinding
+    ): Promise<void> => {
+        setAiInsight({ kind, loading: true, ...(finding !== undefined ? { finding } : {}) });
+        try {
+            const result = await load();
+            setAiInsight({ kind, loading: false, result, ...(finding !== undefined ? { finding } : {}) });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            setAiInsight({ kind, loading: false, error: message, ...(finding !== undefined ? { finding } : {}) });
+        }
+    };
+
+    const explainFinding = (finding: FestimReviewFinding): void => {
+        void openAiInsight('explain', () => props.aiReviewService.explainFinding(finding), finding);
+    };
+
+    const summarizeRecordedRun = (): void => {
+        void openAiInsight('run-summary', () => props.aiReviewService.summarizeRun({ runId: candidateRun?.id }));
+    };
+
+    const compareRecordedRuns = (): void => {
+        void openAiInsight('run-comparison', () =>
+            props.aiReviewService.compareRuns({ baselineRunId: baselineRun?.id, candidateRunId: candidateRun?.id })
+        );
+    };
+
+    /** Open the NukeAI chat; the model previews the fix before the panel can apply it. */
+    const fixFindingWithAi = async (finding: FestimReviewFinding): Promise<void> => {
+        const result = await props.aiReviewService.askFindingFix(finding);
+        if (!result.ok) {
+            props.messageService.warn(result.message ?? 'NukeAI could not open the finding-fix chat.');
+        }
+    };
+
+    /** Close the explanation and hand the same finding to the Fix with AI chat. */
+    const fixFindingFromInsight = (): void => {
+        const finding = aiInsight?.finding;
+        setAiInsight(undefined);
+        if (finding !== undefined) {
+            void fixFindingWithAi(finding);
+        }
+    };
+
+    const explainFromRunReview = (finding: FestimValidationIssue): void => {
+        closeRunReview(false);
+        explainFinding(finding);
+    };
+
+    const fixWithAiFromRunReview = (finding: FestimValidationIssue): void => {
+        closeRunReview(false);
+        void fixFindingWithAi(finding);
+    };
+
+    const canAskNukeAi = props.aiReviewService.canAskNukeAi();
+    const canSummarizeRun = runHistory.length > 0 || outputFiles.length > 0 || logTail.trim().length > 0;
+    const canCompareRuns = runHistory.length >= 2;
+
     /** The in-panel Save & Run opens the sheet when local schema errors exist. */
     const saveAndRunFromPanel = (): void => {
         if (localValidationErrorCount > 0) {
@@ -2188,17 +2268,48 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                                         <span className="festim-validation-suggestion">{issue.suggestion}</span>
                                                     )}
                                                 </span>
-                                                {canNavigateFindings && (
-                                                    <Tooltip content="Open the owning tab and focus this finding" position="left">
+                                                <div className="festim-validation-actions">
+                                                    {canNavigateFindings && (
+                                                        <Tooltip content="Open the owning tab and focus this finding" position="left">
+                                                            <button
+                                                                type="button"
+                                                                className="theia-button secondary small festim-validation-fix"
+                                                                onClick={() => openFinding(issue, index)}
+                                                            >
+                                                                Fix
+                                                            </button>
+                                                        </Tooltip>
+                                                    )}
+                                                    <Tooltip
+                                                        content="Explain this finding with the read-only FESTIM capability."
+                                                        position="left"
+                                                    >
                                                         <button
                                                             type="button"
-                                                            className="theia-button secondary small festim-validation-fix"
-                                                            onClick={() => openFinding(issue, index)}
+                                                            className="theia-button secondary small festim-validation-explain"
+                                                            aria-label={`Explain ${issue.severity} finding ${issue.code ?? issue.message}`}
+                                                            onClick={() => explainFinding(issue)}
                                                         >
-                                                            Fix
+                                                            Explain
                                                         </button>
                                                     </Tooltip>
-                                                )}
+                                                    {canAskNukeAi && (
+                                                        <Tooltip
+                                                            content="Open NukeAI to preview a scoped fix. Nothing is applied until you confirm in the change review."
+                                                            position="left"
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                className="theia-button secondary small festim-validation-ai"
+                                                                aria-label={`Fix with AI ${issue.severity} finding ${issue.code ?? issue.message}`}
+                                                                onClick={() => void fixFindingWithAi(issue)}
+                                                            >
+                                                                <i className="codicon codicon-hubot" aria-hidden="true" />
+                                                                Fix with AI
+                                                            </button>
+                                                        </Tooltip>
+                                                    )}
+                                                </div>
                                             </li>
                                         ))}
                                     </ul>
@@ -2206,6 +2317,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             )}
                         </div>
                     )}
+                    <FestimAiReviewPanel service={props.aiReviewService} />
                     {runFailure !== undefined && (
                         <div className="festim-info-banner festim-run-failure" role="alert">
                             <i className="codicon codicon-error" aria-hidden="true" />
@@ -2947,6 +3059,44 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                         study: remesh with the Mesh tab&apos;s <strong>Mesh for FESTIM</strong> dialog, run each size, then compare the runs
                         below. The IDE does not remesh or rerun automatically.
                     </p>
+                    <div className="festim-inline-controls festim-ai-run-actions" role="group" aria-label="NukeAI run insights">
+                        <Tooltip
+                            content={
+                                canSummarizeRun
+                                    ? 'Summarize the selected run’s export rows, recorded history, and bounded log tail. Read-only.'
+                                    : 'Run the case or record a run before summarizing it.'
+                            }
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary small festim-ai-summarize-run"
+                                onClick={summarizeRecordedRun}
+                                disabled={!canSummarizeRun}
+                            >
+                                <i className="codicon codicon-hubot" aria-hidden="true" />
+                                Summarize run
+                            </button>
+                        </Tooltip>
+                        <Tooltip
+                            content={
+                                canCompareRuns
+                                    ? 'Compare the baseline and candidate runs with the read-only FESTIM comparison. No model call.'
+                                    : 'Record two runs before comparing them.'
+                            }
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary small festim-ai-compare-runs"
+                                onClick={compareRecordedRuns}
+                                disabled={!canCompareRuns}
+                            >
+                                <i className="codicon codicon-hubot" aria-hidden="true" />
+                                Compare runs
+                            </button>
+                        </Tooltip>
+                    </div>
                     {runHistory.length === 0 ? (
                         <NukeEmptyState
                             className="festim-run-comparison-empty"
@@ -3257,9 +3407,24 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     onValidate={validateCase}
                     onSaveAndRun={saveAndRun}
                     onFix={fixFromRunReview}
+                    onExplainFinding={explainFromRunReview}
+                    onFixFindingWithAi={fixWithAiFromRunReview}
+                    canAskNukeAi={canAskNukeAi}
                     onChangeEnvironment={changeEnvironment}
                     onInstallPackages={installPackages}
                     onRunSerially={() => updateRunConfig({ processes: 1 })}
+                />
+            )}
+
+            {aiInsight !== undefined && (
+                <FestimAiInsightDialog
+                    kind={aiInsight.kind}
+                    result={aiInsight.result}
+                    loading={aiInsight.loading}
+                    error={aiInsight.error}
+                    onClose={() => setAiInsight(undefined)}
+                    onFixWithAi={aiInsight.finding !== undefined ? fixFindingFromInsight : undefined}
+                    canFixWithAi={aiInsight.finding !== undefined && canAskNukeAi}
                 />
             )}
 

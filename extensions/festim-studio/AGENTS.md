@@ -249,6 +249,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   scoped slice via `setState()`, and registers scoped undo via `NukeUndoService`. The model never authors raw `model.py`/shell.
   Finding fixes use `suggestFindingFix`/`applyFindingFix` with the same scope/stale/undo path; `explainFinding`, `summarizeRun`,
   and `compareRuns` are read-only. Finding-fix previews and insights are MCP-read-only; apply is never MCP. See `docs/dev/ai-capabilities.md`.
+- Results AI review (`FestimAiReviewService`, `ai-review-panel.tsx`, `ai-insight-dialog.tsx`): validation rows and Review & Run
+  offer Explain/Fix with AI; the singleton `FestimChangeProposalService` feeds a shared change-review panel with confirmation-gated
+  Apply, non-writing Cancel, and in-session recent undo. Summarize/Compare use the read capabilities. Fix with AI goes through
+  nuke-core's neutral `NUKE_AI_FESTIM_PROMPT_COMMAND`; nuke-ai remains optional. See `docs/dev/ai-capabilities.md`.
 - Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, monoblock
   permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`;
   the starters open validated and the 3D pair embeds its bundled XDMF mesh. The benchmark is a 20 s outgassing case with a

@@ -65,6 +65,12 @@ export interface RunReviewDialogProps {
     onSaveAndRun: () => Promise<void>;
     /** Close the sheet and navigate to the owning tab/card. */
     onFix: (target: FestimFindingTarget) => void;
+    /** Close the sheet and open the read-only finding explanation. */
+    onExplainFinding?: (issue: FestimValidationIssue) => void;
+    /** Close the sheet and open NukeAI to preview a scoped fix. */
+    onFixFindingWithAi?: (issue: FestimValidationIssue) => void;
+    /** Whether the optional NukeAI fixing chat is available. */
+    canAskNukeAi?: boolean;
     /** Existing environment quick pick. */
     onChangeEnvironment: () => Promise<void>;
     /** Existing missing-package install flow. */
@@ -94,8 +100,14 @@ function DetailLines(props: { details: readonly string[] }): React.ReactElement 
     );
 }
 
-/** Render up to three findings with their own Fix actions. */
-function FindingRows(props: { issues: FestimValidationIssue[]; onFix: (target: FestimFindingTarget) => void }): React.ReactElement {
+/** Render up to three findings with their own Fix, Explain, and Fix with AI actions. */
+function FindingRows(props: {
+    issues: FestimValidationIssue[];
+    onFix: (target: FestimFindingTarget) => void;
+    onExplain?: (issue: FestimValidationIssue) => void;
+    onFixWithAi?: (issue: FestimValidationIssue) => void;
+    canAskNukeAi?: boolean;
+}): React.ReactElement {
     const rows = reviewFindings(props.issues);
     if (rows.length === 0) {
         return <p className="festim-run-review-empty">No validation findings.</p>;
@@ -103,22 +115,63 @@ function FindingRows(props: { issues: FestimValidationIssue[]; onFix: (target: F
     return (
         <React.Fragment>
             <ul className="festim-run-review-findings">
-                {rows.map((row, index) => (
-                    <li className={`festim-run-review-finding severity-${row.severity}`} key={`${row.severity}-${index}-${row.message}`}>
-                        <span className={`festim-run-review-finding-severity severity-${row.severity}`}>{row.severity}</span>
-                        <span className="festim-run-review-finding-message">{row.message}</span>
-                        <Tooltip content="Open the owning tab and focus the affected control." position="left">
-                            <button
-                                type="button"
-                                className="theia-button secondary small"
-                                aria-label={`Fix ${row.severity}: ${row.message}`}
-                                onClick={() => props.onFix(row.target)}
-                            >
-                                Fix
-                            </button>
-                        </Tooltip>
-                    </li>
-                ))}
+                {rows.map((row, index) => {
+                    const issue = props.issues.find(
+                        (candidate) => candidate.message === row.message && candidate.severity === row.severity
+                    );
+                    return (
+                        <li
+                            className={`festim-run-review-finding severity-${row.severity}`}
+                            key={`${row.severity}-${index}-${row.message}`}
+                        >
+                            <span className={`festim-run-review-finding-severity severity-${row.severity}`}>{row.severity}</span>
+                            <span className="festim-run-review-finding-message">
+                                {row.code !== undefined && <code className="festim-run-review-finding-code">{row.code}</code>}
+                                {row.message}
+                            </span>
+                            <div className="festim-run-review-finding-actions">
+                                <Tooltip content="Open the owning tab and focus the affected control." position="left">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary small"
+                                        aria-label={`Fix ${row.severity}: ${row.code !== undefined ? `${row.code} ` : ''}${row.message}`}
+                                        onClick={() => props.onFix(row.target)}
+                                    >
+                                        Fix
+                                    </button>
+                                </Tooltip>
+                                {props.onExplain !== undefined && issue !== undefined && (
+                                    <Tooltip content="Explain this finding with the read-only FESTIM capability." position="left">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary small"
+                                            aria-label={`Explain finding: ${row.code !== undefined ? `${row.code} ` : ''}${row.message}`}
+                                            onClick={() => props.onExplain?.(issue)}
+                                        >
+                                            Explain
+                                        </button>
+                                    </Tooltip>
+                                )}
+                                {props.canAskNukeAi === true && props.onFixWithAi !== undefined && issue !== undefined && (
+                                    <Tooltip
+                                        content="Open NukeAI to preview a scoped fix. Nothing is applied until you confirm in the change review."
+                                        position="left"
+                                    >
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary small"
+                                            aria-label={`Fix with AI: ${row.code !== undefined ? `${row.code} ` : ''}${row.message}`}
+                                            onClick={() => props.onFixWithAi?.(issue)}
+                                        >
+                                            <i className="codicon codicon-hubot" aria-hidden="true" />
+                                            Fix with AI
+                                        </button>
+                                    </Tooltip>
+                                )}
+                            </div>
+                        </li>
+                    );
+                })}
             </ul>
             {props.issues.length > rows.length && (
                 <p className="festim-run-review-more">
@@ -315,7 +368,13 @@ export function RunReviewDialog(props: RunReviewDialogProps): React.ReactElement
                             </summary>
                             <div className="festim-run-review-section-body">
                                 {section.id === 'validation' ? (
-                                    <FindingRows issues={props.issues} onFix={props.onFix} />
+                                    <FindingRows
+                                        issues={props.issues}
+                                        onFix={props.onFix}
+                                        onExplain={props.onExplainFinding}
+                                        onFixWithAi={props.onFixFindingWithAi}
+                                        canAskNukeAi={props.canAskNukeAi}
+                                    />
                                 ) : (
                                     <DetailLines details={section.details} />
                                 )}

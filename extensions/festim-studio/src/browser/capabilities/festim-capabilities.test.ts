@@ -41,6 +41,7 @@ import type {
 import { validateCapability } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
 import type { NukeUndoEntry, NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { FestimActiveCase, FestimCapabilities, festimValuesEqual, tailLogText, triageFestimLog } from './festim-capabilities';
+import type { FestimAiChangeHistory } from './festim-ai-change-history';
 import { FestimChangeProposalService } from './festim-change-proposal-service';
 import { createDefaultFestimState, FestimState } from '../../common/festim-state-schema';
 import type { FestimStateManager } from '../festim-state-manager';
@@ -120,7 +121,8 @@ function stateWiredCapabilities(
     projectPath?: string,
     proposalService?: FestimChangeProposalService,
     undoService?: NukeUndoService,
-    fileService?: FileService
+    fileService?: FileService,
+    changeHistory?: FestimAiChangeHistory
 ): FestimCapabilities {
     const activeCase = new FestimActiveCase();
     return new FestimCapabilities(
@@ -128,7 +130,8 @@ function stateWiredCapabilities(
         fakeStateManager(state, projectPath),
         fileService,
         proposalService ?? new FestimChangeProposalService(),
-        undoService ?? new FakeUndoService()
+        undoService ?? new FakeUndoService(),
+        changeHistory
     );
 }
 
@@ -1015,12 +1018,15 @@ describe('festim capabilities', () => {
         state.materials = [{ id: 1, name: 'Tungsten', solubilityLaw: 'none' }];
         const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
         const undoService = new FakeUndoService();
+        const changeHistory = { record: vi.fn() };
+        const proposals = new FestimChangeProposalService();
         const capabilities = new FestimCapabilities(
             new FestimActiveCase(),
             manager,
             undefined,
-            new FestimChangeProposalService(),
-            undoService
+            proposals,
+            undoService,
+            changeHistory as unknown as FestimAiChangeHistory
         );
         const byId = capabilitiesById(capabilities);
         const finding = {
@@ -1061,6 +1067,17 @@ describe('festim capabilities', () => {
             };
         };
         expect(data.scope).toBe('materials');
+        expect(proposals.get(data.proposalId)).toMatchObject({
+            kind: 'finding-fix',
+            scope: 'materials',
+            finding: { code: 'missing-diffusion', category: 'materials' },
+            provenance: {
+                candidate: 'model-edits',
+                matchedValidationIssue: true,
+                validationBefore: { errors: 1 },
+                validationAfter: { valid: true }
+            }
+        });
         expect(data.provenance).toMatchObject({
             scope: 'materials',
             candidate: 'model-edits',
@@ -1074,6 +1091,13 @@ describe('festim capabilities', () => {
         expect(applied.ok).toBe(true);
         expect(applied.undoToken).toBeDefined();
         expect(applied.changeSet).toMatchObject({ title: 'FESTIM finding fix' });
+        expect(changeHistory.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                token: applied.undoToken,
+                proposalId: data.proposalId,
+                title: 'Fix missing-diffusion: one scoped change.'
+            })
+        );
         expect(manager.getState().materials[0]).toMatchObject({ d0: 1e-7, eD: 0.5 });
 
         const undone = await undoService.undo(applied.undoToken!);
@@ -1194,8 +1218,10 @@ describe('festim capabilities', () => {
         expect(suggestion.ok).toBe(true);
         expect(suggestion.changeSet?.applyCapability).toBe('nuke.festim.applyFindingFix');
         expect((suggestion.data as { provenance: { candidate: string } }).provenance.candidate).toBe('existing-preview');
+        const linkedProposalId = (suggestion.data as { proposalId: string }).proposalId;
+        expect(linkedProposalId).not.toBe(proposalId);
 
-        const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId }, context);
+        const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId: linkedProposalId }, context);
         expect(applied.ok).toBe(true);
         expect(manager.getState().materials[0].d0).toBe(1e-7);
     });

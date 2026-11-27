@@ -40,6 +40,7 @@
  */
 
 import { injectable } from '@theia/core/shared/inversify';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import { NukeChange } from 'nuke-core/lib/common/nuke-capability-protocol';
 
 /** Maximum number of proposals kept in memory. */
@@ -51,9 +52,43 @@ export const FESTIM_CHANGE_PROPOSAL_TTL_MS = 10 * 60 * 1000;
 /** Domain that owns a previewed change. */
 export type FestimChangeScope = 'materials' | 'species' | 'boundaryConditions' | 'settings' | 'mesh' | 'enclosures';
 
+/** Origin of a stored proposal: a scoped edit or a validation-finding fix. */
+export type FestimChangeProposalKind = 'scoped-change' | 'finding-fix';
+
+/** Structural finding snapshot kept with a finding-fix proposal. */
+export interface FestimFindingSnapshot {
+    readonly code?: string;
+    readonly path?: string;
+    readonly message?: string;
+    readonly category: string;
+    readonly suggestion?: string;
+    readonly severity?: 'error' | 'warning' | 'info';
+}
+
+/** Compact validation counts captured before and after a finding fix. */
+export interface FestimValidationCounts {
+    readonly valid: boolean;
+    readonly errors: number;
+    readonly warnings: number;
+    readonly info: number;
+}
+
+/** Provenance shown beside a previewed finding fix. */
+export interface FestimFindingFixProvenance {
+    readonly source: 'active-case';
+    readonly casePath: string;
+    readonly candidate: 'model-edits' | 'existing-preview';
+    readonly scope: FestimChangeScope;
+    readonly finding: FestimFindingSnapshot;
+    readonly matchedValidationIssue: boolean;
+    readonly validationBefore: FestimValidationCounts;
+    readonly validationAfter: FestimValidationCounts;
+}
+
 /** A previewed change awaiting apply. */
 export interface FestimChangeProposal {
     readonly id: string;
+    readonly kind: FestimChangeProposalKind;
     readonly scope: FestimChangeScope;
     readonly summary: string;
     readonly changes: readonly NukeChange[];
@@ -61,16 +96,23 @@ export interface FestimChangeProposal {
     readonly before: unknown;
     /** Scoped snapshot after the change. */
     readonly after: unknown;
+    /** Finding that motivated a finding-fix proposal. */
+    readonly finding?: FestimFindingSnapshot;
+    /** Preview provenance for a finding fix. */
+    readonly provenance?: FestimFindingFixProvenance;
     readonly createdAt: number;
 }
 
 /** The payload stored when a preview creates a proposal. */
 export interface FestimChangeProposalInput {
+    readonly kind?: FestimChangeProposalKind;
     readonly scope: FestimChangeScope;
     readonly summary: string;
     readonly changes: readonly NukeChange[];
     readonly before: unknown;
     readonly after: unknown;
+    readonly finding?: FestimFindingSnapshot;
+    readonly provenance?: FestimFindingFixProvenance;
 }
 
 /** Display label for a scope in cross-domain rejection messages. */
@@ -111,6 +153,10 @@ export function scopeError(proposal: Pick<FestimChangeProposal, 'id' | 'scope'>,
 @injectable()
 export class FestimChangeProposalService {
     protected readonly proposals = new Map<string, FestimChangeProposal>();
+    protected readonly onDidChangeEmitter = new Emitter<void>();
+
+    /** Fires after a proposal is created, removed, or expires. */
+    readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
 
     /** Current time; overridden by tests for deterministic TTL checks. */
     protected now(): number {
@@ -141,14 +187,18 @@ export class FestimChangeProposalService {
         }
         const proposal: FestimChangeProposal = {
             id: this.createId(),
+            kind: input.kind ?? 'scoped-change',
             scope: input.scope,
             summary: input.summary,
             changes: clone(input.changes),
             before: clone(input.before),
             after: clone(input.after),
+            ...(input.finding !== undefined ? { finding: clone(input.finding) } : {}),
+            ...(input.provenance !== undefined ? { provenance: clone(input.provenance) } : {}),
             createdAt: this.now()
         };
         this.proposals.set(proposal.id, proposal);
+        this.onDidChangeEmitter.fire();
         return clone(proposal);
     }
 
@@ -166,9 +216,16 @@ export class FestimChangeProposalService {
         }
         if (this.isExpired(proposal)) {
             this.proposals.delete(id);
+            this.onDidChangeEmitter.fire();
             return undefined;
         }
         return clone(proposal);
+    }
+
+    /** All live proposals, newest first, as detached copies. */
+    all(): readonly FestimChangeProposal[] {
+        this.prune();
+        return [...this.proposals.values()].reverse().map((proposal) => clone(proposal));
     }
 
     /**
@@ -184,6 +241,7 @@ export class FestimChangeProposalService {
         }
         if (this.isExpired(proposal)) {
             this.proposals.delete(id);
+            this.onDidChangeEmitter.fire();
             return false;
         }
         return true;
@@ -196,7 +254,11 @@ export class FestimChangeProposalService {
      * @returns Whether a proposal was removed.
      */
     remove(id: string): boolean {
-        return this.proposals.delete(id);
+        const removed = this.proposals.delete(id);
+        if (removed) {
+            this.onDidChangeEmitter.fire();
+        }
+        return removed;
     }
 
     /** Remove every expired proposal. */
@@ -211,5 +273,10 @@ export class FestimChangeProposalService {
     /** True when the proposal reached the TTL. */
     protected isExpired(proposal: FestimChangeProposal): boolean {
         return this.now() - proposal.createdAt >= FESTIM_CHANGE_PROPOSAL_TTL_MS;
+    }
+
+    /** Dispose the change emitter. */
+    dispose(): void {
+        this.onDidChangeEmitter.dispose();
     }
 }

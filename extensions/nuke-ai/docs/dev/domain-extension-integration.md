@@ -142,6 +142,8 @@ If the extension owns a dashboard or toolbar:
 
 The domain widget must not import `nuke-ai`; it only reads the neutral registry.
 
+For a per-row prompt that needs item data (a finding, run, or selection), use the neutral prompt bridge in `nuke-core`'s `nuke-ai-command-protocol.ts`: check that `NUKE_AI_FESTIM_PROMPT_COMMAND` is registered, then execute it with `{ prompt, displayText }`. The domain owns the prompt text; nuke-ai owns the chat session and the FESTIM preflight. Deterministic read actions should call the domain capabilities directly instead of spending a model call.
+
 ## 6. Verification checklist
 
 - Unit-test capability handlers with a fake registry; no Theia boot and no model calls.

@@ -77,3 +77,5 @@ The widget may import the protocol types and registry token from `nuke-core`, bu
 | `nuke-visualizer` | DAGMC and tally context menu builders append their scope's actions after the domain-owned rows; the statepoint viewer header/loader adds the shared menu. |
 
 `nuke-ai` registers the current read-only actions in `src/browser/actions/nuke-ai-context-actions.ts`. When NukeAI is excluded from the build, no commands exist, so every domain omits the group.
+
+Per-row prompts that need finding, run, or selection data use the neutral prompt bridge in `src/common/nuke-ai-command-protocol.ts`. `NUKE_AI_FESTIM_PROMPT_COMMAND` is registered by nuke-ai with the FESTIM case precondition; a domain widget checks `CommandRegistry.getCommand` and executes it with `{ prompt, displayText }`. The prompt stays owned by the domain (it knows the finding/run vocabulary), while the contributor remains optional and unimported. FESTIM Results uses this for **Fix with AI**; its read-only Explain/Summarize/Compare actions call the FESTIM capabilities directly.

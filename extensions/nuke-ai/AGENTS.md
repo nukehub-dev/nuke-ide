@@ -52,6 +52,9 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   read-only finding and run insight; `nuke_festim_suggestFindingFix` previews a scoped fix and `nuke_festim_applyFindingFix`
   is the confirmed, undoable apply. **Import OpenMC Tallies** opens the FESTIM handoff command; `previewOpenMcHandoff` is MCP-read-only
   and `applyOpenMcHandoff` is a confirmed write that is never MCP. See `nuke-core/docs/dev/context-actions.md`.
+- `nuke-ai` registers `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) from
+  `src/common/nuke-ai-command-protocol.ts` for domain-authored per-row prompts. It applies the `hasFestimCase` preflight and
+  forwards to `NukeAiActionService.ask`; FESTIM executes the command id only and hides its action when the command is absent.
 - OpenMC material, tally, CSG, and DAGMC edits resolve ids with the read-only `nuke.openmc.summarizeMaterials`,
   `nuke.openmc.summarizeTallies`, and `nuke.openmc.summarizeGeometry` inventories first; material rows omit the nuclide
   list and geometry rows include DAGMC volume assignments.

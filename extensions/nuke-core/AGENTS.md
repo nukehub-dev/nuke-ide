@@ -36,6 +36,8 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   Keep tag ids positive/unique/1-based and paths absolute; maps sorted by name; `exterior` is only a surface-less fallback;
   optional `warnings`, advisory `quality`/`qualityReportPath`, and `regionMaterials`/`surfaceRoles` (emitted tag name → CAD
   annotation). nuke-cad writes it, FESTIM receives it; neither imports the other.
+- `src/common/nuke-ai-command-protocol.ts` owns the neutral domain → NukeAI prompt command (`nuke.ai.askFestimWithPrompt`).
+  nuke-ai registers it with the FESTIM preflight; domains check `CommandRegistry.getCommand` and pass `{ prompt, displayText }` so nuke-ai stays optional.
 - Write capabilities preview edits as a `changeSet` and return an `undoToken` after apply; register the reverse handler with the
   singleton `NukeUndoService`. Undo is in-memory and session-scoped; nuke-ai's edit journal is an audit trail, not an undo
   source. See `docs/dev/capability-registry.md`.

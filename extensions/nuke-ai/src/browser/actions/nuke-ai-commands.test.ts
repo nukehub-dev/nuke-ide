@@ -28,6 +28,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Command, CommandHandler, CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { NUKE_AI_FESTIM_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NUKE_DIAGNOSTICS_AGENT_ID } from '../agent/nuke-diagnostics-agent';
 import type { NukeAiActionService } from './nuke-ai-action-service';
 import { NUKE_AI_ACTIONS, NukeAiCommandContribution, NukeAiCommands, NukeAiPrompts } from './nuke-ai-commands';
@@ -42,12 +43,12 @@ class FakeCommandRegistry {
         return Disposable.NULL;
     }
 
-    execute(commandId: string): Promise<unknown> {
+    execute(commandId: string, ...args: unknown[]): Promise<unknown> {
         const handler = this.handlers.get(commandId);
         if (!handler) {
             throw new Error(`Command ${commandId} is not registered.`);
         }
-        return Promise.resolve(handler.execute());
+        return Promise.resolve(handler.execute(...args));
     }
 }
 
@@ -76,9 +77,10 @@ describe('NukeAI commands', () => {
 
         expect([...registry.handlers.keys()]).toEqual([
             ...NUKE_AI_ACTIONS.map((action) => action.command.id),
-            NukeAiCommands.PREVIEW_SETTINGS.id
+            NukeAiCommands.PREVIEW_SETTINGS.id,
+            NUKE_AI_FESTIM_PROMPT_COMMAND
         ]);
-        expect(registry.handlers.size).toBe(21);
+        expect(registry.handlers.size).toBe(22);
     });
 
     it('uses unique command ids and the NukeAI category', () => {
@@ -179,5 +181,35 @@ describe('NukeAI commands', () => {
 
         expect(actions.attachContext).toHaveBeenCalledTimes(1);
         expect(actions.ask).not.toHaveBeenCalled();
+    });
+
+    it('forwards a domain-authored FESTIM finding prompt through the neutral command', async () => {
+        const { registry, actions } = createHarness();
+        const args = {
+            prompt: 'Call nuke_festim_suggestFindingFix for the materials.1 missing-diffusion finding, show the changeSet, and apply after confirmation.',
+            displayText: 'Fix FESTIM Finding'
+        };
+
+        await registry.execute(NUKE_AI_FESTIM_PROMPT_COMMAND, args);
+
+        expect(actions.ask).toHaveBeenCalledWith(
+            args.prompt,
+            args.displayText,
+            undefined,
+            expect.objectContaining({ field: 'hasFestimCase' })
+        );
+    });
+
+    it('falls back to a read-only FESTIM review when the neutral prompt is missing', async () => {
+        const { registry, actions } = createHarness();
+
+        await registry.execute(NUKE_AI_FESTIM_PROMPT_COMMAND);
+
+        expect(actions.ask).toHaveBeenCalledWith(
+            NukeAiPrompts.VALIDATE_FESTIM,
+            'Review FESTIM Case',
+            undefined,
+            expect.objectContaining({ field: 'hasFestimCase' })
+        );
     });
 });

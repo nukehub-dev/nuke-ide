@@ -58,6 +58,15 @@ The model never authors raw `model.py`, shell commands, or solver files. Authori
 
 The six read entries `summarizeCase`, `validateCase`, `diagnoseRun`, `explainFinding`, `summarizeRun`, and `compareRuns` are `diagnostics: true` (the Nuke Diagnostics agent may call them). The MCP read-only allowlist carries `summarizeCase` (17), `validateCase` (18), `getRunStatus` (19), `diagnoseRun` (20), `previewOpenMcHandoff` (21), `suggestFindingFix` (22), `explainFinding` (23), `summarizeRun` (24), and `compareRuns` (25). The two finding-fix tools and the handoff pair keep the preview read-only/allowlisted and the apply write/chat-only. The drift test (`nuke-capability-catalog.test.ts`) enforces the prompt budget, unique ids, sanitized tool names (`nuke_festim_*`), and the read-only guards.
 
+## Results UI
+
+`FestimAiReviewService` (`src/browser/capabilities/festim-ai-review-service.ts`) is the UI-facing bridge. It injects the shared `FestimChangeProposalService` (bound once in the frontend module), invokes the read/apply capabilities through `NukeCapabilityRegistry` with the ambient `NukeCapabilityContextService` snapshot, and keeps a ten-entry in-session recent-change list with undo tokens. It never calls a model and never writes case state directly.
+
+- The proposal service now stores `kind: 'scoped-change' | 'finding-fix'` plus the finding snapshot and before/after validation counts for finding fixes. `suggestFindingFix` creates a finding-fix proposal and `applyFindingFix` accepts only that kind; reusing a previous scoped preview creates a linked finding-fix proposal rather than widening the original.
+- The service exposes `onDidChange`; the Results panel subscribes so a preview created by the chat appears without a second store.
+- **Fix with AI** is forwarded through nuke-core's neutral `NUKE_AI_FESTIM_PROMPT_COMMAND` command. nuke-ai registers it and applies the FESTIM context precondition; when nuke-ai is excluded the command is absent and the button is hidden. FESTIM never imports nuke-ai.
+- `ai-review-panel.tsx` renders pending proposals (field-level before/after, validation transition) with confirmation-gated Apply, non-writing Cancel, and recent-change Undo. `ai-insight-dialog.tsx` renders the read-only explain/run-summary/run-comparison capabilities. `ai-review-model.ts` holds the pure grouping, prompt, and formatting helpers.
+
 ## Skill and cards
 
 `extensions/nuke-ai/skills/festim/SKILL.md` (frontmatter `name: festim`) carries the world model (state shape, id rules, expression vocabulary, weak-coupling gate, manifold placement, parallel limits), the preview → diff → confirm → undo flow, and the finding-fix (`explainFinding` → `suggestFindingFix` → `applyFindingFix`) and run-insight reads. Card labels for every tool live in `nuke-tool-call-summary.ts` (`TOOL_LABELS`); the generic `changeSet` diff and `undoToken` render through the same card.

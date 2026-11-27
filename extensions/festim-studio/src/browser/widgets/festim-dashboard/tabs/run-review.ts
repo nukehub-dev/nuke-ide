@@ -122,6 +122,8 @@ export interface FestimRunReviewInput {
 export interface FestimRunReviewFinding {
     /** Finding severity. */
     severity: FestimValidationIssue['severity'];
+    /** Stable finding code when the validator supplies one. */
+    code?: string;
     /** Finding message. */
     message: string;
     /** Dashboard tab and card that own the finding. */
@@ -837,7 +839,12 @@ function buildExportsSection(
 export function reviewFindings(issues: readonly FestimValidationIssue[], limit = RUN_REVIEW_FINDING_LIMIT): FestimRunReviewFinding[] {
     return orderedFindings(issues)
         .slice(0, Math.max(0, limit))
-        .map((issue) => ({ severity: issue.severity, message: issue.message, target: findingTarget(issue) }));
+        .map((issue) => ({
+            severity: issue.severity,
+            ...(issue.code !== undefined ? { code: issue.code } : {}),
+            message: issue.message,
+            target: findingTarget(issue)
+        }));
 }
 
 /** Build the validation summary section. */

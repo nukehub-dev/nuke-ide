@@ -69,13 +69,14 @@ import {
     validateFestimState,
     volumeSubdomainIds
 } from '../../common/festim-state-schema';
-import {
-    FESTIM_CHANGE_PROPOSAL_LIMIT,
-    FestimChangeProposalService,
-    clone as cloneProposalValue,
-    scopeError
+import { FestimChangeProposalService, clone as cloneProposalValue, scopeError } from './festim-change-proposal-service';
+import type {
+    FestimChangeProposal,
+    FestimChangeScope,
+    FestimFindingFixProvenance,
+    FestimFindingSnapshot
 } from './festim-change-proposal-service';
-import type { FestimChangeProposal, FestimChangeScope } from './festim-change-proposal-service';
+import { FestimAiChangeHistory } from './festim-ai-change-history';
 import { buildFestimExportSummary, FestimExportSummaryRow, FestimSummaryCsvSource } from '../widgets/festim-dashboard/tabs/results-summary';
 import {
     compareRuns,
@@ -391,12 +392,6 @@ export interface FestimFindingReference {
     readonly category: string;
     readonly suggestion?: string;
     readonly severity?: FestimValidationSeverity;
-}
-
-/** Finding-fix metadata tracked alongside a scoped proposal. */
-interface FestimFindingFixProposal {
-    readonly scope: FestimChangeScope;
-    readonly finding: FestimFindingReference;
 }
 
 /** Log filenames the run status reader probes in the working directory (first hit wins). */
@@ -1237,14 +1232,14 @@ export class FestimActiveCase {
 @injectable()
 export class FestimCapabilities implements NukeCapabilityContribution {
     private readonly proposals: FestimChangeProposalService;
-    private readonly findingFixProposals = new Map<string, FestimFindingFixProposal>();
 
     constructor(
         @inject(FestimActiveCase) protected readonly activeCase: FestimActiveCase,
         @inject(FestimStateManager) @optional() protected readonly stateManager?: FestimStateManager,
         @inject(FileService) @optional() protected readonly fileService?: FileService,
         @inject(FestimChangeProposalService) @optional() proposalService?: FestimChangeProposalService,
-        @inject(NukeUndoService) @optional() protected readonly undoService?: NukeUndoService
+        @inject(NukeUndoService) @optional() protected readonly undoService?: NukeUndoService,
+        @inject(FestimAiChangeHistory) @optional() protected readonly changeHistory?: FestimAiChangeHistory
     ) {
         this.proposals = proposalService ?? new FestimChangeProposalService();
     }
@@ -2269,17 +2264,21 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                             : 'This preview no longer validates against the active case. Preview the fix again.'
                     };
                 }
-                this.trackFindingFix(proposal.id, scope, finding);
-                return this.findingFixPreviewResult(
-                    proposal,
+                const summaryInput = readString(record, 'summary')?.trim();
+                const linked = this.createFindingFixProposal({
                     scope,
+                    summary: summaryInput && summaryInput.length > 0 ? summaryInput : proposal.summary,
+                    changes: proposal.changes,
+                    before: proposal.before,
+                    after: proposal.after,
                     finding,
                     matchedIssue,
                     validationBefore,
                     validationAfter,
-                    active,
-                    'existing-preview'
-                );
+                    activeCase: active,
+                    candidate: 'existing-preview'
+                });
+                return this.findingFixPreviewResult(linked);
             }
             if (scope === 'settings') {
                 if (record['actions'] !== undefined) {
@@ -2320,24 +2319,20 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             }
             const summaryInput = readString(record, 'summary')?.trim();
             const summary = summaryInput && summaryInput.length > 0 ? summaryInput : this.defaultFindingFixSummary(finding, built.changes);
-            const proposal = this.proposals.create({
+            const proposal = this.createFindingFixProposal({
                 scope,
                 summary,
                 changes: built.changes,
                 before: built.before,
-                after: built.after
-            });
-            this.trackFindingFix(proposal.id, scope, finding);
-            return this.findingFixPreviewResult(
-                proposal,
-                scope,
+                after: built.after,
                 finding,
                 matchedIssue,
                 validationBefore,
                 validationAfter,
-                active,
-                'model-edits'
-            );
+                activeCase: active,
+                candidate: 'model-edits'
+            });
+            return this.findingFixPreviewResult(proposal);
         } catch (error) {
             return { ok: false, message: errorMessage(error) };
         }
@@ -2345,8 +2340,8 @@ export class FestimCapabilities implements NukeCapabilityContribution {
 
     /**
      * Apply a finding-fix proposal with the existing stale-snapshot, scoped
-     * state write, and undo semantics. Only proposals created by
-     * {@link suggestFindingFix} are accepted.
+     * state write, and undo semantics. Only proposals of kind `finding-fix`
+     * are accepted.
      */
     protected async applyFindingFix(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
         try {
@@ -2373,28 +2368,26 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             if (!proposalId) {
                 return { ok: false, message: 'proposalId is required.' };
             }
-            const tracked = this.findingFixProposals.get(proposalId);
-            if (tracked === undefined) {
+            const proposal = this.proposals.get(proposalId);
+            if (!proposal) {
+                return { ok: false, message: FINDING_FIX_PREVIEW_MISSING };
+            }
+            if (proposal.kind !== 'finding-fix') {
                 return {
                     ok: false,
                     message: 'This proposal is not a finding-fix preview. Preview the fix with nuke.festim.suggestFindingFix first.'
                 };
             }
-            const proposal = this.proposals.get(proposalId);
-            if (!proposal) {
-                this.findingFixProposals.delete(proposalId);
-                return { ok: false, message: FINDING_FIX_PREVIEW_MISSING };
-            }
-            const wrongScope = scopeError(proposal, tracked.scope);
-            if (wrongScope) {
-                return { ok: false, message: wrongScope };
-            }
             if (proposal.changes.length === 0) {
                 return { ok: false, message: 'This finding fix has no changes. Preview again.' };
             }
             const result = this.commitScopedProposal(proposal, 'FESTIM finding fix');
-            if (result.ok) {
-                this.findingFixProposals.delete(proposal.id);
+            if (result.ok && result.undoToken !== undefined) {
+                this.changeHistory?.record({
+                    token: result.undoToken,
+                    title: proposal.summary,
+                    proposalId: proposal.id
+                });
             }
             return result;
         } catch (error) {
@@ -2402,21 +2395,49 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         }
     }
 
-    /** Register one finding-fix proposal and prune expired tracked entries. */
-    protected trackFindingFix(id: string, scope: FestimChangeScope, finding: FestimFindingReference): void {
-        for (const trackedId of this.findingFixProposals.keys()) {
-            if (!this.proposals.has(trackedId)) {
-                this.findingFixProposals.delete(trackedId);
-            }
-        }
-        while (this.findingFixProposals.size >= FESTIM_CHANGE_PROPOSAL_LIMIT) {
-            const oldest = this.findingFixProposals.keys().next().value as string | undefined;
-            if (oldest === undefined) {
-                break;
-            }
-            this.findingFixProposals.delete(oldest);
-        }
-        this.findingFixProposals.set(id, { scope, finding });
+    /** Create one finding-fix proposal with its display snapshot and provenance. */
+    protected createFindingFixProposal(input: {
+        scope: FestimChangeScope;
+        summary: string;
+        changes: readonly NukeChange[];
+        before: unknown;
+        after: unknown;
+        finding: FestimFindingReference;
+        matchedIssue: FestimValidationIssue | undefined;
+        validationBefore: FestimValidationResult;
+        validationAfter: FestimValidationResult;
+        activeCase: string;
+        candidate: 'model-edits' | 'existing-preview';
+    }): FestimChangeProposal {
+        const findingEcho: FestimFindingSnapshot = {
+            ...input.finding,
+            ...(input.finding.severity === undefined && input.matchedIssue?.severity !== undefined
+                ? { severity: input.matchedIssue.severity }
+                : {}),
+            ...(input.finding.suggestion === undefined && input.matchedIssue?.suggestion !== undefined
+                ? { suggestion: input.matchedIssue.suggestion }
+                : {})
+        };
+        const provenance: FestimFindingFixProvenance = {
+            source: 'active-case',
+            casePath: input.activeCase,
+            candidate: input.candidate,
+            scope: input.scope,
+            finding: findingEcho,
+            matchedValidationIssue: input.matchedIssue !== undefined,
+            validationBefore: summarizeValidationResult(input.validationBefore),
+            validationAfter: summarizeValidationResult(input.validationAfter)
+        };
+        return this.proposals.create({
+            kind: 'finding-fix',
+            scope: input.scope,
+            summary: input.summary,
+            changes: input.changes,
+            before: input.before,
+            after: input.after,
+            finding: findingEcho,
+            provenance
+        });
     }
 
     /** Default summary for a finding fix. */
@@ -2425,43 +2446,23 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         return changes.length === 1 ? `Fix ${label}: one scoped change.` : `Fix ${label}: ${changes.length} scoped changes.`;
     }
 
-    /** Build the preview result shared by new edits and reused proposals. */
-    protected findingFixPreviewResult(
-        proposal: FestimChangeProposal,
-        scope: FestimChangeScope,
-        finding: FestimFindingReference,
-        matchedIssue: FestimValidationIssue | undefined,
-        validationBefore: FestimValidationResult,
-        validationAfter: FestimValidationResult,
-        activeCase: string,
-        candidate: 'model-edits' | 'existing-preview'
-    ): NukeCapabilityResult {
-        const findingEcho: FestimFindingReference = {
-            ...finding,
-            ...(finding.severity === undefined && matchedIssue?.severity !== undefined ? { severity: matchedIssue.severity } : {}),
-            ...(finding.suggestion === undefined && matchedIssue?.suggestion !== undefined ? { suggestion: matchedIssue.suggestion } : {})
-        };
-        const warnings =
-            matchedIssue === undefined ? ['The finding does not match the active validation result; review the diff before applying.'] : [];
+    /** Build the preview result for a stored finding fix. */
+    protected findingFixPreviewResult(proposal: FestimChangeProposal): NukeCapabilityResult {
+        const findingEcho = proposal.finding;
+        const provenance = proposal.provenance;
+        const matched = provenance?.matchedValidationIssue !== false;
+        const warnings = matched ? [] : ['The finding does not match the active validation result; review the diff before applying.'];
+        const label = findingEcho?.code ?? findingEcho?.category ?? proposal.scope;
         return {
             ok: true,
-            message: `Previewed a ${scope} fix for ${findingEcho.code ?? findingEcho.category}: ${proposal.changes.length} change(s).`,
+            message: `Previewed a ${proposal.scope} fix for ${label}: ${proposal.changes.length} change(s).`,
             data: {
                 proposalId: proposal.id,
-                scope,
+                scope: proposal.scope,
                 summary: proposal.summary,
                 changes: proposal.changes,
                 finding: findingEcho,
-                provenance: {
-                    source: 'active-case',
-                    casePath: activeCase,
-                    candidate,
-                    scope,
-                    finding: findingEcho,
-                    matchedValidationIssue: matchedIssue !== undefined,
-                    validationBefore: summarizeValidationResult(validationBefore),
-                    validationAfter: summarizeValidationResult(validationAfter)
-                }
+                provenance
             },
             warnings,
             changeSet: {

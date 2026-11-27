@@ -73,6 +73,7 @@ import {
 import { CAD_COMPONENT_3D_MESH_FILES } from '../../../common/cad-component-3d-mesh';
 import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
 import { FestimActiveCase } from '../../capabilities/festim-capabilities';
+import { FestimAiReviewService } from '../../capabilities/festim-ai-review-service';
 import { FestimStateManager } from '../../festim-state-manager';
 import { FestimEnvironmentService } from '../../festim-environment-service';
 import { FestimFrontendService } from '../../festim-frontend-service';
@@ -161,6 +162,9 @@ export class FestimDashboardWidget extends ReactWidget {
 
     @inject(FestimStateManager)
     protected readonly stateManager: FestimStateManager;
+
+    @inject(FestimAiReviewService)
+    protected readonly aiReviewService: FestimAiReviewService;
 
     @inject(FestimFrontendService)
     protected readonly frontendService: FestimFrontendService;
@@ -1292,6 +1296,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                         environmentService={this.environmentService}
                                         contextActions={this.contextActions}
                                         commands={this.commands}
+                                        aiReviewService={this.aiReviewService}
                                         onRunningChange={(running) => {
                                             this.runActive = running;
                                             this.update();

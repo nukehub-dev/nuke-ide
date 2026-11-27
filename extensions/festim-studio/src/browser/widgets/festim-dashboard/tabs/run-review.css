@@ -252,6 +252,13 @@
     overflow-wrap: anywhere;
 }
 
+.festim-run-review-finding-code {
+    margin-right: 6px;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+}
+
 .festim-run-review-more,
 .festim-run-review-empty {
     margin: 0;
