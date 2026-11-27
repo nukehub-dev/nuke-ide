@@ -67,7 +67,8 @@ import { migrateProjectFile } from '../../../common/festim-state-migration';
 import {
     CAD_3D_TEMPLATE_MESH_DIRECTORY,
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
-    FestimProjectTemplateType
+    FestimProjectTemplateType,
+    templateRequiresBundled3dMesh
 } from '../../../common/project-templates';
 import { CAD_COMPONENT_3D_MESH_FILES } from '../../../common/cad-component-3d-mesh';
 import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
@@ -686,7 +687,7 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Create the picked template, reveal the dashboard, and start on a useful tab. */
     public async createProjectFromTemplate(request: NewProjectRequest): Promise<void> {
         let state: FestimState;
-        if (request.templateId === 'cad-component-3d') {
+        if (templateRequiresBundled3dMesh(request.templateId)) {
             const roots = this.workspaceService.tryGetRoots();
             if (roots.length === 0) {
                 await this.messageService.error('Open a workspace folder before creating the 3D template; its mesh is copied there.', {
@@ -1387,7 +1388,8 @@ export class FestimDashboardWidget extends ReactWidget {
                         <span>
                             <strong>Start from a template</strong>
                             <em>
-                                1D TDS, monoblock permeation, ARC blanket, permeator probe, or 3D layered component — each opens validated.
+                                1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, or the first-wall
+                                benchmark — each opens validated.
                             </em>
                         </span>
                     </button>

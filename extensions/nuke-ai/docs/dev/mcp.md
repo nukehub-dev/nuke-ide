@@ -59,6 +59,10 @@ re-exports:
 | `nuke.viz.diagnoseStatepoint`      | `nuke_viz_diagnose_statepoint`        |
 | `nuke.viz.captureView`             | `nuke_viz_capture_view`               |
 | `nuke.festim.previewOpenMcHandoff` | `nuke_festim_preview_open_mc_handoff` |
+| `nuke.festim.suggestFindingFix`    | `nuke_festim_suggest_finding_fix`     |
+| `nuke.festim.explainFinding`       | `nuke_festim_explain_finding`         |
+| `nuke.festim.summarizeRun`         | `nuke_festim_summarize_run`           |
+| `nuke.festim.compareRuns`          | `nuke_festim_compare_runs`            |
 
 The catalog is rebuilt per session from `delegate.listCapabilities()`:
 
@@ -78,14 +82,15 @@ The catalog is rebuilt per session from `delegate.listCapabilities()`:
   registered for that session, or no longer passes the allowlist and read-only checks, is rejected with `403` and a
   JSON-RPC `-32601` error.
 
-Do not add `exportDagmc`, `runSimulation`, import, authoring preview/apply, or any write/execute/destructive capability. Write
+Do not add `exportDagmc`, `runSimulation`, import, authoring apply, or any write/execute/destructive capability. Write
 tools stay in the in-process AI chat because MCP clients are external processes without NukeIDE's confirmation UI; a
-read-only catalog keeps the endpoint's blast radius to observation. Authoring preview capabilities stay out even though they are
-`read`: they return model diffs and store proposals in the IDE session, while the external surface promises observation
-only and has no apply flow. The FESTIM OpenMC handoff preview is the deliberate exception: it writes nothing, only reads
-workspace inputs, returns descriptors and patch text, and its apply capability stays chat-only, so the external surface
-cannot cross from preview to a write. The material, tally, and geometry summaries expose the ids those edits need without
-crossing that boundary.
+read-only catalog keeps the endpoint's blast radius to observation. Authoring preview capabilities stay out even though
+they are `read`: they return model diffs and store proposals in the IDE session, while the external surface promises
+observation only and has no apply flow. Two read-only previews are deliberate exceptions because they inspect the active
+case, write no files, and have a separate apply that stays chat-only: the FESTIM OpenMC handoff preview and the FESTIM
+finding-fix preview. In both cases the external surface cannot cross from preview to a write, and the corresponding
+`applyOpenMcHandoff`/`applyFindingFix` capabilities are never MCP. The material, tally, and geometry summaries expose the
+ids those edits need without crossing that boundary.
 
 ## Resources
 
@@ -174,7 +179,7 @@ persisted.
 
 ## Extending the catalog
 
-1. Add a capability to `nuke-cad`, `openmc-studio`, or `nuke-visualizer`; never to this extension.
+1. Add a capability to its owning domain extension (`nuke-cad`, `openmc-studio`, `nuke-visualizer`, `festim-studio`); never to this extension.
 2. If it is read-only and safe for external agents, set `mcpReadOnly: true` and a stable `mcpOrder` on its catalog
    entry. It must stay `risk: 'read'`; being `read` alone is not enough.
 3. Add the matching resource URI or prompt only if it stays inside the read-only contract.

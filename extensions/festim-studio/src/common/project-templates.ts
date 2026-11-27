@@ -30,10 +30,10 @@
  *
  * Every builder returns a complete {@link FestimState} using the same schema
  * as an imported or user-authored project — there is no second template
- * format. The starter set is ported from the upstream FESTIM workshop
- * examples and each template is pinned to {@link FESTIM_TEMPLATE_REF} so a
- * template drift surfaces as a renamespaced commit bump, not a silent
- * behavior change.
+ * format. The starter set follows the upstream FESTIM workshop examples plus
+ * the NukeIDE-authored first-wall benchmark, and each template is pinned to
+ * {@link FESTIM_TEMPLATE_REF} so a template drift surfaces as a renamespaced
+ * commit bump, not a silent behavior change.
  *
  * Templates open already validated (`validateFestimState().valid` is true);
  * the generated `model.py` is an export, never the durable artifact.
@@ -50,7 +50,8 @@ export const FESTIM_TEMPLATE_REF = 'festim-dev/FESTIM@01f90bb2';
 export type FestimProjectTemplateParameters = Record<string, number | string | undefined>;
 
 /** Template identifier for the shipped FESTIM starter cases. */
-export type FestimProjectTemplateType = 'tds-1d' | 'monoblock-permeation' | 'arc-blanket' | 'permeator-probe' | 'cad-component-3d';
+export type FestimProjectTemplateType =
+    'tds-1d' | 'monoblock-permeation' | 'arc-blanket' | 'permeator-probe' | 'cad-component-3d' | 'first-wall-benchmark';
 
 /** Workspace-relative directory the 3D starter mesh is materialized into. */
 export const CAD_3D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/cad-component-3d';
@@ -75,8 +76,15 @@ export interface FestimProjectTemplate {
     readonly whatYouGet: readonly string[];
     readonly parameters: readonly FestimProjectTemplateParameter[];
     readonly requires: string;
+    /** Optional short label shown on the picker card (for example `Benchmark`). */
+    readonly badge?: string;
     /** Default state built by {@link buildFestimProjectTemplate}. */
     readonly defaultState: FestimState;
+}
+
+/** Whether a template materializes the bundled 3D layered mesh on creation. */
+export function templateRequiresBundled3dMesh(id: string): boolean {
+    return id === 'cad-component-3d' || id === 'first-wall-benchmark';
 }
 
 /** Clamp a numeric parameter to a safe range. */
@@ -361,6 +369,72 @@ function buildCadComponent3d(): FestimState {
     return state;
 }
 
+/**
+ * First-wall tile benchmark: transient outgassing of the bundled 3D
+ * W/EUROFER97 slab. A uniform initial concentration with both faces held at
+ * zero concentration gives a monotonic armour-inventory decay and a matching
+ * front-surface flux series. The diffusion coefficients are scaled benchmark
+ * inputs (not material data) so the 20 s window resolves the through-thickness
+ * transient on the bundled mesh. The reference curve lives in the extension
+ * e2e assets and is checked by the opt-in full-profile benchmark run.
+ */
+function buildFirstWallBenchmark(): FestimState {
+    const state = baseState('First-wall tile benchmark — 3D transient outgassing');
+    state.metadata.description =
+        'Bundled 3D W/EUROFER97 tile at 873 K: 1e20 H/m3 initial concentration, zero concentration on both faces, 20 s transient with a checked reference inventory curve.';
+    state.mesh = [
+        {
+            id: 1,
+            kind: 'xdmf',
+            name: '3D layered slab',
+            coordinateSystem: 'cartesian',
+            meshDimension: 3,
+            volumeFile: `${CAD_3D_TEMPLATE_MESH_DIRECTORY}/volume.xdmf`,
+            facetFile: `${CAD_3D_TEMPLATE_MESH_DIRECTORY}/facet.xdmf`,
+            meshName: 'Grid',
+            volumeMeshtagsName: 'Grid',
+            surfaceMeshtagsName: 'Grid'
+        }
+    ];
+    state.materials = [
+        { id: 1, name: 'Tungsten (benchmark)', d0: 1.0e-6, eD: 0.1 },
+        { id: 2, name: 'EUROFER97 (benchmark)', d0: 2.0e-6, eD: 0.12 }
+    ];
+    state.subdomains = [
+        { id: 1, kind: 'volume', name: 'armour', materialId: 1 },
+        { id: 2, kind: 'volume', name: 'substrate', materialId: 2 },
+        { id: 1, kind: 'surface', name: 'front' },
+        { id: 2, kind: 'surface', name: 'back' }
+    ];
+    state.regionLinks = [
+        { selector: 'armour', id: 1, kind: 'volume' },
+        { selector: 'back', id: 2, kind: 'surface' },
+        { selector: 'front', id: 1, kind: 'surface' },
+        { selector: 'substrate', id: 2, kind: 'volume' }
+    ];
+    state.species = [{ id: 1, name: 'H', mobile: true }];
+    state.initialConditions = [
+        { id: 1, kind: 'concentration', value: 1e20, volumeId: 1, speciesId: 1 },
+        { id: 2, kind: 'concentration', value: 1e20, volumeId: 2, speciesId: 1 }
+    ];
+    state.temperature = [{ id: 1, kind: 'constant', value: 873 }];
+    state.settings.transient = true;
+    state.settings.atol = 100;
+    state.settings.rtol = 1e-10;
+    state.settings.finalTime = 20;
+    state.settings.stepsize = { initialValue: 0.5, maxStepsize: 0.5 };
+    state.settings.showProgressBar = false;
+    state.boundaryConditions = [
+        { id: 1, kind: 'fixed-concentration', subdomainId: 1, speciesId: 1, value: 0 },
+        { id: 2, kind: 'fixed-concentration', subdomainId: 2, speciesId: 1, value: 0 }
+    ];
+    state.exports = [
+        { id: 1, kind: 'TotalVolume', speciesId: 1, volumeId: 1, filename: 'benchmark_armour_inventory.csv' },
+        { id: 2, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'benchmark_front_flux.csv' }
+    ];
+    return state;
+}
+
 /** Template cards shown in the New Project dialog. */
 export const FESTIM_PROJECT_TEMPLATE_DEFINITIONS: ReadonlyArray<Omit<FestimProjectTemplate, 'defaultState'>> = [
     {
@@ -425,6 +499,20 @@ export const FESTIM_PROJECT_TEMPLATE_DEFINITIONS: ReadonlyArray<Omit<FestimProje
         ],
         parameters: [],
         requires: 'Needs a Python environment with FESTIM, DOLFINx, and h5py to run.'
+    },
+    {
+        id: 'first-wall-benchmark',
+        name: 'First-wall tile benchmark',
+        description: 'Bundled 3D W/EUROFER97 tile with a 20 s transient outgassing case and a checked reference inventory curve.',
+        icon: 'codicon codicon-pulse',
+        badge: 'Benchmark',
+        whatYouGet: [
+            'Bundled 3D tetrahedral tile (0.5 mm W over 1.5 mm EUROFER97)',
+            '20 s transient outgassing at 873 K with scaled diffusion inputs',
+            'Armour inventory and front-surface flux CSVs with a reference curve'
+        ],
+        parameters: [],
+        requires: 'Needs a Python environment with FESTIM, DOLFINx, and h5py to run.'
     }
 ];
 
@@ -458,6 +546,8 @@ export function buildFestimProjectTemplate(id: string, parameters: FestimProject
             return buildPermeatorProbe(parameters);
         case 'cad-component-3d':
             return buildCadComponent3d();
+        case 'first-wall-benchmark':
+            return buildFirstWallBenchmark();
         default:
             return createDefaultFestimState();
     }
@@ -487,6 +577,8 @@ export function previewFestimProjectTemplate(id: string, parameters: FestimProje
         }
         case 'cad-component-3d':
             return 'W 0.5 mm over EUROFER97 1.5 mm · bundled 3D tetrahedral mesh';
+        case 'first-wall-benchmark':
+            return '3D W/EUROFER97 tile · 20 s transient · reference inventory curve';
         default:
             return 'Empty FESTIM case';
     }

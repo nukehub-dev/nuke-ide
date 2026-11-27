@@ -76,7 +76,7 @@ No-code graphical workspace for OpenMC Monte Carlo neutron transport simulations
 
 No-code graphical workbench for FESTIM finite-element hydrogen and tritium transport simulations.
 
-- Project templates (1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component) plus a blank starter, with editable parameters
+- Project templates (1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) plus a blank starter, with editable parameters and a checked benchmark reference curve
 - Thirteen-tab dashboard: mesh (1D authoring plus 2D/3D XDMF/DOLFINx ingestion), materials, species and reactions, sources and initial conditions, boundary conditions, drift, temperature and heat, enclosures, interfaces, manifolds, settings, exports, and results
 - Standalone `model.py` generation (plus `heat_model.py` / `coupled_model.py`) with a serial runner, log tail, CSV/profile chart, and setup checklist
 - Save/open `.nuke-festim` projects and NukeAI read plus preview/apply authoring for materials, species, boundary conditions, settings, mesh, and enclosures

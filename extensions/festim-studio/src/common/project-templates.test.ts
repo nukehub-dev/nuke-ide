@@ -26,6 +26,8 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FESTIM_TEMPLATE_REF,
@@ -34,24 +36,33 @@ import {
     getFestimProjectTemplate,
     isTemplateValidated,
     listFestimProjectTemplates,
-    previewFestimProjectTemplate
+    previewFestimProjectTemplate,
+    templateRequiresBundled3dMesh
 } from './project-templates';
-import { createDefaultFestimState, validateFestimState } from './festim-state-schema';
+import { FESTIM_STATE_SCHEMA_VERSION, FestimState, createDefaultFestimState, validateFestimState } from './festim-state-schema';
+
+const BENCHMARK_FIXTURE = path.resolve(process.cwd(), 'extensions/festim-studio/tests/e2e/assets/first-wall-benchmark.nuke-festim');
+
+/** Compare template states without their millisecond creation timestamps. */
+function normalizeTimestamps(state: FestimState): FestimState {
+    return { ...state, metadata: { ...state.metadata, created: '', modified: '' } };
+}
 
 describe('FESTIM project templates', () => {
     it('pins the FESTIM source commit', () => {
         expect(FESTIM_TEMPLATE_REF).toBe('festim-dev/FESTIM@01f90bb2');
     });
 
-    it('ships the five starters', () => {
+    it('ships the six starters', () => {
         expect(FESTIM_PROJECT_TEMPLATE_DEFINITIONS.map((entry) => entry.id)).toEqual([
             'tds-1d',
             'monoblock-permeation',
             'arc-blanket',
             'permeator-probe',
-            'cad-component-3d'
+            'cad-component-3d',
+            'first-wall-benchmark'
         ]);
-        expect(listFestimProjectTemplates()).toHaveLength(5);
+        expect(listFestimProjectTemplates()).toHaveLength(6);
         for (const template of listFestimProjectTemplates()) {
             expect(template.defaultState).toBeDefined();
             expect(template.whatYouGet.length).toBeGreaterThan(0);
@@ -132,6 +143,43 @@ describe('FESTIM project templates', () => {
         expect(validateFestimState(state).valid).toBe(true);
     });
 
+    it('builds the first-wall benchmark as a transient outgassing case', () => {
+        const state = buildFestimProjectTemplate('first-wall-benchmark');
+        expect(state.mesh[0]).toEqual(
+            expect.objectContaining({
+                kind: 'xdmf',
+                meshDimension: 3,
+                volumeFile: 'festim-meshes/cad-component-3d/volume.xdmf',
+                facetFile: 'festim-meshes/cad-component-3d/facet.xdmf'
+            })
+        );
+        expect(state.settings.transient).toBe(true);
+        expect(state.settings.finalTime).toBe(20);
+        expect(state.settings.stepsize).toEqual({ initialValue: 0.5, maxStepsize: 0.5 });
+        expect(state.initialConditions.map((entry) => entry.volumeId)).toEqual([1, 2]);
+        expect(state.initialConditions.map((entry) => entry.value)).toEqual([1e20, 1e20]);
+        expect(state.boundaryConditions.every((entry) => entry.kind === 'fixed-concentration' && entry.value === 0)).toBe(true);
+        expect(state.exports.map((entry) => entry.kind)).toEqual(['TotalVolume', 'SurfaceFlux']);
+        expect(state.exports[0].filename).toBe('benchmark_armour_inventory.csv');
+        expect(state.exports[1].filename).toBe('benchmark_front_flux.csv');
+        expect(FESTIM_PROJECT_TEMPLATE_DEFINITIONS.find((entry) => entry.id === 'first-wall-benchmark')?.badge).toBe('Benchmark');
+        expect(validateFestimState(state).valid).toBe(true);
+    });
+
+    it('keeps the committed benchmark fixture in sync with the template', () => {
+        const project = JSON.parse(fs.readFileSync(BENCHMARK_FIXTURE, 'utf-8')) as { version: string; state: FestimState };
+        expect(project.version).toBe(FESTIM_STATE_SCHEMA_VERSION);
+        expect(validateFestimState(project.state).valid).toBe(true);
+        expect(normalizeTimestamps(project.state)).toEqual(normalizeTimestamps(buildFestimProjectTemplate('first-wall-benchmark')));
+    });
+
+    it('materializes the bundled 3D mesh for both 3D cards only', () => {
+        expect(templateRequiresBundled3dMesh('cad-component-3d')).toBe(true);
+        expect(templateRequiresBundled3dMesh('first-wall-benchmark')).toBe(true);
+        expect(templateRequiresBundled3dMesh('tds-1d')).toBe(false);
+        expect(templateRequiresBundled3dMesh('blank')).toBe(false);
+    });
+
     it('clamps out-of-range parameters instead of failing', () => {
         const state = buildFestimProjectTemplate('tds-1d', { thicknessMm: 500, temperatureK: -1 });
         expect(validateFestimState(state).valid).toBe(true);
@@ -151,6 +199,8 @@ describe('FESTIM project templates', () => {
         expect(getFestimProjectTemplate('tds-1d')?.id).toBe('tds-1d');
         expect(getFestimProjectTemplate('missing')).toBeUndefined();
         expect(buildFestimProjectTemplate('missing')).toEqual(expect.objectContaining({ mesh: [] }));
-        expect(createBlankFestimProjectState()).toEqual(createDefaultFestimState());
+        // The two calls stamp their own millisecond timestamp, so normalize it
+        // before comparing the schema defaults.
+        expect(normalizeTimestamps(createBlankFestimProjectState())).toEqual(normalizeTimestamps(createDefaultFestimState()));
     });
 });

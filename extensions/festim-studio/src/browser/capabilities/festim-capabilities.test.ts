@@ -30,6 +30,8 @@ import { describe, expect, it, vi } from 'vitest';
 // Keep the suite in the Node environment: FileService pulls in browser DOM modules.
 vi.mock('@theia/filesystem/lib/browser/file-service', () => ({ FileService: class FileService {} }));
 
+import { URI } from '@theia/core/lib/common/uri';
+import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type {
     NukeCapability,
     NukeCapabilityContext,
@@ -43,6 +45,34 @@ import { FestimChangeProposalService } from './festim-change-proposal-service';
 import { createDefaultFestimState, FestimState } from '../../common/festim-state-schema';
 import type { FestimStateManager } from '../festim-state-manager';
 
+class FakeRunFileService {
+    constructor(private readonly files: Readonly<Record<string, string>>) {}
+
+    async resolve(uri: URI): Promise<{ children: Array<{ resource: URI; size: number }> }> {
+        const directory = uri.path.toString();
+        const prefix = directory.endsWith('/') ? directory : `${directory}/`;
+        const children = Object.keys(this.files)
+            .filter((candidate) => candidate.startsWith(prefix) && !candidate.slice(prefix.length).includes('/'))
+            .map((candidate) => ({
+                resource: new URI(candidate),
+                size: this.files[candidate].length
+            }));
+        return { children };
+    }
+
+    async readFile(uri: URI): Promise<{ value: { toString(): string } }> {
+        const text = this.files[uri.path.toString()];
+        if (text === undefined) {
+            throw new Error('File not found');
+        }
+        return { value: { toString: () => text } };
+    }
+}
+
+function runFiles(files: Readonly<Record<string, string>>): FileService {
+    return new FakeRunFileService(files) as unknown as FileService;
+}
+
 function fakeStateManager(state: FestimState, projectPath?: string): FestimStateManager {
     let current = JSON.parse(JSON.stringify(state)) as FestimState;
     return {
@@ -50,6 +80,7 @@ function fakeStateManager(state: FestimState, projectPath?: string): FestimState
         setState: (next: FestimState) => {
             current = JSON.parse(JSON.stringify(next)) as FestimState;
         },
+        hasProject: projectPath !== undefined,
         projectPath
     } as unknown as FestimStateManager;
 }
@@ -88,13 +119,14 @@ function stateWiredCapabilities(
     state: FestimState,
     projectPath?: string,
     proposalService?: FestimChangeProposalService,
-    undoService?: NukeUndoService
+    undoService?: NukeUndoService,
+    fileService?: FileService
 ): FestimCapabilities {
     const activeCase = new FestimActiveCase();
     return new FestimCapabilities(
         activeCase,
         fakeStateManager(state, projectPath),
-        undefined,
+        fileService,
         proposalService ?? new FestimChangeProposalService(),
         undoService ?? new FakeUndoService()
     );
@@ -127,6 +159,9 @@ describe('festim capabilities', () => {
             'nuke.festim.validateCase',
             'nuke.festim.getRunStatus',
             'nuke.festim.diagnoseRun',
+            'nuke.festim.explainFinding',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns',
             'nuke.festim.previewFestimChange',
             'nuke.festim.applyFestimChange',
             'nuke.festim.previewMaterialChange',
@@ -140,7 +175,9 @@ describe('festim capabilities', () => {
             'nuke.festim.previewMeshChange',
             'nuke.festim.applyMeshChange',
             'nuke.festim.previewEnclosureChange',
-            'nuke.festim.applyEnclosureChange'
+            'nuke.festim.applyEnclosureChange',
+            'nuke.festim.suggestFindingFix',
+            'nuke.festim.applyFindingFix'
         ]);
         for (const capability of capabilities.values()) {
             expect(validateCapability(capability)).toEqual([]);
@@ -161,7 +198,14 @@ describe('festim capabilities', () => {
 
     it('returns ok:false before a case is loaded', async () => {
         const capabilities = capabilitiesById(createCapabilities());
-        for (const id of ['nuke.festim.summarizeCase', 'nuke.festim.validateCase', 'nuke.festim.getRunStatus', 'nuke.festim.diagnoseRun']) {
+        for (const id of [
+            'nuke.festim.summarizeCase',
+            'nuke.festim.validateCase',
+            'nuke.festim.getRunStatus',
+            'nuke.festim.diagnoseRun',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns'
+        ]) {
             const result = await capabilities.get(id)!.invoke({}, context);
             expect(result).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         }
@@ -171,12 +215,22 @@ describe('festim capabilities', () => {
         const enclosurePreview = await capabilities.get('nuke.festim.previewEnclosureChange')!.invoke({ actions: [] }, context);
         const meshApply = await capabilities.get('nuke.festim.applyMeshChange')!.invoke({ proposalId: 'missing' }, context);
         const enclosureApply = await capabilities.get('nuke.festim.applyEnclosureChange')!.invoke({ proposalId: 'missing' }, context);
+        const findingExplain = await capabilities
+            .get('nuke.festim.explainFinding')!
+            .invoke({ finding: { category: 'materials', code: 'missing-diffusion' } }, context);
+        const findingSuggest = await capabilities
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding: { category: 'materials', code: 'missing-diffusion' }, actions: [] }, context);
+        const findingApply = await capabilities.get('nuke.festim.applyFindingFix')!.invoke({ proposalId: 'missing' }, context);
         expect(preview).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         expect(apply).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         expect(meshPreview).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         expect(enclosurePreview).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         expect(meshApply).toEqual({ ok: false, message: 'No FESTIM case loaded' });
         expect(enclosureApply).toEqual({ ok: false, message: 'No FESTIM case loaded' });
+        expect(findingExplain).toEqual({ ok: false, message: 'No FESTIM case loaded' });
+        expect(findingSuggest).toEqual({ ok: false, message: 'No FESTIM case loaded' });
+        expect(findingApply).toEqual({ ok: false, message: 'No FESTIM case loaded' });
     });
 
     it('resolves the loaded case but stays stubbed until the state manager is wired', async () => {
@@ -868,5 +922,406 @@ describe('festim capabilities', () => {
             .invoke({ proposalId: (volumePreview.data as { proposalId: string }).proposalId }, context);
         expect(stale.ok).toBe(false);
         expect(stale.message).toContain('Enclosures changed since the preview');
+    });
+
+    it('explains a validation finding with its state slice and no mutation', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', solubilityLaw: 'none' }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+        const before = manager.getState();
+
+        const result = await byId.get('nuke.festim.explainFinding')!.invoke(
+            {
+                finding: {
+                    category: 'materials',
+                    code: 'missing-diffusion',
+                    path: 'materials.1',
+                    message: 'Material materials.1 is missing diffusion values D_0 / E_D.'
+                }
+            },
+            context
+        );
+
+        expect(result.ok).toBe(true);
+        const data = result.data as {
+            source: string;
+            finding: { code?: string; category: string };
+            cause: string;
+            stateSlice: { path: string; value: { name?: string } };
+            validation: { errors: number };
+        };
+        expect(data.source).toBe('validation');
+        expect(data.finding.code).toBe('missing-diffusion');
+        expect(data.stateSlice.path).toBe('materials.1');
+        expect(data.stateSlice.value.name).toBe('Tungsten');
+        expect(data.validation.errors).toBeGreaterThan(0);
+        expect(manager.getState()).toEqual(before);
+    });
+
+    it('explains a run-log finding with settings context and no mutation', async () => {
+        const state = createDefaultFestimState();
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const fileService = runFiles({ '/workspace/log.txt': 'SNES: nonlinear solver diverged at step 3' });
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            fileService,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+        const before = manager.getState();
+
+        const result = await byId.get('nuke.festim.explainFinding')!.invoke(
+            {
+                finding: {
+                    category: 'settings',
+                    code: 'snes-diverge',
+                    message: 'The nonlinear solver diverged or failed to converge.'
+                }
+            },
+            context
+        );
+
+        expect(result.ok).toBe(true);
+        const data = result.data as {
+            source: string;
+            cause: string;
+            suggestion: string;
+            stateSlice: { path: string; value: { stepsize?: unknown } };
+            logTail: string;
+        };
+        expect(data.source).toBe('run');
+        expect(data.cause).toContain('nonlinear solver');
+        expect(data.suggestion).toContain('stepsize');
+        expect(data.stateSlice.path).toBe('settings');
+        expect(data.stateSlice.value.stepsize).toBeDefined();
+        expect(data.logTail).toContain('SNES');
+        expect(manager.getState()).toEqual(before);
+    });
+
+    it('previews, applies, and undoes a scoped finding fix', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', solubilityLaw: 'none' }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const undoService = new FakeUndoService();
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            undoService
+        );
+        const byId = capabilitiesById(capabilities);
+        const finding = {
+            category: 'materials',
+            code: 'missing-diffusion',
+            path: 'materials.1',
+            message: 'Material materials.1 is missing diffusion values D_0 / E_D.'
+        };
+
+        const preview = await byId.get('nuke.festim.suggestFindingFix')!.invoke(
+            {
+                finding,
+                actions: [{ action: 'update', materialId: 1, updates: { d0: 1e-7, eD: 0.5 } }]
+            },
+            context
+        );
+
+        expect(preview.ok).toBe(true);
+        expect(preview.changeSet).toMatchObject({
+            title: 'FESTIM finding fix',
+            applyCapability: 'nuke.festim.applyFindingFix'
+        });
+        expect(preview.changeSet?.changes[0]).toMatchObject({
+            path: 'materials.1',
+            kind: 'update',
+            before: { id: 1, name: 'Tungsten', solubilityLaw: 'none' },
+            after: { d0: 1e-7, eD: 0.5 }
+        });
+        const data = preview.data as {
+            proposalId: string;
+            scope: string;
+            provenance: {
+                scope: string;
+                candidate: string;
+                matchedValidationIssue: boolean;
+                validationBefore: { errors: number };
+                validationAfter: { valid: boolean };
+            };
+        };
+        expect(data.scope).toBe('materials');
+        expect(data.provenance).toMatchObject({
+            scope: 'materials',
+            candidate: 'model-edits',
+            matchedValidationIssue: true,
+            validationAfter: { valid: true }
+        });
+        expect(data.provenance.validationBefore.errors).toBeGreaterThan(0);
+        expect(manager.getState().materials[0].d0).toBeUndefined();
+
+        const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId: data.proposalId }, context);
+        expect(applied.ok).toBe(true);
+        expect(applied.undoToken).toBeDefined();
+        expect(applied.changeSet).toMatchObject({ title: 'FESTIM finding fix' });
+        expect(manager.getState().materials[0]).toMatchObject({ d0: 1e-7, eD: 0.5 });
+
+        const undone = await undoService.undo(applied.undoToken!);
+        expect(undone.ok).toBe(true);
+        expect(manager.getState().materials[0].d0).toBeUndefined();
+        expect(manager.getState().materials[0].eD).toBeUndefined();
+    });
+
+    it('rejects cross-domain finding fixes, stale snapshots, and non-finding proposals', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', solubilityLaw: 'none' }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const proposals = new FestimChangeProposalService();
+        const capabilities = new FestimCapabilities(new FestimActiveCase(), manager, undefined, proposals, new FakeUndoService());
+        const byId = capabilitiesById(capabilities);
+        const finding = { category: 'materials', code: 'missing-diffusion', path: 'materials.1' };
+        const fix = { action: 'update', materialId: 1, updates: { d0: 1e-7, eD: 0.5 } };
+
+        expect(byId.get('nuke.festim.suggestFindingFix')!.risk).toBe('read');
+        expect(byId.get('nuke.festim.applyFindingFix')!.risk).toBe('write');
+        expect(byId.get('nuke.festim.applyFindingFix')!.requiresConfirmation).toBe(true);
+        expect(byId.get('nuke.festim.applyFindingFix')!.undoable).toBe(true);
+
+        const wrongPath = await byId
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding: { ...finding, path: 'settings.atol' }, actions: [fix] }, context);
+        expect(wrongPath.ok).toBe(false);
+        expect(wrongPath.message).toContain('cross-domain');
+
+        const wrongShape = await byId
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding, changes: [{ path: 'atol', value: 1e9 }] }, context);
+        expect(wrongShape.ok).toBe(false);
+        expect(wrongShape.message).toContain('actions');
+
+        const unsupported = await byId
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding: { category: 'subdomains', code: 'missing-volume' }, actions: [fix] }, context);
+        expect(unsupported.ok).toBe(false);
+        expect(unsupported.message).toContain('not AI-authorable');
+
+        const raw = await byId.get('nuke.festim.suggestFindingFix')!.invoke({ finding, actions: [fix], modelPy: 'import festim' }, context);
+        expect(raw.ok).toBe(false);
+        expect(raw.message).toContain('model.py');
+
+        const stateInput = await byId
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding, actions: [fix], state: { materials: [] } }, context);
+        expect(stateInput.ok).toBe(false);
+        expect(stateInput.message).toContain('state object');
+
+        const settingsFinding = await byId
+            .get('nuke.festim.suggestFindingFix')!
+            .invoke({ finding: { category: 'settings', code: 'atol-zero' }, actions: [fix] }, context);
+        expect(settingsFinding.ok).toBe(false);
+        expect(settingsFinding.message).toContain('changes');
+
+        const preview = await byId.get('nuke.festim.suggestFindingFix')!.invoke({ finding, actions: [fix] }, context);
+        expect(preview.ok).toBe(true);
+        const proposalId = (preview.data as { proposalId: string }).proposalId;
+
+        const unrelated = await byId
+            .get('nuke.festim.previewMaterialChange')!
+            .invoke({ actions: [{ action: 'update', materialId: 1, updates: { d0: 2e-7, eD: 0.6 } }] }, context);
+        expect(unrelated.ok).toBe(true);
+        const notFindingFix = await byId
+            .get('nuke.festim.applyFindingFix')!
+            .invoke({ proposalId: (unrelated.data as { proposalId: string }).proposalId }, context);
+        expect(notFindingFix.ok).toBe(false);
+        expect(notFindingFix.message).toContain('not a finding-fix preview');
+
+        const wrongReuse = await byId.get('nuke.festim.suggestFindingFix')!.invoke(
+            {
+                finding: { category: 'settings', code: 'atol-zero' },
+                proposalId: (unrelated.data as { proposalId: string }).proposalId
+            },
+            context
+        );
+        expect(wrongReuse.ok).toBe(false);
+        expect(wrongReuse.message).toContain('materials');
+
+        const mutated = manager.getState();
+        mutated.materials[0].name = 'Changed elsewhere';
+        manager.setState(mutated);
+        const stale = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId }, context);
+        expect(stale.ok).toBe(false);
+        expect(stale.message).toContain('Materials changed since the preview');
+    });
+
+    it('reuses an existing scoped preview as a finding fix', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', solubilityLaw: 'none' }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+
+        const materialPreview = await byId
+            .get('nuke.festim.previewMaterialChange')!
+            .invoke({ actions: [{ action: 'update', materialId: 1, updates: { d0: 1e-7, eD: 0.5 } }] }, context);
+        expect(materialPreview.ok).toBe(true);
+        const proposalId = (materialPreview.data as { proposalId: string }).proposalId;
+
+        const suggestion = await byId.get('nuke.festim.suggestFindingFix')!.invoke(
+            {
+                finding: { category: 'materials', code: 'missing-diffusion', path: 'materials.1' },
+                proposalId
+            },
+            context
+        );
+        expect(suggestion.ok).toBe(true);
+        expect(suggestion.changeSet?.applyCapability).toBe('nuke.festim.applyFindingFix');
+        expect((suggestion.data as { provenance: { candidate: string } }).provenance.candidate).toBe('existing-preview');
+
+        const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId }, context);
+        expect(applied.ok).toBe(true);
+        expect(manager.getState().materials[0].d0).toBe(1e-7);
+    });
+
+    it('summarizes recorded runs and CSV exports without mutating state', async () => {
+        const state = createDefaultFestimState();
+        state.exports = [{ id: 1, kind: 'TotalVolume', filename: 'total_volume.csv' }];
+        state.runHistory = [
+            {
+                id: 1,
+                recordedAt: '2026-01-01T00:00:00.000Z',
+                label: 'coarse',
+                rows: [{ exportId: 1, kind: 'TotalVolume', label: 'Total volume', latest: 1, rows: 2 }]
+            },
+            {
+                id: 2,
+                recordedAt: '2026-01-02T00:00:00.000Z',
+                label: 'fine',
+                finalTime: 10,
+                rows: [{ exportId: 1, kind: 'TotalVolume', label: 'Total volume', latest: 3, rows: 3 }]
+            }
+        ];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const fileService = runFiles({
+            '/workspace/log.txt': 'SNES: nonlinear solver diverged at step 3',
+            '/workspace/total_volume.csv': 'time,value\n0,1\n1,2\n2,3'
+        });
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            fileService,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+        const before = manager.getState();
+
+        const result = await byId.get('nuke.festim.summarizeRun')!.invoke({ logLines: 10 }, context);
+
+        expect(result.ok).toBe(true);
+        const data = result.data as {
+            logTail: string;
+            findings: Array<{ code: string }>;
+            exportSummary: Array<{ latest?: number; filename?: string }>;
+            runHistory: Array<{ id: number; label: string }>;
+            selectedRun?: { id: number };
+        };
+        expect(data.logTail).toContain('SNES');
+        expect(data.findings.map((finding) => finding.code)).toContain('snes-diverge');
+        expect(data.exportSummary).toEqual([expect.objectContaining({ latest: 3, filename: 'total_volume.csv' })]);
+        expect(data.runHistory.map((entry) => entry.label)).toEqual(['coarse', 'fine']);
+        expect(data.selectedRun?.id).toBe(2);
+        expect(manager.getState()).toEqual(before);
+
+        const first = await byId.get('nuke.festim.summarizeRun')!.invoke({ runId: 1 }, context);
+        expect((first.data as { selectedRun: { id: number } }).selectedRun.id).toBe(1);
+
+        const missing = await byId.get('nuke.festim.summarizeRun')!.invoke({ runId: 99 }, context);
+        expect(missing.ok).toBe(false);
+        expect(missing.message).toContain('not in the recorded run history');
+
+        const outside = await byId.get('nuke.festim.summarizeRun')!.invoke({ workingDirectory: '/elsewhere' }, context);
+        expect(outside.ok).toBe(false);
+        expect(outside.message).toContain('inside the workspace');
+    });
+
+    it('compares two recorded runs per export without mutating state', async () => {
+        const state = createDefaultFestimState();
+        state.runHistory = [
+            {
+                id: 1,
+                recordedAt: '2026-01-01T00:00:00.000Z',
+                label: 'coarse',
+                rows: [{ exportId: 1, kind: 'TotalVolume', label: 'Total volume', latest: 1, rows: 2 }]
+            },
+            {
+                id: 2,
+                recordedAt: '2026-01-02T00:00:00.000Z',
+                label: 'fine',
+                rows: [{ exportId: 1, kind: 'TotalVolume', label: 'Total volume', latest: 2, rows: 3 }]
+            }
+        ];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+        const before = manager.getState();
+
+        const result = await byId.get('nuke.festim.compareRuns')!.invoke({}, context);
+
+        expect(result.ok).toBe(true);
+        const data = result.data as {
+            baseline: { id: number };
+            candidate: { id: number };
+            rows: Array<{ delta?: number; relativePercent?: number; exceedsTolerance: boolean; missing?: string }>;
+            flaggedCount: number;
+            missingCount: number;
+            thresholdPercent: number;
+        };
+        expect(data.baseline.id).toBe(1);
+        expect(data.candidate.id).toBe(2);
+        expect(data.rows[0]).toMatchObject({ delta: 1, relativePercent: 100, exceedsTolerance: true });
+        expect(data.flaggedCount).toBe(1);
+        expect(data.missingCount).toBe(0);
+        expect(data.thresholdPercent).toBe(5);
+        expect(manager.getState()).toEqual(before);
+
+        const unknown = await byId.get('nuke.festim.compareRuns')!.invoke({ baselineRunId: 99 }, context);
+        expect(unknown.ok).toBe(false);
+        expect(unknown.message).toContain('not in the recorded run history');
+
+        state.runHistory = [state.runHistory[0]];
+        const oneRun = new FestimCapabilities(
+            new FestimActiveCase(),
+            fakeStateManager(state, '/workspace/case.nuke-festim'),
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const tooFew = await capabilitiesById(oneRun).get('nuke.festim.compareRuns')!.invoke({}, context);
+        expect(tooFew.ok).toBe(false);
+        expect(tooFew.message).toContain('Two recorded runs');
     });
 });

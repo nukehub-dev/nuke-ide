@@ -750,6 +750,45 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.festim.explainFinding',
+        toolName: 'nuke_festim_explainFinding',
+        title: 'FESTIM finding explanation',
+        summary:
+            'Returns the matching validation or run-log finding with its cause, suggested fix, and relevant state slice; never changes the case.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 23,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.summarizeRun',
+        toolName: 'nuke_festim_summarizeRun',
+        title: 'FESTIM run summary',
+        summary:
+            'Returns recorded run history, the latest CSV export summary, and a bounded log tail with triage findings; never starts, cancels, or changes a run.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 24,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.compareRuns',
+        toolName: 'nuke_festim_compareRuns',
+        title: 'FESTIM run comparison',
+        summary:
+            'Compares two recorded runs per export with deltas, relative change, missing rows, and a 5% tolerance flag; never changes state.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 25,
+        diagnostics: true
+    },
+    {
         id: 'nuke.festim.previewFestimChange',
         toolName: 'nuke_festim_previewFestimChange',
         title: 'FESTIM change preview',
@@ -874,6 +913,28 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         toolName: 'nuke_festim_applyEnclosureChange',
         title: 'FESTIM enclosure apply',
         summary: 'Applies a previewed enclosure proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.suggestFindingFix',
+        toolName: 'nuke_festim_suggestFindingFix',
+        title: 'FESTIM finding-fix preview',
+        summary:
+            'Validates model-proposed schema edits for one validation finding, scoped to the finding category, and returns a before/after changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 22
+    },
+    {
+        id: 'nuke.festim.applyFindingFix',
+        toolName: 'nuke_festim_applyFindingFix',
+        title: 'FESTIM finding-fix apply',
+        summary:
+            'Applies a previewed finding fix by proposal id, rejects stale or cross-domain proposals, and returns an undo token; requires explicit confirmation.',
         domain: 'festim',
         risk: 'write',
         chat: true

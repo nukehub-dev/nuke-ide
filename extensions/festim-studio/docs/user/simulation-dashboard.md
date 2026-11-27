@@ -8,7 +8,7 @@ The Simulation Dashboard is the central workspace for building, configuring, and
 
 ### Method 1: New Project
 
-Choose **Tools → FESTIM Studio → New Project** or run **`nuke.festim.newProject`**. The New Project dialog opens with a blank project and the five validated starter templates; pick a card, set the name and parameters, then choose **Create Project**. Blank projects open on the Mesh tab; templates open on Results so the Setup Checklist is visible.
+Choose **Tools → FESTIM Studio → New Project** or run **`nuke.festim.newProject`**. The New Project dialog opens with a blank project and the six validated starter templates; pick a card, set the name and parameters, then choose **Create Project**. Blank projects open on the Mesh tab; templates open on Results so the Setup Checklist is visible.
 
 ### Method 2: Open Existing Project
 
@@ -439,6 +439,24 @@ Units by kind: **SurfaceFlux** particles/m²/s; **TotalVolume** atoms; **Average
 
 The panel reads each run CSV once per artifact change and tolerates variable column counts, repeated headers, blank cells, malformed rows, and non-finite values, so a partially written or hand-edited CSV never breaks Results. Editing an export name or a subdomain label re-labels the existing rows without re-reading the files. The filename chip opens the artifact through the standard opener chain; CSVs open in the editor and field files route to the native VTK viewer.
 
+### Conservation
+
+The **Conservation** panel turns the run's `TotalVolume` inventory and `SurfaceFlux` CSVs into an honest balance card. It selects one species and, when more than one surface is exported, either every exported surface or one surface. The signed formula is:
+
+```text
+residual = [N(t_end) - N(t_start)] + integral(J_out dt)
+```
+
+`TotalVolume` is the field integral over a volume subdomain (particles), and FESTIM's `SurfaceFlux` integrates `-D grad(c) . n + c v . n` with `n` the outward facet normal. A positive flux therefore leaves the domain; a closed, source-free case has a residual near zero. A negative residual means more inventory left the domain than the exported flux accounts for, and a positive residual means less. Results integrates the exported flux with the trapezoid rule and evaluates both terms over the overlapping time window.
+
+The card reports one of three states:
+
+- **Checked** — both exports exist, every volume of the selected species and every surface with a particle boundary condition is covered, the CSVs have at least two finite samples in a positive common window, and the case has no particle sources, traps, or reactions that move the species. The card shows inventory change, cumulative outward flux, residual, relative residual, and the time window. A warning appears when `|residual| / max(|inventory change|, |cumulative flux|) > 5%`; a zero baseline has no defined percentage and shows `n/a`.
+- **Partial** — the balance cannot be closed: one of the two exports is missing, a source, trap, or reaction moves the species, an expected volume or surface has no export, a run CSV is missing, or a term cannot be integrated. Computed terms stay visible, and **Missing terms** and **Data issues** list exactly what is absent. A partial case is never called conserved.
+- **Unavailable** — no matching `TotalVolume` or `SurfaceFlux` export targets a known species. **Open Exports** jumps to the Exports tab.
+
+Malformed rows, empty cells, `NaN`, and infinite values are reported instead of being replaced by zero. The panel never invents a volume integral for a 3D source; a source is an unexported term until a later model includes it. Field-to-field comparison is not part of this card.
+
 ### Run comparison
 
 The **Run comparison** panel records each successful run's export summary so repeated mesh sizes can be compared. Recording is automatic: after a run completes and its CSV artifacts load, Results stores one entry with the summary rows, the hydrogen-problem final time, and the MPI process count. Failed runs, cancelled runs, and runs that wrote no CSV sample rows are not recorded. The project keeps the newest 20 entries; the next successful run drops the oldest. Entries store summary values, units, targets, and CSV file names only, never artifact paths or raw field data.
@@ -455,6 +473,14 @@ With two or more runs, **Baseline** and **Candidate** pick the runs to compare. 
 - Exports that exist in only one of the two runs stay visible as **Missing** with a "present only in the baseline/candidate run" note instead of disappearing.
 
 Exports match by authored export id first, then by kind plus target, so a re-authored export keeps its place in the comparison. `Profile1D` stays in the chart and is not recorded in the comparison.
+
+### Run report
+
+**Run report** exports the completed run as a portable summary beside the saved project. **Export Markdown report** writes `<project>-report.md`; **Export JSON report** writes `<project>-report.json`. The report is solver-free: it never runs the model, changes the case, or adds an export kind to the project. An unsaved case shows a save prompt instead of the buttons; save the project with **Save project** or **Save & Run** first.
+
+The report covers project metadata and timestamps, environment name/type/Python and detected package versions, the validation source and findings, mesh/domain counts, solver settings, stepsize, export-time tolerances, the PETSc preset and options, MPI processes and hosts, the export summary, the current run comparison when two runs are recorded, the conservation result, the artifact list, and the newest 80 log lines. Long runs report how many earlier log lines were omitted.
+
+The Markdown and JSON payloads are portable by construction: artifact and mesh-file paths are reduced to basenames, free text is scrubbed of absolute paths, and the interpreter command is never included. The report does not perform a field-to-field diff.
 
 ### Chart and preview
 

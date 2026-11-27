@@ -1,6 +1,6 @@
 ---
 name: festim
-description: Summarize, validate, inspect, diagnose, and preview/apply edits to a FESTIM hydrogen-transport case, and import OpenMC tallies or checkpoint temperatures. Use when a user asks about the active .nuke-festim project, mesh and solver settings, materials, species, boundary conditions, mesh, gas enclosures, or a FESTIM run log, or asks to change materials, species, boundary conditions, settings, mesh, enclosures, or import OpenMC results.
+description: Summarize, validate, inspect, diagnose, explain, and preview/apply edits to a FESTIM hydrogen-transport case, summarize or compare recorded runs, and import OpenMC tallies or checkpoint temperatures. Use when a user asks about the active .nuke-festim project, mesh and solver settings, materials, species, boundary conditions, mesh, gas enclosures, a FESTIM validation finding or run log, or asks to change materials, species, boundary conditions, settings, mesh, enclosures, fix a finding, summarize/compare runs, or import OpenMC results.
 ---
 
 # FESTIM
@@ -17,6 +17,9 @@ Capability ids are stable registry identifiers. Chat calls use sanitized tool na
 | `nuke.festim.validateCase`           | `nuke_festim_validateCase`           |
 | `nuke.festim.getRunStatus`           | `nuke_festim_getRunStatus`           |
 | `nuke.festim.diagnoseRun`            | `nuke_festim_diagnoseRun`            |
+| `nuke.festim.explainFinding`         | `nuke_festim_explainFinding`         |
+| `nuke.festim.summarizeRun`           | `nuke_festim_summarizeRun`           |
+| `nuke.festim.compareRuns`            | `nuke_festim_compareRuns`            |
 | `nuke.festim.previewFestimChange`    | `nuke_festim_previewFestimChange`    |
 | `nuke.festim.applyFestimChange`      | `nuke_festim_applyFestimChange`      |
 | `nuke.festim.previewMaterialChange`  | `nuke_festim_previewMaterialChange`  |
@@ -31,6 +34,8 @@ Capability ids are stable registry identifiers. Chat calls use sanitized tool na
 | `nuke.festim.applyMeshChange`        | `nuke_festim_applyMeshChange`        |
 | `nuke.festim.previewEnclosureChange` | `nuke_festim_previewEnclosureChange` |
 | `nuke.festim.applyEnclosureChange`   | `nuke_festim_applyEnclosureChange`   |
+| `nuke.festim.suggestFindingFix`      | `nuke_festim_suggestFindingFix`      |
+| `nuke.festim.applyFindingFix`        | `nuke_festim_applyFindingFix`        |
 | `nuke.festim.previewOpenMcHandoff`   | `nuke_festim_previewOpenMcHandoff`   |
 | `nuke.festim.applyOpenMcHandoff`     | `nuke_festim_applyOpenMcHandoff`     |
 
@@ -52,6 +57,17 @@ Call `nuke_festim_summarizeCase` with `{}` first. It reports the active project 
 - Use `nuke_festim_validateCase` next when the user asks whether the case is well-formed; it returns severity-coded findings with fixes.
 - Use `nuke_festim_getRunStatus` for run state and a bounded log tail. Use `nuke_festim_diagnoseRun` to triage that tail into severity-coded findings.
 - Never start, cancel, or restart a run by calling these tools; they only read state and logs.
+
+## Findings, fixes, and run insights
+
+- **Explain.** Call `nuke_festim_explainFinding` with `{ "finding": { "category", "code"?, "path"?, "message"?, "suggestion"? } }`. It returns the matching validation or run-log finding with its cause, suggested fix, and a bounded state slice; it never mutates the case.
+- **Preview a fix.** Call `nuke_festim_suggestFindingFix` with the same `finding` plus one to twenty `actions` (materials, species, boundary conditions, mesh, or enclosures) or `changes` (settings). The category fixes the scope; unsupported categories, a path in another domain, or raw `model.py`/shell input are rejected. It revalidates the candidate, returns a `changeSet` with `applyCapability: "nuke.festim.applyFindingFix"` and a `proposalId`, and adds provenance (matched validation issue, scope, before/after validation counts). It writes nothing.
+- **Apply.** Show the diff and ask for explicit confirmation. Then call `nuke_festim_applyFindingFix` with only the returned `proposalId` (and optional `casePath`). Apply rejects a missing/expired preview, a stale state snapshot, and a cross-domain proposal; it writes only the scoped slice and returns an `undoToken`. Undo restores the pre-apply slice.
+- **Reuse a preview.** Pass `proposalId` instead of `actions`/`changes` to reuse an existing preview in the same category. It is rejected when stale or in another domain.
+- **Summarize.** `nuke_festim_summarizeRun` takes optional absolute `workingDirectory`, `runId`, and `logLines` (1–200). It returns recorded `runHistory`, the selected run, the latest CSV `exportSummary`, a capped `logTail`, and triage `findings`. It never starts, cancels, or changes a run.
+- **Compare.** `nuke_festim_compareRuns` takes optional `baselineRunId` and `candidateRunId` (defaults to the last two recorded runs). It returns per-export rows with `delta`, `relativePercent`, `missing`, `flaggedCount`, `missingCount`, and the 5% threshold. Never invent values; quote the rows.
+
+Do not propose a physics value that the preview cannot validate. If the fix needs a category outside materials/species/boundary conditions/settings/mesh/enclosures, explain the manual step instead of widening the scope.
 
 ## Authoring flow (preview, diff, confirm, undo)
 

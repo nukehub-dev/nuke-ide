@@ -77,6 +77,7 @@ interface TemplateCard {
     readonly whatYouGet: readonly string[];
     readonly parameters: readonly FestimProjectTemplateParameter[];
     readonly requires?: string;
+    readonly badge?: string;
 }
 
 /** Blank project card shown before the shipped templates. */
@@ -90,7 +91,7 @@ const BLANK_TEMPLATE: TemplateCard = {
     requires: 'Needs a Python environment with FESTIM and DOLFINx to run.'
 };
 
-/** Blank plus the four shipped starter cases. */
+/** Blank plus the shipped starter cases. */
 const TEMPLATE_CARDS: readonly TemplateCard[] = [BLANK_TEMPLATE, ...FESTIM_PROJECT_TEMPLATE_DEFINITIONS];
 
 /** Default parameter values for a template. */
@@ -265,6 +266,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
                                 <div className="new-project-card-head">
                                     <i className={template.icon} aria-hidden="true"></i>
                                     <span className="new-project-card-name">{template.name}</span>
+                                    {template.badge && <span className="new-project-card-badge">{template.badge}</span>}
                                 </div>
                                 <p className="new-project-card-description">{template.description}</p>
                                 <ul className="new-project-card-list">

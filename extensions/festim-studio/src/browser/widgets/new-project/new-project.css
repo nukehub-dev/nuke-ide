@@ -142,6 +142,18 @@
     overflow-wrap: anywhere;
 }
 
+.festim-dashboard .new-project-card-badge {
+    margin-left: auto;
+    padding: 1px 7px;
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: 999px;
+    color: var(--theia-focusBorder);
+    font-size: 0.72em;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
 .festim-dashboard .new-project-card-description {
     margin: 0;
     color: var(--theia-descriptionForeground);

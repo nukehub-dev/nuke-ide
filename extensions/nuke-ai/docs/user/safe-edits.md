@@ -1,6 +1,6 @@
 # Safe Edits
 
-NukeAI can change OpenMC run settings, including output, cutoff, and kinetics (IFP) options, project metadata (name, description, and author), materials, tallies, independent fixed-source definitions, CSG surfaces/cells/universes/lattices, DAGMC volume materials, scalar CAD feature parameters, existing sketch
+NukeAI can change OpenMC run settings, including output, cutoff, and kinetics (IFP) options, project metadata (name, description, and author), materials, tallies, independent fixed-source definitions, CSG surfaces/cells/universes/lattices, DAGMC volume materials, FESTIM schema fixes for a validation finding, scalar CAD feature parameters, existing sketch
 dimensions or referenced document parameters, a small set of topology-impacting CAD feature settings, imported
 STEP/IGES/BREP bodies, placement-only edits on an existing grounded assembly, existing drawing-sheet presentation
 settings, parameterized component-document creation, and, on Linux only, sandboxed Python model scripts without writing
@@ -130,6 +130,28 @@ The preview rejects unknown fields, non-string values, a field set to its curren
 changes nothing. Apply re-checks that the project metadata still matches the preview, updates only the changed
 fields, and offers **Undo**. Undo restores those fields only while they still hold the applied values; preview
 again after any other metadata edit.
+
+## FESTIM finding fixes
+
+`nuke_festim_explainFinding` turns a validation or run-log finding into its cause, suggested fix, and the relevant
+state slice. `nuke_festim_suggestFindingFix` then previews model-proposed schema edits for that finding. The finding
+category fixes the scope: `materials`, `species`, `boundaryConditions`, `settings`, `mesh`, or `enclosures`. Unsupported
+categories (for example `subdomains`, `sources`, or `initialConditions`) and edits for another scope are rejected
+instead of widening the request.
+
+The preview accepts one to twenty `actions` (array scopes) or `changes` (settings), or an existing `proposalId` in the
+same scope. It runs `validateFestimState` over the full candidate, returns a `changeSet` with before/after fields, the
+matched validation issue when one exists, and before/after validation counts. It writes nothing and never authors raw
+`model.py` or shell commands. Review the diff; apply only the returned proposal id with `nuke_festim_applyFindingFix`
+after explicit confirmation. Apply rejects a stale snapshot, a missing/expired preview, or a proposal that did not come
+from `suggestFindingFix`. It writes only the finding's scoped slice and offers **Undo**; undo restores that slice only
+while it still matches the applied result.
+
+`nuke_festim_summarizeRun` returns recorded run history, the latest CSV export summary, and a bounded log tail with
+triage findings. `nuke_festim_compareRuns` compares two recorded runs per export with deltas, relative change, missing
+rows, and the 5% tolerance flag. Neither read tool starts, cancels, restarts, or changes a run. Both are available
+through MCP; the finding-fix preview is read-only and available through MCP, while its apply is never exposed through
+MCP.
 
 ## FESTIM OpenMC handoff
 

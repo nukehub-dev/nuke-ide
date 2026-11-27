@@ -37,7 +37,10 @@
  * lives in the Exports tab; this tab shows the export inventory read-only and
  * charts inventory CSVs from the files the run writes. An export summary above
  * the chart reads every run CSV once and lists the latest value, finite range,
- * sample count, units, and surface/volume target per authored export. Field
+ * sample count, units, and surface/volume target per authored export. A
+ * conservation card balances the exported inventory against the outward
+ * surface flux and keeps missing terms explicit; the report action writes a
+ * portable Markdown/JSON summary beside the saved project. Field
  * files (`.vtkhdf` / `.vtx` / `.xdmf`) appear in the artifact chips; clicking
  * one opens the native VTK viewer, which converts the latest step and exposes
  * its point arrays for colour-by. **Restart from checkpoint…** builds a new
@@ -56,6 +59,7 @@ import type { CommandRegistry } from '@theia/core/lib/common/command';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
+import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import type { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import {
     NukeCheckbox,
@@ -89,6 +93,8 @@ import { FestimPythonExporter } from '../../../script-generator/python-exporter'
 import { buildFestimNukeAiGroups } from '../nuke-ai-actions';
 import { isCsvFileName, parseDerivedCsv, parseProfileCsv } from './festim-permeation-state';
 import { buildFestimExportSummary, formatSummaryNumber, FestimSummaryCsvSource } from './results-summary';
+import { buildFestimConservation, conservationStatusLabel, type FestimConservationStatus } from './conservation';
+import { RUN_REPORT_LOG_TAIL_LINES, buildFestimRunReport, formatFestimReportFileName } from './run-report';
 import {
     RUN_COMPARISON_THRESHOLD_PERCENT,
     appendRunHistory,
@@ -142,6 +148,7 @@ import {
     type FestimSweepPlan
 } from './sweep-plan';
 import './run-monitor.css';
+import './run-report.css';
 
 export interface ResultsTabProps {
     state: FestimState;
@@ -312,6 +319,22 @@ function formatRunSelectionLabel(entry: FestimRunHistoryEntry): string {
     return custom !== undefined && custom.length > 0 ? `${custom} · #${entry.id}` : runHistoryEntryLabel(entry);
 }
 
+/** Conservation status glyph. */
+function conservationStatusIcon(status: FestimConservationStatus, exceedsTolerance: boolean): string {
+    if (status === 'checked') {
+        return exceedsTolerance ? 'warning' : 'pass-filled';
+    }
+    return status === 'partial' ? 'warning' : 'circle-slash';
+}
+
+/** Conservation relative residual; a zero residual has no defined percentage. */
+function formatConservationRelative(result: { relativeResidual?: number; residual?: number }): string {
+    if (result.relativeResidual === undefined) {
+        return result.residual === 0 ? 'n/a (zero baseline)' : 'n/a';
+    }
+    return formatRunComparisonPercent(result.relativeResidual * 100);
+}
+
 /** Pick the most useful failure line from a run's stdout/stderr. */
 function extractRunFailure(stdout: string | undefined, stderr: string | undefined, fallback: string | undefined): string | undefined {
     const lines = `${stdout ?? ''}\n${stderr ?? ''}`
@@ -475,6 +498,12 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [queue, setQueue] = React.useState<QueuedRun[]>([]);
     const [queuePlanName, setQueuePlanName] = React.useState('Run queue');
     const [queuePaused, setQueuePaused] = React.useState(false);
+    const [conservationSpeciesId, setConservationSpeciesId] = React.useState<number | undefined>(undefined);
+    const [conservationSurfaceId, setConservationSurfaceId] = React.useState<number | undefined>(undefined);
+    const [reportBusy, setReportBusy] = React.useState<'markdown' | 'json' | undefined>(undefined);
+    const [lastRunInfo, setLastRunInfo] = React.useState<
+        { startedAt: string; finishedAt?: string; processes: number; hosts?: string[] } | undefined
+    >(undefined);
     const [orphanedRunNotice, setOrphanedRunNotice] = React.useState<string | undefined>(undefined);
     const [pendingErrorJump, setPendingErrorJump] = React.useState(false);
     const [highlightedErrorLine, setHighlightedErrorLine] = React.useState<number | undefined>(undefined);
@@ -573,6 +602,31 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         void loadExportSummarySources(outputFiles);
     }, [loadExportSummarySources, outputFiles]);
     const exportSummaryRows = React.useMemo(() => buildFestimExportSummary(state, summarySources), [state, summarySources]);
+    const conservation = React.useMemo(
+        () =>
+            buildFestimConservation(state, summarySources, {
+                speciesId: conservationSpeciesId,
+                surfaceId: conservationSurfaceId
+            }),
+        [state, summarySources, conservationSpeciesId, conservationSurfaceId]
+    );
+    React.useEffect(() => {
+        if (conservationSpeciesId !== undefined && !conservation.speciesOptions.some((species) => species.id === conservationSpeciesId)) {
+            setConservationSpeciesId(undefined);
+        }
+    }, [conservation.speciesOptions, conservationSpeciesId]);
+    React.useEffect(() => {
+        if (conservationSurfaceId !== undefined && !conservation.surfaceOptions.some((surface) => surface.id === conservationSurfaceId)) {
+            setConservationSurfaceId(undefined);
+        }
+    }, [conservation.surfaceOptions, conservationSurfaceId]);
+    /** Portable validation fallback: backend findings when present, otherwise the local schema pass. */
+    const localValidationResult = React.useMemo<FestimValidationResult>(() => {
+        const errors = localValidationIssues.filter((issue) => issue.severity === 'error').length;
+        const warnings = localValidationIssues.filter((issue) => issue.severity === 'warning').length;
+        const info = localValidationIssues.filter((issue) => issue.severity === 'info').length;
+        return { valid: errors === 0, issues: localValidationIssues, summary: { errors, warnings, info } };
+    }, [localValidationIssues]);
     const checkpointArtifacts = React.useMemo(() => outputFiles.filter((file) => isCheckpointRestartArtifact(file)), [outputFiles]);
     const restartBackend = inferCheckpointBackend(restartFile);
     const restartMesh = state.mesh[0];
@@ -926,6 +980,11 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setElapsedSeconds(0);
         window.requestAnimationFrame(() => consolePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
         runStartedAtRef.current = Math.max(Date.now(), runStartedAtRef.current + 1);
+        setLastRunInfo({
+            startedAt: new Date(runStartedAtRef.current).toISOString(),
+            processes: queuedProcesses,
+            ...(queuedHosts.length > 0 ? { hosts: [...queuedHosts] } : {})
+        });
         writeActiveRunMarker(directory);
         elapsedIntervalRef.current = window.setInterval(() => {
             setElapsedSeconds((Date.now() - runStartedAtRef.current) / 1000);
@@ -1026,6 +1085,11 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         } finally {
             stopRunPolling();
             setElapsedSeconds((Date.now() - runStartedAtRef.current) / 1000);
+            setLastRunInfo((previous) =>
+                previous !== undefined && previous.finishedAt === undefined
+                    ? { ...previous, finishedAt: new Date().toISOString() }
+                    : previous
+            );
             setIsRunning(false);
             jobIdRef.current = undefined;
             props.onRunningChange?.(false);
@@ -1376,6 +1440,65 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         anchor.download = 'model.py';
         anchor.click();
         URL.revokeObjectURL(url);
+    };
+
+    /** Jump to Exports to author the missing conservation term. */
+    const openExportsTab = (): void => {
+        props.onJumpToTab?.('exports');
+    };
+
+    /** Write the portable Markdown or JSON report beside the saved project. */
+    const exportRunReport = async (format: 'markdown' | 'json'): Promise<void> => {
+        if (props.projectDirectory === undefined) {
+            props.messageService.warn('Save the project before exporting a report; the report is written beside the .nuke-festim file.', {
+                timeout: 6000
+            });
+            return;
+        }
+        if (reportBusy !== undefined || isRunning || isSaving) {
+            return;
+        }
+        setReportBusy(format);
+        try {
+            const environment =
+                environmentStatus.environment !== undefined
+                    ? {
+                          ...(environmentStatus.environment.name !== undefined ? { name: environmentStatus.environment.name } : {}),
+                          ...(environmentStatus.environment.type !== undefined ? { type: environmentStatus.environment.type } : {}),
+                          ...(environmentStatus.environment.version !== undefined
+                              ? { version: environmentStatus.environment.version }
+                              : {}),
+                          ...(environmentStatus.versions !== undefined ? { versions: environmentStatus.versions } : {})
+                      }
+                    : environmentStatus.versions !== undefined
+                      ? { versions: environmentStatus.versions }
+                      : undefined;
+            const report = buildFestimRunReport({
+                state,
+                generatedAt: new Date().toISOString(),
+                ...(environment !== undefined ? { environment } : {}),
+                validation: validation ?? localValidationResult,
+                validationSource: validation !== undefined ? 'backend' : 'local',
+                ...(lastRunInfo !== undefined ? { run: lastRunInfo } : {}),
+                exports: exportSummaryRows,
+                ...(baselineRun !== undefined && candidateRun !== undefined && baselineRun.id !== candidateRun.id
+                    ? { comparison: { baseline: baselineRun, candidate: candidateRun, rows: comparisonRows } }
+                    : {}),
+                conservation,
+                artifacts: outputFiles,
+                logTail
+            });
+            const fileName = format === 'markdown' ? report.markdownFileName : report.jsonFileName;
+            const content = format === 'markdown' ? report.markdown : `${JSON.stringify(report.json, null, 2)}\n`;
+            const target = new URI(path.join(props.projectDirectory, fileName));
+            await props.fileService.writeFile(target, BinaryBuffer.fromString(content));
+            props.messageService.info(`Wrote ${fileName} beside the project.`, { timeout: 5000 });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            props.messageService.error(`Could not write the run report: ${message}`);
+        } finally {
+            setReportBusy(undefined);
+        }
     };
 
     const clearConsole = (): void => {
@@ -2603,6 +2726,220 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 </NukeSection>
             </NukePanel>
 
+            <NukePanel title="Conservation">
+                <NukeSection title="Mass balance" icon="law">
+                    <p className="festim-hint">
+                        Reads this run&apos;s <code>TotalVolume</code> inventory and <code>SurfaceFlux</code> CSVs. The card reports{' '}
+                        <strong>checked</strong> only when both terms exist, every volume and participating surface is exported, and the
+                        case has no volumetric sources, traps, or reactions that move the species. Partial and unavailable cases never claim
+                        conservation.
+                    </p>
+                    <div
+                        className={`festim-conservation-card status-${conservation.status}${
+                            conservation.exceedsTolerance ? ' is-warning' : ''
+                        }`}
+                        role="region"
+                        aria-label="Conservation balance"
+                    >
+                        <div className="festim-conservation-head">
+                            <span
+                                className={`festim-conservation-status status-${conservation.status}${
+                                    conservation.exceedsTolerance ? ' is-warning' : ''
+                                }`}
+                                aria-live="polite"
+                            >
+                                <i
+                                    className={`codicon codicon-${conservationStatusIcon(
+                                        conservation.status,
+                                        conservation.exceedsTolerance
+                                    )}`}
+                                    aria-hidden="true"
+                                />
+                                {conservationStatusLabel(conservation.status)}
+                            </span>
+                            {conservation.species !== undefined && (
+                                <span className="festim-conservation-meta">
+                                    Species <strong>{conservation.species.name}</strong>
+                                </span>
+                            )}
+                            {conservation.surface !== undefined ? (
+                                <span className="festim-conservation-meta">
+                                    Surface <strong>{conservation.surface.name}</strong>
+                                </span>
+                            ) : (
+                                conservation.surfaceOptions.length > 0 && (
+                                    <span className="festim-conservation-meta">
+                                        Surfaces <strong>{conservation.surfaceOptions.map((surface) => surface.name).join(', ')}</strong>
+                                    </span>
+                                )
+                            )}
+                            {conservation.window !== undefined && (
+                                <span className="festim-conservation-meta">
+                                    t {formatSummaryNumber(conservation.window.start)}–{formatSummaryNumber(conservation.window.end)} s
+                                </span>
+                            )}
+                            <Tooltip content="Author TotalVolume inventory and SurfaceFlux exports in the Exports tab." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary small festim-conservation-exports"
+                                    onClick={openExportsTab}
+                                    disabled={props.onJumpToTab === undefined}
+                                >
+                                    <i className="codicon codicon-go-to-file" aria-hidden="true" />
+                                    Open Exports
+                                </button>
+                            </Tooltip>
+                        </div>
+                        <p className="festim-conservation-formula">
+                            <code>{conservation.formula}</code>
+                        </p>
+                        <p className="festim-hint">{conservation.signConvention}</p>
+                        {(conservation.speciesOptions.length > 1 || conservation.surfaceOptions.length > 1) && (
+                            <div className="festim-conservation-controls">
+                                {conservation.speciesOptions.length > 1 && (
+                                    <NukeFormRow label="Species" hint="The first slice balances one species at a time.">
+                                        <NukeSelect
+                                            ariaLabel="Conservation species"
+                                            value={String(conservation.species?.id ?? '')}
+                                            onChange={(value) => {
+                                                setConservationSpeciesId(Number(value));
+                                                setConservationSurfaceId(undefined);
+                                            }}
+                                            options={conservation.speciesOptions.map((species) => ({
+                                                value: String(species.id),
+                                                label: species.name
+                                            }))}
+                                        />
+                                    </NukeFormRow>
+                                )}
+                                {conservation.surfaceOptions.length > 1 && (
+                                    <NukeFormRow
+                                        label="Surface"
+                                        hint="Balance all exported surfaces, or focus on one surface and keep the other boundaries visible as missing."
+                                    >
+                                        <NukeSelect
+                                            ariaLabel="Conservation surface"
+                                            value={conservationSurfaceId === undefined ? '' : String(conservationSurfaceId)}
+                                            onChange={(value) => setConservationSurfaceId(value.length === 0 ? undefined : Number(value))}
+                                            options={[
+                                                { value: '', label: 'All exported surfaces' },
+                                                ...conservation.surfaceOptions.map((surface) => ({
+                                                    value: String(surface.id),
+                                                    label: surface.name
+                                                }))
+                                            ]}
+                                        />
+                                    </NukeFormRow>
+                                )}
+                            </div>
+                        )}
+                        {conservation.status === 'checked' && conservation.exceedsTolerance && (
+                            <div className="festim-info-banner festim-conservation-warning" role="alert">
+                                <i className="codicon codicon-warning" aria-hidden="true" />
+                                <div>
+                                    <strong>Residual exceeds {conservation.tolerancePercent}%</strong>
+                                    <p>
+                                        The exported inventory change and surface flux do not close within tolerance. Check the surface
+                                        selection, boundary conditions, and export coverage before trusting this balance.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+                        <div className="festim-conservation-terms">
+                            <div className="festim-conservation-term">
+                                <span className="festim-conservation-term-label">Inventory change</span>
+                                <span className="festim-conservation-term-value">
+                                    {formatSummaryNumber(conservation.inventoryDelta)}
+                                    {conservation.inventoryDelta !== undefined && <em> particles</em>}
+                                </span>
+                                <span className="festim-conservation-term-note">
+                                    {conservation.inventory.samples} sample
+                                    {conservation.inventory.samples === 1 ? '' : 's'}
+                                    {conservation.inventory.timeStart !== undefined && conservation.inventory.timeEnd !== undefined
+                                        ? ` · ${formatSummaryNumber(conservation.inventory.timeStart)}–${formatSummaryNumber(
+                                              conservation.inventory.timeEnd
+                                          )} s`
+                                        : ''}
+                                </span>
+                            </div>
+                            <div className="festim-conservation-term">
+                                <span className="festim-conservation-term-label">Cumulative outward flux</span>
+                                <span className="festim-conservation-term-value">
+                                    {formatSummaryNumber(conservation.cumulativeSurface)}
+                                    {conservation.cumulativeSurface !== undefined && <em> particles</em>}
+                                </span>
+                                <span className="festim-conservation-term-note">
+                                    {conservation.surfaceTerm.samples} sample
+                                    {conservation.surfaceTerm.samples === 1 ? '' : 's'}
+                                    {conservation.surfaceTerm.timeStart !== undefined && conservation.surfaceTerm.timeEnd !== undefined
+                                        ? ` · ${formatSummaryNumber(conservation.surfaceTerm.timeStart)}–${formatSummaryNumber(
+                                              conservation.surfaceTerm.timeEnd
+                                          )} s`
+                                        : ''}
+                                </span>
+                            </div>
+                            <div className="festim-conservation-term">
+                                <span className="festim-conservation-term-label">
+                                    {conservation.status === 'checked' ? 'Residual' : 'Exported-terms residual'}
+                                </span>
+                                <span className="festim-conservation-term-value">
+                                    {formatSummaryNumber(conservation.residual)}
+                                    {conservation.residual !== undefined && <em> particles</em>}
+                                </span>
+                                <span className="festim-conservation-term-note">Inventory change + outward flux</span>
+                            </div>
+                            <div className={`festim-conservation-term${conservation.exceedsTolerance ? ' is-warning' : ''}`}>
+                                <span className="festim-conservation-term-label">Relative residual</span>
+                                <span className="festim-conservation-term-value">{formatConservationRelative(conservation)}</span>
+                                <span className="festim-conservation-term-note">
+                                    tolerance {conservation.tolerancePercent}% of the larger term
+                                </span>
+                            </div>
+                        </div>
+                        {conservation.missingTerms.length > 0 && (
+                            <div className="festim-conservation-findings">
+                                <strong>
+                                    <i className="codicon codicon-circle-slash" aria-hidden="true" /> Missing terms
+                                </strong>
+                                <ul className="festim-conservation-list">
+                                    {conservation.missingTerms.map((term) => (
+                                        <li key={term}>{term}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        {conservation.dataIssues.length > 0 && (
+                            <div className="festim-conservation-findings is-data">
+                                <strong>
+                                    <i className="codicon codicon-warning" aria-hidden="true" /> Data issues
+                                </strong>
+                                <ul className="festim-conservation-list">
+                                    {conservation.dataIssues.map((issue) => (
+                                        <li key={issue}>{issue}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        {conservation.notes.length > 0 && (
+                            <div className="festim-conservation-findings is-note">
+                                <strong>
+                                    <i className="codicon codicon-info" aria-hidden="true" /> Notes
+                                </strong>
+                                <ul className="festim-conservation-list">
+                                    {conservation.notes.map((note) => (
+                                        <li key={note}>{note}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        <p className="festim-hint festim-conservation-note">
+                            The residual is <code>ΔN + ∫J_out dt</code>; FESTIM&apos;s <code>SurfaceFlux</code> is positive outward. Only
+                            checked balances carry a tolerance warning, and a partial balance is never reported as conserved.
+                        </p>
+                    </div>
+                </NukeSection>
+            </NukePanel>
+
             <NukePanel title="Run comparison">
                 <NukeSection title="Manual mesh convergence" icon="pulse">
                     <p className="festim-hint">
@@ -2801,6 +3138,78 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             )}
                         </>
                     )}
+                </NukeSection>
+            </NukePanel>
+
+            <NukePanel title="Run report">
+                <NukeSection title="Portable summary" icon="report">
+                    <p className="festim-hint">
+                        Export this run as a Markdown or JSON summary. The report covers project metadata, environment versions, validation,
+                        mesh/settings/MPI/PETSc, the export summary, run comparison, conservation, artifacts, and the last{' '}
+                        {RUN_REPORT_LOG_TAIL_LINES} log lines. Paths are reduced to basenames; the interpreter command and environment paths
+                        are never included.
+                    </p>
+                    {props.projectDirectory === undefined ? (
+                        <div className="festim-info-banner festim-run-report-hint">
+                            <i className="codicon codicon-info" aria-hidden="true" />
+                            <div>
+                                <strong>Save the project before exporting a report</strong>
+                                <p>
+                                    Use <strong>Save project</strong> above or <strong>Save &amp; Run</strong>. The report is written beside
+                                    the saved <code>.nuke-festim</code> file as{' '}
+                                    <code>{formatFestimReportFileName(state.metadata.name, 'markdown')}</code> or{' '}
+                                    <code>{formatFestimReportFileName(state.metadata.name, 'json')}</code>.
+                                </p>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="festim-inline-controls festim-run-report-actions">
+                            <Tooltip
+                                content={`Write ${formatFestimReportFileName(state.metadata.name, 'markdown')} beside the project.`}
+                                position="bottom"
+                            >
+                                <button
+                                    type="button"
+                                    className="theia-button secondary festim-action-button festim-run-report-markdown"
+                                    onClick={() => void exportRunReport('markdown')}
+                                    disabled={reportBusy !== undefined || isRunning || isSaving}
+                                >
+                                    <i
+                                        className={`codicon codicon-${reportBusy === 'markdown' ? 'sync codicon-spin' : 'markdown'}`}
+                                        aria-hidden="true"
+                                    />
+                                    <span className="festim-action-label">
+                                        {reportBusy === 'markdown' ? 'Writing...' : 'Export Markdown report'}
+                                    </span>
+                                </button>
+                            </Tooltip>
+                            <Tooltip
+                                content={`Write ${formatFestimReportFileName(state.metadata.name, 'json')} beside the project.`}
+                                position="bottom"
+                            >
+                                <button
+                                    type="button"
+                                    className="theia-button secondary festim-action-button festim-run-report-json"
+                                    onClick={() => void exportRunReport('json')}
+                                    disabled={reportBusy !== undefined || isRunning || isSaving}
+                                >
+                                    <i
+                                        className={`codicon codicon-${reportBusy === 'json' ? 'sync codicon-spin' : 'json'}`}
+                                        aria-hidden="true"
+                                    />
+                                    <span className="festim-action-label">
+                                        {reportBusy === 'json' ? 'Writing...' : 'Export JSON report'}
+                                    </span>
+                                </button>
+                            </Tooltip>
+                        </div>
+                    )}
+                    <p className="festim-hint">
+                        Report export is local and solver-free. It never runs the model, changes the case, or adds a new export kind to the
+                        project. A saved project writes <code>{formatFestimReportFileName(state.metadata.name, 'markdown')}</code> or{' '}
+                        <code>{formatFestimReportFileName(state.metadata.name, 'json')}</code> beside the project. The Conservation card
+                        above is included as computed; a partial balance stays labeled partial.
+                    </p>
                 </NukeSection>
             </NukePanel>
 

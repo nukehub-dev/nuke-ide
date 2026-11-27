@@ -1,0 +1,187 @@
+{
+  "version": "0.1.0",
+  "state": {
+    "metadata": {
+      "version": "0.1.0",
+      "name": "First-wall tile benchmark — 3D transient outgassing",
+      "created": "2026-11-27T17:28:43.955Z",
+      "modified": "2026-11-27T17:28:43.955Z",
+      "description": "Bundled 3D W/EUROFER97 tile at 873 K: 1e20 H/m3 initial concentration, zero concentration on both faces, 20 s transient with a checked reference inventory curve."
+    },
+    "mesh": [
+      {
+        "id": 1,
+        "kind": "xdmf",
+        "name": "3D layered slab",
+        "coordinateSystem": "cartesian",
+        "meshDimension": 3,
+        "volumeFile": "festim-meshes/cad-component-3d/volume.xdmf",
+        "facetFile": "festim-meshes/cad-component-3d/facet.xdmf",
+        "meshName": "Grid",
+        "volumeMeshtagsName": "Grid",
+        "surfaceMeshtagsName": "Grid"
+      }
+    ],
+    "subdomains": [
+      {
+        "id": 1,
+        "kind": "volume",
+        "name": "armour",
+        "materialId": 1
+      },
+      {
+        "id": 2,
+        "kind": "volume",
+        "name": "substrate",
+        "materialId": 2
+      },
+      {
+        "id": 1,
+        "kind": "surface",
+        "name": "front"
+      },
+      {
+        "id": 2,
+        "kind": "surface",
+        "name": "back"
+      }
+    ],
+    "materials": [
+      {
+        "id": 1,
+        "name": "Tungsten (benchmark)",
+        "d0": 0.000001,
+        "eD": 0.1
+      },
+      {
+        "id": 2,
+        "name": "EUROFER97 (benchmark)",
+        "d0": 0.000002,
+        "eD": 0.12
+      }
+    ],
+    "species": [
+      {
+        "id": 1,
+        "name": "H",
+        "mobile": true
+      }
+    ],
+    "implicitSpecies": [],
+    "traps": [],
+    "reactions": [],
+    "sources": [],
+    "initialConditions": [
+      {
+        "id": 1,
+        "kind": "concentration",
+        "value": 100000000000000000000,
+        "volumeId": 1,
+        "speciesId": 1
+      },
+      {
+        "id": 2,
+        "kind": "concentration",
+        "value": 100000000000000000000,
+        "volumeId": 2,
+        "speciesId": 1
+      }
+    ],
+    "boundaryConditions": [
+      {
+        "id": 1,
+        "kind": "fixed-concentration",
+        "subdomainId": 1,
+        "speciesId": 1,
+        "value": 0
+      },
+      {
+        "id": 2,
+        "kind": "fixed-concentration",
+        "subdomainId": 2,
+        "speciesId": 1,
+        "value": 0
+      }
+    ],
+    "temperature": [
+      {
+        "id": 1,
+        "kind": "constant",
+        "value": 873
+      }
+    ],
+    "settings": {
+      "atol": 100,
+      "rtol": 1e-10,
+      "maxIterations": 30,
+      "transient": true,
+      "elementDegree": 1,
+      "elementImmobile": "CG",
+      "convergenceCriterion": "residual",
+      "stepsize": {
+        "initialValue": 0.5,
+        "maxStepsize": 0.5
+      },
+      "exportTimeAtol": 0,
+      "exportTimeRtol": 0.00001,
+      "showProgressBar": false,
+      "petscOptions": {
+        "snes_type": "newtonls",
+        "snes_linesearch_type": "none",
+        "snes_stol": 1.4901161193847657e-10,
+        "snes_divergence_tolerance": "PETSC_UNLIMITED",
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "snes_error_if_not_converged": true,
+        "ksp_error_if_not_converged": true
+      },
+      "finalTime": 20
+    },
+    "run": {
+      "processes": 1
+    },
+    "exports": [
+      {
+        "id": 1,
+        "kind": "TotalVolume",
+        "speciesId": 1,
+        "volumeId": 1,
+        "filename": "benchmark_armour_inventory.csv"
+      },
+      {
+        "id": 2,
+        "kind": "SurfaceFlux",
+        "speciesId": 1,
+        "surfaceId": 1,
+        "filename": "benchmark_front_flux.csv"
+      }
+    ],
+    "enclosures": [],
+    "interfaces": [],
+    "driftTerms": [],
+    "heatProblem": [],
+    "coupledProblem": [],
+    "regionLinks": [
+      {
+        "selector": "armour",
+        "id": 1,
+        "kind": "volume"
+      },
+      {
+        "selector": "back",
+        "id": 2,
+        "kind": "surface"
+      },
+      {
+        "selector": "front",
+        "id": 1,
+        "kind": "surface"
+      },
+      {
+        "selector": "substrate",
+        "id": 2,
+        "kind": "volume"
+      }
+    ]
+  }
+}

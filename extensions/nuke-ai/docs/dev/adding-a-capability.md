@@ -85,7 +85,7 @@ tool list and prompt lines, the Nuke Diagnostics tool list, and the external MCP
    - `chat: true` when NukeAI may advertise and call it, `false` for a diagnostics-only tool.
    - `diagnostics: true` only when the read-only Diagnostics agent may call it.
    - `mcpReadOnly: true` plus `mcpOrder` only when the entry is `risk: 'read'` and safe for external clients.
-2. Keep `summary` concise. The prompt renders one generated line per chat entry and must stay within its 240-line
+2. Keep `summary` concise. The prompt renders one generated line per chat entry and must stay within its 255-line
    budget; never add a second hand-written tool line.
 3. A diagnostics-only tool also needs its triage line in `nuke-diagnostics-system-prompt.ts`. The catalog test
    checks that every `diagnostics: true` entry appears there by name, `~{toolName}`, and dotted id.

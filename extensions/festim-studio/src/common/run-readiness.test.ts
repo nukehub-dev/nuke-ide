@@ -56,7 +56,14 @@ describe('FESTIM run readiness', () => {
     });
 
     it('marks every shipped template ready', () => {
-        for (const templateId of ['tds-1d', 'monoblock-permeation', 'arc-blanket', 'permeator-probe', 'cad-component-3d'] as const) {
+        for (const templateId of [
+            'tds-1d',
+            'monoblock-permeation',
+            'arc-blanket',
+            'permeator-probe',
+            'cad-component-3d',
+            'first-wall-benchmark'
+        ] as const) {
             const state = buildFestimProjectTemplate(templateId);
             const checklist = computeSetupChecklist(state);
             expect(

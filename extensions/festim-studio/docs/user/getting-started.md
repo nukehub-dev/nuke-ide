@@ -30,7 +30,7 @@ This guide walks through installing Nuke FESTIM and running your first 1D permea
 
    - Title: **No FESTIM project**
    - Actions: **Browse templates**, **Open project**
-   - Cards: **1D TDS**, **Monoblock permeation**, **ARC blanket**, **Permeator probe**, **3D layered component**
+   - Cards: **1D TDS**, **Monoblock permeation**, **ARC blanket**, **Permeator probe**, **3D layered component**, **First-wall tile benchmark**
 
 Hover and focus hints use shared tooltips; the dashboard scrolls natively, collapses tab labels to icon-only in narrow panels, and wraps the tab row so Results stays reachable.
 
@@ -38,11 +38,15 @@ Hover and focus hints use shared tooltips; the dashboard scrolls natively, colla
 
 ## Create a project and Save As
 
-Choose **Tools → FESTIM Studio → New Project** or run **`nuke.festim.newProject`**. The New Project dialog opens with **Blank project** selected by default and the five starter templates beside it. Pick a card, set the project name and any template parameters, then choose **Create Project**. The dashboard opens the template on the Results tab (or Mesh for a blank project). Save it with **`nuke.festim.saveProject`** / **Tools → FESTIM Studio → Save Project**; the run working directory follows the saved file. The dashboard then shows thirteen tabs: **Mesh**, **Materials**, **Species & Reactions**, **Sources & ICs**, **Boundary Conditions**, **Drift**, **Temperature & Heat**, **Enclosures**, **Interfaces**, **Manifolds**, **Settings**, **Exports**, and **Results**. See [Simulation Dashboard](simulation-dashboard.md) for the tab-by-tab walkthrough. Enclosures, interfaces, and manifolds belong to the discontinuous (multi-domain) family and need dolfinx ≥ 0.11.
+Choose **Tools → FESTIM Studio → New Project** or run **`nuke.festim.newProject`**. The New Project dialog opens with **Blank project** selected by default and the six starter templates beside it. Pick a card, set the project name and any template parameters, then choose **Create Project**. The dashboard opens the template on the Results tab (or Mesh for a blank project). Save it with **`nuke.festim.saveProject`** / **Tools → FESTIM Studio → Save Project**; the run working directory follows the saved file. The dashboard then shows thirteen tabs: **Mesh**, **Materials**, **Species & Reactions**, **Sources & ICs**, **Boundary Conditions**, **Drift**, **Temperature & Heat**, **Enclosures**, **Interfaces**, **Manifolds**, **Settings**, **Exports**, and **Results**. See [Simulation Dashboard](simulation-dashboard.md) for the tab-by-tab walkthrough. Enclosures, interfaces, and manifolds belong to the discontinuous (multi-domain) family and need dolfinx ≥ 0.11.
 
-The five starter templates open already validated (the 1D cases are pinned to the FESTIM source commit with `FESTIM_TEMPLATE_REF`): **1D TDS** (tungsten wall with a trap, a 0.1 K/s ramp, and a desorption-flux export), **Monoblock permeation** (tungsten over EUROFER97), **ARC blanket** (cylindrical PbLi), **Permeator probe** (steady spherical pebble), and **3D layered component** (bundled tetrahedral slab with tagged front/back surfaces). The picker edits the numeric parameters of the 1D cards before creation; the 3D card copies its bundled mesh into `<workspace>/festim-meshes/cad-component-3d/` when created. The dashboard edits every result just like any other case.
+The six starter templates open already validated (the 1D cases are pinned to the FESTIM source commit with `FESTIM_TEMPLATE_REF`): **1D TDS** (tungsten wall with a trap, a 0.1 K/s ramp, and a desorption-flux export), **Monoblock permeation** (tungsten over EUROFER97), **ARC blanket** (cylindrical PbLi), **Permeator probe** (steady spherical pebble), **3D layered component** (bundled tetrahedral slab with tagged front/back surfaces), and **First-wall tile benchmark** (the same bundled slab in a transient outgassing case with a checked reference inventory curve). The picker edits the numeric parameters of the 1D cards before creation; the two 3D cards copy their bundled mesh into `<workspace>/festim-meshes/cad-component-3d/` when created. The dashboard edits every result just like any other case.
 
-![FESTIM New Project dialog with the blank card and the five validated starter templates](images/festim-templates.png)
+### 3D first-wall benchmark
+
+The **First-wall tile benchmark** card builds the 0.5 mm W over 1.5 mm EUROFER97 slab, initializes `1e20 H/m³` uniformly, holds both faces at zero concentration, and runs a 20 s transient with a fixed 0.5 s step. It exports the armour inventory (`benchmark_armour_inventory.csv`) and the front-surface flux (`benchmark_front_flux.csv`). The reference inventory curve is committed with the extension tests and compared by the opt-in full-profile benchmark run at **2% relative tolerance per sample** (absolute floor `1e3` atoms); the reference environment is FESTIM 2.2 (`festim-dev/FESTIM@01f90bb2`), DOLFINx 0.11, P1 elements, `atol = 100`, `rtol = 1e-10`, and a serial run. The two benchmark materials use scaled diffusion coefficients chosen to keep the transient inside 20 s on the bundled mesh; they are benchmark inputs, not material data.
+
+![FESTIM New Project dialog with the blank card and the validated starter templates](images/festim-templates.png)
 
 ---
 

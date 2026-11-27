@@ -72,6 +72,8 @@ The registry normalizes every capability to an explicit version, defaulting to `
 - `chat: true` entries drive `NUKE_CAPABILITY_TOOL_NAMES`, the NukeAI `functions` list, and the generated prompt lines.
 - `diagnostics: true` entries drive `NUKE_DIAGNOSTICS_TOOL_NAMES` and are checked against the Diagnostics prompt. Diagnostics-only entries use `chat: false`.
 - `mcpReadOnly: true` entries with `risk: 'read'` drive `MCP_READ_ONLY_CAPABILITY_IDS`; `mcpOrder` keeps the external order stable.
+- A read-only preview is MCP-allowlisted only when it writes no files and has a separate apply that stays chat-only; the
+  FESTIM OpenMC handoff and finding-fix previews are the current exceptions.
 - Each entry carries `id`, `toolName`, `title`, one-line `summary`, `domain`, and `risk`.
 
 `buildNukeSystemPrompt` renders one compact line per chat entry, grouped by risk (read first, then write and execute), and `NUKE_SYSTEM_PROMPT` is computed once from it. The chat agent, Diagnostics agent, and MCP protocol re-export the derived lists so existing imports stay stable. `src/browser/agent/nuke-capability-catalog.test.ts` fails when an id or tool name is duplicated, a tool name is not the sanitized id, a consumer list or prompt misses an entry, a diagnostics-only entry leaks into chat, or an MCP or diagnostics entry is not `read`.

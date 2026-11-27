@@ -133,6 +133,20 @@ The preview is read-only and available to external MCP. Apply is a confirmed wri
 The import is a snapshot, not a live link: a mesh-filtered tally keeps its per-volume mean, and a checkpoint
 temperature is planned only on the case mesh. See [OpenMC Handoff](../../festim-studio/docs/user/openmc-handoff.md).
 
+## FESTIM finding fixes and run insights
+
+`nuke_festim_explainFinding` explains a validation or run-log finding with its cause, suggested fix, and the state
+slice it names. `nuke_festim_suggestFindingFix` previews model-proposed schema edits for that finding. The finding
+category fixes the scope (materials, species, boundary conditions, settings, mesh, or enclosures); cross-domain edits and
+unsupported categories are rejected, and the preview writes nothing. After reviewing the before/after diff, apply only
+the returned proposal id with `nuke_festim_applyFindingFix`; it requires explicit confirmation, rejects a stale
+snapshot, and offers **Undo**. The finding-fix preview is read-only and available through MCP; its apply is never
+exposed through MCP.
+
+`nuke_festim_summarizeRun` returns recorded run history, the latest export summary, and a bounded log tail with triage
+findings. `nuke_festim_compareRuns` compares two recorded runs per export with deltas, relative change, missing rows,
+and the 5% tolerance flag. Both are read-only and never start, change, or cancel a run.
+
 ## The NukeAI agent
 
 The NukeAI agent is pinned automatically when you use an action. To start a chat yourself, open **AI Chat** and choose

@@ -31,13 +31,15 @@
  * AI surface for the active FESTIM case, following the
  * domain-extension integration contract: handlers never throw, path inputs
  * are validated against the workspace roots, and payloads stay small. The
- * four base reads (summarize, validate, run status, run diagnosis) operate
+ * base reads (summarize, validate, run status, run diagnosis), finding
+ * explanation, and run insight (summary, comparison) operate
  * over the loaded state when the state manager is wired in, and return
  * `ok: false` when no case is loaded or no state manager is available so
  * callers and the drift catalog rely on a stable fixture. Authoring pairs
  * (preview `risk: 'read'` with a `changeSet`, apply `risk: 'write'` with
- * confirmation and scoped undo) edit the `.nuke-festim` schema only; they
- * never author raw `model.py`, shell commands, or solver files.
+ * confirmation and scoped undo) edit the `.nuke-festim` schema only; finding
+ * fixes map the validation category to one authoring scope, and no flow
+ * authors raw `model.py`, shell commands, or solver files.
  *
  * @module festim-studio/browser/capabilities
  */
@@ -57,9 +59,30 @@ import type {
 import { deriveAnnotations, isWithinWorkspace } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
 import { NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { FestimStateManager } from '../festim-state-manager';
-import { FestimState, isTimeOnlyFestimExpression, validateFestimState, volumeSubdomainIds } from '../../common/festim-state-schema';
-import { FestimChangeProposalService, clone as cloneProposalValue, scopeError } from './festim-change-proposal-service';
-import type { FestimChangeScope } from './festim-change-proposal-service';
+import {
+    FestimRunHistoryEntry,
+    FestimState,
+    FestimValidationIssue,
+    FestimValidationResult,
+    FestimValidationSeverity,
+    isTimeOnlyFestimExpression,
+    validateFestimState,
+    volumeSubdomainIds
+} from '../../common/festim-state-schema';
+import {
+    FESTIM_CHANGE_PROPOSAL_LIMIT,
+    FestimChangeProposalService,
+    clone as cloneProposalValue,
+    scopeError
+} from './festim-change-proposal-service';
+import type { FestimChangeProposal, FestimChangeScope } from './festim-change-proposal-service';
+import { buildFestimExportSummary, FestimExportSummaryRow, FestimSummaryCsvSource } from '../widgets/festim-dashboard/tabs/results-summary';
+import {
+    compareRuns,
+    FestimRunComparisonRow,
+    runHistoryEntryLabel,
+    RUN_COMPARISON_THRESHOLD_PERCENT
+} from '../widgets/festim-dashboard/tabs/run-comparison';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 
@@ -81,6 +104,11 @@ const PREVIEW_MESH = 'nuke.festim.previewMeshChange';
 const APPLY_MESH = 'nuke.festim.applyMeshChange';
 const PREVIEW_ENCLOSURE = 'nuke.festim.previewEnclosureChange';
 const APPLY_ENCLOSURE = 'nuke.festim.applyEnclosureChange';
+const EXPLAIN_FINDING = 'nuke.festim.explainFinding';
+const SUGGEST_FINDING_FIX = 'nuke.festim.suggestFindingFix';
+const APPLY_FINDING_FIX = 'nuke.festim.applyFindingFix';
+const SUMMARIZE_RUN = 'nuke.festim.summarizeRun';
+const COMPARE_RUNS = 'nuke.festim.compareRuns';
 
 const NO_CASE_MESSAGE = 'No FESTIM case loaded';
 
@@ -92,8 +120,11 @@ const SETTINGS_PREVIEW_MISSING = 'This settings preview is missing or has expire
 const MESH_PREVIEW_MISSING = 'This mesh preview is missing or has expired. Preview again.';
 const ENCLOSURE_PREVIEW_MISSING = 'This enclosure preview is missing or has expired. Preview again.';
 const FESTIM_UNDO_STALE = 'FESTIM case changed since the edit; the change can no longer be undone.';
+const FINDING_FIX_PREVIEW_MISSING = 'This finding-fix preview is missing or has expired. Preview the fix again.';
 const MAX_AUTHORING_ACTIONS = 20;
 const RAW_FILE_MESSAGE = 'Raw model.py and shell commands cannot be authored; edit the case schema instead.';
+const MAX_RUN_SUMMARY_CSV_FILES = 20;
+const MAX_RUN_SUMMARY_CSV_BYTES = 2 * 1024 * 1024;
 
 /** Supported FESTIM settings paths for AI authoring (petscOptions stays dashboard-owned). */
 export const FESTIM_SETTINGS_PATHS = [
@@ -274,6 +305,100 @@ const FESTIM_APPLY_INPUT_SCHEMA: NukeJsonSchema = {
     additionalProperties: false
 };
 
+const FINDING_INPUT_SCHEMA: NukeJsonSchemaProperty = {
+    type: 'object',
+    properties: {
+        code: { type: 'string', description: 'Stable finding code from validateCase or diagnoseRun, for example missing-diffusion.' },
+        path: { type: 'string', description: 'State path the finding points at, for example materials.2 or settings.atol.' },
+        message: { type: 'string', description: 'Finding message exactly as the read tool returned it.' },
+        category: {
+            type: 'string',
+            description:
+                'Finding category. Finding fixes are scoped to materials, species, boundaryConditions, settings, mesh, or enclosures.'
+        },
+        suggestion: { type: 'string', description: 'Suggested fix from the finding, when the read tool returned one.' },
+        severity: { type: 'string', enum: ['error', 'warning', 'info'], description: 'Finding severity.' }
+    },
+    required: ['category'],
+    additionalProperties: false
+};
+
+const EXPLAIN_FINDING_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        finding: FINDING_INPUT_SCHEMA,
+        casePath: { type: 'string', description: 'Absolute .nuke-festim path. Defaults to the loaded case.' },
+        workingDirectory: { type: 'string', description: 'Absolute run directory to search for a matching run-log finding.' },
+        logLines: { type: 'integer', minimum: 1, maximum: 200, default: 80 }
+    },
+    required: ['finding'],
+    additionalProperties: false
+};
+
+const SUGGEST_FINDING_FIX_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        finding: FINDING_INPUT_SCHEMA,
+        actions: {
+            type: 'array',
+            description: 'One to twenty update/add/remove actions for the finding category (not valid for settings findings).',
+            minItems: 1,
+            maxItems: MAX_AUTHORING_ACTIONS,
+            items: GENERIC_ACTION_ITEMS_SCHEMA
+        },
+        changes: {
+            type: 'array',
+            description: 'One to twenty settings path/value edits (settings findings only).',
+            minItems: 1,
+            maxItems: MAX_AUTHORING_ACTIONS,
+            items: GENERIC_CHANGE_ITEMS_SCHEMA
+        },
+        proposalId: {
+            type: 'string',
+            description: 'Existing preview proposal in the finding category to reuse instead of new actions/changes.'
+        },
+        summary: { type: 'string', description: 'Optional short description of the fix.' },
+        casePath: { type: 'string', description: 'Absolute .nuke-festim path. Defaults to the loaded case.' }
+    },
+    required: ['finding'],
+    additionalProperties: false
+};
+
+const SUMMARIZE_RUN_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        workingDirectory: { type: 'string', description: 'Absolute run directory. Defaults to the case directory.' },
+        runId: { type: 'integer', minimum: 1, description: 'Recorded run-history id. Defaults to the latest recorded run.' },
+        logLines: { type: 'integer', minimum: 1, maximum: 200, default: 80 }
+    },
+    additionalProperties: false
+};
+
+const COMPARE_RUNS_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        baselineRunId: { type: 'integer', minimum: 1, description: 'Recorded baseline run id. Defaults to the run before the candidate.' },
+        candidateRunId: { type: 'integer', minimum: 1, description: 'Recorded candidate run id. Defaults to the latest run.' }
+    },
+    additionalProperties: false
+};
+
+/** Finding reference accepted by the explain and finding-fix capabilities. */
+export interface FestimFindingReference {
+    readonly code?: string;
+    readonly path?: string;
+    readonly message?: string;
+    readonly category: string;
+    readonly suggestion?: string;
+    readonly severity?: FestimValidationSeverity;
+}
+
+/** Finding-fix metadata tracked alongside a scoped proposal. */
+interface FestimFindingFixProposal {
+    readonly scope: FestimChangeScope;
+    readonly finding: FestimFindingReference;
+}
+
 /** Log filenames the run status reader probes in the working directory (first hit wins). */
 const RUN_LOG_CANDIDATES = ['log.txt', 'festim.log', 'stdout.txt', 'model.log', 'run.log'] as const;
 
@@ -335,6 +460,211 @@ function isFiniteNumber(value: unknown): value is number {
 function deepClone<T>(value: T): T {
     return cloneProposalValue(value);
 }
+
+/** Finding categories that map onto one AI-authoring scope. */
+const FINDING_SCOPE_BY_CATEGORY: Readonly<Partial<Record<FestimValidationIssue['category'], FestimChangeScope>>> = {
+    materials: 'materials',
+    species: 'species',
+    boundaryConditions: 'boundaryConditions',
+    settings: 'settings',
+    mesh: 'mesh',
+    enclosures: 'enclosures'
+};
+
+/** State collection that owns each authoring scope. */
+const SCOPE_COLLECTION: Readonly<Record<FestimChangeScope, string>> = {
+    materials: 'materials',
+    species: 'species',
+    boundaryConditions: 'boundaryConditions',
+    settings: 'settings',
+    mesh: 'mesh',
+    enclosures: 'enclosures'
+};
+
+/** Resolve the only authoring scope a finding category may fix, or `undefined` when it is not authorable. */
+export function findingScopeForCategory(category: string): FestimChangeScope | undefined {
+    return FINDING_SCOPE_BY_CATEGORY[category as FestimValidationIssue['category']];
+}
+
+/** Read one finding reference from capability input. */
+export function readFestimFinding(value: unknown): FestimFindingReference {
+    const record = readRecord(value);
+    const category = readString(record, 'category')?.trim();
+    if (!category) {
+        throw new Error('finding.category is required.');
+    }
+    const code = readString(record, 'code')?.trim();
+    const pathString = readString(record, 'path')?.trim();
+    const message = readString(record, 'message')?.trim();
+    if (!code && !pathString && !message) {
+        throw new Error('finding needs at least one of code, path, or message.');
+    }
+    const suggestion = readString(record, 'suggestion')?.trim();
+    const severity = record['severity'];
+    if (severity !== undefined && severity !== 'error' && severity !== 'warning' && severity !== 'info') {
+        throw new Error('finding.severity must be error, warning, or info.');
+    }
+    return {
+        ...(code ? { code } : {}),
+        ...(pathString ? { path: pathString } : {}),
+        ...(message ? { message } : {}),
+        category,
+        ...(suggestion ? { suggestion } : {}),
+        ...(severity !== undefined ? { severity: severity as FestimValidationSeverity } : {})
+    };
+}
+
+/** Whether two finding texts refer to the same message (exact or a long substring). */
+function findingTextMatches(left: string | undefined, right: string | undefined): boolean {
+    if (left === undefined || right === undefined) {
+        return false;
+    }
+    const a = left.trim().toLowerCase();
+    const b = right.trim().toLowerCase();
+    if (a.length === 0 || b.length === 0) {
+        return false;
+    }
+    return a === b || (a.length >= 20 && b.length >= 20 && (a.includes(b) || b.includes(a)));
+}
+
+/** Match one finding reference against a validation issue. Code and path take precedence over message. */
+export function findingMatchesIssue(finding: FestimFindingReference, issue: FestimValidationIssue): boolean {
+    if (issue.category !== finding.category) {
+        return false;
+    }
+    if (finding.code !== undefined) {
+        return issue.code !== undefined && issue.code === finding.code;
+    }
+    if (finding.path !== undefined) {
+        return issue.path !== undefined && issue.path === finding.path;
+    }
+    return findingTextMatches(finding.message, issue.message);
+}
+
+/** Match one finding reference against a run-log triage finding. */
+function findingMatchesLogFinding(finding: FestimFindingReference, entry: FestimLogFinding): boolean {
+    if (finding.code !== undefined) {
+        return entry.code === finding.code;
+    }
+    return findingTextMatches(finding.message, entry.message) || findingTextMatches(finding.message, entry.evidence);
+}
+
+/** Compact validation summary carried in read results and provenance. */
+export function summarizeValidationResult(result: FestimValidationResult): {
+    valid: boolean;
+    errors: number;
+    warnings: number;
+    info: number;
+} {
+    return {
+        valid: result.valid,
+        errors: result.summary.errors,
+        warnings: result.summary.warnings,
+        info: result.summary.info
+    };
+}
+
+/**
+ * Read a small state slice by dotted path. Numeric segments address entries by
+ * `id` inside an array, so `materials.2.d0` returns the D0 value of material 2.
+ */
+export function readFestimStateSlice(state: FestimState, dottedPath: string | undefined): { path: string; value: unknown } | undefined {
+    if (dottedPath === undefined || dottedPath.trim().length === 0) {
+        return undefined;
+    }
+    const pathString = dottedPath.trim();
+    const parts = pathString.split('.').filter((part) => part.length > 0);
+    let current: unknown = state;
+    for (const part of parts) {
+        if (current === null || typeof current !== 'object') {
+            return undefined;
+        }
+        if (Array.isArray(current)) {
+            const id = Number(part);
+            if (!Number.isInteger(id)) {
+                return undefined;
+            }
+            current = current.find((entry) => entry !== null && typeof entry === 'object' && Number((entry as { id?: unknown }).id) === id);
+        } else {
+            current = (current as Record<string, unknown>)[part];
+        }
+        if (current === undefined) {
+            return undefined;
+        }
+    }
+    return { path: pathString, value: deepClone(current) };
+}
+
+/** One recorded run-history entry reduced for a read result (no artifact paths). */
+export interface FestimRunHistorySummary {
+    readonly id: number;
+    readonly label: string;
+    readonly recordedAt: string;
+    readonly finalTime?: number;
+    readonly processes?: number;
+    readonly rowCount: number;
+    readonly rows: ReadonlyArray<{
+        readonly exportId: number;
+        readonly kind: string;
+        readonly label: string;
+        readonly unit?: string;
+        readonly latest?: number;
+        readonly target?: string;
+    }>;
+}
+
+/** Summarize one recorded run without paths or raw field data. */
+export function summarizeRunHistoryEntry(entry: FestimRunHistoryEntry): FestimRunHistorySummary {
+    return {
+        id: entry.id,
+        label: runHistoryEntryLabel(entry),
+        recordedAt: entry.recordedAt,
+        ...(entry.finalTime !== undefined ? { finalTime: entry.finalTime } : {}),
+        ...(entry.processes !== undefined ? { processes: entry.processes } : {}),
+        rowCount: entry.rows.length,
+        rows: entry.rows.map((row) => ({
+            exportId: row.exportId,
+            kind: row.kind,
+            label: row.label,
+            ...(row.unit !== undefined ? { unit: row.unit } : {}),
+            ...(row.latest !== undefined ? { latest: row.latest } : {}),
+            ...(row.target !== undefined ? { target: row.target } : {})
+        }))
+    };
+}
+
+/** One export summary row without its absolute artifact path. */
+export interface FestimExportSummaryView {
+    readonly exportId: number;
+    readonly kind: string;
+    readonly label: string;
+    readonly unit?: string;
+    readonly filename?: string;
+    readonly latest?: number;
+    readonly min?: number;
+    readonly max?: number;
+    readonly rows: number;
+    readonly target?: string;
+}
+
+/** Strip the artifact path from a summary row before it reaches the model. */
+export function summarizeExportRow(row: FestimExportSummaryRow): FestimExportSummaryView {
+    return {
+        exportId: row.exportId,
+        kind: row.kind,
+        label: row.label,
+        ...(row.unit !== undefined ? { unit: row.unit } : {}),
+        ...(row.filename !== undefined ? { filename: row.filename } : {}),
+        ...(row.latest !== undefined ? { latest: row.latest } : {}),
+        ...(row.min !== undefined ? { min: row.min } : {}),
+        ...(row.max !== undefined ? { max: row.max } : {}),
+        rows: row.rows,
+        ...(row.target !== undefined ? { target: row.target } : {})
+    };
+}
+
+/** One comparison row reduced for a read result. */
+export type FestimRunComparisonView = FestimRunComparisonRow;
 
 /** Deep equality for stale checks (undefined object keys compare equal to missing keys). */
 export function festimValuesEqual(left: unknown, right: unknown): boolean {
@@ -907,6 +1237,7 @@ export class FestimActiveCase {
 @injectable()
 export class FestimCapabilities implements NukeCapabilityContribution {
     private readonly proposals: FestimChangeProposalService;
+    private readonly findingFixProposals = new Map<string, FestimFindingFixProposal>();
 
     constructor(
         @inject(FestimActiveCase) protected readonly activeCase: FestimActiveCase,
@@ -1020,6 +1351,45 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             annotations: deriveAnnotations('read'),
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.diagnoseRun(input, context)
+        });
+
+        registry.register({
+            id: EXPLAIN_FINDING,
+            title: 'Explain FESTIM finding',
+            description:
+                'Return the matching validation or run-log finding with its cause, suggested fix, and relevant state slice. Never changes the case or the run.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: EXPLAIN_FINDING_INPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.explainFinding(input, context)
+        });
+
+        registry.register({
+            id: SUMMARIZE_RUN,
+            title: 'Summarize FESTIM run',
+            description:
+                'Summarize recorded run history, the latest CSV export summary, and a bounded log tail with read-only triage findings. Never starts, cancels, or changes a run.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: SUMMARIZE_RUN_INPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.summarizeRun(input, context)
+        });
+
+        registry.register({
+            id: COMPARE_RUNS,
+            title: 'Compare FESTIM runs',
+            description:
+                'Compare two recorded runs per export with latest values, deltas, relative change, missing rows, and the 5% tolerance flag. Never changes the case or the history.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: COMPARE_RUNS_INPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.compareRecordedRuns(input, context)
         });
 
         registry.register({
@@ -1217,6 +1587,34 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.applyEnclosureChange(input, context)
         });
+
+        registry.register({
+            id: SUGGEST_FINDING_FIX,
+            title: 'Preview FESTIM finding fix',
+            description:
+                'Validate model-proposed schema edits for one validation finding, scoped to the finding category (materials, species, boundary conditions, settings, mesh, or enclosures), return a before/after changeSet, and store an in-memory proposal without changing state. Never authors raw model.py or shell commands.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: SUGGEST_FINDING_FIX_INPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.suggestFindingFix(input, context)
+        });
+
+        registry.register({
+            id: APPLY_FINDING_FIX,
+            title: 'Apply FESTIM finding fix',
+            description:
+                'Apply a previously previewed finding fix by proposal id, reject stale or cross-domain proposals, and register a scoped in-memory undo. Requires explicit confirmation.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: FESTIM_APPLY_INPUT_SCHEMA,
+            risk: 'write',
+            annotations: deriveAnnotations('write'),
+            requiresConfirmation: true,
+            undoable: true,
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.applyFindingFix(input, context)
+        });
     }
 
     /** Resolve the active project path (explicit path wins over the loaded case). */
@@ -1238,7 +1636,7 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             const entries = await this.fileService.resolve(new URI(workingDirectory));
             if (entries.children !== undefined) {
                 for (const child of entries.children) {
-                    const name = child.resource.path.name;
+                    const name = child.resource.path.base;
                     artifacts.push(name);
                 }
             }
@@ -1256,6 +1654,47 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             }
         }
         return { logTail, logFile, artifacts: artifacts.slice(0, 20) };
+    }
+
+    /** Read bounded CSV artifacts for the export summary; unreadable or oversized files are skipped. */
+    protected async readRunCsvSources(workingDirectory: string): Promise<FestimSummaryCsvSource[]> {
+        if (this.fileService === undefined) {
+            return [];
+        }
+        let children: Array<{ name: string; size?: number }> = [];
+        try {
+            const entries = await this.fileService.resolve(new URI(workingDirectory));
+            children = (entries.children ?? []).map((child) => ({
+                name: child.resource.path.base,
+                size: (child as { size?: number }).size
+            }));
+        } catch {
+            return [];
+        }
+        const sources: FestimSummaryCsvSource[] = [];
+        for (const child of children) {
+            if (sources.length >= MAX_RUN_SUMMARY_CSV_FILES) {
+                break;
+            }
+            if (!child.name.toLowerCase().endsWith('.csv')) {
+                continue;
+            }
+            if (child.size !== undefined && child.size > MAX_RUN_SUMMARY_CSV_BYTES) {
+                continue;
+            }
+            const sourcePath = path.join(workingDirectory, child.name);
+            try {
+                const content = await this.fileService.readFile(new URI(sourcePath));
+                const text = content.value.toString();
+                if (text.length > MAX_RUN_SUMMARY_CSV_BYTES) {
+                    continue;
+                }
+                sources.push({ path: sourcePath, csv: text });
+            } catch {
+                continue;
+            }
+        }
+        return sources;
     }
 
     protected summarizeCase(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
@@ -1502,10 +1941,546 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         }
     }
 
+    /**
+     * Explain one validation or run-log finding: cause, suggested fix, and the
+     * state slice the finding names. Read-only; never mutates the case.
+     */
+    protected async explainFinding(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const finding = readFestimFinding(record['finding'] ?? record);
+            const casePath = readNonEmptyString(record['casePath']);
+            const workingDirectory = readNonEmptyString(record['workingDirectory']);
+            for (const [field, value] of [
+                ['casePath', casePath],
+                ['workingDirectory', workingDirectory]
+            ] as const) {
+                const pathError = validateCasePath(field, value, context);
+                if (pathError) {
+                    return { ok: false, message: pathError };
+                }
+            }
+            if (this.stateManager === undefined) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const active = this.resolveActivePath(casePath);
+            if (!active) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            if (casePath !== undefined && this.stateManager.projectPath !== undefined && casePath !== this.stateManager.projectPath) {
+                return { ok: false, message: 'casePath is not the loaded case; open the file to inspect it.' };
+            }
+            const state = this.stateManager.getState();
+            const validation = validateFestimState(state);
+            const issue = validation.issues.find((candidate) => findingMatchesIssue(finding, candidate));
+            if (issue !== undefined) {
+                const stateSlice = readFestimStateSlice(state, issue.path);
+                return {
+                    ok: true,
+                    data: {
+                        source: 'validation',
+                        finding: issue,
+                        cause: issue.message,
+                        suggestion: issue.suggestion,
+                        stateSlice,
+                        validation: summarizeValidationResult(validation),
+                        provenance: {
+                            casePath: active,
+                            source: 'validation',
+                            matchedBy: finding.code !== undefined ? 'code' : finding.path !== undefined ? 'path' : 'message'
+                        }
+                    },
+                    message: `Explained ${issue.code ?? issue.category}: ${issue.message}`
+                };
+            }
+            const resolvedDirectory = workingDirectory ?? path.dirname(active);
+            const lines = readLogLines(record['logLines'], 80);
+            const { logTail, logFile } = await this.readRunLogTail(resolvedDirectory, lines);
+            const runFinding = triageFestimLog(logTail, state).find((candidate) => findingMatchesLogFinding(finding, candidate));
+            if (runFinding !== undefined) {
+                const slicePath =
+                    runFinding.code === 'snes-diverge' || runFinding.code === 'zero-solution' || runFinding.code === 'log-tail-ok'
+                        ? 'settings'
+                        : runFinding.code === 'non-finite-values'
+                          ? 'boundaryConditions'
+                          : undefined;
+                return {
+                    ok: true,
+                    data: {
+                        source: 'run',
+                        finding: runFinding,
+                        cause: runFinding.message,
+                        suggestion: runFinding.suggestion,
+                        stateSlice: readFestimStateSlice(state, slicePath),
+                        logFile,
+                        logTail,
+                        workingDirectory: resolvedDirectory,
+                        provenance: {
+                            casePath: active,
+                            source: 'run',
+                            matchedBy: finding.code !== undefined ? 'code' : 'message'
+                        }
+                    },
+                    message: `Explained run finding ${runFinding.code}: ${runFinding.message}`
+                };
+            }
+            return {
+                ok: false,
+                data: {
+                    validation: summarizeValidationResult(validation),
+                    codes: validation.issues
+                        .map((entry) => entry.code)
+                        .filter((code): code is string => code !== undefined)
+                        .slice(0, 20)
+                },
+                message: 'No matching finding on the active case. Run validateCase or diagnoseRun first, then explain the returned finding.'
+            };
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /**
+     * Summarize recorded runs, the latest export summary, and a bounded log
+     * tail. Read-only; never starts, cancels, or changes a run.
+     */
+    protected async summarizeRun(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const workingDirectory = readNonEmptyString(record['workingDirectory']);
+            const pathError = validateCasePath('workingDirectory', workingDirectory, context);
+            if (pathError) {
+                return { ok: false, message: pathError };
+            }
+            if (this.stateManager === undefined || !this.stateManager.hasProject) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const rawRunId = record['runId'];
+            if (rawRunId !== undefined && !isPositiveInteger(rawRunId)) {
+                return { ok: false, message: 'runId must be a positive integer.' };
+            }
+            const state = this.stateManager.getState();
+            const history = state.runHistory ?? [];
+            let selected: FestimRunHistoryEntry | undefined;
+            if (isPositiveInteger(rawRunId)) {
+                selected = history.find((entry) => entry.id === rawRunId);
+                if (selected === undefined) {
+                    return { ok: false, message: `Run ${rawRunId} is not in the recorded run history.` };
+                }
+            } else {
+                selected = history[history.length - 1];
+            }
+            const active = this.stateManager.projectPath ?? this.activeCase.activeCasePath;
+            const resolvedDirectory = workingDirectory ?? (active !== undefined ? path.dirname(active) : undefined);
+            const lines = readLogLines(record['logLines'], 80);
+            const [{ logTail, logFile, artifacts }, csvSources] =
+                resolvedDirectory !== undefined
+                    ? await Promise.all([this.readRunLogTail(resolvedDirectory, lines), this.readRunCsvSources(resolvedDirectory)])
+                    : [{ logTail: '', logFile: undefined, artifacts: [] as string[] }, [] as FestimSummaryCsvSource[]];
+            const exportSummary = buildFestimExportSummary(state, csvSources).map(summarizeExportRow);
+            const findings = triageFestimLog(logTail, state);
+            if (selected === undefined && exportSummary.length === 0 && logTail.length === 0 && artifacts.length === 0) {
+                return {
+                    ok: false,
+                    message: 'No recorded runs or run artifacts found. Run the case first or pass an absolute workspace workingDirectory.'
+                };
+            }
+            const selectedRun = selected !== undefined ? summarizeRunHistoryEntry(selected) : undefined;
+            const label = selected !== undefined ? runHistoryEntryLabel(selected) : 'the latest run';
+            return {
+                ok: true,
+                data: {
+                    activeCase: active,
+                    workingDirectory: resolvedDirectory,
+                    logFile,
+                    logTail,
+                    findings,
+                    exportSummary,
+                    runHistory: history.map(summarizeRunHistoryEntry),
+                    runCount: history.length,
+                    selectedRun
+                },
+                message:
+                    exportSummary.length > 0
+                        ? `Summarized ${label}: ${exportSummary.length} export(s), ${history.length} recorded run(s), ${logTail.length > 0 ? 'log tail included' : 'no run log found'}.`
+                        : `Summarized ${label}: ${history.length} recorded run(s)${logTail.length > 0 ? ' with a log tail' : ''}. No export CSV was found in the working directory.`
+            };
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /** Compare two recorded runs per export. Read-only; never changes history. */
+    protected compareRecordedRuns(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            for (const field of ['baselineRunId', 'candidateRunId'] as const) {
+                if (record[field] !== undefined && !isPositiveInteger(record[field])) {
+                    return Promise.resolve({ ok: false, message: `${field} must be a positive integer.` });
+                }
+            }
+            if (this.stateManager === undefined || !this.stateManager.hasProject) {
+                return Promise.resolve({ ok: false, message: NO_CASE_MESSAGE });
+            }
+            const state = this.stateManager.getState();
+            const history = state.runHistory ?? [];
+            if (history.length < 2) {
+                return Promise.resolve({
+                    ok: false,
+                    message: 'Two recorded runs are needed for a comparison. Run the case at least twice and record both runs.'
+                });
+            }
+            const requestedBaseline = isPositiveInteger(record['baselineRunId']) ? record['baselineRunId'] : undefined;
+            const requestedCandidate = isPositiveInteger(record['candidateRunId']) ? record['candidateRunId'] : undefined;
+            let baseline: FestimRunHistoryEntry | undefined;
+            let candidate: FestimRunHistoryEntry | undefined;
+            if (requestedBaseline !== undefined) {
+                baseline = history.find((entry) => entry.id === requestedBaseline);
+                if (baseline === undefined) {
+                    return Promise.resolve({ ok: false, message: `Baseline run ${requestedBaseline} is not in the recorded run history.` });
+                }
+            }
+            if (requestedCandidate !== undefined) {
+                candidate = history.find((entry) => entry.id === requestedCandidate);
+                if (candidate === undefined) {
+                    return Promise.resolve({
+                        ok: false,
+                        message: `Candidate run ${requestedCandidate} is not in the recorded run history.`
+                    });
+                }
+            }
+            if (baseline === undefined || candidate === undefined) {
+                if (baseline !== undefined) {
+                    const index = history.indexOf(baseline);
+                    candidate = history[index + 1];
+                    if (candidate === undefined) {
+                        return Promise.resolve({ ok: false, message: `No recorded run follows baseline run ${baseline.id}.` });
+                    }
+                } else if (candidate !== undefined) {
+                    const index = history.indexOf(candidate);
+                    baseline = index > 0 ? history[index - 1] : undefined;
+                    if (baseline === undefined) {
+                        return Promise.resolve({ ok: false, message: `No recorded run precedes candidate run ${candidate.id}.` });
+                    }
+                } else {
+                    baseline = history[history.length - 2];
+                    candidate = history[history.length - 1];
+                }
+            }
+            if (baseline.id === candidate.id) {
+                return Promise.resolve({ ok: false, message: 'Choose two different recorded runs to compare.' });
+            }
+            const rows: FestimRunComparisonView[] = compareRuns(baseline, candidate);
+            const flaggedCount = rows.filter((row) => row.exceedsTolerance).length;
+            const missingCount = rows.filter((row) => row.missing !== undefined).length;
+            return Promise.resolve({
+                ok: true,
+                data: {
+                    baseline: summarizeRunHistoryEntry(baseline),
+                    candidate: summarizeRunHistoryEntry(candidate),
+                    rows,
+                    flaggedCount,
+                    missingCount,
+                    thresholdPercent: RUN_COMPARISON_THRESHOLD_PERCENT
+                },
+                message: `Compared ${runHistoryEntryLabel(baseline)} to ${runHistoryEntryLabel(candidate)}: ${rows.length} row(s), ${flaggedCount} above ${RUN_COMPARISON_THRESHOLD_PERCENT}%, ${missingCount} row(s) present in only one run.`
+            });
+        } catch (error) {
+            return Promise.resolve({ ok: false, message: errorMessage(error) });
+        }
+    }
+
+    /**
+     * Preview a scoped fix for one validation finding. The finding category
+     * fixes the authoring scope; unsupported or cross-domain edits are
+     * rejected before a proposal is stored.
+     */
+    protected async suggestFindingFix(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const rawError = rawFileError(record);
+            if (rawError) {
+                return { ok: false, message: rawError };
+            }
+            if (record['state'] !== undefined) {
+                return { ok: false, message: 'The active case is the fix state; do not pass a state object.' };
+            }
+            const finding = readFestimFinding(record['finding'] ?? record);
+            const casePath = readNonEmptyString(record['casePath']);
+            const pathError = validateCasePath('casePath', casePath, context);
+            if (pathError) {
+                return { ok: false, message: pathError };
+            }
+            if (this.stateManager === undefined) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const active = this.resolveActivePath(casePath);
+            if (!active) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            if (casePath !== undefined && this.stateManager.projectPath !== undefined && casePath !== this.stateManager.projectPath) {
+                return { ok: false, message: 'casePath is not the loaded case; open the file to inspect it.' };
+            }
+            const scope = findingScopeForCategory(finding.category);
+            if (scope === undefined) {
+                return {
+                    ok: false,
+                    message: `Finding category '${finding.category}' is not AI-authorable. Fixes are scoped to materials, species, boundaryConditions, settings, mesh, or enclosures.`
+                };
+            }
+            if (finding.path !== undefined && finding.path.split('.')[0] !== SCOPE_COLLECTION[scope]) {
+                return {
+                    ok: false,
+                    message: `Finding path '${finding.path}' is outside the ${scope} scope; cross-domain fixes are rejected.`
+                };
+            }
+            const state = this.stateManager.getState();
+            const validationBefore = validateFestimState(state);
+            const matchedIssue = validationBefore.issues.find((issue) => findingMatchesIssue(finding, issue));
+            const proposalId = readString(record, 'proposalId')?.trim();
+            if (proposalId) {
+                if (record['actions'] !== undefined || record['changes'] !== undefined) {
+                    return { ok: false, message: 'Pass either proposalId or new actions/changes, not both.' };
+                }
+                const proposal = this.proposals.get(proposalId);
+                if (!proposal) {
+                    return { ok: false, message: 'This preview is missing or has expired. Preview the fix again.' };
+                }
+                const wrongScope = scopeError(proposal, scope);
+                if (wrongScope) {
+                    return { ok: false, message: wrongScope };
+                }
+                if (proposal.changes.length === 0) {
+                    return { ok: false, message: 'This preview has no changes. Preview the fix again.' };
+                }
+                const current = readScopeSlice(state, scope);
+                if (!festimValuesEqual(current, proposal.before)) {
+                    return { ok: false, message: this.staleMessage(scope) };
+                }
+                const candidate = deepClone(state);
+                writeScopeSlice(candidate, scope, proposal.after);
+                const validationAfter = validateFestimState(candidate);
+                if (!validationAfter.valid) {
+                    const firstError = validationAfter.issues.find((issue) => issue.severity === 'error');
+                    return {
+                        ok: false,
+                        message: firstError
+                            ? `This preview no longer validates against the active case: ${firstError.message}. Preview the fix again.`
+                            : 'This preview no longer validates against the active case. Preview the fix again.'
+                    };
+                }
+                this.trackFindingFix(proposal.id, scope, finding);
+                return this.findingFixPreviewResult(
+                    proposal,
+                    scope,
+                    finding,
+                    matchedIssue,
+                    validationBefore,
+                    validationAfter,
+                    active,
+                    'existing-preview'
+                );
+            }
+            if (scope === 'settings') {
+                if (record['actions'] !== undefined) {
+                    return { ok: false, message: 'Settings findings take changes ({ path, value }), not actions.' };
+                }
+                if (!Array.isArray(record['changes'])) {
+                    return {
+                        ok: false,
+                        message: `Provide 1 to ${MAX_AUTHORING_ACTIONS} settings changes for the finding, or a proposalId.`
+                    };
+                }
+            } else {
+                if (record['changes'] !== undefined) {
+                    return { ok: false, message: `${scope} findings take actions, not settings changes.` };
+                }
+                if (!Array.isArray(record['actions'])) {
+                    return {
+                        ok: false,
+                        message: `Provide 1 to ${MAX_AUTHORING_ACTIONS} ${scope} actions for the finding, or a proposalId.`
+                    };
+                }
+            }
+            const built = this.buildScopedPreview(state, scope, record);
+            if (built.changes.length === 0) {
+                return { ok: false, message: 'The requested fix would not change the case. Preview a different edit.' };
+            }
+            const candidate = deepClone(state);
+            writeScopeSlice(candidate, scope, built.after);
+            const validationAfter = validateFestimState(candidate);
+            if (!validationAfter.valid) {
+                const firstError = validationAfter.issues.find((issue) => issue.severity === 'error');
+                return {
+                    ok: false,
+                    message: firstError
+                        ? `Validation failed: ${firstError.message}${firstError.suggestion ? ` ${firstError.suggestion}` : ''}`
+                        : 'Validation failed.'
+                };
+            }
+            const summaryInput = readString(record, 'summary')?.trim();
+            const summary = summaryInput && summaryInput.length > 0 ? summaryInput : this.defaultFindingFixSummary(finding, built.changes);
+            const proposal = this.proposals.create({
+                scope,
+                summary,
+                changes: built.changes,
+                before: built.before,
+                after: built.after
+            });
+            this.trackFindingFix(proposal.id, scope, finding);
+            return this.findingFixPreviewResult(
+                proposal,
+                scope,
+                finding,
+                matchedIssue,
+                validationBefore,
+                validationAfter,
+                active,
+                'model-edits'
+            );
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /**
+     * Apply a finding-fix proposal with the existing stale-snapshot, scoped
+     * state write, and undo semantics. Only proposals created by
+     * {@link suggestFindingFix} are accepted.
+     */
+    protected async applyFindingFix(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const casePath = readNonEmptyString(record['casePath']);
+            const pathError = validateCasePath('casePath', casePath, context);
+            if (pathError) {
+                return { ok: false, message: pathError };
+            }
+            if (context.workspaceRoots.length === 0) {
+                return { ok: false, message: 'No workspace is open.' };
+            }
+            if (this.stateManager === undefined) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const active = this.resolveActivePath(casePath);
+            if (!active) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            if (casePath !== undefined && this.stateManager.projectPath !== undefined && casePath !== this.stateManager.projectPath) {
+                return { ok: false, message: 'casePath is not the loaded case; open the file to inspect it.' };
+            }
+            const proposalId = readString(record, 'proposalId')?.trim();
+            if (!proposalId) {
+                return { ok: false, message: 'proposalId is required.' };
+            }
+            const tracked = this.findingFixProposals.get(proposalId);
+            if (tracked === undefined) {
+                return {
+                    ok: false,
+                    message: 'This proposal is not a finding-fix preview. Preview the fix with nuke.festim.suggestFindingFix first.'
+                };
+            }
+            const proposal = this.proposals.get(proposalId);
+            if (!proposal) {
+                this.findingFixProposals.delete(proposalId);
+                return { ok: false, message: FINDING_FIX_PREVIEW_MISSING };
+            }
+            const wrongScope = scopeError(proposal, tracked.scope);
+            if (wrongScope) {
+                return { ok: false, message: wrongScope };
+            }
+            if (proposal.changes.length === 0) {
+                return { ok: false, message: 'This finding fix has no changes. Preview again.' };
+            }
+            const result = this.commitScopedProposal(proposal, 'FESTIM finding fix');
+            if (result.ok) {
+                this.findingFixProposals.delete(proposal.id);
+            }
+            return result;
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /** Register one finding-fix proposal and prune expired tracked entries. */
+    protected trackFindingFix(id: string, scope: FestimChangeScope, finding: FestimFindingReference): void {
+        for (const trackedId of this.findingFixProposals.keys()) {
+            if (!this.proposals.has(trackedId)) {
+                this.findingFixProposals.delete(trackedId);
+            }
+        }
+        while (this.findingFixProposals.size >= FESTIM_CHANGE_PROPOSAL_LIMIT) {
+            const oldest = this.findingFixProposals.keys().next().value as string | undefined;
+            if (oldest === undefined) {
+                break;
+            }
+            this.findingFixProposals.delete(oldest);
+        }
+        this.findingFixProposals.set(id, { scope, finding });
+    }
+
+    /** Default summary for a finding fix. */
+    protected defaultFindingFixSummary(finding: FestimFindingReference, changes: readonly NukeChange[]): string {
+        const label = finding.code ?? finding.category;
+        return changes.length === 1 ? `Fix ${label}: one scoped change.` : `Fix ${label}: ${changes.length} scoped changes.`;
+    }
+
+    /** Build the preview result shared by new edits and reused proposals. */
+    protected findingFixPreviewResult(
+        proposal: FestimChangeProposal,
+        scope: FestimChangeScope,
+        finding: FestimFindingReference,
+        matchedIssue: FestimValidationIssue | undefined,
+        validationBefore: FestimValidationResult,
+        validationAfter: FestimValidationResult,
+        activeCase: string,
+        candidate: 'model-edits' | 'existing-preview'
+    ): NukeCapabilityResult {
+        const findingEcho: FestimFindingReference = {
+            ...finding,
+            ...(finding.severity === undefined && matchedIssue?.severity !== undefined ? { severity: matchedIssue.severity } : {}),
+            ...(finding.suggestion === undefined && matchedIssue?.suggestion !== undefined ? { suggestion: matchedIssue.suggestion } : {})
+        };
+        const warnings =
+            matchedIssue === undefined ? ['The finding does not match the active validation result; review the diff before applying.'] : [];
+        return {
+            ok: true,
+            message: `Previewed a ${scope} fix for ${findingEcho.code ?? findingEcho.category}: ${proposal.changes.length} change(s).`,
+            data: {
+                proposalId: proposal.id,
+                scope,
+                summary: proposal.summary,
+                changes: proposal.changes,
+                finding: findingEcho,
+                provenance: {
+                    source: 'active-case',
+                    casePath: activeCase,
+                    candidate,
+                    scope,
+                    finding: findingEcho,
+                    matchedValidationIssue: matchedIssue !== undefined,
+                    validationBefore: summarizeValidationResult(validationBefore),
+                    validationAfter: summarizeValidationResult(validationAfter)
+                }
+            },
+            warnings,
+            changeSet: {
+                id: proposal.id,
+                title: 'FESTIM finding fix',
+                summary: proposal.summary,
+                changes: proposal.changes,
+                applyCapability: APPLY_FINDING_FIX
+            },
+            nextActions: [
+                { capability: APPLY_FINDING_FIX, reason: 'Apply the previewed finding fix after explicit confirmation.' },
+                { capability: VALIDATE_CASE, reason: 'Check the case after applying the fix.' }
+            ]
+        };
+    }
+
     protected async previewFestimChange(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
         return this.previewScopedChange(input, context, undefined, APPLY_FESTIM, 'FESTIM change');
     }
-
     protected async applyFestimChange(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
         return this.applyScopedChange(input, context, undefined, GENERIC_PREVIEW_MISSING);
     }
@@ -1596,18 +2571,14 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             }
             const scope = rawScope;
             const state = this.stateManager.getState();
-            const before = deepClone(readScopeSlice(state, scope));
             const summaryInput = readString(record, 'summary')?.trim();
-            let after: unknown;
-            let changes: NukeChange[];
+            let built: { before: unknown; after: unknown; changes: NukeChange[] };
             try {
-                const built =
-                    scope === 'settings' ? this.buildSettingsPreview(state, record) : this.buildArrayPreview(state, scope, record);
-                after = built.after;
-                changes = built.changes;
+                built = this.buildScopedPreview(state, scope, record);
             } catch (error) {
                 return { ok: false, message: errorMessage(error) };
             }
+            const { before, after, changes } = built;
             if (changes.length === 0) {
                 return { ok: false, message: 'The requested edits would not change the case. Preview a different edit.' };
             }
@@ -1634,6 +2605,17 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         } catch (error) {
             return { ok: false, message: errorMessage(error) };
         }
+    }
+
+    /** Build one scoped before/after preview from capability input. */
+    protected buildScopedPreview(
+        state: FestimState,
+        scope: FestimChangeScope,
+        record: Record<string, unknown>
+    ): { before: unknown; after: unknown; changes: NukeChange[] } {
+        const before = deepClone(readScopeSlice(state, scope));
+        const built = scope === 'settings' ? this.buildSettingsPreview(state, record) : this.buildArrayPreview(state, scope, record);
+        return { before, after: built.after, changes: built.changes };
     }
 
     protected async applyScopedChange(
@@ -1679,38 +2661,49 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             if (proposal.changes.length === 0) {
                 return { ok: false, message: 'This preview has no changes. Preview again.' };
             }
-            const state = this.stateManager.getState();
-            const current = readScopeSlice(state, proposal.scope);
-            if (!festimValuesEqual(current, proposal.before)) {
-                return { ok: false, message: this.staleMessage(proposal.scope) };
-            }
-            const nextState = deepClone(state);
-            writeScopeSlice(nextState, proposal.scope, proposal.after);
-            const validation = validateFestimState(nextState);
-            if (!validation.valid) {
-                const firstError = validation.issues.find((issue) => issue.severity === 'error');
-                return { ok: false, message: firstError ? `Validation failed: ${firstError.message}` : 'Validation failed.' };
-            }
-            this.stateManager.setState(nextState);
-            this.proposals.remove(proposal.id);
-            let undoToken: string | undefined;
-            if (this.undoService !== undefined) {
-                undoToken = this.undoService.register({
-                    title: `Undo ${proposal.summary}`,
-                    undo: async () => this.undoScopedChange(proposal.id, proposal.scope, proposal.before, proposal.after, proposal.summary)
-                });
-            }
-            const result: NukeCapabilityResult = {
-                ok: true,
-                data: { proposalId: proposal.id, summary: proposal.summary, changes: proposal.changes },
-                changeSet: { id: proposal.id, title: 'FESTIM change', summary: proposal.summary, changes: proposal.changes },
-                nextActions: [{ capability: VALIDATE_CASE, reason: 'Check the case after applying the change.' }]
-            };
-            const withToken: NukeCapabilityResult = undoToken !== undefined ? { ...result, undoToken } : result;
-            return withToken;
+            return this.commitScopedProposal(proposal, 'FESTIM change');
         } catch (error) {
             return { ok: false, message: errorMessage(error) };
         }
+    }
+
+    /**
+     * Apply one stored scoped proposal with stale-snapshot rejection, full
+     * candidate validation, a scoped state write, and in-memory undo.
+     */
+    protected commitScopedProposal(proposal: FestimChangeProposal, changeSetTitle: string): NukeCapabilityResult {
+        if (this.stateManager === undefined) {
+            return { ok: false, message: NO_CASE_MESSAGE };
+        }
+        const state = this.stateManager.getState();
+        const current = readScopeSlice(state, proposal.scope);
+        if (!festimValuesEqual(current, proposal.before)) {
+            return { ok: false, message: this.staleMessage(proposal.scope) };
+        }
+        const nextState = deepClone(state);
+        writeScopeSlice(nextState, proposal.scope, proposal.after);
+        const validation = validateFestimState(nextState);
+        if (!validation.valid) {
+            const firstError = validation.issues.find((issue) => issue.severity === 'error');
+            return { ok: false, message: firstError ? `Validation failed: ${firstError.message}` : 'Validation failed.' };
+        }
+        this.stateManager.setState(nextState);
+        this.proposals.remove(proposal.id);
+        let undoToken: string | undefined;
+        if (this.undoService !== undefined) {
+            undoToken = this.undoService.register({
+                title: `Undo ${proposal.summary}`,
+                undo: async () => this.undoScopedChange(proposal.id, proposal.scope, proposal.before, proposal.after, proposal.summary)
+            });
+        }
+        const result: NukeCapabilityResult = {
+            ok: true,
+            data: { proposalId: proposal.id, summary: proposal.summary, changes: proposal.changes },
+            changeSet: { id: proposal.id, title: changeSetTitle, summary: proposal.summary, changes: proposal.changes },
+            nextActions: [{ capability: VALIDATE_CASE, reason: 'Check the case after applying the change.' }]
+        };
+        const withToken: NukeCapabilityResult = undoToken !== undefined ? { ...result, undoToken } : result;
+        return withToken;
     }
 
     protected isAuthoringScope(scope: unknown): scope is FestimChangeScope {

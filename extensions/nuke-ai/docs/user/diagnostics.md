@@ -47,6 +47,10 @@ agent instead of failing.
   settings, and incomplete enclosure or manifold configuration.
 - **FESTIM run** — the working directory, written artifacts, and recent log tail, with findings for solver divergence,
   missing environment packages, and export failures.
+- **FESTIM finding and run insight** — explain a specific validation or run-log finding with its cause, suggestion, and
+  state slice; summarize recorded runs with the latest export summary and log tail; compare two recorded runs per
+  export with deltas, relative change, missing rows, and the 5% tolerance flag. All three are read-only and never start,
+  change, or cancel a run.
 - **Statepoint** — batches, generations per batch, k-effective and its uncertainty, tally coverage, and findings
   such as high k-effective uncertainty, few batches, missing tallies, tallies without scores, mesh tallies, and a
   large tally count.

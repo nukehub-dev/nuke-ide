@@ -238,11 +238,38 @@ describe('NukeCapabilityCatalog', () => {
         expect(isAllowedMcpCapability('nuke.festim.applyOpenMcHandoff')).toBe(false);
     });
 
+    it('allowlists the FESTIM finding-fix preview and run insights, and excludes the apply from MCP', () => {
+        const suggest = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.suggestFindingFix');
+        const apply = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.applyFindingFix');
+        const explain = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.explainFinding');
+        const summarize = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.summarizeRun');
+        const compare = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.compareRuns');
+
+        expect(suggest).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 22 });
+        expect(apply).toMatchObject({ risk: 'write', chat: true });
+        expect(apply?.mcpReadOnly).toBeUndefined();
+        expect(explain).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 23, diagnostics: true });
+        expect(summarize).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 24, diagnostics: true });
+        expect(compare).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 25, diagnostics: true });
+        for (const id of [
+            'nuke.festim.suggestFindingFix',
+            'nuke.festim.explainFinding',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns'
+        ]) {
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain(id);
+            expect(isAllowedMcpCapability(id)).toBe(true);
+        }
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain('nuke.festim.applyFindingFix');
+        expect(isAllowedMcpCapability('nuke.festim.applyFindingFix')).toBe(false);
+    });
+
     it('keeps the generated chat prompt within its line budget', () => {
         const lines = NUKE_SYSTEM_PROMPT.split('\n');
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools.
-        expect(lines.length).toBeLessThanOrEqual(244);
+        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools and
+        // again for the FESTIM finding-fix and run-insight tools.
+        expect(lines.length).toBeLessThanOrEqual(255);
         expect(NUKE_SYSTEM_PROMPT).toContain('{{nukeContext}}');
     });
 });

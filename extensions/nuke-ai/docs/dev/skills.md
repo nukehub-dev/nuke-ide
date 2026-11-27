@@ -76,6 +76,10 @@ by name when a conversation needs progressive disclosure.
   `nuke_viz_summarizeStatepoint`, `nuke_viz_openStatepoint`, `nuke_viz_captureView`,
   `nuke_viz_diagnoseStatepoint`, `nuke_viz_compareStatepoints`, `nuke_viz_analyzeTallySeries`.
   `nuke_viz_compareStatepoints` and `nuke_viz_analyzeTallySeries` are exposed only to the read-only Diagnostics agent.
+  FESTIM tools use the same mapping: `nuke_festim_summarizeCase`, `nuke_festim_validateCase`, `nuke_festim_getRunStatus`,
+  `nuke_festim_diagnoseRun`, `nuke_festim_explainFinding`, `nuke_festim_summarizeRun`, `nuke_festim_compareRuns`, the
+  `preview*`/`apply*` pairs for materials, species, boundary conditions, settings, mesh, and enclosures,
+  `nuke_festim_suggestFindingFix`, `nuke_festim_applyFindingFix`, and the OpenMC handoff pair.
 - Call instructions use the sanitized tool names. Each skill includes one short mapping note because the
   capability id stays the stable registry identifier: `nuke.cad.summarizeDocument` is exposed as
   `nuke_cad_summarizeDocument`, and the remaining ids replace dots with underscores in the same way.

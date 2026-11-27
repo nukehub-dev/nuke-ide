@@ -21,11 +21,13 @@ test.describe('festim dashboard', () => {
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await expect(dashboard).toContainText('No FESTIM project');
 
-        // New Project opens the template picker with blank plus five starters.
+        // New Project opens the template picker with blank plus six starters.
         await dashboard.getByRole('button', { name: 'New project' }).click();
         const dialog = dashboard.locator('.new-project-dialog');
         await expect(dialog).toBeVisible();
-        await expect(dialog.locator('.new-project-card')).toHaveCount(6);
+        await expect(dialog.locator('.new-project-card')).toHaveCount(7);
+        const benchmarkCard = dialog.locator('.new-project-card', { hasText: 'First-wall tile benchmark' });
+        await expect(benchmarkCard).toContainText('Benchmark');
         await dialog.locator('.new-project-card', { hasText: '1D TDS' }).click();
         await expect(dialog).toContainText('Tungsten wall');
         await dialog.getByRole('button', { name: 'Create Project' }).click();

@@ -113,6 +113,9 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Run history/comparison (`tabs/run-comparison.ts`): successful runs append one export-summary entry (cap 20, no
   paths) and `compareRuns` reports delta/relative change, flags `|relative| > 5%`, and keeps missing rows visible.
   Results labels runs inline and clears behind a confirmation; remesh/rerun stays manual. See `docs/dev/state-model.md`.
+- Conservation/report (`tabs/conservation.ts`, `tabs/run-report.ts`, pure): `residual = ΔN + ∫J_out dt` from
+  `TotalVolume` and a trapezoidal `SurfaceFlux` integral; `checked` needs both exports, full coverage, and no
+  sources/traps/reactions. Missing/malformed terms stay explicit; `<project>-report.md|json` uses basenames only.
 - Run observability/queue/sweeps (`tabs/run-progress.ts`, `run-queue.ts`, `sweep-plan.ts`, pure): Results parses the log
   tail for step/time/dt/Newton/residual/elapsed/ETA, queues up to eight sequential local runs, and plans bounded scalar
   sweeps with per-run folders. Queue state is in-memory; Results stays mounted while rows exist, and no new solver RPC
@@ -244,12 +247,14 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   stores `FestimChangeProposalService` proposals (materials, species, boundaryConditions, settings, mesh, enclosures),
   validates with `validateFestimState` over the candidate, rejects stale snapshots and cross-domain proposals, applies only the
   scoped slice via `setState()`, and registers scoped undo via `NukeUndoService`. The model never authors raw `model.py`/shell.
-  See `docs/dev/ai-capabilities.md`.
+  Finding fixes use `suggestFindingFix`/`applyFindingFix` with the same scope/stale/undo path; `explainFinding`, `summarizeRun`,
+  and `compareRuns` are read-only. Finding-fix previews and insights are MCP-read-only; apply is never MCP. See `docs/dev/ai-capabilities.md`.
 - Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, monoblock
-  permeation, ARC blanket, permeator probe, 3D layered component) pinned with `FESTIM_TEMPLATE_REF`; the 1D cases open
-  already validated. The 1D TDS card ramps at 0.1 K/s and exports a `SurfaceFlux` desorption series. The 3D card embeds its bundled XDMF pair in `src/common/cad-component-3d-mesh.ts` (generated from
-  `resources/cad-component-3d/`) and writes it with `FileService`, so it works before an environment is selected. The
-  `widgets/new-project/` picker adds a blank card, editable parameters, and the gallery.
+  permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`;
+  the starters open validated and the 3D pair embeds its bundled XDMF mesh. The benchmark is a 20 s outgassing case with a
+  committed inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge.
+  The 3D cards write the bundled `src/common/cad-component-3d-mesh.ts` pair with `FileService`; the `widgets/new-project/`
+  picker adds a blank card, editable parameters, and the gallery.
 
 ## Work Guidance
 
