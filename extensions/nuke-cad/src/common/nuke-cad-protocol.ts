@@ -58,6 +58,20 @@ export interface MeshQualityReport {
     readonly elementTypes: Record<string, number>;
     readonly blocks: { readonly name: string; readonly elementCount: number; readonly dimension: number }[];
     readonly sidesets?: { readonly name: string; readonly elementCount: number }[];
+    /** XDMF volume tag map: block name to 1-based tag integer (subdomain id). */
+    readonly volumeTags?: Record<string, number>;
+    /** XDMF facet tag map: sideset name to 1-based tag integer (subdomain id). */
+    readonly facetTags?: Record<string, number>;
+    /** XDMF file details when volume/facet XDMF was written. */
+    readonly xdmf?: {
+        readonly meshName: string;
+        readonly volumeTagName: string;
+        readonly facetTagName: string;
+        readonly volumeXdmf: string;
+        readonly volumeH5: string;
+        readonly facetXdmf: string;
+        readonly facetH5: string;
+    };
     readonly quality: {
         readonly minDihedralDeg: number;
         readonly maxDihedralDeg: number;
@@ -338,6 +352,14 @@ export interface GeometryBuildResult {
     readonly inpPath?: string;
     /** Absolute path to the generated VTK unstructured grid. */
     readonly vtkPath?: string;
+    /** Absolute path to the generated XDMF volume grid. */
+    readonly xdmfPath?: string;
+    /** Absolute path to the HDF5 companion of the XDMF volume grid. */
+    readonly xdmfH5Path?: string;
+    /** Absolute path to the generated XDMF facet grid. */
+    readonly facetXdmfPath?: string;
+    /** Absolute path to the HDF5 companion of the XDMF facet grid. */
+    readonly facetXdmfH5Path?: string;
     /** Absolute path to the generated mesh quality report. */
     readonly meshReportPath?: string;
     /** Whether the FEM mesh export succeeded (non-fatal if false). */
@@ -473,6 +495,8 @@ export interface GeometryBuildRequest {
     readonly exportDagmc?: boolean;
     /** Whether to export FEM volume meshes (default true for script builds; STEP imports default to false). */
     readonly exportMesh?: boolean;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /** Meshing engine: ``gmsh`` or ``netgen``. */
     readonly meshEngine?: string;
     /** Global target element size for the volume mesh. */
@@ -483,6 +507,12 @@ export interface GeometryBuildRequest {
     readonly meshMaxSize?: number;
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
+    /**
+     * Add an ``exterior`` side set over every boundary face when the region
+     * manifest declares no surfaces. The FESTIM handoff passes true so the
+     * facet XDMF always carries readable triangle cells.
+     */
+    readonly includeExteriorSideset?: boolean;
     /**
      * Length scale applied to exported mesh vertices.
      * Default 1.0 (model units are cm); use 0.01 to convert cm to m for
@@ -515,6 +545,8 @@ export interface BuildDocumentRequest {
     readonly exportDagmc?: boolean;
     /** Whether to export FEM volume meshes (default true). */
     readonly exportMesh?: boolean;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /** Meshing engine: ``gmsh`` or ``netgen``. */
     readonly meshEngine?: string;
     /** Global target element size for the volume mesh. */
@@ -525,6 +557,12 @@ export interface BuildDocumentRequest {
     readonly meshMaxSize?: number;
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
+    /**
+     * Add an ``exterior`` side set over every boundary face when the region
+     * manifest declares no surfaces. The FESTIM handoff passes true so the
+     * facet XDMF always carries readable triangle cells.
+     */
+    readonly includeExteriorSideset?: boolean;
     /**
      * Length scale applied to exported mesh vertices.
      * Default 1.0 (model units are cm); use 0.01 to convert cm to m for
@@ -587,6 +625,8 @@ export interface BuildFeaturesPartialRequest {
      * through — enforcement stays backend-side.
      */
     readonly sizeCapMB?: number;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /**
      * Optional caller-chosen job id for cancellation via
      * {@link NukeCadBackendService.cancelJob}. The backend generates one when

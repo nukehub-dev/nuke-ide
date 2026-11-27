@@ -76,6 +76,13 @@ export interface NukeToolsItem {
     keywords?: string[];
 
     /**
+     * Optional predicate that returns whether the item is currently visible.
+     * Invisible items are omitted from the sidebar; use {@link enabled} to dim
+     * a row that still needs to be discoverable.
+     */
+    visible?: () => boolean;
+
+    /**
      * Optional predicate that returns whether the item is currently enabled.
      * Disabled items are visually dimmed and do not execute their command.
      */

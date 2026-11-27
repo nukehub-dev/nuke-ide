@@ -1,0 +1,15 @@
+# User Documentation
+
+Welcome! This section explains what the FESTIM workbench can do: build 1D and multi-domain hydrogen-transport cases in the dashboard, generate `model.py`, run them serially, and let NukeAI inspect and edit the case schema.
+
+## Guides
+
+| Guide                                           | What You'll Learn                                                                                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [Getting Started](getting-started.md)           | Open the dashboard, create a 1D permeation case, and run it end to end                                                                    |
+| [Simulation Dashboard](simulation-dashboard.md) | Walk through all thirteen tabs and the Results run/preview loop                                                                           |
+| [Coverage and Limitations](coverage.md)         | The source of truth for FESTIM coverage: every FESTIM class and its status, with boundary notes for what is limited or outside the schema |
+
+## Status
+
+The dashboard authors the mesh, materials, species and reactions, sources and initial conditions, boundary conditions, temperature and heat, enclosures, interfaces, manifolds, solver settings, and exports. `model.py` (plus `heat_model.py` and `coupled_model.py` when present) is generated from the `.nuke-festim` project and runs serially; field files and derived CSVs read back for charting. NukeAI exposes read-only case inspection (`summarizeCase`, `validateCase`, `getRunStatus`, `diagnoseRun`) plus scoped authoring for materials, species, boundary conditions, settings, mesh, and enclosures (`preview*Change` returns a diff, `apply*Change` confirms and returns an undo token); the model never authors raw `model.py` or shell commands.

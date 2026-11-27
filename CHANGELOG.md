@@ -7,6 +7,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- festim-studio: New Project opens a template picker with validated 1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, and blank starters
+- festim-studio: the 3D layered component starter copies a bundled tetrahedral mesh into the workspace and opens runnable
+- festim-studio: Mesh → From CAD meshes the active CAD document or imports a `.festim-mesh.json` handoff into a tagged 3D project
+- nuke-cad: Mesh for FESTIM builds the FEM volume/facet XDMF pair and opens a tagged FESTIM scaffold
+- festim-studio: a Quick Start guide, starter-template gallery, and Results checklist Fix actions walk first-time users to a run
+- festim-studio: Save and Save As persist `.nuke-festim` projects from the dashboard and menu
+- festim-studio: inline project rename, header Save/Open/New actions, and in-tab guides on every physics tab
+- festim-studio: Results leads with Validate and Save & Run plus an inline findings report
+- festim-studio: an Environment card selects the Nuke Core interpreter and installs missing FESTIM/FEniCSx packages
+- festim-studio: the Nuke environment status bar stays visible in the dashboard, so the interpreter can be switched in place
+- festim-studio: the tab bar shows Validate, Run, and Stop while the dashboard is active
+- festim-studio: the Results Run panel exposes NukeAI Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run
+- festim-studio: Results artifact chips open run files, so XDMF/VTKHDF/VTX field exports render in the native viewer from the dashboard
+- nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
+- nuke-ai: domain actions disappear when their extension is not part of the build, so a CAD-only or FESTIM-only build has no dead rows
+- nuke-ai: the chat welcome quick start includes Diagnose FESTIM Case and hides actions whose extension is not installed
+- openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
+- festim-studio: the Theia tab title follows the project name and dirty state
+- festim-studio: project name and description edit together in the header inline form
+- festim-studio: Environment commands add Select, Install, and Check actions to the Tools menu and Nuke Tools
+- festim-studio: Save & Run auto-saves an unsaved case and starts the run immediately with the log in view
+- festim-studio: Export model.py downloads the current generated script from the run toolbar
+- festim-studio: a job keeps Run, Stop, Validate, Save, and Export actions in sync while it runs
+- festim-studio: the dashboard tab bar wraps instead of scrolling horizontally
+- festim-studio: Quick Start and validation findings render below the tab header; Results has its own run guide
+- festim-studio: the 1D TDS starter ramps temperature at 0.1 K/s and exports a real desorption-flux series
+- festim-studio: FESTIM joins the environment health checks and the bundled container image
+
+### Changed
+
+- festim-studio: Validate, Run, and Stop stay in the Results Run panel; the header keeps Save, Open, and New
+- festim-studio: the project rename pencil and 2px active-tab marker match OpenMC Studio
+- festim-studio: the dashboard keeps the colored official FESTIM mark while the Nuke Tools dashboard row uses a monochrome mark
+- openmc-studio: the dashboard header uses the official colored OpenMC mark
+- openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
+- openmc-studio: the rename tooltip anchors to the pencil instead of the project name
+
+### Fixed
+
+- festim-studio: every dashboard section keeps an add action in empty and populated states
+- festim-studio: Save & Run on a new case runs in the saved project's folder instead of failing with a spawn error
+- festim-studio: generated and previewed templates run as written (material bindings, trap names, export volumes)
+- festim-studio: monoblock, ARC blanket, and permeator templates run on their authored meshes and coordinate systems
+- festim-studio: the dashboard tab bar keeps a stable height across tabs
+- festim-studio: Results shows only artifacts written by the current run and surfaces the failing error line
+- festim-studio: readiness sits before Run, the Mesh summary icon renders, and the model.py preview no longer duplicates Export
+- festim-studio: Run log sits under the run controls, artifacts render as compact chips, and the chart has axes and grid lines
+- festim-studio: the 1D TDS starter validates cleanly; implicit species without shared sites warn instead of failing validation
+- festim-studio: readiness reflects the latest validation result instead of claiming Ready to run
+- festim-studio: surface-derived exports (SurfaceFlux, TotalSurface, and the other surface quantities) launch with FESTIM's `surface=` keyword
+- festim-studio: Run uses the Environment card's interpreter and reports a missing interpreter with a clear message
+- festim-studio: creating a new project clears the previous active case and tab-local run state
+- festim-studio: UFL and Python expression fields span the form width, grow with their content, and show a valid example when empty
+- nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
+- nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
+- nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
+- nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
+
+## [0.4.0] - 2026-11-07
+
+NukeIDE 0.4.0 introduces festim-studio, a no-code workbench for FESTIM finite-element hydrogen transport (heat, multi-material, drift, enclosures, interfaces, manifolds, checkpoints) with CAD mesh ingestion, a native results viewer, and NukeAI-assisted authoring, alongside a CAD XDMF export.
+
+### Added
+
+- festim-studio: drift editing, 2D/3D ingestion and responsive dashboard
+- festim-studio: AI-assisted case editing, templates and parallel runs ship
+- festim-studio: enclosures, interfaces and manifolds run in-IDE
+- nuke-cad: gmsh meshes export to XDMF with tagged volumes and facets for finite-element transport
+- festim-studio: CAD meshes, drift analysis and checkpoint restarts run in-IDE
+- nuke-visualizer: XDMF, VTKHDF and VTX results open in the native viewer
+- festim-studio: heat, multi-material transport and full physics vocabulary run in-IDE
+- festim-studio: 1D permeation runs in-IDE with 1D mesh, materials, BCs and CSV/profile results
+
 ## [0.3.0] - 2026-11-05
 
 NukeIDE 0.3.0 unifies NukeAI behind one capability catalog, extends safe OpenMC edits to project metadata, advanced settings, and fixed-source sources, adds a parametric CAD component library, and completes a theme-and-accessibility pass across empty states, action menus, and viewers.

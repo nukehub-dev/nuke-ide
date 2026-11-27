@@ -1,0 +1,301 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * FESTIM shared widget styles.
+ *
+ * Root class `.festim-widget` establishes width containment so container
+ * queries react to the docked panel width, not the browser viewport. Only
+ * Theia theme variables are used so widgets follow the active theme.
+ */
+
+.festim-widget {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+}
+
+.festim-widget .festim-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 2;
+}
+
+.festim-widget .festim-header-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.festim-widget .festim-header-title .codicon {
+    color: var(--theia-focusBorder);
+}
+
+.festim-widget .festim-header-description {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-widget .festim-header-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.festim-widget .festim-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.festim-widget .festim-tab-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+}
+
+.festim-widget .theia-button {
+    min-width: auto !important;
+    margin-left: 0;
+    padding: 8px 16px;
+    border: 1px solid var(--theia-button-border);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    font-weight: 500;
+}
+
+.festim-widget .theia-button.primary {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+    border-color: var(--theia-button-border);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 100%);
+}
+
+.festim-widget .theia-button.primary:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground);
+    transform: translateY(-1px);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.festim-widget .theia-button.secondary {
+    background: var(--theia-button-secondaryBackground);
+    color: var(--theia-button-secondaryForeground);
+    border-color: var(--theia-button-secondaryBorder);
+}
+
+.festim-widget .theia-button.secondary:hover:not(:disabled) {
+    background: var(--theia-button-secondaryHoverBackground);
+    transform: translateY(-1px);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.festim-widget .theia-button.small {
+    padding: 5px 10px;
+    font-size: 11px;
+}
+
+.festim-widget .theia-button:disabled {
+    background: var(--theia-button-secondaryBackground);
+    color: var(--theia-descriptionForeground);
+    border-color: var(--theia-panel-border);
+    opacity: 0.75;
+    cursor: not-allowed;
+}
+
+.festim-widget :focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.festim-widget button:focus-visible,
+.festim-widget input:focus-visible,
+.festim-widget textarea:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(243, 117, 36, 0.25);
+}
+
+.festim-widget .form-hint {
+    display: block;
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+    margin-top: 4px;
+}
+
+.festim-widget .form-hint.warning-text {
+    color: var(--theia-warningForeground);
+}
+
+.festim-widget .form-hint.warning-text .codicon {
+    margin-right: 4px;
+}
+
+.festim-widget .empty-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-widget .empty-state > i {
+    font-size: 48px;
+    margin-bottom: 12px;
+    display: block;
+    opacity: 0.3;
+}
+
+.festim-widget .empty-state p {
+    margin: 0;
+    font-size: 14px;
+}
+
+.festim-widget .empty-state p + .theia-button {
+    margin-top: 16px;
+}
+
+/* Section status markers (collapsible sections): a dot plus the first
+   finding as a bordered message line. */
+.festim-widget .section-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    margin-left: 4px;
+}
+
+.festim-widget .section-status-dot.error {
+    background: var(--theia-errorForeground);
+}
+
+.festim-widget .section-status-dot.warning {
+    background: var(--theia-warningForeground);
+}
+
+.festim-widget .section-status-message {
+    font-size: 11px;
+    line-height: 1.4;
+    margin: -4px 0 10px 0;
+    padding: 6px 8px;
+    border-left: 3px solid var(--theia-errorForeground);
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-foreground);
+    border-radius: 0 4px 4px 0;
+}
+
+.festim-widget .section-status-message.warning {
+    border-left-color: var(--theia-warningForeground);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-widget .section-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.festim-widget .festim-hint {
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+    margin: 8px 0 0;
+}
+
+/* Narrow editor panels: container queries react to the widget width (Theia
+   docks are resizable) rather than the browser viewport. */
+@container (max-width: 720px) {
+    .festim-widget .festim-header {
+        align-items: flex-start;
+    }
+
+    .festim-widget .settings-section {
+        padding: 14px;
+        margin-bottom: 14px;
+    }
+
+    .festim-widget .nuke-section {
+        padding: 14px;
+        margin-bottom: 14px;
+    }
+
+    .festim-widget .festim-content {
+        padding: 14px;
+    }
+}
+
+@container (max-width: 560px) {
+    .festim-widget .festim-header {
+        padding: 10px 12px;
+    }
+
+    .festim-widget .festim-content {
+        padding: 12px;
+    }
+
+    .festim-widget .festim-header-actions {
+        margin-left: 0;
+        width: 100%;
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-widget .festim-header-actions {
+        margin-left: 0;
+        width: 100%;
+    }
+}

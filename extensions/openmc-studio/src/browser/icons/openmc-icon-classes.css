@@ -296,3 +296,21 @@
 .openmc-brand-openmc {
     --openmc-brand-mask: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2MSA2MCI+PHBhdGggZmlsbD0iYmxhY2siIGQ9Ik0zMC42MTQsMS4wMjRjLTEwLjg2NiwwLTIwLjMyNSw1Ljk5MS0yNS4yODQsMTQuODQ1aDIwLjQ5NWwxMy4xNjcsMjIuODA0bC0xMS42MDksMjAuMTFjMS4wNjIsMC4xMTksMi4xMzksMC4xOTIsMy4yMzEsMC4xOTJjMTYuMDAzLDAsMjguOTc1LTEyLjk3MiwyOC45NzUtMjguOTc2QzU5LjU4OSwxMy45OTcsNDYuNjE3LDEuMDI0LDMwLjYxNCwxLjAyNHoiLz48cGF0aCBmaWxsPSJibGFjayIgZD0iTTE2LjQxNiw1NS4yNDNoNS44MDdsOS41NjctMTYuNTdsLTkuNTY3LTE2LjU2NkgzLjA5M2wtMC42MDcsMS4wNTJDMS45NTQsMjUuMzU1LDEuNjM5LDI3LjYzOCwxLjYzOSwzMEMxLjYzOSw0MC44NCw3LjYwMyw1MC4yNzQsMTYuNDE2LDU1LjI0M3oiLz48L3N2Zz4=');
 }
+
+/* Official colored mark for the dashboard identity (openmc-dev/openmc, MIT). */
+.openmc-brand-color {
+    background-color: transparent;
+    background-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2060%2060%22%3E%3Cpath%20fill%3D%22%23A31F34%22%20d%3D%22M30.614%2C1.024c-10.866%2C0-20.325%2C5.991-25.284%2C14.845h20.495l13.167%2C22.804l-11.609%2C20.11%20c1.062%2C0.119%2C2.139%2C0.192%2C3.231%2C0.192c16.003%2C0%2C28.975-12.972%2C28.975-28.976C59.589%2C13.997%2C46.617%2C1.024%2C30.614%2C1.024z%22%2F%3E%3Cpath%20fill%3D%22%23656565%22%20d%3D%22M16.416%2C55.243h5.807l9.567-16.57l-9.567-16.566H3.093l-0.607%2C1.052C1.954%2C25.355%2C1.639%2C27.638%2C1.639%2C30%20C1.639%2C40.84%2C7.603%2C50.274%2C16.416%2C55.243z%22%2F%3E%3C%2Fsvg%3E');
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: contain;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+body.theia-dark .openmc-brand-color {
+    background-color: currentColor;
+    background-image: none;
+    -webkit-mask-image: var(--openmc-brand-mask);
+    mask-image: var(--openmc-brand-mask);
+}

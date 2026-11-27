@@ -1,0 +1,119 @@
+# Getting Started with Nuke FESTIM
+
+This guide walks through installing Nuke FESTIM and running your first 1D permeation case end to end: mesh, material, species and boundary conditions, solver settings, then a run with inventory CSVs and a `model.py` preview.
+
+---
+
+## Prerequisites
+
+- NukeIDE with Nuke Core enabled (Python environment detection and health checks).
+- A Python environment with the FESTIM stack. FESTIM runs on FEniCSx (DOLFINx) and MPI:
+
+  | Package      | Notes                                                             |
+  | ------------ | ----------------------------------------------------------------- |
+  | `dolfinx`    | FEniCSx solver stack (`fenics-dolfinx`); conda-forge build        |
+  | `festim`     | Hydrogen/tritium transport API that runs the generated `model.py` |
+  | `scifem`     | FENiCSx finite-element helpers                                    |
+  | `io4dolfinx` | Field-file writer (`.vtkhdf` output)                              |
+  | `h5py` (MPI) | MPI-enabled build required for the field-file writer              |
+  | `tqdm`       | Progress-bar backing                                              |
+
+  Select the environment in Nuke Core (**Nuke: Switch Environment**), with **Tools → FESTIM Studio → Environment → Select Python Environment...**, from the **Environment** card in Results, or from the Nuke environment item in the status bar while the dashboard is open. The card also reports missing packages and offers **Install packages**, and it re-checks the new interpreter before Run re-enables. The dashboard resolves the interpreter through Nuke Core and never hard-codes one; a run reports a missing environment instead of failing silently.
+
+---
+
+## Open the FESTIM dashboard
+
+1. Open the **Command Palette** (`Ctrl+Shift+P`).
+2. Run **`nuke.festim.openDashboard`** (`Open FESTIM Dashboard`), or choose **Tools → FESTIM Studio → Open Dashboard**.
+3. The dashboard opens in the main area. With no project loaded it shows the empty state and the **Starter templates** gallery:
+
+   - Title: **No FESTIM project**
+   - Actions: **Browse templates**, **Open project**
+   - Cards: **1D TDS**, **Monoblock permeation**, **ARC blanket**, **Permeator probe**, **3D layered component**
+
+Hover and focus hints use shared tooltips; the dashboard scrolls natively, collapses tab labels to icon-only in narrow panels, and wraps the tab row so Results stays reachable.
+
+---
+
+## Create a project and Save As
+
+Choose **Tools → FESTIM Studio → New Project** or run **`nuke.festim.newProject`**. The New Project dialog opens with **Blank project** selected by default and the five starter templates beside it. Pick a card, set the project name and any template parameters, then choose **Create Project**. The dashboard opens the template on the Results tab (or Mesh for a blank project). Save it with **`nuke.festim.saveProject`** / **Tools → FESTIM Studio → Save Project**; the run working directory follows the saved file. The dashboard then shows thirteen tabs: **Mesh**, **Materials**, **Species & Reactions**, **Sources & ICs**, **Boundary Conditions**, **Drift**, **Temperature & Heat**, **Enclosures**, **Interfaces**, **Manifolds**, **Settings**, **Exports**, and **Results**. See [Simulation Dashboard](simulation-dashboard.md) for the tab-by-tab walkthrough. Enclosures, interfaces, and manifolds belong to the discontinuous (multi-domain) family and need dolfinx ≥ 0.11.
+
+The five starter templates open already validated (the 1D cases are pinned to the FESTIM source commit with `FESTIM_TEMPLATE_REF`): **1D TDS** (tungsten wall with a trap, a 0.1 K/s ramp, and a desorption-flux export), **Monoblock permeation** (tungsten over EUROFER97), **ARC blanket** (cylindrical PbLi), **Permeator probe** (steady spherical pebble), and **3D layered component** (bundled tetrahedral slab with tagged front/back surfaces). The picker edits the numeric parameters of the 1D cards before creation; the 3D card copies its bundled mesh into `<workspace>/festim-meshes/cad-component-3d/` when created. The dashboard edits every result just like any other case.
+
+![FESTIM New Project dialog with the blank card and the five validated starter templates](images/festim-templates.png)
+
+---
+
+## Rename, validate, and run
+
+- Hover or click the project name in the header, then click the pencil. The inline form edits both the name and description; Enter saves, Escape cancels. The Theia tab title follows the project name and dirty state.
+- The header icons save (disk), open a project (folder), and start a new project (plus). Validate, Run, and Stop also appear in the widget's tab-bar toolbar while the dashboard is active, and in the Results Run panel.
+- Open **Results** and use the Run panel actions: **Validate** checks the case, then **Save & Run** writes the project and `model.py` and starts the serial solver. **Stop** appears while a job is active.
+- The same **Validate** action renders the full findings list with severities and fixes, and reports the error/warning counts.
+
+![FESTIM Results tab with the environment card, setup checklist, and serial run controls](images/festim-results.png)
+
+---
+
+## First 1D permeation case (tungsten walkthrough)
+
+The walkthrough below is the smallest runnable 1D permeation job — a millimetre-thick tungsten wall with hydrogen on one side and vacuum on the other.
+
+1. **Mesh.** Keep **Cartesian**, apply the **Uniform** preset over `0` to `0.001` m with 100 vertices, add one **Volume** (material `Tungsten`) and two **Surfaces** (left at `0`, right at `0.001`).
+2. **Materials.** Add `Tungsten`, set `D_0 = 1e-7` m²/s and `E_D = 0.5` eV, law **Sievert** with `K_S_0 = 1e24` m⁻³ Pa⁻⁰·⁵ and `E_K_S = 0.25` eV. (Or pick a curated fusion material from the **Fusion library** dialog.)
+3. **Species & Reactions.** Add species `H` (mobile); add a **Trap** on `H` for the TDS-style inventory holdup (immobile + implicit + Arrhenius triplet).
+4. **Sources & ICs.** Add a **Particle source** of `0` particles/m³/s (or an implantation Gaussian).
+5. **Boundary Conditions.** Add **Fixed concentration** `1e20` atoms/m³ on the left surface and **Particle flux** `0` on the right surface.
+6. **Temperature & Heat.** Keep the **Constant** temperature at `573` K.
+7. **Settings.** Keep `atol = 1e10`, `rtol = 1e-10`, `maxIterations = 30`; enable **Transient**, set **Final time** to `3600` s and the stepsize initial value to `1` s.
+8. **Exports / Results.** Add **TotalVolume** and **Profile1DExport** in Exports, then open **Results**, choose **Validate**, fix any error findings, and choose **Save & Run**. The log tail streams into the panel, the inventory CSV charts below, and the **model.py preview** shows the generated script with **Copy**; **Export model.py** downloads it.
+
+See [Coverage and Limitations](coverage.md) for exactly which FESTIM classes the dashboard authors and which stay outside it.
+
+---
+
+## View 3D field results
+
+FESTIM solves 1D, 2D, and 3D domains. For a 3D case, mesh the component volume in nuke-cad (volume + facet XDMF with 1-based tags), pick **MeshFromXDMF** in the Mesh tab, add a `SpeciesExport`/`TemperatureExport` with the `vtkhdf`, `xdmf`, or `vtx` format in Exports, and run. After the run, click the field-file chip in the Results **Artifacts** row; the native VTK viewer converts the file and renders it, with **Color by → Point: `H`** (or the exported species) for the concentration field. Temporal files show their latest step. A FESTIM case is a material volume such as a monoblock, blanket module, or first-wall tile — not a whole tokamak or stellarator assembly.
+
+---
+
+## Open a project file
+
+Choose **Tools → FESTIM Studio → Open Project...** or open a `*.nuke-festim` file from the Explorer. The open handler parses the file, migrates and normalizes it to the current schema, publishes the active case for AI capabilities, and reveals the dashboard.
+
+---
+
+## Project commands
+
+| Command                   | ID                              | What it does today                                        |
+| ------------------------- | ------------------------------- | --------------------------------------------------------- |
+| New FESTIM Project        | `nuke.festim.newProject`        | Opens the template picker and creates the project state   |
+| Open FESTIM Project...    | `nuke.festim.openProject`       | Prompts for a `.nuke-festim` file and loads it            |
+| Save FESTIM Project       | `nuke.festim.saveProject`       | Saves to the current path, or prompts for one             |
+| Save FESTIM Project As... | `nuke.festim.saveProjectAs`     | Saves under a new path                                    |
+| Import CAD Mesh...        | `nuke.festim.importCadMeshFile` | Opens a `.festim-mesh.json` handoff and builds a scaffold |
+| Generate model.py         | `nuke.festim.generateModelPy`   | Writes `model.py` next to the project file                |
+| Validate FESTIM Case      | `nuke.festim.validateCase`      | Runs the backend validator without starting the solver    |
+| Run FESTIM Case           | `nuke.festim.runCase`           | Generates and runs the case serially                      |
+| Stop FESTIM Case          | `nuke.festim.stopCase`          | Cancels the active backend job                            |
+| Open FESTIM Dashboard     | `nuke.festim.openDashboard`     | Reveals the dashboard                                     |
+| Preview model.py          | `nuke.festim.openModelPy`       | Reveals the dashboard on the Results tab                  |
+
+All eleven are also listed in the Nuke Tools sidebar under **FESTIM Studio**; the three environment commands sit under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
+
+---
+
+## Ask NukeAI
+
+When a workspace is open and a case is loaded, NukeAI can inspect and edit it through these tools. **Validate FESTIM Case**, **Explain FESTIM Run**, **Diagnose FESTIM Case**, and **Diagnose FESTIM Run** also appear in the Nuke Tools sidebar under **NukeAI**, next to the CAD and OpenMC actions:
+
+- `nuke_festim_summarizeCase` — active path, input counts, mesh, materials, species, and solver settings. Call this first; never guess an id.
+- `nuke_festim_validateCase` — schema and semantic findings with fixes.
+- `nuke_festim_getRunStatus` — run state and a bounded log tail (never starts a run).
+- `nuke_festim_diagnoseRun` — SNES log triage with dt/mesh and absolute-tolerance guidance.
+- `nuke_festim_previewMaterialChange` / `nuke_festim_applyMaterialChange` (`previewSpeciesChange`, `previewBcChange`, `previewSettingsChange`, `previewMeshChange`, `previewEnclosureChange` and their applies) — preview a diff, confirm, and apply with undo. The generic pair (`previewFestimChange` with a `scope`) routes the same scopes.
+
+Paths must be absolute and inside the workspace. The model never authors raw `model.py`, shell commands, or solver files.

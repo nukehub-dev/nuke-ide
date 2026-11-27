@@ -219,6 +219,12 @@ When the geometry service runs a script build it writes several files beside
 | `model.regions.json`      | Named volumes, materials, surfaces, and mesh sizes |
 | `model.mesh.report.json`  | Mesh quality metrics                               |
 
+### Mesh for FESTIM
+
+**Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
+
+The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
+
 ### Meshing engines
 
 FEM volume meshing defaults to gmsh (HXT tetrahedral algorithm). Passing

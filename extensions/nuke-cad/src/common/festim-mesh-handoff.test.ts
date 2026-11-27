@@ -1,0 +1,112 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// 3. Neither the name of the copyright holder nor the names of its
+//    contributors may be used to endorse or promote products derived from
+//    this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it } from 'vitest';
+import type { GeometryBuildResult, MeshQualityReport } from './nuke-cad-protocol';
+import { buildFestimMeshHandoff, festimLengthScale } from './festim-mesh-handoff';
+
+const REPORT: MeshQualityReport = {
+    elementCount: 128,
+    nodeCount: 64,
+    elementTypes: { tetra: 128 },
+    blocks: [{ name: 'armour', elementCount: 64, dimension: 3 }],
+    volumeTags: { armour: 1, substrate: 2 },
+    facetTags: { inlet: 1, outlet: 2 },
+    xdmf: {
+        meshName: 'Grid',
+        volumeTagName: 'Grid',
+        facetTagName: 'Grid',
+        volumeXdmf: '/work/component.xdmf',
+        volumeH5: '/work/component.h5',
+        facetXdmf: '/work/component.facet.xdmf',
+        facetH5: '/work/component.facet.h5'
+    },
+    quality: {
+        minDihedralDeg: 20,
+        maxDihedralDeg: 140,
+        minAspectRatio: 1.1,
+        maxAspectRatio: 4.2,
+        meanAspectRatio: 2.1
+    }
+};
+
+const BUILD: GeometryBuildResult = {
+    success: true,
+    solidCount: 2,
+    meshSuccess: true,
+    xdmfPath: '/work/component.xdmf',
+    facetXdmfPath: '/work/component.facet.xdmf',
+    meshReport: REPORT
+};
+
+describe('buildFestimMeshHandoff', () => {
+    it('builds a payload from the XDMF pair and tag report', () => {
+        const result = buildFestimMeshHandoff('/work/component.nuke-cad', BUILD);
+        expect(result.error).toBeUndefined();
+        expect(result.handoff).toEqual({
+            version: 1,
+            sourceDocument: '/work/component.nuke-cad',
+            volumeFile: '/work/component.xdmf',
+            facetFile: '/work/component.facet.xdmf',
+            meshName: 'Grid',
+            volumeMeshtagsName: 'Grid',
+            surfaceMeshtagsName: 'Grid',
+            volumeTags: { armour: 1, substrate: 2 },
+            facetTags: { inlet: 1, outlet: 2 },
+            meshDimension: 3,
+            coordinateSystem: 'cartesian'
+        });
+    });
+
+    it('reports a failed build, mesh failure, or missing XDMF output', () => {
+        expect(buildFestimMeshHandoff(undefined, { ...BUILD, success: false, error: 'no solids' }).error).toBe('no solids');
+        expect(buildFestimMeshHandoff(undefined, { ...BUILD, meshSuccess: false, meshError: 'mesher failed' }).error).toBe('mesher failed');
+        expect(
+            buildFestimMeshHandoff(undefined, {
+                ...BUILD,
+                xdmfPath: undefined,
+                meshReport: { ...REPORT, xdmf: undefined }
+            }).error
+        ).toContain('XDMF');
+    });
+});
+
+describe('festimLengthScale', () => {
+    it('maps document units to metres', () => {
+        expect(festimLengthScale('mm')).toBe(0.001);
+        expect(festimLengthScale('cm')).toBe(0.01);
+        expect(festimLengthScale('m')).toBe(1);
+    });
+
+    it('defaults unitless documents and scripts to the centimetre convention', () => {
+        expect(festimLengthScale(undefined)).toBe(0.01);
+    });
+});

@@ -16,6 +16,7 @@ nuke-ide/
 │   ├── nuke-ai/           # AI runtime and capability-backed tools
 │   ├── nuke-visualizer/   # 3D/2D visualization framework
 │   ├── openmc-studio/     # No-code OpenMC simulation workspace
+│   ├── festim-studio/     # No-code FESTIM hydrogen transport workbench
 │   ├── nuke-cad/          # Parametric CAD / meshing / FEM
 │   ├── nuke-essentials/   # Common UI components and commands
 │   ├── nuke-sysmon/       # System monitoring

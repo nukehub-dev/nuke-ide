@@ -1,0 +1,1113 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/**
+ * FESTIM dashboard widget.
+ *
+ * Single dashboard for full-physics cases: Mesh, Materials, Species &
+ * Reactions, Sources & ICs, Boundary Conditions, Temperature & Heat,
+ * Enclosures, Interfaces, Manifolds, Settings, Exports, and Results tabs
+ * over the shared state manager. The widget never solves physics; generation
+ * and runs go through the frontend service, and every edit commits a state
+ * copy through the state manager.
+ *
+ * @module festim-studio/browser/widgets/festim-dashboard
+ */
+
+import * as React from '@theia/core/shared/react';
+import * as path from 'path';
+import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
+import { BinaryBuffer } from '@theia/core/lib/common/buffer';
+import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
+import { OpenerService } from '@theia/core/lib/browser/opener-service';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { CommandRegistry } from '@theia/core/lib/common/command';
+import { URI } from '@theia/core/lib/common/uri';
+import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
+import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, isNukeCadMeshHandoff, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
+import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
+import { NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { FestimProjectFile, FestimState, FestimValidationResult, validateFestimState } from '../../../common/festim-state-schema';
+import { migrateProjectFile } from '../../../common/festim-state-migration';
+import {
+    CAD_3D_TEMPLATE_MESH_DIRECTORY,
+    FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
+    FestimProjectTemplateType
+} from '../../../common/project-templates';
+import { CAD_COMPONENT_3D_MESH_FILES } from '../../../common/cad-component-3d-mesh';
+import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
+import { FestimActiveCase } from '../../capabilities/festim-capabilities';
+import { FestimStateManager } from '../../festim-state-manager';
+import { FestimEnvironmentService } from '../../festim-environment-service';
+import { FestimFrontendService } from '../../festim-frontend-service';
+import { FESTIM_DASHBOARD_TABS, FestimDashboardTabId } from './tabs/tab-registry';
+import { MeshTab } from './tabs/mesh-tab';
+import { MaterialsTab } from './tabs/materials-tab';
+import { SpeciesReactionsTab } from './tabs/species-reactions-tab';
+import { SourcesIcsTab } from './tabs/sources-ics-tab';
+import { BoundaryConditionsTab } from './tabs/boundary-conditions-tab';
+import { DriftTab } from './tabs/drift-tab';
+import { TemperatureHeatTab } from './tabs/temperature-heat-tab';
+import { EnclosuresTab } from './tabs/enclosures-tab';
+import { InterfacesTab } from './tabs/interfaces-tab';
+import { ManifoldsTab } from './tabs/manifolds-tab';
+import { SettingsTab } from './tabs/settings-tab';
+import { ExportsTab } from './tabs/exports-tab';
+import { ResultsTab, ResultsTabHandle } from './tabs/results-tab';
+import { NewProjectDialog, NewProjectRequest, buildNewProjectState } from '../new-project/new-project-dialog';
+import '../../icons/festim-icon-classes.css';
+import '../shared/festim-widget.css';
+import './festim-dashboard.css';
+import '../new-project/new-project.css';
+
+@injectable()
+export class FestimDashboardWidget extends ReactWidget {
+    static readonly ID = 'festim-studio-dashboard';
+    static readonly LABEL = 'FESTIM Studio';
+
+    @inject(MessageService)
+    protected readonly messageService: MessageService;
+
+    @inject(WidgetManager)
+    protected readonly widgetManager: WidgetManager;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
+
+    @inject(FestimActiveCase)
+    protected readonly activeCase: FestimActiveCase;
+
+    @inject(FestimStateManager)
+    protected readonly stateManager: FestimStateManager;
+
+    @inject(FestimFrontendService)
+    protected readonly frontendService: FestimFrontendService;
+
+    @inject(FestimEnvironmentService)
+    protected readonly environmentService: FestimEnvironmentService;
+
+    @inject(NukeContextActionRegistry)
+    protected readonly contextActions: NukeContextActionRegistry;
+
+    @inject(CommandRegistry)
+    protected readonly commands: CommandRegistry;
+
+    @inject(FileService)
+    protected readonly fileService: FileService;
+
+    @inject(OpenerService)
+    protected readonly openerService!: OpenerService;
+
+    @inject(FileDialogService)
+    protected readonly fileDialogService: FileDialogService;
+
+    @inject(WorkspaceService)
+    protected readonly workspaceService: WorkspaceService;
+
+    @inject(NukeCoreStatusBarVisibility)
+    protected readonly statusBarVisibility: NukeCoreStatusBarVisibilityService;
+
+    /** Environment status-bar claim held while the dashboard is visible. */
+    private statusBarVisibilityHandle?: { dispose: () => void };
+
+    private activeTab: FestimDashboardTabId = 'mesh';
+    /** New-project template picker visibility. */
+    private showNewProjectDialog = false;
+    /** Whether the quick-start guide was dismissed for this session. */
+    private quickStartDismissed = false;
+    /** Inline project-name editing state. */
+    private editingProjectName = false;
+    private projectNameDraft = '';
+    private projectDescriptionDraft = '';
+    /** Whether a FESTIM job is running; header actions sync to it. */
+    private runActive = false;
+    /** Signature of the validation findings the user dismissed; a different signature re-shows the banner. */
+    private dismissedFindingsSignature?: string;
+    /** Scroll container for tab content; switching tabs resets it to the top. */
+    private readonly tabContentRef = React.createRef<HTMLDivElement>();
+    /** Results tab handle used by the tab-bar toolbar commands. */
+    private readonly resultsRef = React.createRef<ResultsTabHandle>();
+
+    constructor() {
+        super();
+        this.scrollOptions = undefined;
+    }
+
+    @postConstruct()
+    protected init(): void {
+        this.id = FestimDashboardWidget.ID;
+        this.title.label = FestimDashboardWidget.LABEL;
+        this.title.closable = true;
+        this.title.iconClass = 'nuke-domain-icon-festim';
+        void this.environmentService.initialize();
+        this.toDispose.push(
+            this.activeCase.onDidChange(() => {
+                this.updateTitle();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onStateChange(() => {
+                this.updateTitle();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onStateReload(() => {
+                this.updateTitle();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onProjectPathChange(() => {
+                this.updateTitle();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onDirtyChange(() => {
+                this.updateTitle();
+                this.update();
+            })
+        );
+        this.updateTitle();
+        this.update();
+    }
+
+    /** Mirror the project name and dirty state into the Theia tab title. */
+    private updateTitle(): void {
+        const activeCasePath = this.stateManager.projectPath ?? this.activeCase.activeCasePath;
+        const label =
+            !this.stateManager.hasProject && activeCasePath === undefined
+                ? FestimDashboardWidget.LABEL
+                : `${this.stateManager.isDirty ? '● ' : ''}${
+                      this.stateManager.getState().metadata.name?.trim() || 'Untitled FESTIM Project'
+                  }`;
+        if (this.title.label !== label) {
+            this.title.label = label;
+        }
+    }
+
+    /**
+     * Keep the Nuke Core environment status bar visible while the dashboard is
+     * on screen. In the default `auto` mode it hides once Python is configured,
+     * so a FESTIM user would otherwise lose the click-to-switch environment
+     * affordance.
+     */
+    protected onAfterShow(msg: any): void {
+        super.onAfterShow(msg);
+        this.statusBarVisibilityHandle?.dispose();
+        this.statusBarVisibilityHandle = this.statusBarVisibility.requestVisibility('festim-studio');
+    }
+
+    /** Release the status-bar claim when the dashboard is hidden. */
+    protected onBeforeHide(msg: any): void {
+        this.statusBarVisibilityHandle?.dispose();
+        this.statusBarVisibilityHandle = undefined;
+        super.onBeforeHide(msg);
+    }
+
+    /** Release the status-bar claim if the widget is disposed while visible. */
+    dispose(): void {
+        this.statusBarVisibilityHandle?.dispose();
+        this.statusBarVisibilityHandle = undefined;
+        super.dispose();
+    }
+
+    /** Open the New Project template picker. */
+    public openNewProjectDialog(): void {
+        this.showNewProjectDialog = true;
+        this.update();
+    }
+
+    /** Close the New Project template picker without creating anything. */
+    public closeNewProjectDialog(): void {
+        this.showNewProjectDialog = false;
+        this.update();
+    }
+
+    /** Activate one dashboard tab. */
+    public showTab(tabId: FestimDashboardTabId): void {
+        this.activeTab = tabId;
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /** Whether a FESTIM job is active; drives tab-bar toolbar enablement. */
+    get isSimulationRunning(): boolean {
+        return this.runActive;
+    }
+
+    /** Start the active case from the tab-bar toolbar. */
+    public runSimulation(): Promise<void> {
+        return this.invokeResultsAction('run');
+    }
+
+    /** Stop the active case from the tab-bar toolbar. */
+    public stopSimulation(): Promise<void> {
+        return this.invokeResultsAction('stop');
+    }
+
+    /** Validate the active case from the tab-bar toolbar. */
+    public validateModel(): Promise<void> {
+        return this.invokeResultsAction('validate');
+    }
+
+    /**
+     * Reveal Results when needed, then call the matching Results-tab action.
+     * The handle is registered by the forwardRef Results tab after its first
+     * render, so a toolbar click from an authoring tab waits one frame.
+     */
+    private async invokeResultsAction(action: 'run' | 'stop' | 'validate'): Promise<void> {
+        if (this.activeTab !== 'results') {
+            this.showTab('results');
+        }
+        if (this.resultsRef.current == null) {
+            await this.waitForResultsHandle();
+        }
+        const handle = this.resultsRef.current;
+        if (handle == null) {
+            await this.messageService.warn('Open the FESTIM dashboard before running a case.', { timeout: 4000 });
+            return;
+        }
+        if (action === 'run') {
+            void handle.saveAndRun().catch((error: unknown) => {
+                const message = error instanceof Error ? error.message : String(error);
+                void this.messageService.error(`Could not start the FESTIM run: ${message}`);
+            });
+        } else if (action === 'stop') {
+            await handle.stop();
+        } else {
+            await handle.validate();
+        }
+    }
+
+    /** Wait for the Results tab to register its imperative handle. */
+    private waitForResultsHandle(): Promise<void> {
+        return new Promise<void>((resolve) => {
+            let attempts = 0;
+            const poll = (): void => {
+                if (this.resultsRef.current != null || attempts >= 10) {
+                    resolve();
+                    return;
+                }
+                attempts += 1;
+                window.requestAnimationFrame(poll);
+            };
+            window.requestAnimationFrame(poll);
+        });
+    }
+
+    /** Start inline project name and description editing. */
+    private startRenameProject(): void {
+        if (!this.stateManager.hasProject) {
+            return;
+        }
+        const metadata = this.stateManager.getState().metadata;
+        this.projectNameDraft = metadata.name;
+        this.projectDescriptionDraft = metadata.description ?? '';
+        this.editingProjectName = true;
+        this.update();
+    }
+
+    /** Commit the edited project name and description. */
+    private commitProjectName(): void {
+        if (!this.editingProjectName) {
+            return;
+        }
+        const name = this.projectNameDraft.trim();
+        if (name.length > 0) {
+            const description = this.projectDescriptionDraft.trim();
+            this.stateManager.updateMetadata({
+                name,
+                description: description.length > 0 ? description : undefined
+            });
+        }
+        this.editingProjectName = false;
+        this.update();
+    }
+
+    /** Cancel inline project editing. */
+    private cancelRenameProject(): void {
+        this.editingProjectName = false;
+        this.projectNameDraft = '';
+        this.projectDescriptionDraft = '';
+        this.update();
+    }
+
+    /** Create the picked template, reveal the dashboard, and start on a useful tab. */
+    public async createProjectFromTemplate(request: NewProjectRequest): Promise<void> {
+        let state: FestimState;
+        if (request.templateId === 'cad-component-3d') {
+            const roots = this.workspaceService.tryGetRoots();
+            if (roots.length === 0) {
+                await this.messageService.error('Open a workspace folder before creating the 3D template; its mesh is copied there.', {
+                    timeout: 6000
+                });
+                return;
+            }
+            const meshDirectory = roots[0].resource.resolve(CAD_3D_TEMPLATE_MESH_DIRECTORY);
+            try {
+                await this.fileService.createFolder(meshDirectory);
+            } catch {
+                // The folder may already exist from a previous creation.
+            }
+            try {
+                for (const [name, payload] of Object.entries(CAD_COMPONENT_3D_MESH_FILES)) {
+                    const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
+                    await this.fileService.writeFile(meshDirectory.resolve(name), BinaryBuffer.wrap(bytes));
+                }
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                await this.messageService.error(`Could not materialize the 3D template mesh: ${message}`, { timeout: 6000 });
+                return;
+            }
+            state = buildNewProjectState(request);
+            const mesh = state.mesh[0];
+            if (mesh !== undefined) {
+                mesh.volumeFile = meshDirectory.resolve('volume.xdmf').path.toString();
+                mesh.facetFile = meshDirectory.resolve('facet.xdmf').path.toString();
+            }
+        } else {
+            state = buildNewProjectState(request);
+        }
+        this.activeCase.clear();
+        this.stateManager.startProject(state);
+        this.activeTab = request.templateId === 'blank' ? 'mesh' : 'results';
+        this.showNewProjectDialog = false;
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        void this.messageService.info(`Created ${request.name} from the ${request.templateId} template`, { timeout: 3000 });
+    }
+
+    /**
+     * Open a new FESTIM project scaffold from a CAD mesh handoff.
+     *
+     * The payload comes from nuke-cad's "Mesh for FESTIM" action or from a
+     * `<stem>.festim-mesh.json` manifest opened with "Import CAD Mesh...".
+     * Returns non-fatal caveats for the caller to surface.
+     */
+    public async importCadMesh(handoff: NukeCadMeshHandoff): Promise<readonly string[] | undefined> {
+        if (this.stateManager.hasProject && this.stateManager.isDirty) {
+            if (this.stateManager.projectPath === undefined) {
+                if (!window.confirm('The current unsaved FESTIM project will be replaced by the CAD mesh project. Continue?')) {
+                    return undefined;
+                }
+            } else if ((await this.saveProject()) === undefined) {
+                return undefined;
+            }
+        }
+        const { state, warnings } = buildFestimCadMeshProject(handoff);
+        this.activeCase.clear();
+        this.stateManager.startProject(state);
+        this.activeTab = 'mesh';
+        this.showNewProjectDialog = false;
+        this.quickStartDismissed = false;
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        const volumeName = handoff.volumeFile.split(/[\\/]/).pop() ?? handoff.volumeFile;
+        void this.messageService.info(`Opened a FESTIM project from ${volumeName}. Assign materials and boundary conditions.`, {
+            timeout: 5000
+        });
+        for (const warning of warnings) {
+            void this.messageService.warn(warning, { timeout: 6000 });
+        }
+        return warnings;
+    }
+
+    /** Pick and import a `<stem>.festim-mesh.json` manifest written by nuke-cad. */
+    public async importCadMeshFile(): Promise<void> {
+        const uri = await this.fileDialogService.showOpenDialog({
+            title: 'Import CAD Mesh Handoff',
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters: {
+                'FESTIM Mesh Handoff': ['json'],
+                'All Files': ['*']
+            }
+        });
+        if (uri === undefined) {
+            return;
+        }
+        try {
+            const content = await this.fileService.readFile(uri);
+            const parsed: unknown = JSON.parse(content.value.toString());
+            if (!isNukeCadMeshHandoff(parsed)) {
+                await this.messageService.error(
+                    `${uri.path.base} is not a FESTIM mesh handoff manifest. Use "Mesh for FESTIM" in nuke-cad first.`,
+                    { timeout: 6000 }
+                );
+                return;
+            }
+            await this.importCadMesh(parsed);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Failed to import the CAD mesh handoff: ${message}`, { timeout: 6000 });
+        }
+    }
+
+    /** Run nuke-cad's "Mesh for FESTIM" action on the active CAD document. */
+    public async meshActiveCadDocument(): Promise<void> {
+        try {
+            await this.commands.executeCommand(NUKE_CAD_MESH_FOR_FESTIM_COMMAND);
+        } catch {
+            await this.messageService.warn('Open a CAD document in nuke-cad first; the CAD extension provides "Mesh for FESTIM (XDMF)".', {
+                timeout: 6000
+            });
+        }
+    }
+
+    /** Open a `.nuke-festim` project through a file dialog. */
+    public async openProject(): Promise<void> {
+        const props: OpenFileDialogProps = {
+            title: 'Open FESTIM Project',
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters: {
+                'FESTIM Project': ['nuke-festim'],
+                'All Files': ['*']
+            }
+        };
+        const uri = await this.fileDialogService.showOpenDialog(props);
+        if (uri === undefined) {
+            return;
+        }
+        try {
+            const content = await this.fileService.readFile(uri);
+            const parsed = JSON.parse(content.value.toString()) as FestimProjectFile;
+            const migrated = migrateProjectFile(parsed);
+            this.stateManager.setState(migrated.project.state, false);
+            this.stateManager.setProjectPath(uri.path.toString());
+            this.stateManager.markClean();
+            this.activeCase.setActiveCasePath(uri.path.toString());
+            this.update();
+            this.showTab('mesh');
+            for (const warning of migrated.warnings ?? []) {
+                await this.messageService.warn(warning, { timeout: 5000 });
+            }
+            await this.messageService.info(`Opened FESTIM project: ${migrated.project.state.metadata?.name ?? 'Untitled'}`, {
+                timeout: 3000
+            });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Failed to open FESTIM project: ${message}`, { timeout: 5000 });
+        }
+    }
+
+    /** Save to the current project path, or prompt for one when unsaved. */
+    public async saveProject(): Promise<string | undefined> {
+        const projectPath = this.stateManager.projectPath;
+        if (projectPath === undefined) {
+            return this.saveProjectAs();
+        }
+        return this.writeProject(new URI(projectPath));
+    }
+
+    /**
+     * Save an unsaved project into the workspace root for a one-click Save & Run.
+     * Explicit Save/Save As still prompt; this path exists so the runner never
+     * waits on a file dialog after the user already asked to run.
+     */
+    public async saveProjectForRun(): Promise<string | undefined> {
+        const projectPath = this.stateManager.projectPath;
+        if (projectPath !== undefined) {
+            return this.writeProject(new URI(projectPath));
+        }
+        const roots = this.workspaceService.tryGetRoots();
+        if (roots.length === 0) {
+            await this.messageService.warn('Open a workspace folder before running; the project needs a save location.', {
+                timeout: 5000
+            });
+            return undefined;
+        }
+        const rawName = this.stateManager.getState().metadata.name || 'festim-project';
+        const base =
+            rawName
+                .replace(/[^a-zA-Z0-9-_. ]+/g, '-')
+                .trim()
+                .replace(/\s+/g, '-')
+                .replace(/^-+|-+$/g, '') || 'festim-project';
+        // Do not probe the filesystem first: `FileService.exists` can wait on a
+        // cold workspace provider, while `writeFile` is the operation we need.
+        // Save & Run is for a new unsaved case, so use a short timestamp suffix
+        // to avoid replacing an existing project with the same display name.
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+        const uri = roots[0].resource.resolve(`${base}-${stamp}.nuke-festim`);
+        return this.writeProject(uri);
+    }
+
+    /** Prompt for a project path and save. */
+    public async saveProjectAs(): Promise<string | undefined> {
+        const name = this.stateManager.getState().metadata.name || 'Untitled FESTIM Project';
+        const inputValue = name.toLowerCase().endsWith('.nuke-festim') ? name : `${name}.nuke-festim`;
+        const props: SaveFileDialogProps = {
+            title: 'Save FESTIM Project',
+            inputValue
+        };
+        const uri = await this.fileDialogService.showSaveDialog(props);
+        if (uri === undefined) {
+            return undefined;
+        }
+        const projectUri = uri.path.ext === '.nuke-festim' ? uri : uri.withPath(`${uri.path.toString()}.nuke-festim`);
+        return this.writeProject(projectUri);
+    }
+
+    /**
+     * Open a run artifact through the standard opener chain. Field files
+     * (`.xdmf`/`.xmf`/`.vtkhdf`/`.bp`) are claimed by the native VTK viewer;
+     * everything else opens in its default editor.
+     */
+    public async openArtifact(file: string): Promise<void> {
+        try {
+            const uri = new URI(file);
+            const opener = await this.openerService.getOpener(uri);
+            await opener.open(uri);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Failed to open ${path.basename(file)}: ${message}`, { timeout: 5000 });
+        }
+    }
+
+    /** Serialize the current state to a `.nuke-festim` file via the backend. */
+    private async writeProject(uri: URI): Promise<string | undefined> {
+        try {
+            const result = await this.frontendService.saveProject({
+                projectPath: uri.path.toString(),
+                state: this.stateManager.getState()
+            });
+            if (!result.success) {
+                throw new Error(result.error ?? 'Project could not be written.');
+            }
+            this.stateManager.setProjectPath(uri.path.toString());
+            this.stateManager.markClean();
+            this.activeCase.setActiveCasePath(uri.path.toString());
+            this.update();
+            // Notify without blocking Save & Run: the run starts as soon as the
+            // file is written, not after the toast resolves.
+            void this.messageService.info(`Saved FESTIM project: ${this.stateManager.getState().metadata.name}`, {
+                timeout: 3000
+            });
+            return uri.path.toString();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Failed to save FESTIM project: ${message}`, { timeout: 5000 });
+            return undefined;
+        }
+    }
+
+    /** Signature identifying the current validation findings for the banner. */
+    private findingsSignature(result: FestimValidationResult): string {
+        return `${result.summary.errors}:${result.summary.warnings}:${result.summary.info}:${result.issues
+            .map((issue) => `${issue.code ?? ''}|${issue.message}`)
+            .join(';')}`;
+    }
+
+    /** Dismiss the validation banner until the findings change. */
+    private dismissFindings(result: FestimValidationResult): void {
+        this.dismissedFindingsSignature = this.findingsSignature(result);
+        this.update();
+    }
+
+    private commitState(next: Parameters<FestimStateManager['setState']>[0]): void {
+        // `setState` fires `onStateReload`, which schedules the dashboard update.
+        this.stateManager.setState(next);
+    }
+
+    protected render(): React.ReactNode {
+        const activeCasePath = this.stateManager.projectPath ?? this.activeCase.activeCasePath;
+        const hasProject = this.stateManager.hasProject || activeCasePath !== undefined;
+        const state = this.stateManager.getState();
+        const validation = hasProject ? validateFestimState(state) : undefined;
+        const projectDirectory = this.stateManager.projectPath !== undefined ? path.dirname(this.stateManager.projectPath) : undefined;
+
+        return (
+            <div className="festim-widget festim-dashboard">
+                <div className="festim-header openmc-header">
+                    <div className="header-info">
+                        {hasProject && (
+                            <span className="festim-eyebrow">
+                                <span className="festim-brand-color" aria-hidden="true" />
+                                FESTIM Studio
+                            </span>
+                        )}
+                        <div className="festim-project-title-row">
+                            {this.editingProjectName ? (
+                                <div className="festim-project-edit">
+                                    <div className="festim-project-edit-row">
+                                        <input
+                                            className="theia-input festim-project-name-input"
+                                            autoFocus
+                                            aria-label="Project name"
+                                            value={this.projectNameDraft}
+                                            onChange={(event) => {
+                                                this.projectNameDraft = event.target.value;
+                                                this.update();
+                                            }}
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Enter') {
+                                                    event.preventDefault();
+                                                    this.commitProjectName();
+                                                } else if (event.key === 'Escape') {
+                                                    event.preventDefault();
+                                                    this.cancelRenameProject();
+                                                }
+                                            }}
+                                        />
+                                        <Tooltip content="Save project details" position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button primary icon-only"
+                                                aria-label="Save project details"
+                                                onClick={() => this.commitProjectName()}
+                                            >
+                                                <i className="codicon codicon-check" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                        <Tooltip content="Cancel editing" position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary icon-only"
+                                                aria-label="Cancel editing"
+                                                onClick={() => this.cancelRenameProject()}
+                                            >
+                                                <i className="codicon codicon-close" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    <input
+                                        className="theia-input festim-project-description-input"
+                                        aria-label="Project description"
+                                        placeholder="Description (optional)"
+                                        value={this.projectDescriptionDraft}
+                                        onChange={(event) => {
+                                            this.projectDescriptionDraft = event.target.value;
+                                            this.update();
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter') {
+                                                event.preventDefault();
+                                                this.commitProjectName();
+                                            } else if (event.key === 'Escape') {
+                                                event.preventDefault();
+                                                this.cancelRenameProject();
+                                            }
+                                        }}
+                                    />
+                                </div>
+                            ) : (
+                                <h2 className="festim-header-title" onClick={() => this.startRenameProject()}>
+                                    {!hasProject && <span className="festim-brand-color" aria-hidden="true" />}
+                                    <span className="festim-project-name-text">{hasProject ? state.metadata.name : 'FESTIM Studio'}</span>
+                                    {hasProject && (
+                                        <Tooltip content="Rename project" position="right">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary icon-only festim-rename-button"
+                                                aria-label="Rename project"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    this.startRenameProject();
+                                                }}
+                                            >
+                                                <i className="codicon codicon-edit" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    )}
+                                    {this.stateManager.isDirty && (
+                                        <Tooltip content="Unsaved changes" position="bottom">
+                                            <span className="dirty-dot" aria-label="Unsaved changes">
+                                                ●
+                                            </span>
+                                        </Tooltip>
+                                    )}
+                                </h2>
+                            )}
+                        </div>
+                        {!this.editingProjectName && (
+                            <p className="header-description festim-header-description">
+                                {hasProject && state.metadata.description?.trim()
+                                    ? state.metadata.description
+                                    : 'Finite-element hydrogen and tritium transport workbench'}
+                            </p>
+                        )}
+                    </div>
+                    <div className="header-stats" aria-label="Case summary">
+                        <div className="stat-item">
+                            <span className="stat-value">{FestimDashboardWidget.meshClassLabel(state)}</span>
+                            <span className="stat-label">Mesh</span>
+                        </div>
+                        <div className="stat-item">
+                            <span className="stat-value">{state.materials.length}</span>
+                            <span className="stat-label">Materials</span>
+                        </div>
+                        <div className="stat-item">
+                            <span className="stat-value">{state.species.length}</span>
+                            <span className="stat-label">Species</span>
+                        </div>
+                    </div>
+                    <div className="festim-header-actions header-actions">
+                        {this.runActive && (
+                            <span className="festim-header-run-chip" role="status">
+                                <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
+                                Running
+                            </span>
+                        )}
+                        <Tooltip content="Save the project" position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary icon-only festim-action-button"
+                                aria-label="Save project"
+                                disabled={!hasProject || this.runActive}
+                                onClick={() => void this.saveProject()}
+                            >
+                                <i className="codicon codicon-save" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Open a project" position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary icon-only festim-action-button"
+                                aria-label="Open project"
+                                disabled={this.runActive}
+                                onClick={() => void this.openProject()}
+                            >
+                                <i className="codicon codicon-folder-opened" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Start a new project from a template or a blank model." position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary icon-only festim-action-button"
+                                aria-label="New project"
+                                disabled={this.runActive}
+                                onClick={() => this.openNewProjectDialog()}
+                            >
+                                <i className="codicon codicon-add" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                    </div>
+                </div>
+                {!hasProject ? (
+                    <div className="festim-content">
+                        <NukeEmptyState
+                            iconNode={<span className="festim-brand-color festim-empty-logo" aria-hidden="true" />}
+                            title="No FESTIM project"
+                            message="Start from a runnable template or build a hydrogen transport case tab by tab."
+                            hint="Templates open already validated and pre-fill the mesh, materials, species, boundary conditions, and run settings."
+                        >
+                            <div className="festim-inline-controls">
+                                <Tooltip content="Browse the starter templates with editable parameters." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button primary festim-action-button"
+                                        onClick={() => this.openNewProjectDialog()}
+                                    >
+                                        <i className="codicon codicon-library" aria-hidden="true" />
+                                        <span className="festim-action-label">Browse templates</span>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Open an existing .nuke-festim project." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => void this.openProject()}
+                                    >
+                                        <i className="codicon codicon-folder-opened" aria-hidden="true" />
+                                        <span className="festim-action-label">Open project</span>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </NukeEmptyState>
+                        <div className="festim-template-gallery" aria-label="Starter templates">
+                            <div className="festim-template-gallery-head">
+                                <h3>Starter templates</h3>
+                                <p>Each template opens already validated; every value stays editable in the dashboard.</p>
+                            </div>
+                            <div className="festim-template-grid">
+                                {FESTIM_PROJECT_TEMPLATE_DEFINITIONS.map((template) => (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        className="festim-template-card"
+                                        onClick={() => this.createTemplateDirect(template.id)}
+                                    >
+                                        <i className={template.icon} aria-hidden="true" />
+                                        <span className="festim-template-card-name">{template.name}</span>
+                                        <span className="festim-template-card-description">{template.description}</span>
+                                        <span className="festim-template-card-action">Use template</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                ) : (
+                    <React.Fragment>
+                        <div className="festim-tab-bar" role="tablist" aria-label="FESTIM dashboard tabs">
+                            {FESTIM_DASHBOARD_TABS.map((tab) => (
+                                <Tooltip key={tab.id} content={tab.label} position="bottom">
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={this.activeTab === tab.id}
+                                        className={`festim-tab tab-button${this.activeTab === tab.id ? ' is-active' : ''}`}
+                                        onClick={() => this.showTab(tab.id)}
+                                    >
+                                        <i className={`codicon codicon-${tab.icon}`} aria-hidden="true" />
+                                        <span className="festim-tab-label tab-label">{tab.label}</span>
+                                    </button>
+                                </Tooltip>
+                            ))}
+                        </div>
+                        <div
+                            className="festim-content festim-tab-content"
+                            key={state.metadata.created ?? state.metadata.name}
+                            ref={this.tabContentRef}
+                        >
+                            {this.renderQuickStartGuide()}
+                            {validation !== undefined && this.renderFindingsBanner(validation)}
+                            {this.activeTab === 'mesh' && (
+                                <MeshTab
+                                    state={state}
+                                    onChange={(next) => this.commitState(next)}
+                                    onMeshActiveCad={() => void this.meshActiveCadDocument()}
+                                    onImportCadMesh={() => void this.importCadMeshFile()}
+                                />
+                            )}
+                            {this.activeTab === 'materials' && <MaterialsTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'species-reactions' && (
+                                <SpeciesReactionsTab state={state} onChange={(next) => this.commitState(next)} />
+                            )}
+                            {this.activeTab === 'sources-ics' && (
+                                <SourcesIcsTab state={state} onChange={(next) => this.commitState(next)} />
+                            )}
+                            {this.activeTab === 'boundary-conditions' && (
+                                <BoundaryConditionsTab state={state} onChange={(next) => this.commitState(next)} />
+                            )}
+                            {this.activeTab === 'drift' && <DriftTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'temperature-heat' && (
+                                <TemperatureHeatTab state={state} onChange={(next) => this.commitState(next)} />
+                            )}
+                            {this.activeTab === 'enclosures' && <EnclosuresTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'interfaces' && <InterfacesTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'manifolds' && <ManifoldsTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'settings' && <SettingsTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'exports' && <ExportsTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'results' || this.runActive ? (
+                                <div
+                                    className={`festim-results-slot${this.activeTab === 'results' ? '' : ' is-hidden'}`}
+                                    aria-hidden={this.activeTab !== 'results'}
+                                >
+                                    <ResultsTab
+                                        ref={this.resultsRef}
+                                        state={state}
+                                        projectDirectory={projectDirectory}
+                                        onChange={(next) => this.commitState(next)}
+                                        onJumpToTab={(tabId) => {
+                                            this.showTab(tabId as FestimDashboardTabId);
+                                        }}
+                                        onSaveProject={() => this.saveProject()}
+                                        onSaveProjectForRun={() => this.saveProjectForRun()}
+                                        environmentService={this.environmentService}
+                                        contextActions={this.contextActions}
+                                        commands={this.commands}
+                                        onRunningChange={(running) => {
+                                            this.runActive = running;
+                                            this.update();
+                                        }}
+                                        onOpenArtifact={(file) => void this.openArtifact(file)}
+                                        frontendService={this.frontendService}
+                                        fileService={this.fileService}
+                                        messageService={this.messageService}
+                                    />
+                                </div>
+                            ) : null}
+                        </div>
+                    </React.Fragment>
+                )}
+                {this.showNewProjectDialog && (
+                    <NewProjectDialog
+                        onCancel={() => this.closeNewProjectDialog()}
+                        onCreate={(request) => void this.createProjectFromTemplate(request)}
+                    />
+                )}
+            </div>
+        );
+    }
+
+    /** Create a shipped template with its default parameters. */
+    private createTemplateDirect(templateId: FestimProjectTemplateType): void {
+        const template = FESTIM_PROJECT_TEMPLATE_DEFINITIONS.find((entry) => entry.id === templateId);
+        if (template === undefined) {
+            return;
+        }
+        const parameters: Record<string, number> = {};
+        for (const parameter of template.parameters) {
+            parameters[parameter.key] = parameter.default;
+        }
+        void this.createProjectFromTemplate({ templateId, name: template.name, parameters });
+    }
+
+    /** Dismissible onboarding strip with the three highest-value first steps. */
+    private renderQuickStartGuide(): React.ReactNode {
+        if (this.quickStartDismissed || this.activeTab === 'results') {
+            return null;
+        }
+        return (
+            <div className="festim-quick-start" role="note" aria-label="Quick start guide">
+                <div className="festim-quick-start-head">
+                    <i className="codicon codicon-book" aria-hidden="true" />
+                    <div>
+                        <strong>Quick start guide</strong>
+                        <p>New to FESTIM? Start from a template, work through the checklist, then generate and run the model.</p>
+                    </div>
+                    <div className="festim-quick-start-close">
+                        <Tooltip content="Hide the quick start guide" position="left">
+                            <button
+                                type="button"
+                                className="theia-button secondary icon-only"
+                                aria-label="Hide the quick start guide"
+                                onClick={() => {
+                                    this.quickStartDismissed = true;
+                                    this.update();
+                                }}
+                            >
+                                <i className="codicon codicon-close" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                    </div>
+                </div>
+                <div className="festim-quick-start-cards">
+                    <button type="button" className="festim-quick-start-card" onClick={() => this.openNewProjectDialog()}>
+                        <i className="codicon codicon-library" aria-hidden="true" />
+                        <span>
+                            <strong>Start from a template</strong>
+                            <em>
+                                1D TDS, monoblock permeation, ARC blanket, permeator probe, or 3D layered component — each opens validated.
+                            </em>
+                        </span>
+                    </button>
+                    <button type="button" className="festim-quick-start-card" onClick={() => this.showTab('results')}>
+                        <i className="codicon codicon-checklist" aria-hidden="true" />
+                        <span>
+                            <strong>Complete the Setup Checklist</strong>
+                            <em>Results lists every missing section with a Fix button that jumps to the right tab.</em>
+                        </span>
+                    </button>
+                    <button type="button" className="festim-quick-start-card" onClick={() => void this.saveProject()}>
+                        <i className="codicon codicon-save" aria-hidden="true" />
+                        <span>
+                            <strong>Save before running</strong>
+                            <em>The working directory follows the project file; save early so results land beside it.</em>
+                        </span>
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    /** Human-readable mesh class for the header stats. */
+    private static meshClassLabel(state: FestimState): string {
+        const kind = state.mesh[0]?.kind;
+        if (kind === 'mesh1d') {
+            return 'Mesh1D';
+        }
+        if (kind === 'xdmf') {
+            return 'XDMF';
+        }
+        if (kind === 'dolfinx') {
+            return 'DOLFINx';
+        }
+        return 'No mesh';
+    }
+
+    /** Validation banner: error/warning counts with the first findings and a dismiss control. */
+    private renderFindingsBanner(result: FestimValidationResult): React.ReactNode {
+        if (result.issues.length === 0 || this.dismissedFindingsSignature === this.findingsSignature(result)) {
+            return null;
+        }
+        const errors = result.issues.filter((issue) => issue.severity === 'error');
+        const warnings = result.issues.filter((issue) => issue.severity === 'warning');
+        return (
+            <div className={`import-report${errors.length > 0 ? ' has-issues' : ''}`} role="status" aria-live="polite">
+                <div className="import-report-head">
+                    <div>
+                        <strong>Validation findings</strong>
+                        <span className="import-report-files">Checked against the current project state.</span>
+                    </div>
+                    <Tooltip content="Dismiss findings" position="left">
+                        <button
+                            type="button"
+                            className="theia-button secondary icon-only"
+                            onClick={() => this.dismissFindings(result)}
+                            aria-label="Dismiss validation findings"
+                        >
+                            <i className="codicon codicon-close"></i>
+                        </button>
+                    </Tooltip>
+                </div>
+                <div className="import-report-counts">
+                    {`${result.summary.errors} errors · ${result.summary.warnings} warnings · ${result.summary.info} info`}
+                </div>
+                {errors.length > 0 && (
+                    <div className="import-report-section">
+                        <span className="import-report-label">Errors</span>
+                        <ul>
+                            {errors.slice(0, 5).map((issue, index) => (
+                                <li key={`error-${index}`}>
+                                    {issue.message}
+                                    {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                {warnings.length > 0 && (
+                    <div className="import-report-section">
+                        <span className="import-report-label">Warnings</span>
+                        <ul>
+                            {warnings.slice(0, 5).map((issue, index) => (
+                                <li key={`warning-${index}`}>
+                                    {issue.message}
+                                    {issue.suggestion !== undefined && ` ${issue.suggestion}`}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                {errors.length === 0 && warnings.length === 0 && (
+                    <div className="import-report-clean">No errors or warnings; informational findings only.</div>
+                )}
+            </div>
+        );
+    }
+}

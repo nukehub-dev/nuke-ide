@@ -103,7 +103,11 @@ describe('read-only capability filtering', () => {
             'nuke.viz.diagnoseStatepoint',
             'nuke.viz.captureView',
             'nuke.openmc.summarizeSettings',
-            'nuke.openmc.summarizeSources'
+            'nuke.openmc.summarizeSources',
+            'nuke.festim.summarizeCase',
+            'nuke.festim.validateCase',
+            'nuke.festim.getRunStatus',
+            'nuke.festim.diagnoseRun'
         ]);
         expect(isAllowedMcpCapability('nuke.cad.summarizeDocument')).toBe(true);
         expect(isAllowedMcpCapability('nuke.cad.exportDagmc')).toBe(false);

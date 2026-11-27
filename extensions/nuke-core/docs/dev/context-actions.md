@@ -11,6 +11,8 @@ The public types and DI tokens live in [`src/common/nuke-context-action-protocol
 | `cad.viewport`      | CAD viewport right-click menu and toolbar      | Solid/empty-space menus, NukeAI actions menu |
 | `openmc.validation` | OpenMC Studio Simulation dashboard             | Validation toolbar group                     |
 | `openmc.run`        | OpenMC Studio Simulation dashboard             | Run toolbar group                            |
+| `festim.validation` | FESTIM Studio Results Run panel                | Validation AI group                          |
+| `festim.run`        | FESTIM Studio Results Run panel                | Run AI group                                 |
 | `visualizer.dagmc`  | DAGMC viewer menu and DAGMC Editor header      | Canvas context menu, header actions menu     |
 | `visualizer.tally`  | Tally viewer menu and statepoint viewer header | Only with a loaded tally/statepoint          |
 

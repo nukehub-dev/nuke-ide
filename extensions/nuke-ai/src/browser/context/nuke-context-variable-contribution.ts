@@ -94,9 +94,12 @@ export class NukeContextVariableContribution implements AIVariableContribution, 
 export function formatNukeContext(context: NukeCapabilityContext): string {
     const roots = context.workspaceRoots ?? [];
     const rootLines = roots.length > 0 ? roots.map((root) => `- ${sanitizeContextValue(root)}`) : ['- none'];
+    const festimPath = scopedPath(context.activeFestimCase, roots);
+    const festimCase = context.hasFestimCase ? (context.activeFestimCase ? festimPath : 'unsaved project') : 'none';
     return [
         `Active CAD document: ${scopedPath(context.activeCadDocument, roots)}`,
         `Active OpenMC project: ${scopedPath(context.activeOpenmcProject, roots)}`,
+        `Active FESTIM case: ${festimCase}`,
         `Active dataset: ${scopedPath(context.activeDataset, roots)}`,
         'Workspace roots:',
         ...rootLines

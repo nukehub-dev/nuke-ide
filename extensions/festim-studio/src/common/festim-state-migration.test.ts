@@ -1,0 +1,55 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, it, expect } from 'vitest';
+import { FESTIM_STATE_SCHEMA_VERSION, createDefaultFestimState } from './festim-state-schema';
+import { MIGRATIONS, migrateProjectFile, normalizeProjectFile } from './festim-state-migration';
+
+describe('FESTIM state migration', () => {
+    it('has no migration steps for the current schema version', () => {
+        expect(MIGRATIONS).toEqual({});
+    });
+
+    it('passes a current-version project through unchanged', () => {
+        const project = { version: FESTIM_STATE_SCHEMA_VERSION, state: createDefaultFestimState() };
+        const result = migrateProjectFile(project);
+        expect(result.project.version).toBe(FESTIM_STATE_SCHEMA_VERSION);
+        expect(result.migratedFrom).toBeUndefined();
+    });
+
+    it('rejects an unknown future version', () => {
+        const project = { version: '99.0.0', state: createDefaultFestimState() };
+        expect(() => migrateProjectFile(project)).toThrow(/Unsupported \.nuke-festim schema version/);
+    });
+
+    it('normalizes a project with missing sections', () => {
+        const partial = createDefaultFestimState();
+        delete (partial as Partial<typeof partial>).subdomains;
+        const result = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: partial });
+        expect(result.project.state.subdomains).toEqual([]);
+    });
+});

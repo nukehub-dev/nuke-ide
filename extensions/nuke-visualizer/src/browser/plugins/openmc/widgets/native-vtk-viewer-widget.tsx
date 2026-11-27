@@ -1222,6 +1222,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             widgetId: this.id,
             title: this.title.label,
             hasDataset: this.model !== undefined,
+            isLoading: this.isLoading,
             colorBy: { value: this.colorBy, options: this.colorByOptions() },
             colormap: {
                 value: this.colormap,

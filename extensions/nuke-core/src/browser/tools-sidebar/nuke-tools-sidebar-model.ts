@@ -93,6 +93,9 @@ export function groupItems(items: NukeToolsItem[], query?: string): Map<Category
     const normalizedQuery = query?.trim().toLowerCase();
 
     for (const item of items) {
+        if (item.visible && !item.visible()) {
+            continue;
+        }
         if (normalizedQuery && !matchesQuery(item, normalizedQuery)) {
             continue;
         }

@@ -68,3 +68,4 @@ yarn test:python           # pytest for extensions with Python backends
 - `nuke-visualizer/AGENTS.md` — visualization plugin framework and its Python backend.
 - `openmc-studio/AGENTS.md` — OpenMC workspace extension and its Python backend.
 - `nuke-cad/AGENTS.md` — parametric CAD / meshing / FEM extension and its Python backend.
+- `festim-studio/AGENTS.md` — FESTIM finite-element transport workbench and its Python backend.

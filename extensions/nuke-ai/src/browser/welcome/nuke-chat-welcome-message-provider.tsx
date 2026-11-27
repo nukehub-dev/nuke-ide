@@ -215,6 +215,7 @@ Attach context with *#{3}*, *#{4}*, *#{5}*, or the attach button.
                 <WelcomeQuickActions
                     hasReadyModel={this._hasReadyModels}
                     modelSettingsCommandId={OPEN_AI_CONFIG_VIEW.id}
+                    isCommandAvailable={(commandId) => this.commandRegistry.getCommand(commandId) !== undefined}
                     onRun={(commandId) => void this.runWelcomeCommand(commandId)}
                 />
             </div>
@@ -342,6 +343,7 @@ Some agents (e.g. Claude Code) work without a provider.
                 <WelcomeQuickActions
                     hasReadyModel={this._hasReadyModels}
                     modelSettingsCommandId={OPEN_AI_CONFIG_VIEW.id}
+                    isCommandAvailable={(commandId) => this.commandRegistry.getCommand(commandId) !== undefined}
                     onRun={(commandId) => void this.runWelcomeCommand(commandId)}
                 />
             </div>

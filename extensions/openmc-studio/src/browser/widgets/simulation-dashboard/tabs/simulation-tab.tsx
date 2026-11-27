@@ -63,6 +63,118 @@ export class SimulationTabContribution implements DashboardTabContribution {
 
     /** Setup checklist collapse override (undefined = auto: collapsed when ready). */
     private checklistCollapsed?: boolean;
+    /** Whether an environment switch/install is in flight. */
+    private environmentBusy = false;
+
+    /** Pick a Nuke Core environment and refresh the card after the switch. */
+    private async changeEnvironment(host: SimulationDashboardWidget): Promise<void> {
+        if (this.environmentBusy) {
+            return;
+        }
+        this.environmentBusy = true;
+        host.update();
+        try {
+            await host.changeEnvironment();
+        } finally {
+            this.environmentBusy = false;
+            host.update();
+        }
+    }
+
+    /** Install missing OpenMC packages in the selected environment. */
+    private async installPackages(host: SimulationDashboardWidget): Promise<void> {
+        if (this.environmentBusy) {
+            return;
+        }
+        this.environmentBusy = true;
+        host.update();
+        try {
+            await host.installPackages();
+        } finally {
+            this.environmentBusy = false;
+            host.update();
+        }
+    }
+
+    /** Nuke Core environment status, interpreter, and package actions. */
+    private renderEnvironmentCard(host: SimulationDashboardWidget): React.ReactNode {
+        const status = host.environmentService.getStatus();
+        return (
+            <div className="openmc-environment-panel">
+                <div className="openmc-environment-heading">
+                    <i className="codicon codicon-server-environment" aria-hidden="true" />
+                    <span>Environment</span>
+                </div>
+                <div className="openmc-environment-card">
+                    <div className="openmc-environment-main">
+                        {status.checking === true ? (
+                            <span className="status-running">
+                                <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
+                                Checking environment…
+                            </span>
+                        ) : (
+                            <span className={`readiness-pill ${status.ready ? 'ready' : 'not-ready'}`}>
+                                <i className={`codicon codicon-${status.ready ? 'pass-filled' : 'warning'}`} aria-hidden="true" />
+                                {status.ready
+                                    ? 'OpenMC environment ready'
+                                    : status.environment
+                                      ? 'Environment needs packages'
+                                      : 'No Python environment selected'}
+                            </span>
+                        )}
+                        <p className="openmc-environment-detail">
+                            {status.environment !== undefined ? (
+                                <>
+                                    <strong>{status.environment.name}</strong> · {status.environment.type}
+                                    {status.environment.version !== undefined && ` ${status.environment.version}`}
+                                    {status.openmcVersion !== undefined && ` · OpenMC ${status.openmcVersion}`}
+                                    <br />
+                                    <code>{status.pythonCommand}</code>
+                                </>
+                            ) : (
+                                'Select the Nuke Core Python environment used to run OpenMC.'
+                            )}
+                        </p>
+                        {status.missingPackages !== undefined && status.missingPackages.length > 0 && (
+                            <p className="openmc-environment-warning">
+                                Missing packages: {status.missingPackages.join(', ')}. Install them or choose another environment.
+                            </p>
+                        )}
+                        {status.error !== undefined && !status.ready && <p className="openmc-environment-warning">{status.error}</p>}
+                    </div>
+                    <div className="openmc-environment-actions">
+                        <Tooltip content="Pick the Nuke Core Python environment used by OpenMC." position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() => void this.changeEnvironment(host)}
+                                disabled={this.environmentBusy}
+                            >
+                                <i className="codicon codicon-settings-gear" aria-hidden="true" />
+                                Change environment
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Install missing OpenMC packages in the selected environment." position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() => void this.installPackages(host)}
+                                disabled={
+                                    this.environmentBusy ||
+                                    status.checking === true ||
+                                    status.environment === undefined ||
+                                    (status.missingPackages?.length ?? 0) === 0
+                                }
+                            >
+                                <i className="codicon codicon-cloud-download" aria-hidden="true" />
+                                Install packages
+                            </button>
+                        </Tooltip>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     /**
      * Render the Simulation tab with setup checklist, controls, and console output.
@@ -73,6 +185,8 @@ export class SimulationTabContribution implements DashboardTabContribution {
     render(host: SimulationDashboardWidget, state: OpenMCState): React.ReactNode {
         const checklist = computeSetupChecklist(state);
         const readiness = computeReadiness(state);
+        const environmentStatus = host.environmentService.getStatus();
+        const environmentReady = environmentStatus.ready && environmentStatus.checking !== true;
         const configuredCount = checklist.filter((item) => item.status === 'done' || item.status === 'partial').length;
         // Default: expanded when something required is missing, collapsed when ready
         const checklistCollapsed = this.checklistCollapsed ?? readiness.ready;
@@ -82,6 +196,8 @@ export class SimulationTabContribution implements DashboardTabContribution {
 
         return (
             <div className="simulation-tab">
+                {this.renderEnvironmentCard(host)}
+
                 {/* Setup Checklist (collapsible) */}
                 <div className="quick-actions-panel">
                     <div
@@ -191,8 +307,20 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 {this.renderKineticsSection(host, state)}
 
                 <div className="simulation-actions">
-                    <Tooltip content={host.isRunning ? 'Simulation is running' : 'Start the simulation'}>
-                        <button className="theia-button primary large" onClick={() => host.runSimulation()} disabled={host.isRunning}>
+                    <Tooltip
+                        content={
+                            !environmentReady
+                                ? 'Select a Python environment with OpenMC installed before running.'
+                                : host.isRunning
+                                  ? 'Simulation is running'
+                                  : 'Start the simulation'
+                        }
+                    >
+                        <button
+                            className="theia-button primary large"
+                            onClick={() => host.runSimulation()}
+                            disabled={host.isRunning || !environmentReady}
+                        >
                             <i className="codicon codicon-play"></i>
                             {host.isRunning ? 'Running...' : 'Run Simulation'}
                         </button>

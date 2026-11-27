@@ -41,6 +41,7 @@ import * as path from 'path';
 
 import { OpenMCStateManager } from '../../openmc-state-manager';
 import { OpenMCStudioService } from '../../openmc-studio-service';
+import { OpenMCEnvironmentService } from '../../services/openmc-environment-service';
 import { OpenMCHealthService } from '../../services/openmc-health-service';
 import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-service';
 import { OpenMCSimulationRunner } from './simulation-runner';
@@ -91,6 +92,9 @@ export class SimulationDashboardWidget extends ReactWidget {
 
     @inject(OpenMCHealthService)
     protected readonly healthService!: OpenMCHealthService;
+
+    @inject(OpenMCEnvironmentService)
+    public readonly environmentService!: OpenMCEnvironmentService;
 
     @inject(OpenMCXMLGenerationService)
     public readonly xmlService!: OpenMCXMLGenerationService;
@@ -179,6 +183,10 @@ export class SimulationDashboardWidget extends ReactWidget {
         this.stateManager.onStateChange(() => this.update());
         this.stateManager.onStateReload(() => this.update());
         this.stateManager.onDirtyChange(() => this.updateTitle());
+
+        // Environment card: initialize Nuke Core detection and refresh on switches.
+        void this.environmentService.initialize();
+        this.environmentService.onEnvironmentChanged(() => this.update());
 
         // Listen to simulation progress
         this.simulationRunner.onProgress((progress) => {
@@ -484,6 +492,13 @@ export class SimulationDashboardWidget extends ReactWidget {
         return (
             <div className="dashboard-header">
                 <div className="project-info">
+                    <span className="dashboard-eyebrow">
+                        <span
+                            className="openmc-brand openmc-brand-openmc openmc-brand-color dashboard-eyebrow-icon"
+                            aria-hidden="true"
+                        ></span>
+                        OpenMC Studio
+                    </span>
                     {this.editingProjectName ? (
                         <div className="project-name-edit">
                             <input
@@ -525,39 +540,43 @@ export class SimulationDashboardWidget extends ReactWidget {
                             </Tooltip>
                         </div>
                     ) : (
-                        <Tooltip content="Click to rename" position="bottom">
-                            <h2 onClick={() => this.startEditProjectName()}>
-                                <span className="openmc-brand openmc-brand-openmc openmc-brand-header" aria-hidden="true"></span>
-                                {state.metadata.name}
+                        <h2 onClick={() => this.startEditProjectName()}>
+                            {state.metadata.name}
+                            <Tooltip content="Rename project" position="right">
                                 <i className="codicon codicon-edit edit-icon"></i>
-                            </h2>
-                        </Tooltip>
+                            </Tooltip>
+                        </h2>
                     )}
                     {state.metadata.description && !this.editingProjectName && (
                         <p className="project-description">{state.metadata.description}</p>
                     )}
                 </div>
-                <div className="project-actions">
-                    <Tooltip content="New Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.newProject()}>
-                            <i className="codicon codicon-new-file"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Open Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.openProject()}>
-                            <i className="codicon codicon-folder-opened"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Save Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.saveProject()}>
-                            <i className="codicon codicon-save"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Generate XML Files" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.generateXML()}>
-                            <i className="codicon codicon-file-code"></i>
-                        </button>
-                    </Tooltip>
+                <div className="project-actions" role="toolbar" aria-label="Project actions">
+                    <div className="project-actions-group">
+                        <Tooltip content="New Project" position="bottom">
+                            <button className="theia-button secondary" aria-label="New project" onClick={() => this.newProject()}>
+                                <i className="codicon codicon-new-file"></i>
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Open Project" position="bottom">
+                            <button className="theia-button secondary" aria-label="Open project" onClick={() => this.openProject()}>
+                                <i className="codicon codicon-folder-opened"></i>
+                            </button>
+                        </Tooltip>
+                        <Tooltip content="Save Project" position="bottom">
+                            <button className="theia-button secondary" aria-label="Save project" onClick={() => this.saveProject()}>
+                                <i className="codicon codicon-save"></i>
+                            </button>
+                        </Tooltip>
+                    </div>
+                    <span className="project-actions-divider" aria-hidden="true"></span>
+                    <div className="project-actions-group">
+                        <Tooltip content="Generate XML Files" position="bottom">
+                            <button className="theia-button secondary" aria-label="Generate XML files" onClick={() => this.generateXML()}>
+                                <i className="codicon codicon-file-code"></i>
+                            </button>
+                        </Tooltip>
+                    </div>
                 </div>
             </div>
         );
@@ -1044,6 +1063,18 @@ export class SimulationDashboardWidget extends ReactWidget {
             this.messageService.error(`Error importing XML: ${msg}`);
             this.logToConsole(`Import error: ${msg}`, 'error');
         }
+    }
+
+    /** Pick a Nuke Core environment for OpenMC and refresh the Environment card. */
+    public async changeEnvironment(): Promise<void> {
+        await this.environmentService.selectEnvironment();
+        this.update();
+    }
+
+    /** Install the required OpenMC packages in the selected environment. */
+    public async installPackages(): Promise<void> {
+        await this.environmentService.ensureOpenMC();
+        this.update();
     }
 
     /**

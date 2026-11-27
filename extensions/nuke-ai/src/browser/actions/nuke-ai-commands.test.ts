@@ -70,7 +70,7 @@ describe('NukeAI commands', () => {
             ...NUKE_AI_ACTIONS.map((action) => action.command.id),
             NukeAiCommands.PREVIEW_SETTINGS.id
         ]);
-        expect(registry.handlers.size).toBe(16);
+        expect(registry.handlers.size).toBe(20);
     });
 
     it('uses unique command ids and the NukeAI category', () => {
@@ -101,7 +101,7 @@ describe('NukeAI commands', () => {
             expect(action.displayText.length).toBeLessThanOrEqual(30);
         }
 
-        expect(actions.ask).toHaveBeenCalledTimes(14);
+        expect(actions.ask).toHaveBeenCalledTimes(18);
         expect(actions.attachContext).not.toHaveBeenCalled();
     });
 
@@ -138,11 +138,11 @@ describe('NukeAI commands', () => {
         expect(NukeAiPrompts.PREVIEW_SETTINGS.toLowerCase()).toContain('read-only');
     });
 
-    it('routes the four diagnostic actions to the Nuke Diagnostics agent', async () => {
+    it('routes the diagnostic actions to the Nuke Diagnostics agent', async () => {
         const { registry, actions } = createHarness();
         const diagnostics = NUKE_AI_ACTIONS.filter((action) => action.agentId === NUKE_DIAGNOSTICS_AGENT_ID);
 
-        expect(diagnostics).toHaveLength(6);
+        expect(diagnostics).toHaveLength(8);
         for (const action of diagnostics) {
             await registry.execute(action.command.id);
 

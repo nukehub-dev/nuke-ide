@@ -112,6 +112,21 @@ describe('NukeAiContextActionContribution', () => {
         ).toEqual([NukeAiCommands.DIAGNOSE_RUN.id, NukeAiCommands.EXPLAIN_RUN.id]);
     });
 
+    it('covers the FESTIM validation and run scopes', () => {
+        expect(labelsFor('festim.validation')).toEqual(['Diagnose Case', 'Validate and Explain']);
+        expect(labelsFor('festim.run')).toEqual(['Diagnose Run', 'Explain Run']);
+        expect(
+            registeredActions()
+                .filter((action) => action.scope === 'festim.validation')
+                .map((action) => action.commandId)
+        ).toEqual([NukeAiCommands.DIAGNOSE_FESTIM.id, NukeAiCommands.VALIDATE_FESTIM.id]);
+        expect(
+            registeredActions()
+                .filter((action) => action.scope === 'festim.run')
+                .map((action) => action.commandId)
+        ).toEqual([NukeAiCommands.DIAGNOSE_FESTIM_RUN.id, NukeAiCommands.EXPLAIN_FESTIM_RUN.id]);
+    });
+
     it('covers the DAGMC and tally visualizer scopes', () => {
         expect(labelsFor('visualizer.dagmc')).toEqual(['Capture View', 'Diagnose Statepoint', 'Ask About Context']);
         expect(labelsFor('visualizer.tally')).toEqual(['Ask About Context', 'Explain Statepoint', 'Diagnose Statepoint']);

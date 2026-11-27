@@ -84,6 +84,10 @@ export interface NukeCapabilityContext {
     readonly workspaceRoots: readonly string[];
     readonly activeCadDocument?: string;
     readonly activeOpenmcProject?: string;
+    /** Absolute path of the active FESTIM case, when one is saved. */
+    readonly activeFestimCase?: string;
+    /** True while a FESTIM case is loaded, including an unsaved new project. */
+    readonly hasFestimCase?: boolean;
     readonly activeDataset?: string;
     /** True while at least one DAGMC viewer is open in the main area. */
     readonly hasDagmcViewer?: boolean;

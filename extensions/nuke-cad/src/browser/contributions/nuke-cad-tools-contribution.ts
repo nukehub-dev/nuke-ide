@@ -34,7 +34,9 @@
  */
 
 import { injectable, inject } from '@theia/core/shared/inversify';
+import { CommandRegistry } from '@theia/core/lib/common/command';
 import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
 import { NukeCadCommands } from '../commands';
 import { NukeCadStateManager } from '../state/nuke-cad-state-manager';
 
@@ -43,6 +45,9 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
     @inject(NukeCadStateManager)
     protected readonly stateManager: NukeCadStateManager;
 
+    @inject(CommandRegistry)
+    protected readonly commandRegistry: CommandRegistry;
+
     registerTools(registry: NukeToolsRegistry): void {
         const modelEnabled = () => this.stateManager.scriptPath !== undefined;
 
@@ -50,7 +55,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openViewport',
             label: 'CAD Viewport',
             commandId: NukeCadCommands.OPEN_CAD_VIEWPORT.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a',
@@ -62,7 +67,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openOutlinePanel',
             label: 'Model Outline',
             commandId: NukeCadCommands.OPEN_OUTLINE_PANEL.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a1',
@@ -74,7 +79,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openFeatureTree',
             label: 'Feature Tree',
             commandId: NukeCadCommands.OPEN_FEATURE_TREE.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a2',
@@ -86,7 +91,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openReviewPanel',
             label: 'CAD Edit Review',
             commandId: NukeCadCommands.OPEN_REVIEW_PANEL.id,
-            category: ['CAD Studio', 'Review'],
+            category: ['CAD', 'Review'],
             sectionOrder: 'a',
             categoryOrder: 'a1',
             order: 'a',
@@ -98,7 +103,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openBomPanel',
             label: 'BOM',
             commandId: NukeCadCommands.OPEN_BOM_PANEL.id,
-            category: ['CAD Studio', 'BOM'],
+            category: ['CAD', 'BOM'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a3',
@@ -110,7 +115,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openDrawingSheet',
             label: 'Drawing Sheet',
             commandId: NukeCadCommands.OPEN_DRAWING_SHEET.id,
-            category: ['CAD Studio', 'Drawings'],
+            category: ['CAD', 'Drawings'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a4',
@@ -122,7 +127,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.newDocument',
             label: 'New CAD Document',
             commandId: NukeCadCommands.NEW_DOCUMENT.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a3',
@@ -134,7 +139,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.importCadBody',
             label: 'Import CAD as Body',
             commandId: NukeCadCommands.IMPORT_CAD_BODY.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a4',
@@ -146,7 +151,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.refreshImportSources',
             label: 'Refresh Import Sources',
             commandId: NukeCadCommands.REFRESH_IMPORT_SOURCES.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'a5',
@@ -158,7 +163,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.rebuild',
             label: 'Rebuild Geometry',
             commandId: NukeCadCommands.REBUILD_GEOMETRY.id,
-            category: ['CAD Studio', 'Geometry'],
+            category: ['CAD', 'Geometry'],
             sectionOrder: 'a',
             categoryOrder: 'a',
             order: 'b',
@@ -172,7 +177,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.checkEnvironment',
             label: 'Check CAD Environment',
             commandId: NukeCadCommands.CHECK_CAD_ENVIRONMENT.id,
-            category: ['CAD Studio', 'Environment'],
+            category: ['CAD', 'Environment'],
             sectionOrder: 'a',
             categoryOrder: 'b',
             order: 'a',
@@ -184,7 +189,7 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openFemPanel',
             label: 'FEM Analysis',
             commandId: NukeCadCommands.OPEN_FEM_PANEL.id,
-            category: ['CAD Studio', 'FEM'],
+            category: ['CAD', 'FEM'],
             sectionOrder: 'a',
             categoryOrder: 'c',
             order: 'a',
@@ -196,12 +201,28 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
             id: 'nuke.cad.openFoamPanel',
             label: 'OpenFOAM Case',
             commandId: NukeCadCommands.OPEN_FOAM_PANEL.id,
-            category: ['CAD Studio', 'CFD'],
+            category: ['CAD', 'CFD'],
             sectionOrder: 'a',
             categoryOrder: 'd',
             order: 'a',
             icon: 'server-process',
             description: 'Scaffold an OpenFOAM case from the active CAD model.'
         });
+
+        if (this.commandRegistry.getCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND) !== undefined) {
+            registry.registerItem({
+                id: 'nuke.cad.meshForFestim',
+                label: 'Mesh for FESTIM',
+                commandId: NukeCadCommands.MESH_FOR_FESTIM.id,
+                category: ['CAD', 'FESTIM'],
+                sectionOrder: 'a',
+                categoryOrder: 'e',
+                order: 'a',
+                icon: 'layers',
+                description: 'Build the FEM volume/facet XDMF pair and open it in FESTIM Studio.',
+                enabled: modelEnabled,
+                onDidChangeEnabled: this.stateManager.onModelChange
+            });
+        }
     }
 }

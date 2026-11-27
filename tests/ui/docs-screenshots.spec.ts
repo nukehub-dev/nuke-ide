@@ -230,8 +230,11 @@ test.describe('docs screenshots', () => {
         await capture(page, 'tools-sidebar', sidebar);
 
         await expandCategory(sidebar, 'NukeAI');
+        await expandCategory(sidebar, 'Diagnostics');
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Check Active CAD Model' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Validate OpenMC Project' })).toBeVisible();
+        await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Validate FESTIM Case' })).toBeVisible();
+        await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Diagnose FESTIM Case' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Attach Active Context' })).toBeVisible();
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await capture(page, 'nuke-ai-actions', sidebar);
@@ -467,6 +470,89 @@ test('Visualizer four-pane comparison workspace', async ({ page }) => {
     await capture(page, 'visualizer-comparison');
 
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
+test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    const errors = collectErrors(page);
+    const meshDirectory = path.resolve('festim-meshes', 'cad-component-3d');
+    const existedBefore = fs.existsSync(meshDirectory);
+    try {
+        await openWorkbench(page);
+        await runCommand(page, 'FESTIM/View: Open FESTIM Dashboard');
+        const dashboard = page.locator('.festim-widget');
+        await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        await expect(dashboard).toContainText('No FESTIM project');
+
+        // Template picker with all six cards and the 1D TDS parameters.
+        await dashboard.getByRole('button', { name: 'New project' }).click();
+        const dialog = dashboard.locator('.new-project-dialog');
+        await expect(dialog).toBeVisible({ timeout: 30_000 });
+        await expect(dialog.locator('.new-project-card')).toHaveCount(6);
+        await dialog.locator('.new-project-card', { hasText: '1D TDS' }).click();
+        await expect(dialog).toContainText('Tungsten wall');
+        await capture(page, 'festim-templates', dialog);
+
+        await dialog.getByRole('button', { name: 'Create Project' }).click();
+        await expect(dialog).toBeHidden();
+
+        // The populated 1D case shows the header, wrapped tabs, quick start, and Mesh editor.
+        const meshTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Mesh' });
+        await meshTab.click();
+        await expect(meshTab).toHaveClass(/is-active/);
+        await expect(dashboard.locator('input[aria-label^="Vertex"]').first()).toBeVisible({ timeout: 30_000 });
+        await capture(page, 'festim-dashboard', dashboard);
+
+        // Results keeps the environment card, checklist, and run controls together.
+        const resultsTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Results' });
+        await page.setViewportSize({ width: 1440, height: 1100 });
+        await resultsTab.click();
+        await expect(resultsTab).toHaveClass(/is-active/);
+        const runActions = dashboard.locator('.festim-run-actions');
+        await expect(runActions).toBeVisible({ timeout: 30_000 });
+        await expect(dashboard.locator('.festim-environment-card .readiness-pill')).toBeVisible({ timeout: 60_000 });
+        await dashboard.locator('.festim-content').evaluate((element) => {
+            element.scrollTop = 0;
+        });
+        await capture(page, 'festim-results', dashboard);
+        await page.setViewportSize({ width: 1440, height: 900 });
+
+        // The bundled 3D starter shows CAD ingestion with tagged subdomains.
+        await dashboard.getByRole('button', { name: 'New project' }).click();
+        const cadDialog = dashboard.locator('.new-project-dialog');
+        await expect(cadDialog).toBeVisible({ timeout: 30_000 });
+        await cadDialog.locator('.new-project-card', { hasText: '3D layered component' }).click();
+        await expect(cadDialog).toContainText('bundled 3D tetrahedral mesh');
+        await cadDialog.getByRole('button', { name: 'Create Project' }).click();
+        await expect(cadDialog).toBeHidden();
+
+        const cadMeshTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Mesh' });
+        await cadMeshTab.click();
+        const volumeInput = dashboard.locator('input[aria-label="XDMF volume file"]');
+        const facetInput = dashboard.locator('input[aria-label="XDMF facet file"]');
+        await expect(volumeInput).toHaveValue(/festim-meshes\/cad-component-3d\/volume\.xdmf$/, { timeout: 30_000 });
+        await expect(dashboard).toContainText('armour');
+        await expect(dashboard).toContainText('substrate');
+        await dashboard.getByRole('button', { name: 'Hide the quick start guide' }).click();
+        // Show the supported project-relative form instead of a machine-specific path.
+        await volumeInput.fill('festim-meshes/cad-component-3d/volume.xdmf');
+        await facetInput.fill('festim-meshes/cad-component-3d/facet.xdmf');
+        await dashboard.getByText('From CAD', { exact: true }).scrollIntoViewIfNeeded();
+        await dashboard.locator('.festim-content').evaluate((element) => {
+            element.scrollTop += 40;
+        });
+        await capture(page, 'festim-cad-mesh', dashboard);
+
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    } finally {
+        if (!existedBefore) {
+            fs.rmSync(meshDirectory, { recursive: true, force: true });
+            const parent = path.dirname(meshDirectory);
+            if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) {
+                fs.rmdirSync(parent);
+            }
+        }
+    }
 });
 
 test.afterAll(() => {

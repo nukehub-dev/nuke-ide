@@ -20,7 +20,7 @@ interface OutputViewerContribution {
 
 - Filename matching lives in `src/browser/output-viewer/output-file-patterns.ts` — one place to add a new recognized pattern.
 - Both open handlers consult the registry **first**: `VisualizerOpenHandler` ("Open in Nuke Visualizer") and the OpenMC plugin's `OpenMCContribution` ("OpenMC Files"). Double-clicking a recognized file therefore routes automatically — there is no manual "Open as" step (except random ray results, whose plain `.vtk`/`.h5` names are not distinctive; those open via the `openmc.open-random-ray-results` command).
-- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), and `summary.h5` (→ geometry 3D view).
+- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), `summary.h5` (→ geometry 3D view), and XDMF/VTKHDF/VTX field exports (`*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp` → native VTK viewer, see below).
 
 To add a viewer: add a pattern, implement the contribution, bind it with `bind(OutputViewerContribution).to(...).inSingletonScope()`.
 
@@ -64,6 +64,24 @@ preferred, 30 fps, 500 ms per step) and records the current color-by state again
 cancellation, and failure settle one inline dismissible notice, and the pre-export step index is restored. Failure also
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
+
+### XDMF / VTKHDF / VTX Field Exports
+
+`XdmfViewerContribution` (`src/browser/contributions/xdmf-viewer-contribution.ts`) claims `*.xdmf`/`*.xmf` and
+`*.vtkhdf` at 1100 plus `*.bp` at 600, so field-export files route to the native VTK viewer through the registry
+before the generic opener. The tab opens instantly with `beginPendingLoad`, converts with `base.convert-xdmf`
+(hash-cached; `python/plugins/base/lib/xdmf.py` reads XDMF via `meshio`, falling back to manual XML + `h5py` for
+DOLFINx/FESTIM multi-grid files, VTKHDF via `h5py`, VTX via the VTK ADIOS2 reader), then loads the converted
+legacy ASCII VTK through `setVtkText`. Species scalars
+keep their field names verbatim as `PointData` arrays (`Point: <species>` colour-by); the contribution selects the
+first point (or cell) array for colour-by and opens **Viewer Settings** after the load. The settings panel shows a
+loading state and re-reads the viewer until the dataset lands. VTKHDF subdomains merge into
+one grid with the block names in the conversion JSON; temporal files render the latest step (the series extractor
+`extract_xdmf_series` mirrors the Exodus payload for time-slider reuse). Conversion failure lands in the tab’s
+error panel (`failPendingLoad`). Checkpoints (`.bp`/`.h5` restart inputs) stay outside this viewer: `.h5` is refused
+by suffix in the converter with the restart-input explanation. VTKHDF cell types from io4dolfinx are written as
+Lagrange ids (68-74) and normalized to legacy fixed-cell ids; `vtkCellArray` uses `ImportLegacyFormat`, since VTK
+9.6 removed the three-argument `SetCells` overload.
 
 Generic probe: `base.probe` samples a point/cell array at explicit points or a
 polyline (`--path`, `--samples`). Point arrays use `vtkProbeFilter`
@@ -244,6 +262,8 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
 | Tally series widget/model  | `widgets/statepoint/tally-series-widget.tsx`, `tally-series-model.ts`                        |
 | Exodus time slider         | `src/browser/plugins/openmc/widgets/exodus-series/exodus-time-slider-widget.tsx`             |
 | Exodus animation export    | `src/browser/plugins/openmc/widgets/exodus-series/animation-export.ts`                       |
+| XDMF viewer contribution   | `src/browser/contributions/xdmf-viewer-contribution.ts`                                      |
+| XDMF converter (Python)    | `python/plugins/base/lib/xdmf.py`, `commands/xdmf.py` (`base.convert-xdmf`)                  |
 | Entropy convergence        | `python/plugins/openmc/commands/statepoint.py`, `widgets/statepoint/entropy-convergence*`    |
 | Depletion analysis         | `python/plugins/openmc/lib/depletion_analysis.py`, `widgets/depletion/depletion-analysis.ts` |
 | Dose-coefficient reference | `python/plugins/openmc/commands/nuclear_data.py`, `widgets/nuclear-data/dose-*`              |

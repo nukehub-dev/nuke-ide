@@ -178,6 +178,25 @@
     min-width: 0;
 }
 
+.simulation-dashboard .dashboard-eyebrow {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 2px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--theia-descriptionForeground);
+}
+
+.simulation-dashboard .dashboard-eyebrow-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--theia-focusBorder);
+}
+
 .simulation-dashboard .project-info h2 {
     margin: 0;
     font-size: 18px;
@@ -263,11 +282,30 @@
 .simulation-dashboard .project-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+    margin-left: auto;
+}
+
+.simulation-dashboard .project-actions-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.simulation-dashboard .project-actions-divider {
+    width: 1px;
+    height: 24px;
+    background: var(--theia-panel-border);
 }
 
 .simulation-dashboard .project-actions button {
-    padding: 8px 12px;
+    padding: 6px 9px;
+    min-width: 34px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border-radius: 6px;
     transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -4714,4 +4752,80 @@
     .simulation-dashboard .import-report {
         margin: 6px 8px 0;
     }
+}
+
+/* ============================================================================
+   Environment Card
+   ============================================================================ */
+.simulation-dashboard .openmc-environment-panel {
+    background: var(--theia-editorWidget-background);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+}
+
+.simulation-dashboard .openmc-environment-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.simulation-dashboard .openmc-environment-heading .codicon {
+    color: var(--theia-focusBorder);
+}
+
+.simulation-dashboard .openmc-environment-card {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.simulation-dashboard .openmc-environment-main {
+    display: grid;
+    gap: 6px;
+    flex: 1 1 420px;
+    min-width: 0;
+}
+
+.simulation-dashboard .openmc-environment-main > .readiness-pill,
+.simulation-dashboard .openmc-environment-main > .status-running {
+    justify-self: start;
+    width: fit-content;
+}
+
+.simulation-dashboard .openmc-environment-detail {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.simulation-dashboard .openmc-environment-detail code {
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+}
+
+.simulation-dashboard .openmc-environment-warning {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-left: 2px solid var(--theia-errorForeground);
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-editorWarning-foreground, var(--theia-foreground));
+    font-size: 12px;
+}
+
+.simulation-dashboard .openmc-environment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    flex: 0 0 auto;
 }

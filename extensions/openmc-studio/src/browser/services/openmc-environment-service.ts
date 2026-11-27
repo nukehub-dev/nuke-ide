@@ -39,6 +39,8 @@
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { Emitter, Event } from '@theia/core/lib/common';
+import { QuickPickService } from '@theia/core/lib/browser/quick-input';
+import { QuickPickItem } from '@theia/core/lib/common/quick-pick-service';
 import { NukeCoreService, NukeEnvironment } from 'nuke-core/lib/common';
 import { EnvironmentActionsHelper } from 'nuke-core/lib/browser/services';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -59,6 +61,15 @@ export interface OpenMCEnvironmentStatus {
     error?: string;
     /** Non-critical warning message (e.g. missing optional packages). */
     warning?: string;
+    /** Required packages missing from the selected environment. */
+    missingPackages?: string[];
+    /** Whether a dependency probe is in flight. */
+    checking?: boolean;
+}
+
+/** Quick-pick item carrying the environment it represents. */
+interface EnvironmentPickItem extends QuickPickItem {
+    environment: NukeEnvironment;
 }
 
 /** Shared extra index URL for OpenMC pip installs. Re-exported from `common/packages` for existing importers. */
@@ -75,6 +86,9 @@ export class OpenMCEnvironmentService {
     @inject(MessageService)
     protected readonly messageService: MessageService;
 
+    @inject(QuickPickService)
+    protected readonly quickPick: QuickPickService;
+
     /** Emitter fired whenever the environment status changes. */
     private readonly _onEnvironmentChanged = new Emitter<OpenMCEnvironmentStatus>();
     /** Event subscribers can listen to for environment status updates. */
@@ -82,18 +96,34 @@ export class OpenMCEnvironmentService {
 
     /** Cached current environment status. */
     private currentStatus: OpenMCEnvironmentStatus = { ready: false };
+    /** Whether the Nuke Core listeners are already registered. */
+    private initialized = false;
+    /** Shared in-flight dependency probe. */
+    private inFlight?: Promise<OpenMCEnvironmentStatus>;
+    /** Interpreter the in-flight probe targets. */
+    private inFlightEnvironment?: string;
 
     /**
      * Initialize the service and set up listeners.
-     * Wires up nuke-core environment change events and performs an initial status check.
+     * Wires up nuke-core environment/status change events and performs an initial status check.
      */
     async initialize(): Promise<void> {
-        // Listen for nuke-core environment changes
-        this.nukeCore.onEnvironmentChanged(async () => {
-            await this.refreshStatus();
+        if (this.initialized) {
+            return;
+        }
+        this.initialized = true;
+
+        this.nukeCore.onEnvironmentChanged(() => {
+            void this.refreshStatus();
+        });
+        // Retry while the environment is still being detected, but do not
+        // re-probe a ready environment on every unrelated status event.
+        this.nukeCore.onStatusChanged(() => {
+            if (!this.currentStatus.ready) {
+                void this.refreshStatus();
+            }
         });
 
-        // Initial status check
         await this.refreshStatus();
     }
 
@@ -116,44 +146,91 @@ export class OpenMCEnvironmentService {
     /**
      * Refresh the environment status.
      * Checks ONLY the configured environment — never falls back to a different one.
-     * Fires {@link onEnvironmentChanged} if the status changes.
+     * Concurrent callers share one probe and {@link onEnvironmentChanged} fires
+     * whenever the result changes.
      * @returns The updated {@link OpenMCEnvironmentStatus}.
      */
     async refreshStatus(): Promise<OpenMCEnvironmentStatus> {
-        const env = await this.nukeCore.getSelectedEnvironment();
+        while (this.inFlight !== undefined) {
+            const target = this.nukeCore.getStatus().environment?.pythonPath;
+            if (this.inFlightEnvironment === target) {
+                return this.inFlight;
+            }
+            // Switching environments must not adopt a probe aimed at the old
+            // interpreter; wait for it to settle, then check the new one.
+            await this.inFlight.catch(() => undefined);
+        }
+        const check = this.performRefresh();
+        this.inFlight = check;
+        this.inFlightEnvironment = this.nukeCore.getStatus().environment?.pythonPath;
+        try {
+            return await check;
+        } finally {
+            if (this.inFlight === check) {
+                this.inFlight = undefined;
+                this.inFlightEnvironment = undefined;
+            }
+        }
+    }
 
-        if (!env) {
+    /** Run the dependency probe against the cached Nuke Core environment. */
+    private async performRefresh(): Promise<OpenMCEnvironmentStatus> {
+        this.currentStatus = { ...this.currentStatus, checking: true };
+        this._onEnvironmentChanged.fire(this.currentStatus);
+
+        const coreStatus = this.nukeCore.getStatus();
+        if (!coreStatus.configured) {
             this.currentStatus = {
                 ready: false,
-                error: 'No Python environment configured'
+                missingPackages: [],
+                checking: false,
+                error: 'No Python environment is configured. Select one in Nuke Core.'
             };
             this._onEnvironmentChanged.fire(this.currentStatus);
             return this.currentStatus;
         }
 
-        // Check OpenMC in the configured env only (no fallback discovery)
+        const env = coreStatus.environment;
+        if (env === undefined) {
+            this.currentStatus = {
+                ready: false,
+                missingPackages: [],
+                checking: false,
+                error: 'Nuke Core is detecting the selected environment. This card updates automatically.'
+            };
+            this._onEnvironmentChanged.fire(this.currentStatus);
+            return this.currentStatus;
+        }
+
         try {
             const depCheck = await this.nukeCore.checkDependencies(STUDIO_CORE_PACKAGES, env.pythonPath);
-
             if (depCheck.available) {
                 this.currentStatus = {
                     ready: true,
                     environment: env,
                     pythonCommand: env.pythonPath,
-                    openmcVersion: depCheck.versions['openmc']
+                    openmcVersion: depCheck.versions['openmc'],
+                    missingPackages: [],
+                    checking: false
                 };
             } else {
                 this.currentStatus = {
                     ready: false,
                     environment: env,
-                    error: `OpenMC not installed in ${env.name}`
+                    pythonCommand: env.pythonPath,
+                    missingPackages: depCheck.missing,
+                    checking: false,
+                    error: `Missing OpenMC packages in ${env.name}.`
                 };
             }
-        } catch {
+        } catch (error) {
             this.currentStatus = {
                 ready: false,
                 environment: env,
-                error: `Failed to check OpenMC in ${env.name}`
+                pythonCommand: env.pythonPath,
+                missingPackages: [],
+                checking: false,
+                error: `Failed to check OpenMC in ${env.name}: ${error instanceof Error ? error.message : String(error)}`
             };
         }
 
@@ -204,15 +281,40 @@ export class OpenMCEnvironmentService {
     }
 
     /**
-     * Show an environment picker dialog.
-     * Returns the first available OpenMC environment as a placeholder until UI is implemented.
-     * @returns The selected {@link NukeEnvironment}, or `undefined` if none are available.
+     * Show an environment picker and switch the Nuke Core environment.
+     * The card refreshes after the switch; missing packages remain visible.
+     * @returns `true` when an environment was selected and applied.
      */
-    async showEnvironmentPicker(): Promise<NukeEnvironment | undefined> {
-        // This will be implemented with a UI component
-        // For now, return the best available
-        const envs = await this.listOpenMCEnvironments();
-        return envs[0];
+    async selectEnvironment(): Promise<boolean> {
+        const environments = await this.nukeCore.listEnvironments(true);
+        if (environments.length === 0) {
+            this.messageService.warn('No Python environments found. Create one in Nuke Core, then try again.');
+            return false;
+        }
+        const current = this.currentStatus.environment ?? this.nukeCore.getStatus().environment;
+        const selected = await this.quickPick.show<EnvironmentPickItem>(
+            environments.map((environment) => ({
+                label: environment.name,
+                description: [environment.type, environment.version, current?.pythonPath === environment.pythonPath ? 'active' : undefined]
+                    .filter((part) => part !== undefined)
+                    .join(' · '),
+                detail: environment.pythonPath,
+                environment
+            })),
+            { placeholder: 'Select a Python environment for OpenMC' }
+        );
+        if (selected === undefined) {
+            return false;
+        }
+        try {
+            await this.nukeCore.switchToEnvironment(selected.environment);
+            this.messageService.info(`OpenMC environment: ${selected.environment.name}`);
+            await this.refreshStatus();
+            return true;
+        } catch (error) {
+            this.messageService.error(`Failed to switch environment: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
+        }
     }
 
     /**

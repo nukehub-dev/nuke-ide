@@ -48,7 +48,15 @@ test.describe('nuke tools sidebar', () => {
         const topLevelLabels = await widget
             .locator('.nuke-tools-content > .nuke-tools-category > .nuke-tools-category-header > .nuke-tools-category-label')
             .allTextContents();
-        expect(topLevelLabels).toEqual(['NukeAI', 'CAD Studio', 'OpenMC Studio', 'Visualizer', 'Environment', 'Health & Diagnostics']);
+        expect(topLevelLabels).toEqual([
+            'NukeAI',
+            'CAD',
+            'OpenMC Studio',
+            'FESTIM Studio',
+            'Visualizer',
+            'Environment',
+            'Health & Diagnostics'
+        ]);
 
         expect(errors, `console/page errors while opening sidebar:\n${errors.join('\n')}`).toEqual([]);
     });

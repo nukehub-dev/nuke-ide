@@ -46,7 +46,10 @@ import {
     isSummaryFileName,
     isTracksFileName,
     isVoxelPlotFileName,
-    isWeightWindowsFileName
+    isVtkhdfFileName,
+    isVtxFileName,
+    isWeightWindowsFileName,
+    isXdmfFileName
 } from './output-file-patterns';
 
 /** Mirror of the real contributions' canHandle (same pattern fns and scores). */
@@ -147,6 +150,30 @@ describe('output file patterns', () => {
         expect(isDepletionStepStatepointFileName('statepoint.100.h5')).toBe(false);
         expect(isDepletionStepStatepointFileName('depletion_results.h5')).toBe(false);
         expect(isDepletionStepStatepointFileName('source.h5')).toBe(false);
+    });
+
+    it('matches XDMF field exports (xdmf and xmf aliases)', () => {
+        expect(isXdmfFileName('fields.xdmf')).toBe(true);
+        expect(isXdmfFileName('mesh.xmf')).toBe(true);
+        expect(isXdmfFileName('FIELDS.XDMF')).toBe(true);
+        expect(isXdmfFileName('fields.h5')).toBe(false);
+        expect(isXdmfFileName('fields.xdmf.bak')).toBe(false);
+        expect(isXdmfFileName('fields.vtkhdf')).toBe(false);
+        expect(isXdmfFileName('fields.bp')).toBe(false);
+    });
+
+    it('matches VTKHDF field exports', () => {
+        expect(isVtkhdfFileName('fields.vtkhdf')).toBe(true);
+        expect(isVtkhdfFileName('FIELDS.VTKHDF')).toBe(true);
+        expect(isVtkhdfFileName('fields.xdmf')).toBe(false);
+        expect(isVtkhdfFileName('fields.vtkhdf.bak')).toBe(false);
+    });
+
+    it('matches VTX field exports (bp directories)', () => {
+        expect(isVtxFileName('fields.bp')).toBe(true);
+        expect(isVtxFileName('FIELDS.BP')).toBe(true);
+        expect(isVtxFileName('fields.xdmf')).toBe(false);
+        expect(isVtxFileName('fields.bp.bak')).toBe(false);
     });
 });
 

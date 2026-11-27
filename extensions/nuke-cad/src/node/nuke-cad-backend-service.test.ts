@@ -99,6 +99,12 @@ describe('buildGeometryArgs', () => {
         expect(args).not.toContain('--no-mesh');
     });
 
+    it('adds the exterior sideset flag for the FESTIM handoff', () => {
+        const request: GeometryBuildRequest = { scriptPath: PY_PATH, exportMesh: true, includeExteriorSideset: true };
+        const args = buildGeometryArgs(request, SCRIPT_PATH);
+        expect(args).toContain('--exterior-sideset');
+    });
+
     it('passes tolerance and mesh options when provided', () => {
         const request: GeometryBuildRequest = {
             scriptPath: PY_PATH,
@@ -153,6 +159,12 @@ describe('buildDocumentArgs', () => {
         const args = buildDocumentArgs(request, SCRIPT_PATH);
         expect(args).not.toContain('--no-dagmc');
         expect(args).not.toContain('--no-mesh');
+    });
+
+    it('adds the exterior sideset flag for the FESTIM handoff', () => {
+        const request: BuildDocumentRequest = { scriptPath: MODEL_PATH, exportMesh: true, includeExteriorSideset: true };
+        const args = buildDocumentArgs(request, SCRIPT_PATH);
+        expect(args).toContain('--exterior-sideset');
     });
 
     it('passes tolerance and mesh options when provided', () => {
@@ -265,6 +277,33 @@ describe('buildFeaturesPartialArgs', () => {
         const request: BuildFeaturesPartialRequest = { scriptPath: MODEL_PATH, featureIds: ['f1'], tolerance: 0.01 };
         const args = buildFeaturesPartialArgs(request, SCRIPT_PATH);
         expect(args[args.indexOf('--tolerance') + 1]).toBe('0.01');
+    });
+});
+
+describe('exportXdmf flags', () => {
+    it('emits nothing when exportXdmf is undefined (default on when mesh is on)', () => {
+        expect(buildGeometryArgs({ scriptPath: PY_PATH }, SCRIPT_PATH)).not.toContain('--export-xdmf');
+        expect(buildGeometryArgs({ scriptPath: PY_PATH }, SCRIPT_PATH)).not.toContain('--no-export-xdmf');
+        expect(buildDocumentArgs({ scriptPath: MODEL_PATH }, SCRIPT_PATH)).not.toContain('--export-xdmf');
+        expect(buildDocumentArgs({ scriptPath: MODEL_PATH }, SCRIPT_PATH)).not.toContain('--no-export-xdmf');
+        expect(buildFeaturesPartialArgs({ scriptPath: MODEL_PATH, featureIds: ['f1'] }, SCRIPT_PATH)).not.toContain('--export-xdmf');
+        expect(buildFeaturesPartialArgs({ scriptPath: MODEL_PATH, featureIds: ['f1'] }, SCRIPT_PATH)).not.toContain('--no-export-xdmf');
+    });
+
+    it('emits --no-export-xdmf when exportXdmf is false', () => {
+        expect(buildGeometryArgs({ scriptPath: PY_PATH, exportXdmf: false }, SCRIPT_PATH)).toContain('--no-export-xdmf');
+        expect(buildDocumentArgs({ scriptPath: MODEL_PATH, exportXdmf: false }, SCRIPT_PATH)).toContain('--no-export-xdmf');
+        expect(buildFeaturesPartialArgs({ scriptPath: MODEL_PATH, featureIds: ['f1'], exportXdmf: false }, SCRIPT_PATH)).toContain(
+            '--no-export-xdmf'
+        );
+    });
+
+    it('emits --export-xdmf when exportXdmf is true', () => {
+        expect(buildGeometryArgs({ scriptPath: PY_PATH, exportXdmf: true }, SCRIPT_PATH)).toContain('--export-xdmf');
+        expect(buildDocumentArgs({ scriptPath: MODEL_PATH, exportXdmf: true }, SCRIPT_PATH)).toContain('--export-xdmf');
+        expect(buildFeaturesPartialArgs({ scriptPath: MODEL_PATH, featureIds: ['f1'], exportXdmf: true }, SCRIPT_PATH)).toContain(
+            '--export-xdmf'
+        );
     });
 });
 

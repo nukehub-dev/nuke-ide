@@ -98,6 +98,7 @@ export class MyToolsContribution implements NukeToolsContribution {
 
 - `enabled` — optional predicate returning `boolean`. Missing means always enabled.
 - `onDidChangeEnabled` — optional `Event<unknown>` that tells the sidebar to re-evaluate `enabled`. Fire it whenever the predicate's result may have changed.
+- `visible` — optional predicate returning `boolean`. A false result omits the row from the sidebar and from search; use it when the owning extension is absent (for example, NukeAI hides CAD, OpenMC, FESTIM, and Visualizer actions in builds without those extensions). Use `enabled` instead when the row should stay discoverable but dimmed.
 
 ## Categories and ordering
 

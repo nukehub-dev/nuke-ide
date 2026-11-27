@@ -41,7 +41,8 @@ import {
     BASE_VISUALIZER_REQUIREMENTS,
     EXODUS_REQUIREMENTS,
     GMSH_REQUIREMENTS,
-    STEP_REQUIREMENTS
+    STEP_REQUIREMENTS,
+    XDMF_REQUIREMENTS
 } from '../common/base-visualizer-protocol';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface } from 'nuke-core/lib/common';
 import { PythonCommandHelper } from './services/python-command-helper';
@@ -341,6 +342,54 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         }
 
         throw new Error(`Gmsh conversion completed but could not find output VTK file: ${vtkPath}`);
+    }
+
+    /**
+     * Convert an XDMF/VTKHDF/VTX field export to legacy ASCII VTK for the
+     * native viewer. Mirrors {@link convertGmsh}: detect a Python with the
+     * XDMF requirements, run `base.convert-xdmf`, and return the verified
+     * converted file path.
+     */
+    async convertXdmf(filePath: string): Promise<string> {
+        this.log(`Starting XDMF conversion: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+
+        // XDMF reads need meshio/h5py (or vtk for VTX) plus vtk for the write
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[XDMF Converter] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.convert-xdmf', '--file', filePath];
+
+        this.log(`[XDMF Converter] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
+        if (execResult.status !== 0) {
+            const errorOutput = (execResult.stdout || '') + (execResult.stderr || '');
+            this.errorLog(`[XDMF Converter] FAILED with status ${execResult.status}. Output: ${errorOutput}`);
+            throw new Error(errorOutput || `XDMF conversion failed with status ${execResult.status}`);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as {
+            vtk_path: string;
+            from_cache: boolean;
+            num_nodes?: number;
+            num_elements?: number;
+            error?: string;
+        };
+
+        if (result.error) {
+            this.errorLog(`[XDMF Converter] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        const vtkPath = result.vtk_path;
+        if (vtkPath && fs.existsSync(vtkPath)) {
+            this.log(`[XDMF Converter] Success: ${vtkPath}`);
+            return vtkPath;
+        }
+
+        throw new Error(`XDMF conversion completed but could not find output VTK file: ${vtkPath}`);
     }
 
     async getDagmcInfo(filePath: string): Promise<DagmcModelInfo> {

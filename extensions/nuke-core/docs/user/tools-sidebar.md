@@ -16,8 +16,9 @@ The sidebar appears in the left panel, replacing the current view.
 Commands are grouped into collapsible sections, in workflow order:
 
 - **NukeAI** — chat actions, diagnostics, run/export helpers, and external MCP.
-- **CAD Studio** — geometry, sketches and features, drawings, BOM, FEM, CFD, and AI edit review.
+- **CAD** — geometry, sketches and features, drawings, BOM, FEM, CFD, and AI edit review.
 - **OpenMC Studio** — project, geometry, simulation, XML configuration, and advanced actions (only enabled when a project is open).
+- **FESTIM Studio** — environment, project lifecycle, run controls, and dashboard views.
 - **Visualizer** — viewers, datasets, and OpenMC result browsers.
 - **Environment** — switch Python environments, install packages, run health checks.
 - **Health & Diagnostics** — validate configuration and show diagnostics.

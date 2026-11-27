@@ -99,13 +99,17 @@ interface Harness {
     messageService: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
     fileService: { createFolder: ReturnType<typeof vi.fn> };
     scriptBuilds: SandboxedScriptBuildRequest[];
-    viewport: { setLoading: ReturnType<typeof vi.fn>; showBuildError: ReturnType<typeof vi.fn> };
+    viewport: {
+        setLoading: ReturnType<typeof vi.fn>;
+        showBuildError: ReturnType<typeof vi.fn>;
+        exportFestimMesh: ReturnType<typeof vi.fn>;
+    };
 }
 
 function createHarness(options: { sandboxed?: boolean; sandboxAvailable?: boolean; sandboxSuccess?: boolean } = {}): Harness {
     const handlers = new Map<string, { execute: (...args: unknown[]) => unknown }>();
     const scriptBuilds: SandboxedScriptBuildRequest[] = [];
-    const viewport = { setLoading: vi.fn(), showBuildError: vi.fn() };
+    const viewport = { setLoading: vi.fn(), showBuildError: vi.fn(), exportFestimMesh: vi.fn(async () => undefined) };
     const model: CadModel = {
         scriptPath: SCRIPT_PATH,
         result: BUILD_RESULT,
@@ -170,6 +174,16 @@ async function rebuild(harness: Harness): Promise<void> {
     expect(handler).toBeDefined();
     await handler!.execute();
 }
+
+describe('NukeCadCommandContribution FESTIM handoff', () => {
+    it('runs the FESTIM mesh export through the active viewport', async () => {
+        const harness = createHarness();
+
+        await harness.handlers.get(NukeCadCommands.MESH_FOR_FESTIM.id)!.execute();
+
+        expect(harness.viewport.exportFestimMesh).toHaveBeenCalledTimes(1);
+    });
+});
 
 describe('NukeCadCommandContribution script rebuild routing', () => {
     it('rebuilds a sandboxed model through the sandbox and never calls buildGeometry', async () => {

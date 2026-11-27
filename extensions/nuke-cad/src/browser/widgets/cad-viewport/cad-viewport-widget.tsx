@@ -64,6 +64,8 @@ import {
     type InspectImportSourceRequest,
     type InspectImportSourceResult
 } from '../../../common/nuke-cad-protocol';
+import { buildFestimMeshHandoff, festimLengthScale } from '../../../common/festim-mesh-handoff';
+import { NUKE_FESTIM_MESH_HANDOFF_COMMAND, NUKE_MESH_HANDOFF_SUFFIX } from 'nuke-core/lib/common';
 import { NukeCadStateManager, CadModel, CadSelection, sandboxedGeometryResult } from '../../state/nuke-cad-state-manager';
 import { buildSolidSummaries } from '../outline-panel/solid-summaries';
 import { addSolidsToSelection, selectionSolidIds, toggleSolidSelection } from '../outline-panel/outline-interactions';
@@ -3357,6 +3359,109 @@ export class CadViewportWidget extends ReactWidget {
         }
         await this.fileService.write(uri, script);
         this.messageService.info(`Exported Python script to ${uri.path.base}`);
+    }
+
+    /**
+     * Build the FEM mesh + XDMF pair for FESTIM and hand it to FESTIM Studio.
+     *
+     * The display model is preserved; only the export paths and mesh report are
+     * merged into the CAD state so the FEM panel sees the new mesh. A
+     * `<stem>.festim-mesh.json` manifest is written beside the volume XDMF and
+     * can be imported later from FESTIM Studio → Mesh → Import CAD mesh.
+     */
+    async exportFestimMesh(): Promise<void> {
+        if (this.stateManager.model?.sandboxed === true) {
+            this.messageService.warn('Sandboxed AI models cannot be meshed for export; open the model as a normal CAD document first.');
+            return;
+        }
+        const doc = this.documentStore.document;
+        if (doc?.designStudy !== undefined) {
+            this.messageService.warn(
+                'Design studies describe coils and support structure, not a FESTIM transport volume. Mesh a component model instead.'
+            );
+            return;
+        }
+        let sourcePath: string;
+        if (doc !== undefined) {
+            if (this.documentStore.dirty || this.documentStore.uri === undefined) {
+                await this.saveDocument(false);
+                if (this.documentStore.uri === undefined) {
+                    return;
+                }
+            }
+            sourcePath = new URI(this.documentStore.uri).path.toString();
+        } else if (this.stateManager.scriptPath !== undefined) {
+            sourcePath = this.stateManager.scriptPath;
+        } else {
+            this.messageService.warn('No CAD model is active.');
+            return;
+        }
+        this.setLoading(true, 'Meshing CAD for FESTIM (FEM + XDMF)...');
+        try {
+            const lengthScale = doc !== undefined ? festimLengthScale(doc.units) : 0.01;
+            const result =
+                doc !== undefined
+                    ? await this.backendService.buildDocument({
+                          scriptPath: sourcePath,
+                          tolerance: doc.displayTolerance,
+                          exportMesh: true,
+                          exportXdmf: true,
+                          includeExteriorSideset: true,
+                          lengthScale
+                      })
+                    : await this.backendService.buildGeometry({
+                          scriptPath: sourcePath,
+                          exportMesh: true,
+                          exportXdmf: true,
+                          exportDagmc: false,
+                          includeExteriorSideset: true,
+                          lengthScale
+                      });
+            const handoff = buildFestimMeshHandoff(sourcePath, result);
+            if (handoff.handoff === undefined) {
+                this.showBuildError(handoff.error ?? 'The FEM mesh export did not produce an XDMF pair.');
+                return;
+            }
+            const model = this.stateManager.model;
+            if (model !== undefined) {
+                this.stateManager.setModel({
+                    ...model,
+                    result: {
+                        ...model.result,
+                        meshPath: result.meshPath,
+                        exodusPath: result.exodusPath,
+                        inpPath: result.inpPath,
+                        vtkPath: result.vtkPath,
+                        xdmfPath: result.xdmfPath,
+                        xdmfH5Path: result.xdmfH5Path,
+                        facetXdmfPath: result.facetXdmfPath,
+                        facetXdmfH5Path: result.facetXdmfH5Path,
+                        meshReportPath: result.meshReportPath,
+                        meshSuccess: result.meshSuccess,
+                        meshWarnings: result.meshWarnings,
+                        meshError: result.meshError,
+                        meshReport: result.meshReport
+                    }
+                });
+            }
+            const manifestPath = handoff.handoff.volumeFile.replace(/\.(xdmf|xmf)$/i, '') + NUKE_MESH_HANDOFF_SUFFIX;
+            await this.fileService.write(new URI(manifestPath), JSON.stringify(handoff.handoff, null, 2));
+            const volumeName = path.basename(handoff.handoff.volumeFile);
+            this.messageService.info(`FEM mesh ready: ${volumeName}. Opening FESTIM Studio...`, { timeout: 4000 });
+            try {
+                await this.commandRegistry.executeCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND, handoff.handoff);
+            } catch {
+                this.messageService.info(
+                    `FESTIM Studio is not available; import ${path.basename(manifestPath)} from the FESTIM Mesh tab.`,
+                    { timeout: 6000 }
+                );
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Failed to mesh for FESTIM: ${message}`);
+        } finally {
+            this.setLoading(false);
+        }
     }
 
     /**

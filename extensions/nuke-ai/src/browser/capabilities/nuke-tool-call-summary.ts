@@ -178,7 +178,25 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_viz_compareStatepoints: 'Statepoint comparison',
     nuke_viz_analyzeTallySeries: 'Tally series analysis',
     nuke_viz_openStatepoint: 'Open statepoint',
-    nuke_viz_captureView: 'Viewport capture'
+    nuke_viz_captureView: 'Viewport capture',
+    nuke_festim_summarizeCase: 'FESTIM case summary',
+    nuke_festim_validateCase: 'FESTIM case validation',
+    nuke_festim_getRunStatus: 'FESTIM run status',
+    nuke_festim_diagnoseRun: 'FESTIM run diagnosis',
+    nuke_festim_previewFestimChange: 'FESTIM change preview',
+    nuke_festim_applyFestimChange: 'FESTIM change applied',
+    nuke_festim_previewMaterialChange: 'FESTIM material preview',
+    nuke_festim_applyMaterialChange: 'FESTIM material applied',
+    nuke_festim_previewSpeciesChange: 'FESTIM species preview',
+    nuke_festim_applySpeciesChange: 'FESTIM species applied',
+    nuke_festim_previewBcChange: 'FESTIM boundary-condition preview',
+    nuke_festim_applyBcChange: 'FESTIM boundary-condition applied',
+    nuke_festim_previewSettingsChange: 'FESTIM settings preview',
+    nuke_festim_applySettingsChange: 'FESTIM settings applied',
+    nuke_festim_previewMeshChange: 'FESTIM mesh preview',
+    nuke_festim_applyMeshChange: 'FESTIM mesh applied',
+    nuke_festim_previewEnclosureChange: 'FESTIM enclosure preview',
+    nuke_festim_applyEnclosureChange: 'FESTIM enclosure applied'
 };
 
 /**

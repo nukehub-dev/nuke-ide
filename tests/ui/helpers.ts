@@ -21,9 +21,9 @@ export function collectErrors(page: Page): string[] {
 }
 
 /** Wait for the Theia workbench shell to be attached and visible. */
-export async function waitForWorkbench(page: Page): Promise<void> {
+export async function waitForWorkbench(page: Page, timeout = 60_000): Promise<void> {
     const shell = page.locator('#theia-app-shell');
-    await expect(shell).toBeVisible({ timeout: 60_000 });
+    await expect(shell).toBeVisible({ timeout });
     // The preload splash can still sit above the shell after it becomes
     // visible; clicks would be intercepted until it clears (startup flake).
     const preload = page.locator('.theia-preload');

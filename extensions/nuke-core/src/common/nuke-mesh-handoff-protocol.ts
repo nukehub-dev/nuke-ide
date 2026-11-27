@@ -1,0 +1,133 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// 3. Neither the name of the copyright holder nor the names of its
+//    contributors may be used to endorse or promote products derived from
+//    this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/**
+ * Neutral CAD → FESTIM mesh handoff contract.
+ *
+ * nuke-cad writes a `<stem>.festim-mesh.json` manifest beside the XDMF pair and
+ * asks nuke-core's command bus to open the payload in FESTIM Studio. Keeping the
+ * shape here avoids a compile-time dependency between the two extensions and
+ * makes the manifest readable by the FESTIM "Import CAD mesh" action later.
+ *
+ * @module nuke-core/common
+ */
+
+/** Manifest version written by the CAD mesher. */
+export const NUKE_MESH_HANDOFF_VERSION = 1;
+
+/** File suffix for the manifest written beside the XDMF volume pair. */
+export const NUKE_MESH_HANDOFF_SUFFIX = '.festim-mesh.json';
+
+/** Command FESTIM Studio registers to receive a CAD mesh payload. */
+export const NUKE_FESTIM_MESH_HANDOFF_COMMAND = 'nuke.festim.importCadMesh';
+
+/** Command nuke-cad registers to mesh the active CAD model for FESTIM. */
+export const NUKE_CAD_MESH_FOR_FESTIM_COMMAND = 'nuke.cad.meshForFestim';
+
+/** One tagged region from the CAD mesh report (block or sideset name to id). */
+export type NukeMeshTagMap = Readonly<Record<string, number>>;
+
+/**
+ * Payload handed from nuke-cad to FESTIM Studio after a FEM mesh build.
+ *
+ * Paths are absolute so the receiving project can run from any working
+ * directory; tag ids are the 1-based integers written into the XDMF meshtags.
+ */
+export interface NukeCadMeshHandoff {
+    readonly version: typeof NUKE_MESH_HANDOFF_VERSION;
+    /** CAD document, script, or STEP the mesh came from (display only). */
+    readonly sourceDocument?: string;
+    /** Absolute path to the volume XDMF file. */
+    readonly volumeFile: string;
+    /** Absolute path to the facet XDMF file. */
+    readonly facetFile: string;
+    /** Grid name in the volume XDMF (`Grid` for meshio output). */
+    readonly meshName: string;
+    /** Cell-tag dataset name in the volume XDMF. */
+    readonly volumeMeshtagsName: string;
+    /** Facet-tag dataset name in the facet XDMF. */
+    readonly surfaceMeshtagsName: string;
+    /** Volume block name → subdomain id. */
+    readonly volumeTags?: NukeMeshTagMap;
+    /** Facet sideset name → subdomain id. */
+    readonly facetTags?: NukeMeshTagMap;
+    /** Topological dimension of the volume mesh (2 or 3). */
+    readonly meshDimension?: 2 | 3;
+    /** Coordinate system declared by the mesher. */
+    readonly coordinateSystem?: 'cartesian' | 'cylindrical' | 'spherical';
+}
+
+/** Validate a tag map: non-empty names and positive integer ids. */
+function isTagMap(value: unknown): value is NukeMeshTagMap {
+    if (value === undefined) {
+        return true;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+    }
+    for (const [name, id] of Object.entries(value as Record<string, unknown>)) {
+        if (name.trim().length === 0 || !Number.isInteger(id) || (id as number) <= 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Whether a parsed manifest is a supported CAD → FESTIM handoff payload. */
+export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandoff {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+    const candidate = value as Partial<Record<keyof NukeCadMeshHandoff, unknown>>;
+    if (candidate.version !== NUKE_MESH_HANDOFF_VERSION) {
+        return false;
+    }
+    for (const key of ['volumeFile', 'facetFile', 'meshName', 'volumeMeshtagsName', 'surfaceMeshtagsName'] as const) {
+        if (typeof candidate[key] !== 'string' || (candidate[key] as string).trim().length === 0) {
+            return false;
+        }
+    }
+    if (candidate.sourceDocument !== undefined && typeof candidate.sourceDocument !== 'string') {
+        return false;
+    }
+    if (
+        candidate.coordinateSystem !== undefined &&
+        candidate.coordinateSystem !== 'cartesian' &&
+        candidate.coordinateSystem !== 'cylindrical' &&
+        candidate.coordinateSystem !== 'spherical'
+    ) {
+        return false;
+    }
+    if (candidate.meshDimension !== undefined && candidate.meshDimension !== 2 && candidate.meshDimension !== 3) {
+        return false;
+    }
+    return isTagMap(candidate.volumeTags) && isTagMap(candidate.facetTags);
+}

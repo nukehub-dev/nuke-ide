@@ -22,6 +22,7 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   - CSS is copied to `lib/` by the `copy-css` build step.
 - Items are grouped by their `category` path. The first element becomes a top-level section (e.g., `Environment`, `OpenMC Studio`, `Visualizer`). Use `sectionOrder` (`0`, `a`–`e`) to order top-level sections and `categoryOrder` for nested categories; without a hint, sections sort by label. See `docs/dev/tools-sidebar.md` for the canonical order.
 - Items may declare `enabled` and `onDidChangeEnabled` so the sidebar dims rows that require state (e.g., an opened OpenMC Studio project) and refreshes when that state changes.
+- Items may declare `visible` to omit rows whose owning extension is not installed; hidden rows are excluded from search too. Use `enabled` when the row should stay discoverable but dimmed.
 - Items may set `iconClass` to a full theme-aware icon class list; it takes precedence over the codicon `icon` name.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
@@ -30,6 +31,10 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - `src/browser/context-actions/` owns the neutral context-action registry (scopes, dedup, stable order, synchronous `when`, `onDidChange`);
   domain menus render command-backed rows without importing the contributor, and toolbar/header surfaces may map the same
   descriptors through nuke-essentials `NukeActionMenu`. See `docs/dev/context-actions.md`.
+- `src/common/nuke-mesh-handoff-protocol.ts` is the neutral CAD → FESTIM mesh handoff: payload type, manifest suffix
+  (`.festim-mesh.json`), type guard, and the `nuke.festim.importCadMesh` / `nuke.cad.meshForFestim` command ids. nuke-cad
+  writes the payload, FESTIM registers the receiving command; neither imports the other. Keep tag ids positive integers and
+  paths absolute.
 - Write capabilities preview edits as a `changeSet` and return an `undoToken` after apply; register the reverse handler with the
   singleton `NukeUndoService`. Undo is in-memory and session-scoped; nuke-ai's edit journal is an audit trail, not an undo
   source. See `docs/dev/capability-registry.md`.

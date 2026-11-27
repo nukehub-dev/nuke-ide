@@ -55,7 +55,8 @@ import { NUKE_CONTEXT_VARIABLE } from '../context/nuke-context-variable-contribu
 export const ADD_CONTEXT_VARIABLE_COMMAND = 'add-context-variable';
 
 /** Ambient context field that must be present before a contextual action can run. */
-export type NukeAiContextField = 'activeCadDocument' | 'activeOpenmcProject' | 'activeDataset' | 'hasDagmcViewer';
+export type NukeAiContextField =
+    'activeCadDocument' | 'activeOpenmcProject' | 'activeFestimCase' | 'hasFestimCase' | 'activeDataset' | 'hasDagmcViewer';
 
 /** Require an ambient context field before opening a chat or calling a model. */
 export interface NukeAiContextPrecondition {
@@ -157,7 +158,7 @@ export class NukeAiActionService {
         }
         if (precondition.kind === 'context') {
             const value = context[precondition.field];
-            if (precondition.field === 'hasDagmcViewer') {
+            if (precondition.field === 'hasDagmcViewer' || precondition.field === 'hasFestimCase') {
                 return value === true ? undefined : precondition.message;
             }
             return typeof value === 'string' && value.trim().length > 0 ? undefined : precondition.message;

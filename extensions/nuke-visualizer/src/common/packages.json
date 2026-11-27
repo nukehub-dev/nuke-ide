@@ -44,6 +44,13 @@
     { "name": "meshio", "required": false, "condaSpec": "meshio" },
     { "name": "netCDF4", "required": false, "condaSpec": "netcdf4" }
   ],
+  "xdmf": [
+    { "name": "meshio", "required": false, "condaSpec": "meshio" },
+    { "name": "netCDF4", "required": false, "condaSpec": "netcdf4" },
+    { "name": "h5py", "required": false, "condaSpec": "h5py" },
+    { "name": "numpy", "required": true, "condaSpec": "numpy" },
+    { "name": "vtk", "required": true, "condaSpec": "vtk" }
+  ],
   "openmc": [
     {
       "name": "h5py",

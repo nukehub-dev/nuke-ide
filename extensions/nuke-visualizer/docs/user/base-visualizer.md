@@ -6,19 +6,22 @@ The Base Visualizer renders 3D geometry and scientific datasets with **native in
 
 ## Supported File Formats
 
-| Format           | Extension                                                | Notes                                                 |
-| ---------------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| VTK legacy       | `.vtk`                                                   | Structured and unstructured grids                     |
-| VTK XML          | `.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`, `.pvtu`, `.pvtp` | Parallel and serial XML formats, including image data |
-| DAGMC            | `.h5m`                                                   | Nuclear CAD geometry; auto-converted to VTK           |
-| DAGMC multiblock | `.vtm`                                                   | Converted volume manifest; opens in the DAGMC viewer  |
-| STEP             | `.step`, `.stp`                                          | CAD exchange format; auto-converted to VTK            |
-| BREP             | `.brep`                                                  | OpenCASCADE native; auto-converted to VTK             |
-| Gmsh mesh        | `.msh`                                                   | Imported as-is; auto-converted to ASCII VTK           |
-| STL              | `.stl`                                                   | Stereolithography meshes                              |
-| PLY              | `.ply`                                                   | Polygon file format                                   |
-| OBJ              | `.obj`                                                   | Wavefront OBJ                                         |
-| ExodusII         | `.e`, `.exo*`                                            | Time series; opens in the time-slider viewer          |
+| Format              | Extension                                                | Notes                                                                     |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| VTK legacy          | `.vtk`                                                   | Structured and unstructured grids                                         |
+| VTK XML             | `.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`, `.pvtu`, `.pvtp` | Parallel and serial XML formats, including image data                     |
+| DAGMC               | `.h5m`                                                   | Nuclear CAD geometry; auto-converted to VTK                               |
+| DAGMC multiblock    | `.vtm`                                                   | Converted volume manifest; opens in the DAGMC viewer                      |
+| STEP                | `.step`, `.stp`                                          | CAD exchange format; auto-converted to VTK                                |
+| BREP                | `.brep`                                                  | OpenCASCADE native; auto-converted to VTK                                 |
+| Gmsh mesh           | `.msh`                                                   | Imported as-is; auto-converted to ASCII VTK                               |
+| STL                 | `.stl`                                                   | Stereolithography meshes                                                  |
+| PLY                 | `.ply`                                                   | Polygon file format                                                       |
+| OBJ                 | `.obj`                                                   | Wavefront OBJ                                                             |
+| ExodusII            | `.e`, `.exo*`                                            | Time series; opens in the time-slider viewer                              |
+| XDMF field export   | `.xdmf`, `.xmf`                                          | Mesh + field data with an HDF5 companion; auto-converted to VTK           |
+| VTKHDF field export | `.vtkhdf`                                                | Multi-block field export (one block per subdomain); auto-converted to VTK |
+| VTX field export    | `.bp`                                                    | ADIOS2 field export directory; auto-converted to VTK                      |
 
 > **Priority:** `.h5m` files open with the highest priority. If a statepoint exists in the same folder, NukeIDE may offer to overlay tally results instead.
 >
@@ -379,6 +382,35 @@ conda install -c conda-forge gmsh
 
 ---
 
+## XDMF, VTKHDF, and VTX Field Exports
+
+Opening a `.xdmf`, `.xmf`, `.vtkhdf`, or `.bp` file opens the native VTK viewer
+after a headless conversion (`base.convert-xdmf`, cached). Species scalars keep
+their field names, so **Color by → Point: `\<species\>`** colors by
+concentration directly; the viewer selects the first point (or cell) array and
+opens the **Viewer Settings** sidebar on load. The sidebar shows a loading state
+while the field is prepared and switches to the display controls once the
+dataset lands. Temporal files render the latest step (the viewer shows that
+step’s values, with the step times reported in the conversion log).
+VTKHDF multi-block files merge their subdomains into one grid. DOLFINx- and
+FESTIM-written multi-grid XDMF files (a geometry grid plus a temporal
+collection) are read through the manual fallback instead of being rejected by
+meshio. This path needs **meshio** or **h5py** (XDMF/VTKHDF) or an
+ADIOS2-capable **vtk** (VTX), plus **vtk** for the VTK write, in the active
+Python environment:
+
+```bash
+conda install -c conda-forge meshio h5py vtk
+# VTX (.bp) files additionally need a VTK build with the ADIOS2 VTX reader.
+```
+
+Checkpoint files (`.bp`/`.h5` restart inputs) are not visualization formats:
+`.h5` checkpoints are refused by the converter with the restart-input
+explanation, and VTX checkpoints share the `.bp` suffix — use them through the
+checkpoint restart path, not the viewer.
+
+---
+
 ## DAGMC Specifics
 
 ### Auto-Conversion
@@ -486,6 +518,7 @@ python server.py base.mesh-quality --file model.vtk --output quality.vtu --metri
 python server.py base.export --file model.vtk --format csv --output model.csv
 python server.py base.probe --file model.vti --array cell:flux --path "0.5,0.5,0.5;3.5,0.5,0.5" --samples 100
 python server.py base.convert-gmsh --file mesh.msh
+python server.py base.convert-xdmf --file fields.xdmf
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -502,6 +535,9 @@ python server.py base.convert-gmsh --file mesh.msh
   polyline (`--samples N`); it returns values plus a `dataRange`.
 - `base.convert-gmsh` imports an existing Gmsh `.msh` mesh and writes ASCII
   VTK without remeshing; the result path and node/element counts are JSON.
+- `base.convert-xdmf` converts an XDMF/VTKHDF/VTX field export to legacy
+  ASCII VTK (latest step); the result path, format, blocks, species scalars,
+  and step times are JSON.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not

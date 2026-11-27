@@ -18,7 +18,7 @@
       "id": "nuke-ai-actions",
       "file": "extensions/nuke-ai/docs/user/images/nuke-ai-actions.png",
       "title": "NukeAI actions in the Nuke Tools sidebar",
-      "description": "Expanded NukeAI section with the read-only contextual actions for the active workspace."
+      "description": "Expanded NukeAI and Diagnostics sections with the CAD, OpenMC, FESTIM, and statepoint actions."
     },
     {
       "id": "openmc-dashboard",
@@ -109,6 +109,30 @@
       "file": "extensions/nuke-visualizer/docs/user/images/comparison-workspace.png",
       "title": "Visualizer comparison workspace",
       "description": "Four-pane A/B/C/D comparison with linked cameras and shared color range."
+    },
+    {
+      "id": "festim-templates",
+      "file": "extensions/festim-studio/docs/user/images/festim-templates.png",
+      "title": "FESTIM project templates",
+      "description": "New Project dialog with the blank card and the five validated starter templates, 1D TDS selected."
+    },
+    {
+      "id": "festim-dashboard",
+      "file": "extensions/festim-studio/docs/user/images/festim-dashboard.png",
+      "title": "FESTIM Studio dashboard",
+      "description": "1D TDS project with the header, wrapped tab bar, quick start guide, and populated Mesh editor."
+    },
+    {
+      "id": "festim-results",
+      "file": "extensions/festim-studio/docs/user/images/festim-results.png",
+      "title": "FESTIM Studio Results tab",
+      "description": "Environment card, setup checklist, and serial Run controls."
+    },
+    {
+      "id": "festim-cad-mesh",
+      "file": "extensions/festim-studio/docs/user/images/festim-cad-mesh.png",
+      "title": "FESTIM CAD mesh ingestion",
+      "description": "3D layered component with From CAD actions and project-relative XDMF volume/facet files."
     }
   ]
 }

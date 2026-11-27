@@ -80,6 +80,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   catalog names or numeric MT values, and filters/triggers/derivatives are preserved and not editable.
 - `nuke.openmc.diagnoseProject` / `diagnoseRun` are read-only: project diagnosis aggregates validation, environment, cross-section,
   and DAGMC findings; run diagnosis triages an active run's log tail. Findings cap at 20 with `findings-truncated`.
+- The Simulation tab starts with an Environment card backed by `OpenMCEnvironmentService`: it shows the Nuke Core–selected
+  interpreter and OpenMC version, opens the environment quick pick, and installs missing packages. The Simulation tab's
+  Run button stays disabled until the environment probe passes. See `docs/user/simulation-dashboard.md`.
 - The Simulation dashboard validation/run toolbar renders `openmc.validation` / `openmc.run` actions from nuke-core's neutral
   context-action registry; missing commands are omitted. The DAGMC Editor header renders `visualizer.dagmc` actions through
   the shared `NukeActionMenu` (Diagnose Statepoint only after a statepoint loads); both surfaces keep the commands enabled
@@ -113,7 +116,7 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   them. Dashboard tabs are `DashboardTabContribution`s; new scalar settings belong in the Advanced section
   (`advanced-section.tsx`). See `docs/dev/widget-patterns.md` and `docs/dev/adding-a-widget.md`.
 - Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`; generic codicons stay for
-  utility actions. Project identity uses the theme-aware `openmc-brand-openmc` mask; DAGMC keeps the mesh icon because
+  utility actions. Project identity uses the colored `openmc-brand-color` mark in the dashboard header and the theme-aware `openmc-brand-openmc` mask in Nuke Tools and dense chrome; DAGMC keeps the mesh icon because
   upstream has no theme-safe standalone mark. Hover labels use the shared nuke-essentials `Tooltip`, never native
   `title` attributes. Widget roots set `container-type: inline-size`, narrow layouts use `@container` (tab labels collapse
   to icon-only, headers wrap, tables scroll), never viewport-only breakpoints.

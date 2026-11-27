@@ -141,6 +141,10 @@ Notes:
 - Prerequisites: `yarn build:browser` first (the suite tests the bundled app), and `npx playwright install chromium` once to download the browser (the npm package `@playwright/test` does not include it).
 - Suite conventions: no testing-only hooks in the app — selectors use Theia/lumino ids and widget classes (`#theia-app-shell`, `.simulation-dashboard`, widget root classes); the Command Palette is driven with `Ctrl+Shift+P` plus the `>` command prefix (F1 is a browser help shortcut in headless Chromium and the quick-open searches files without `>`); every spec collects console severity-`error` + pageerror messages and asserts zero. Tiny committed fixtures live in `tests/ui/fixtures/`. Artifacts (`test-results/`, screenshots/traces on failure) are gitignored.
 - `yarn test:mcp` runs the opt-in MCP enable → real-client → disable smoke (`NUKE_MCP_E2E=1`). It changes local IDE user settings, so it is not part of `yarn test:ui`.
+- `NUKE_FESTIM_E2E=1 npx playwright test tests/ui/festim-cad-3d-run.spec.ts` runs the opt-in CAD → FESTIM 3D case: a
+  CAD component is meshed for FESTIM, completed, run, and opened in the field viewer. It needs a CAD env (default `nuke`)
+  and a FESTIM env (default `festim-test`), overridable with `NUKE_FESTIM_CAD_ENV` / `NUKE_FESTIM_RUN_ENV`; it switches
+  both through the UI and restores `.nuke-ide/settings.json` plus run artifacts afterwards.
 - CI runs it weekly via `.github/workflows/ui-smoke.yml` (build → boot → tests → artifact on failure); it is not part of per-PR CI because the browser bundle is heavy.
 
 ## CI/CD

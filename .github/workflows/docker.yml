@@ -71,6 +71,16 @@ jobs:
             pip install -q pytest && python -m pytest -q
           "
 
+      - name: Run FESTIM end-to-end suite in image
+        # The image carries FESTIM + FEniCSx; the generated model.py must run
+        # for real, not just pass the minimal-profile validators.
+        run: |
+          docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
+            pip install -q pytest &&
+            NUKE_TEST_PYTHON=\$(command -v python) NUKE_E2E_FESTIM=1 \
+              python -m pytest -q extensions/festim-studio/tests/e2e
+          "
+
       - name: Smoke test the converter stack
         # Functional check of the headless converter seam the unit tests skip
         # (they run without the VTK stack): synthetic tracks.h5 -> .vtp

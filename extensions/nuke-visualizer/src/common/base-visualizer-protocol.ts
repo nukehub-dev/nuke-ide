@@ -42,6 +42,9 @@ export const GMSH_REQUIREMENTS: PackageDependency[] = packages.gmsh;
 /** Package requirements for the headless Exodus-II series extractor (`base.exodus-series`) */
 export const EXODUS_REQUIREMENTS: PackageDependency[] = packages.exodus;
 
+/** Package requirements for the headless XDMF/VTKHDF/VTX converter (`base.convert-xdmf`) */
+export const XDMF_REQUIREMENTS: PackageDependency[] = packages.xdmf;
+
 export interface PythonConfig {
     pythonPath?: string;
     condaEnv?: string;
@@ -215,6 +218,18 @@ export interface VisualizerBackendService {
      * @returns Path to the generated VTK file
      */
     convertGmsh(filePath: string): Promise<string>;
+
+    /**
+     * Convert an XDMF (`.xdmf`/`.xmf`), VTKHDF (`.vtkhdf`), or VTX (`.bp`)
+     * field export to legacy ASCII VTK for the native viewer. Runs
+     * `python server.py base.convert-xdmf` via meshio/h5py and vtk; temporal
+     * files convert their latest step (step times ride in the JSON payload
+     * backend-side) and species scalars keep their field names verbatim.
+     *
+     * @param filePath Path to the XDMF/VTKHDF/VTX input
+     * @returns Path to the generated VTK file
+     */
+    convertXdmf(filePath: string): Promise<string>;
 
     /**
      * Get DAGMC model metadata (volumes, materials, groups, surfaces).

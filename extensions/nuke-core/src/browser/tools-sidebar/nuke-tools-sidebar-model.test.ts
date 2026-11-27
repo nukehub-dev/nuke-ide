@@ -136,6 +136,15 @@ describe('groupItems', () => {
         expect(groups.get('cat')!.items.map((i) => i.id)).toEqual(['a']);
     });
 
+    it('omits items whose visible predicate is false', () => {
+        const items = [
+            item({ id: 'shown', label: 'Shown', commandId: 'cmd.shown', category: ['Cat'], visible: () => true }),
+            item({ id: 'hidden', label: 'Hidden', commandId: 'cmd.hidden', category: ['Cat'], visible: () => false })
+        ];
+        const groups = groupItems(items);
+        expect(groups.get('cat')!.items.map((i) => i.id)).toEqual(['shown']);
+    });
+
     it('returns empty map when nothing matches', () => {
         const items = [item({ id: 'a', label: 'Alpha', commandId: 'cmd.a', category: ['Cat'] })];
         const groups = groupItems(items, 'zzz');

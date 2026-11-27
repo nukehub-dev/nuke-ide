@@ -700,6 +700,183 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         risk: 'read',
         chat: false,
         diagnostics: true
+    },
+    {
+        id: 'nuke.festim.summarizeCase',
+        toolName: 'nuke_festim_summarizeCase',
+        title: 'FESTIM case summary',
+        summary:
+            'Returns the active .nuke-festim path, input counts, and mesh and solver settings; pass an absolute workspace casePath to use another file.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 17,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.validateCase',
+        toolName: 'nuke_festim_validateCase',
+        title: 'FESTIM case validation',
+        summary: 'Validates the active FESTIM case and reports schema and semantic findings with severity codes and fixes.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 18,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.getRunStatus',
+        toolName: 'nuke_festim_getRunStatus',
+        title: 'FESTIM run status',
+        summary: 'Reports the run state for the case directory and returns a bounded log tail; never starts, cancels, or restarts a run.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 19
+    },
+    {
+        id: 'nuke.festim.diagnoseRun',
+        toolName: 'nuke_festim_diagnoseRun',
+        title: 'FESTIM run diagnosis',
+        summary: 'Triages the active run log tail into read-only, severity-coded findings with evidence.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 20,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.previewFestimChange',
+        toolName: 'nuke_festim_previewFestimChange',
+        title: 'FESTIM change preview',
+        summary:
+            'Validates proposed materials, species, boundary-condition, or settings edits and returns a changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyFestimChange',
+        toolName: 'nuke_festim_applyFestimChange',
+        title: 'FESTIM change apply',
+        summary: 'Applies a previewed FESTIM change by proposal id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewMaterialChange',
+        toolName: 'nuke_festim_previewMaterialChange',
+        title: 'FESTIM material preview',
+        summary: 'Validates material add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyMaterialChange',
+        toolName: 'nuke_festim_applyMaterialChange',
+        title: 'FESTIM material apply',
+        summary: 'Applies a previewed material proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewSpeciesChange',
+        toolName: 'nuke_festim_previewSpeciesChange',
+        title: 'FESTIM species preview',
+        summary: 'Validates species add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applySpeciesChange',
+        toolName: 'nuke_festim_applySpeciesChange',
+        title: 'FESTIM species apply',
+        summary: 'Applies a previewed species proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewBcChange',
+        toolName: 'nuke_festim_previewBcChange',
+        title: 'FESTIM boundary-condition preview',
+        summary: 'Validates boundary-condition add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyBcChange',
+        toolName: 'nuke_festim_applyBcChange',
+        title: 'FESTIM boundary-condition apply',
+        summary: 'Applies a previewed boundary-condition proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewSettingsChange',
+        toolName: 'nuke_festim_previewSettingsChange',
+        title: 'FESTIM settings preview',
+        summary: 'Validates solver settings edits and returns a changeSet diff without writing; preview before every settings change.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applySettingsChange',
+        toolName: 'nuke_festim_applySettingsChange',
+        title: 'FESTIM settings apply',
+        summary: 'Applies a previewed settings proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewMeshChange',
+        toolName: 'nuke_festim_previewMeshChange',
+        title: 'FESTIM mesh preview',
+        summary:
+            'Validates mesh kind, XDMF files, tag names, vertices, graded refinement, and coordinate-system edits and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyMeshChange',
+        toolName: 'nuke_festim_applyMeshChange',
+        title: 'FESTIM mesh apply',
+        summary: 'Applies a previewed mesh proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewEnclosureChange',
+        toolName: 'nuke_festim_previewEnclosureChange',
+        title: 'FESTIM enclosure preview',
+        summary:
+            'Validates enclosure volume, gas species, temperature, surfaces, openings, and gas-constant edits and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyEnclosureChange',
+        toolName: 'nuke_festim_applyEnclosureChange',
+        title: 'FESTIM enclosure apply',
+        summary: 'Applies a previewed enclosure proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
     }
 ] satisfies readonly NukeCapabilityCatalogEntry[];
 

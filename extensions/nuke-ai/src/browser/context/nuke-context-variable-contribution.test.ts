@@ -123,6 +123,7 @@ describe('NukeContextVariableContribution', () => {
             [
                 'Active CAD document: /workspace/model.nuke-cad',
                 'Active OpenMC project: /workspace/project.nuke-openmc',
+                'Active FESTIM case: none',
                 'Active dataset: /workspace/statepoint.100.h5',
                 'Workspace roots:',
                 '- /workspace',
@@ -137,7 +138,14 @@ describe('NukeContextVariableContribution', () => {
         const value = await resolveValue(contribution);
 
         expect(value).toBe(
-            ['Active CAD document: none', 'Active OpenMC project: none', 'Active dataset: none', 'Workspace roots:', '- none'].join('\n')
+            [
+                'Active CAD document: none',
+                'Active OpenMC project: none',
+                'Active FESTIM case: none',
+                'Active dataset: none',
+                'Workspace roots:',
+                '- none'
+            ].join('\n')
         );
     });
 

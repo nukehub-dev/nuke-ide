@@ -104,6 +104,11 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     if (request.exportMesh === false || (sourceType === 'step' && request.exportMesh === undefined)) {
         args.push('--no-mesh');
     }
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.meshEngine) {
         args.push('--mesh-engine', request.meshEngine);
     }
@@ -121,6 +126,9 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));
+    }
+    if (request.includeExteriorSideset === true) {
+        args.push('--exterior-sideset');
     }
     return args;
 }
@@ -157,6 +165,11 @@ export function buildDocumentArgs(request: BuildDocumentRequest, scriptPath: str
     if (request.exportMesh === false || request.exportMesh === undefined) {
         args.push('--no-mesh');
     }
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.meshEngine) {
         args.push('--mesh-engine', request.meshEngine);
     }
@@ -174,6 +187,9 @@ export function buildDocumentArgs(request: BuildDocumentRequest, scriptPath: str
     }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));
+    }
+    if (request.includeExteriorSideset === true) {
+        args.push('--exterior-sideset');
     }
     return args;
 }
@@ -197,6 +213,11 @@ export function buildFeaturesPartialArgs(request: BuildFeaturesPartialRequest, s
     const args = [scriptPath, request.scriptPath, '--from-document', '--partial-feature-ids', request.featureIds.join(',')];
     // Viewport-only, like document builds: skip expensive DAGMC/mesh export.
     args.push('--no-dagmc', '--no-mesh');
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.cacheDir !== undefined && request.cacheDir.length > 0) {
         args.push('--cache-dir', request.cacheDir);
     }

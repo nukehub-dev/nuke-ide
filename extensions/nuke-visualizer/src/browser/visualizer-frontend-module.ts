@@ -103,6 +103,8 @@ import { OpenMCVoxelPlotViewerContribution } from './plugins/openmc/contribution
 import { OpenMCSummaryViewerContribution } from './plugins/openmc/contributions/openmc-summary-viewer-contribution';
 import { ExodusTimeSliderWidget } from './plugins/openmc/widgets/exodus-series/exodus-time-slider-widget';
 import { OpenMCExodusViewerContribution } from './plugins/openmc/contributions/openmc-exodus-viewer-contribution';
+import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
+import { XdmfViewerContribution } from './contributions/xdmf-viewer-contribution';
 import { ViewerSettingsWidget } from './viewer-settings/viewer-settings-widget';
 import { ViewerSettingsContribution } from './viewer-settings/viewer-settings-contribution';
 import { DatasetInspectorWidget } from './dataset-inspector/dataset-inspector-widget';
@@ -622,6 +624,24 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .inSingletonScope();
     bind(OpenMCExodusViewerContribution).toSelf().inSingletonScope();
     bind(OutputViewerContribution).toService(OpenMCExodusViewerContribution);
+
+    // Bind native VTK viewer widget for XDMF/VTKHDF/VTX field exports
+    // (*.xdmf/*.xmf/*.vtkhdf/*.bp via base.convert-xdmf, no trame server)
+    bind(NativeVtkViewerWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: NativeVtkViewerWidget.ID,
+            createWidget: (options?: { id?: string }) => {
+                const widget = context.container.get<NativeVtkViewerWidget>(NativeVtkViewerWidget);
+                if (options?.id) {
+                    widget.id = options.id;
+                }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+    bind(XdmfViewerContribution).toSelf().inSingletonScope();
+    bind(OutputViewerContribution).toService(XdmfViewerContribution);
 
     // Bind native tally-series widget (one score across sibling statepoints,
     // opened from a statepoint viewer tally card; no trame server)

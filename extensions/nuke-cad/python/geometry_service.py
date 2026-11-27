@@ -1695,6 +1695,8 @@ def _load_manifest(script_path: Path) -> tuple[RegionManifest | None, list[str]]
 
 def _artifact_paths(out_dir: Path, stem: str) -> dict[str, Path]:
     """Return canonical artifact paths for a given output directory and stem."""
+    volume_xdmf = out_dir / f"{stem}.xdmf"
+    facet_xdmf = out_dir / f"{stem}.facet.xdmf"
     return {
         "step": out_dir / f"{stem}.step",
         "tess": out_dir / f"{stem}.tess.json",
@@ -1703,6 +1705,10 @@ def _artifact_paths(out_dir: Path, stem: str) -> dict[str, Path]:
         "exodus": out_dir / f"{stem}.e",
         "inp": out_dir / f"{stem}.inp",
         "vtk": out_dir / f"{stem}.vtk",
+        "xdmf": volume_xdmf,
+        "xdmf_h5": volume_xdmf.with_suffix(".h5"),
+        "facet_xdmf": facet_xdmf,
+        "facet_xdmf_h5": facet_xdmf.with_suffix(".h5"),
         "mesh_report": out_dir / f"{stem}.mesh.report.json",
     }
 
@@ -1906,6 +1912,7 @@ def _process_shape(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -1922,6 +1929,7 @@ def _process_shape(
     tess_size_cap_bytes: int | None = None,
     tess_cache: Any | None = None,
     step_names: list[str | None] | None = None,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Tessellate ``shape`` and write canonical artifacts.
 
@@ -1972,6 +1980,10 @@ def _process_shape(
         "exodusPath": str(paths["exodus"]),
         "inpPath": str(paths["inp"]),
         "vtkPath": str(paths["vtk"]),
+        "xdmfPath": str(paths["xdmf"]),
+        "xdmfH5Path": str(paths["xdmf_h5"]),
+        "facetXdmfPath": str(paths["facet_xdmf"]),
+        "facetXdmfH5Path": str(paths["facet_xdmf_h5"]),
         "meshReportPath": str(paths["mesh_report"]),
         "meshSuccess": False,
         "meshWarnings": [],
@@ -2194,6 +2206,9 @@ def _process_shape(
                     min_size=mesh_min_size,
                     max_size=mesh_max_size,
                     order=mesh_order,
+                    write_xdmf=export_xdmf,
+                    include_exterior_sideset=include_exterior_sideset,
+                    length_scale=length_scale,
                 )
                 result["meshSuccess"] = mesh_result.get("success", False)
                 result["meshWarnings"] = mesh_result.get("warnings", [])
@@ -2228,6 +2243,7 @@ def build_geometry(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -2236,6 +2252,7 @@ def build_geometry(
     script_timeout: float = DEFAULT_SCRIPT_TIMEOUT,
     length_scale: float = 1.0,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Execute ``script_path`` and write canonical artifacts.
 
@@ -2273,6 +2290,7 @@ def build_geometry(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -2282,6 +2300,7 @@ def build_geometry(
         manifest=manifest,
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["warnings"] = (result.get("warnings") or []) + manifest_warnings
     return result
@@ -2294,6 +2313,7 @@ def import_step_file(
     export_dagmc: bool = False,
     add_graveyard: bool = True,
     export_mesh: bool = False,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -2305,6 +2325,7 @@ def import_step_file(
     one_object_per_solid: bool = True,
     target_units: str | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Import an existing STEP file and write canonical artifacts.
 
@@ -2394,6 +2415,7 @@ def import_step_file(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -2403,6 +2425,7 @@ def import_step_file(
         manifest=None,
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result.update(unit_fields)
     if warnings:
@@ -3143,6 +3166,7 @@ def build_document(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -3152,6 +3176,7 @@ def build_document(
     cache_dir: str | None = None,
     size_cap_mb: float | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Build geometry from a ``.nuke-cad`` document and write canonical artifacts.
 
@@ -3252,6 +3277,7 @@ def build_document(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3261,6 +3287,7 @@ def build_document(
             cache_dir=cache_dir,
             size_cap_mb=size_cap_mb,
             auto_adjust_tolerance=auto_adjust_tolerance,
+            include_exterior_sideset=include_exterior_sideset,
         )
 
     curves = document.get("curves", [])
@@ -3404,6 +3431,7 @@ def build_document(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -3418,6 +3446,7 @@ def build_document(
         tess_cache_path=tess_cache_path,
         tess_doc_hash=tess_doc_hash,
         tess_size_cap_bytes=_size_cap_bytes(size_cap_mb),
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["featureResults"] = build_result.get("featureResults", [])
     result["referenceResults"] = build_result.get("referenceResults", [])
@@ -3435,6 +3464,7 @@ def build_assembly(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -3444,6 +3474,7 @@ def build_assembly(
     cache_dir: str | None = None,
     size_cap_mb: float | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Build geometry from a ``.nuke-cad`` document's assembly section.
 
@@ -3524,6 +3555,7 @@ def build_assembly(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3533,6 +3565,7 @@ def build_assembly(
             cache_dir=cache_dir,
             size_cap_mb=size_cap_mb,
             auto_adjust_tolerance=auto_adjust_tolerance,
+            include_exterior_sideset=include_exterior_sideset,
         )
 
     if output_dir is None:
@@ -3591,6 +3624,7 @@ def build_assembly(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -3601,6 +3635,7 @@ def build_assembly(
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
         step_names=step_names,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["placements"] = assembly_result.get("placements", {})
     result["solidInstanceIds"] = assembly_result.get("solidInstanceIds", [])
@@ -3639,6 +3674,7 @@ def build_document_partial(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -3740,6 +3776,7 @@ def build_document_partial(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3863,6 +3900,7 @@ def build_document_partial(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -4038,6 +4076,16 @@ def main() -> None:
         help="Skip FEM volume mesh export",
     )
     parser.add_argument(
+        "--export-xdmf",
+        action="store_true",
+        help="Enable XDMF volume/facet export alongside the FEM mesh (default on when mesh is on)",
+    )
+    parser.add_argument(
+        "--no-export-xdmf",
+        action="store_true",
+        help="Skip XDMF volume/facet export",
+    )
+    parser.add_argument(
         "--mesh-engine",
         default="gmsh",
         choices=["gmsh", "netgen"],
@@ -4047,6 +4095,11 @@ def main() -> None:
     parser.add_argument("--mesh-min-size", type=float, default=None, help="Minimum element size")
     parser.add_argument("--mesh-max-size", type=float, default=None, help="Maximum element size")
     parser.add_argument("--mesh-order", type=int, default=1, help="Element order (1 or 2)")
+    parser.add_argument(
+        "--exterior-sideset",
+        action="store_true",
+        help="Add an 'exterior' side set over all boundary faces when the region manifest declares none",
+    )
     parser.add_argument(
         "--length-scale",
         type=float,
@@ -4094,6 +4147,7 @@ def main() -> None:
             export_dagmc=args.dagmc and not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=args.mesh and not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4102,6 +4156,7 @@ def main() -> None:
             length_scale=args.length_scale,
             target_units=args.target_units,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
         )
     elif args.from_assembly:
         result = build_assembly(
@@ -4111,6 +4166,7 @@ def main() -> None:
             export_dagmc=not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4120,6 +4176,7 @@ def main() -> None:
             cache_dir=args.cache_dir,
             size_cap_mb=args.size_cap_mb,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
         )
     elif args.from_drawing:
         result = build_drawing(
@@ -4139,6 +4196,7 @@ def main() -> None:
                 export_dagmc=not args.no_dagmc,
                 add_graveyard=not args.no_graveyard,
                 export_mesh=not args.no_mesh,
+                export_xdmf=not args.no_export_xdmf,
                 mesh_engine=args.mesh_engine,
                 mesh_size=args.mesh_size,
                 mesh_min_size=args.mesh_min_size,
@@ -4155,6 +4213,7 @@ def main() -> None:
                 export_dagmc=not args.no_dagmc,
                 add_graveyard=not args.no_graveyard,
                 export_mesh=not args.no_mesh,
+                export_xdmf=not args.no_export_xdmf,
                 mesh_engine=args.mesh_engine,
                 mesh_size=args.mesh_size,
                 mesh_min_size=args.mesh_min_size,
@@ -4163,6 +4222,7 @@ def main() -> None:
                 length_scale=args.length_scale,
                 cache_dir=args.cache_dir,
                 auto_adjust_tolerance=not args.no_auto_tolerance,
+                include_exterior_sideset=args.exterior_sideset,
             )
     else:
         result = build_geometry(
@@ -4172,6 +4232,7 @@ def main() -> None:
             export_dagmc=not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4180,6 +4241,7 @@ def main() -> None:
             script_timeout=args.script_timeout,
             length_scale=args.length_scale,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
         )
     _emit_result(result)
     sys.exit(0 if result.get("success") else 1)

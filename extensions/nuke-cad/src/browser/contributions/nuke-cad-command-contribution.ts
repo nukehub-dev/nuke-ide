@@ -43,6 +43,7 @@ import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import * as path from 'path';
 import { NukeCadCommands } from '../commands';
+import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
 import { GeometryBuildResult, NukeCadBackendService } from '../../common/nuke-cad-protocol';
 import { NukeCadStateManager, sandboxedGeometryResult } from '../state/nuke-cad-state-manager';
 import { CadDocumentStore } from '../document/cad-document-store';
@@ -433,6 +434,19 @@ export class NukeCadCommandContribution implements CommandContribution {
                     return;
                 }
                 await widget.exportPython();
+            }
+        });
+
+        commands.registerCommand(NukeCadCommands.MESH_FOR_FESTIM, {
+            isVisible: () => commands.getCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND) !== undefined,
+            execute: async () => {
+                let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+                if (widget === undefined) {
+                    widget = await this.widgetManager.getOrCreateWidget<CadViewportWidget>(CadViewportWidget.ID);
+                    await this.shell.addWidget(widget, { area: 'main' });
+                }
+                await this.shell.activateWidget(widget.id);
+                await widget.exportFestimMesh();
             }
         });
 

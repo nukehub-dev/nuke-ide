@@ -81,3 +81,19 @@ export function isSummaryFileName(baseName: string): boolean {
 export function isDepletionStepStatepointFileName(baseName: string): boolean {
     return /^openmc_simulation_n\d+\.h5$/.test(baseName.toLowerCase());
 }
+
+/** `*.xdmf` (and the `*.xmf` alias) XDMF field exports with an HDF5 companion. */
+export function isXdmfFileName(baseName: string): boolean {
+    const name = baseName.toLowerCase();
+    return name.endsWith('.xdmf') || name.endsWith('.xmf');
+}
+
+/** `*.vtkhdf` VTKHDF field exports (one block per subdomain). */
+export function isVtkhdfFileName(baseName: string): boolean {
+    return baseName.toLowerCase().endsWith('.vtkhdf');
+}
+
+/** `*.bp` VTX field exports (ADIOS2 BP5 directories). */
+export function isVtxFileName(baseName: string): boolean {
+    return baseName.toLowerCase().endsWith('.bp');
+}

@@ -213,9 +213,17 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   See `docs/dev/drawings-assemblies.md`.
 - Manifest materials (`meshSize`, `materialId`/`parentId` links, `materials` cards,
   `BodyDef.material` tags → `<stem>.regions.json`), gmsh/netgen mesh parity (imprinted
-  BREP, tetra10 remap), CalculiX FEM (`fem_service.py`, manifest-first cards),
-  OpenFOAM scaffolding + per-solid STL (`foam_service.py`), and the `job_service.py`
-  run-layer with `cancelJob` RPC. See `docs/dev/fem-mesh-foam.md`.
+  BREP, tetra10 remap), gmsh → XDMF volume+facet exports (meshio + `h5py` companions,
+  cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
+  (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
+  (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
+- **Mesh for FESTIM** (`nuke.cad.meshForFestim` → `CadViewportWidget.exportFestimMesh`) runs a full export
+  build with FEM meshing + XDMF + `includeExteriorSideset`, writes `<stem>.festim-mesh.json` beside the volume file,
+  and invokes FESTIM's neutral handoff command. A model with no declared surfaces gets one `exterior` sideset over all
+  boundary faces, so the facet XDMF is always readable and FESTIM can author boundary conditions. The command/menu/Nuke
+  Tools row is hidden when the FESTIM handoff command is absent (FESTIM Studio excluded from the build). The manifest
+  shape/version/command ids live in `nuke-core/src/common/nuke-mesh-handoff-protocol.ts`; the pure build-result →
+  payload mapping is `src/common/festim-mesh-handoff.ts`. Tags are the 1-based sorted block/sideset maps.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
   pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored fixture

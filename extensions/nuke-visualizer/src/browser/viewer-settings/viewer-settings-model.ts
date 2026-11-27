@@ -299,6 +299,8 @@ export interface ViewerSettingsSnapshot {
     readonly widgetId: string;
     readonly title: string;
     readonly hasDataset: boolean;
+    /** True while the viewer is still reading/converting its file. */
+    readonly isLoading?: boolean;
     /**
      * Optional short status note under the panel header for modes that
      * change how every control is interpreted (e.g. DAGMC `Color by

@@ -51,6 +51,17 @@ dependencies:
   - trianglesolver
   - meshio
   - netCDF4
+  # FESTIM + FEniCSx stack (nuke-festim): FEniCSx 0.10/0.11 line plus the
+  # FESTIM runtime companions. conda-forge supplies fenics-dolfinx (a conda
+  # range, never version-string parsed in TypeScript) and scifem; tqdm is
+  # pure Python; io4dolfinx is installed via pip below (io4dolfinx[h5py]).
+  # The VTKHDF writer needs an MPI-enabled h5py build (h5py =*=mpi_*); the
+  # shared plain `h5py` line above stays as-is for registry parity and the
+  # MPI linkage comes from the conda-forge FEniCSx stack in this env.
+  - festim
+  - fenics-dolfinx >=0.8,<0.12
+  - scifem
+  - tqdm
   # netgen/ngsolve stay optional and are intentionally not installed, for two
   # confirmed reasons: conda netgen and conda OCP register the same OCCT types
   # with pybind11 in one process ("type gp_Pnt is already registered!" in either
@@ -80,5 +91,7 @@ dependencies:
       # deps of its own); build123d itself is installed --no-deps by the
       # Dockerfile, see environment.yml's CAD comment.
       - py-lib3mf
+      # FESTIM file-format bridge (nuke-festim): VTKHDF writer backing.
+      - 'io4dolfinx[h5py]'
       # Convenience for interactive sessions (build123d declares ipython<9)
       - 'ipython<9'

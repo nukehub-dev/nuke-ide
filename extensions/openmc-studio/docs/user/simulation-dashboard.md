@@ -50,7 +50,7 @@ The dashboard is a single tab with a toolbar at the top and a tabbed panel below
 | **Save Project**       | Save the current project to its `.nuke-openmc` file                                                    |
 | **Generate XML Files** | Export the current configuration to `geometry.xml`, `materials.xml`, `settings.xml`, and `tallies.xml` |
 
-Click the project name in the header to edit its name and optional description.
+Click the project name in the header (or hover it and click the pencil) to edit its name and optional description. The header shows the OpenMC Studio eyebrow, the project identity, and grouped actions: New/Open/Save in one group and Generate XML in the next.
 
 ### Tabs
 
@@ -417,9 +417,13 @@ For DAGMC models, constraining the source to the plasma **material** or **volume
 
 Execute OpenMC and monitor progress in real time.
 
-![OpenMC Studio Simulation Dashboard Simulation tab showing the setup checklist, run controls, and run summary](images/dashboard-simulation.png)
+![OpenMC Studio Simulation Dashboard Simulation tab showing the environment card, setup checklist, run controls, and run summary](images/dashboard-simulation.png)
 
-_The Simulation tab turns the model into a run: the setup checklist names missing inputs and links to their editors, Run Controls validate or start the run, and the Run Summary mirrors the launch configuration before and after execution._
+_The Simulation tab turns the model into a run: the Environment card shows the selected interpreter and OpenMC version, the setup checklist names missing inputs and links to their editors, Run Controls validate or start the run, and the Run Summary mirrors the launch configuration before and after execution._
+
+### Environment
+
+The **Environment** card checks the Nuke Core–selected interpreter. It shows the environment name, interpreter path, and OpenMC version, and lists any required packages that are missing. **Change environment** opens the Nuke Core environment quick pick; **Install packages** launches the shared install flow. The card refreshes after a switch and keeps Run disabled until OpenMC is importable.
 
 ### Setup Checklist
 

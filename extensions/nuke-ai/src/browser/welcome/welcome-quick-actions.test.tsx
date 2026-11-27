@@ -30,21 +30,28 @@ import * as React from '@theia/core/shared/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NukeAiCommands } from '../actions/nuke-ai-commands';
 import { WELCOME_QUICK_ACTIONS, WelcomeQuickActions } from './welcome-quick-actions';
+import { NUKE_AI_DOMAIN_COMMANDS } from '../actions/nuke-ai-domain-commands';
 
 const MODEL_SETTINGS_COMMAND = 'aiConfiguration:open';
 
-function render(hasReadyModel: boolean): string {
+function render(hasReadyModel: boolean, isCommandAvailable?: (commandId: string) => boolean): string {
     return renderToStaticMarkup(
-        <WelcomeQuickActions hasReadyModel={hasReadyModel} modelSettingsCommandId={MODEL_SETTINGS_COMMAND} onRun={() => undefined} />
+        <WelcomeQuickActions
+            hasReadyModel={hasReadyModel}
+            modelSettingsCommandId={MODEL_SETTINGS_COMMAND}
+            isCommandAvailable={isCommandAvailable}
+            onRun={() => undefined}
+        />
     );
 }
 
 describe('WelcomeQuickActions', () => {
-    it('offers the five quick actions in order', () => {
+    it('offers the six quick actions in order', () => {
         expect(WELCOME_QUICK_ACTIONS.map((action) => action.commandId)).toEqual([
             NukeAiCommands.ASK.id,
             NukeAiCommands.CHECK_CAD.id,
             NukeAiCommands.DIAGNOSE_OPENMC.id,
+            NukeAiCommands.DIAGNOSE_FESTIM.id,
             NukeAiCommands.PREVIEW_SETTINGS.id,
             NukeAiCommands.DIAGNOSE_STATEPOINT.id
         ]);
@@ -58,12 +65,23 @@ describe('WelcomeQuickActions', () => {
         expect(html).toContain('Ask About Active Context');
         expect(html).toContain('Check Active CAD Model');
         expect(html).toContain('Diagnose OpenMC Project');
+        expect(html).toContain('Diagnose FESTIM Case');
         expect(html).toContain('Review OpenMC Settings');
         expect(html).toContain('Diagnose Active Statepoint');
         for (const action of WELCOME_QUICK_ACTIONS) {
             expect(html).toContain(`data-command-id="${action.commandId}"`);
         }
         expect(html).not.toContain('title=');
+    });
+
+    it('hides quick actions whose domain extension is absent', () => {
+        const html = render(true, (commandId) => commandId === NUKE_AI_DOMAIN_COMMANDS.festim);
+
+        expect(html).toContain('Diagnose FESTIM Case');
+        expect(html).not.toContain('Check Active CAD Model');
+        expect(html).not.toContain('Diagnose OpenMC Project');
+        expect(html).not.toContain('Review OpenMC Settings');
+        expect(html).not.toContain('Diagnose Active Statepoint');
     });
 
     it('hides the model setup card when a language model is ready', () => {

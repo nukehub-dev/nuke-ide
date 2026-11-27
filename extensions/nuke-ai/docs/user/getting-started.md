@@ -12,16 +12,18 @@ active chat. See [NukeAI Actions](actions.md) for the full action list and the r
 
 With no chat session open, the AI Chat welcome screen shows a **NukeAI quick start** section. NukeAI is preselected as
 the default chat agent when no default has been chosen; if the default-agent picker appears, choose **NukeAI** or
-**Nuke Diagnostics** there. Its five buttons run read-only requests with your active workspace context attached:
+**Nuke Diagnostics** there. Its six buttons run read-only requests with your active workspace context attached:
 
-- **Ask About Active Context** summarizes what the active CAD document, OpenMC project, and dataset make possible.
+- **Ask About Active Context** summarizes what the active CAD document, OpenMC project, FESTIM case, and dataset make possible.
 - **Check Active CAD Model** reports build status, counts, selection, and warnings.
 - **Diagnose OpenMC Project** triages validation, environment readiness, and cross-section state.
+- **Diagnose FESTIM Case** triages the loaded `.nuke-festim` inventory and validation findings.
 - **Review OpenMC Settings** shows the current run settings and previews a proposed change before anything is applied.
 - **Diagnose Active Statepoint** checks k-effective uncertainty, batches, and tally coverage.
 
-If the required CAD document, OpenMC project, run, or statepoint is missing, the quick action explains the prerequisite
-and returns without opening a chat. If no language model is ready, the section shows a **Choose a model** card with an **Open AI Settings** button. Add a
+Quick actions from an extension that is not part of the build are hidden. If the required CAD document, OpenMC
+project, FESTIM case, run, or statepoint is missing, the quick action explains the prerequisite and returns without
+opening a chat. If no language model is ready, the section shows a **Choose a model** card with an **Open AI Settings** button. Add a
 provider and API key there, then return to the chat. The card disappears once a model is ready. NukeAI never ships a
 provider key of its own.
 
