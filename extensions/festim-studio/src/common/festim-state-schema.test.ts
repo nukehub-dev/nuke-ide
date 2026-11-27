@@ -488,6 +488,29 @@ describe('FESTIM state schema', () => {
         expect(validateFestimState(cylindrical).valid).toBe(true);
     });
 
+    it('validates display-unit preferences without touching canonical values', () => {
+        const state = createValidState();
+        expect(state.displayUnits).toBeUndefined();
+        state.displayUnits = { length: 'mm', concentration: 'mol/m3', energy: 'J', pressure: 'bar', time: 'h' };
+        expect(validateFestimState(state).valid).toBe(true);
+        expect(state.mesh[0].vertices?.[1]).toBe(0.01);
+
+        const invalidLength = createValidState();
+        (invalidLength as unknown as Record<string, unknown>).displayUnits = { length: 'inch' };
+        const invalidLengthResult = validateFestimState(invalidLength);
+        expect(invalidLengthResult.valid).toBe(false);
+        expect(invalidLengthResult.issues.some((issue) => issue.code === 'invalid-display-units')).toBe(true);
+        expect(invalidLengthResult.issues.some((issue) => issue.path === 'displayUnits.length')).toBe(true);
+
+        const invalidEnergy = createValidState();
+        (invalidEnergy as unknown as Record<string, unknown>).displayUnits = { energy: 'BTU' };
+        expect(validateFestimState(invalidEnergy).issues.some((issue) => issue.code === 'invalid-display-units')).toBe(true);
+
+        const invalidShape = createValidState();
+        (invalidShape as unknown as Record<string, unknown>).displayUnits = 'mm';
+        expect(validateFestimState(invalidShape).issues.some((issue) => issue.code === 'invalid-display-units')).toBe(true);
+    });
+
     it('checks volume borders tile the mesh domain', () => {
         const mismatch = createValidState();
         mismatch.subdomains[0].borders = [0, 0.015];
@@ -1003,6 +1026,22 @@ describe('FESTIM state schema', () => {
         expect(normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: withoutRole }).project.state.regionLinks).toEqual([
             { selector: 'front', id: 1, kind: 'surface' }
         ]);
+    });
+
+    it('preserves and type-checks the optional CAD source hint without probing the filesystem', () => {
+        const state = createValidState();
+        expect(state.cadSource).toBeUndefined();
+        state.cadSource = '/work/component.nuke-cad';
+        expect(validateFestimState(state).valid).toBe(true);
+        expect(validateFestimState(state).issues.filter((issue) => issue.path === 'cadSource')).toEqual([]);
+
+        const normalized = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state });
+        expect(normalized.project.state.cadSource).toBe('/work/component.nuke-cad');
+
+        const invalid = createValidState();
+        (invalid as unknown as Record<string, unknown>).cadSource = 42;
+        const issue = validateFestimState(invalid).issues.find((candidate) => candidate.path === 'cadSource');
+        expect(issue).toMatchObject({ severity: 'error', category: 'mesh', code: 'invalid-cad-source' });
     });
 
     it('validates drift terms with uniform and zero-velocity warnings', () => {

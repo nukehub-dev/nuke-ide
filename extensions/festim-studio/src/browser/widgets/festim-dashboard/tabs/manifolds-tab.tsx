@@ -249,71 +249,73 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                             : undefined;
                     const placement = readPlacement(entry);
                     return (
-                        <NukeSection key={entry.id} title={`Manifold ${entry.id}`} icon="symbol-structure">
-                            <div className="festim-card-header">
-                                <span className="festim-card-title">
-                                    {entry.kind === 'volume' ? 'VolumeSubdomain' : 'SurfaceSubdomain'} {entry.id}
-                                    {point ? ' (codim-1 point)' : dim === codim1 ? ' (codim-1)' : dim === codim2 ? ' (codim-2)' : ''}
-                                </span>
-                                <Tooltip content={`Remove manifold ${entry.id}.`} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove manifold ${entry.id}`}
-                                        onClick={() => removeManifold(entry.id)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            {dimError !== undefined && <p className="festim-error">{dimError}</p>}
-                            <NukeFormRow label="dim" hint="Topological dimension of the manifold tags.">
-                                <input
-                                    aria-label={`Manifold ${entry.id} dim`}
-                                    className="theia-input festim-number-input"
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={numberInputValue(dim)}
-                                    onChange={(event) => updateDim(entry.id, event.target.value)}
-                                />
-                            </NukeFormRow>
-                            {entry.kind === 'volume' && meshDim === 1 && dim === 0 && (
-                                <NukeFormRow label="Position x (m)" hint="Point-manifold coordinate along the 1D mesh.">
+                        <div className="festim-path-anchor" key={entry.id} data-festim-path={`subdomains.${entry.id}`}>
+                            <NukeSection title={`Manifold ${entry.id}`} icon="symbol-structure">
+                                <div className="festim-card-header">
+                                    <span className="festim-card-title">
+                                        {entry.kind === 'volume' ? 'VolumeSubdomain' : 'SurfaceSubdomain'} {entry.id}
+                                        {point ? ' (codim-1 point)' : dim === codim1 ? ' (codim-1)' : dim === codim2 ? ' (codim-2)' : ''}
+                                    </span>
+                                    <Tooltip content={`Remove manifold ${entry.id}.`} position="bottom">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove manifold ${entry.id}`}
+                                            onClick={() => removeManifold(entry.id)}
+                                        >
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                                {dimError !== undefined && <p className="festim-error">{dimError}</p>}
+                                <NukeFormRow label="dim" hint="Topological dimension of the manifold tags.">
                                     <input
-                                        aria-label={`Manifold ${entry.id} position`}
+                                        aria-label={`Manifold ${entry.id} dim`}
                                         className="theia-input festim-number-input"
                                         type="text"
-                                        inputMode="decimal"
-                                        value={numberInputValue(entry.x)}
-                                        onChange={(event) => {
-                                            const parsed = parseNumberInput(event.target.value);
-                                            if (Number.isFinite(parsed)) {
-                                                updateManifold(entry.id, { x: parsed });
-                                            }
-                                        }}
+                                        inputMode="numeric"
+                                        value={numberInputValue(dim)}
+                                        onChange={(event) => updateDim(entry.id, event.target.value)}
                                     />
                                 </NukeFormRow>
-                            )}
-                            <NukeFormRow label="Placement" hint={MANIFOLD_PLACEMENT_HINT}>
-                                <NukeSelect
-                                    ariaLabel={`Manifold ${entry.id} placement`}
-                                    value={placement ?? ''}
-                                    options={[
-                                        { value: '', label: 'Wholly interior or exterior (unset)' },
-                                        { value: 'interior', label: 'Wholly interior' },
-                                        { value: 'exterior', label: 'Wholly exterior' }
-                                    ]}
-                                    onChange={(value) => updatePlacement(entry.id, value)}
-                                />
-                            </NukeFormRow>
-                            <p className="festim-hint">
-                                {point
-                                    ? 'Codim-1 point manifold: it carries storage, sources, reactions, and exchange, but no tangential transport — drift terms are refused on a dim=0 volume.'
-                                    : entry.kind === 'volume'
-                                      ? 'Codim-1 manifold volume: storage, sources, reactions, and tangential transport. Fluxes arrive via the paired exchange builder above; manifold species may be areal or line densities.'
-                                      : 'Codim-2 manifold boundary: only FixedConcentrationBC and OutflowBC are allowed; without it, the manifold end gets natural zero-flux.'}
-                            </p>
-                        </NukeSection>
+                                {entry.kind === 'volume' && meshDim === 1 && dim === 0 && (
+                                    <NukeFormRow label="Position x (m)" hint="Point-manifold coordinate along the 1D mesh.">
+                                        <input
+                                            aria-label={`Manifold ${entry.id} position`}
+                                            className="theia-input festim-number-input"
+                                            type="text"
+                                            inputMode="decimal"
+                                            value={numberInputValue(entry.x)}
+                                            onChange={(event) => {
+                                                const parsed = parseNumberInput(event.target.value);
+                                                if (Number.isFinite(parsed)) {
+                                                    updateManifold(entry.id, { x: parsed });
+                                                }
+                                            }}
+                                        />
+                                    </NukeFormRow>
+                                )}
+                                <NukeFormRow label="Placement" hint={MANIFOLD_PLACEMENT_HINT}>
+                                    <NukeSelect
+                                        ariaLabel={`Manifold ${entry.id} placement`}
+                                        value={placement ?? ''}
+                                        options={[
+                                            { value: '', label: 'Wholly interior or exterior (unset)' },
+                                            { value: 'interior', label: 'Wholly interior' },
+                                            { value: 'exterior', label: 'Wholly exterior' }
+                                        ]}
+                                        onChange={(value) => updatePlacement(entry.id, value)}
+                                    />
+                                </NukeFormRow>
+                                <p className="festim-hint">
+                                    {point
+                                        ? 'Codim-1 point manifold: it carries storage, sources, reactions, and exchange, but no tangential transport — drift terms are refused on a dim=0 volume.'
+                                        : entry.kind === 'volume'
+                                          ? 'Codim-1 manifold volume: storage, sources, reactions, and tangential transport. Fluxes arrive via the paired exchange builder above; manifold species may be areal or line densities.'
+                                          : 'Codim-2 manifold boundary: only FixedConcentrationBC and OutflowBC are allowed; without it, the manifold end gets natural zero-flux.'}
+                                </p>
+                            </NukeSection>
+                        </div>
                     );
                 })}
                 <p className="festim-hint">{MANIFOLD_NO_BOUNDARY_HINT}</p>

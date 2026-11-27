@@ -24,7 +24,7 @@ Save with **`nuke.festim.saveProject`** (current path, or a prompt when unsaved)
 
 ## Dashboard Layout
 
-The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable project name and description, case counts, and Save/Open/New icon actions) and a tab bar below. While the dashboard is active, the tab bar also shows **Validate**, **Run**, and **Stop** next to the widget title, matching OpenMC Studio. Results keeps **Validate**, **Save & Run**, **Stop**, **Export model.py**, and **Save project** in the Run panel above the run log. Tab buttons carry an icon and label; in a narrow docked panel the labels collapse to icon-only and stay available as tooltips. A dismissible **Quick start guide** sits at the top of the tab content on authoring tabs; Results has its own **How to run a simulation** guide so the checklist and run controls stay focused. Hover or click the project name to reveal the pencil; the inline form edits both name and description, Enter saves, and Escape cancels. The Theia tab title mirrors the project name and dirty state.
+The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable project name and description, case counts, and Save/Open/New icon actions) and a tab bar below. Tab buttons carry an icon and label plus an error or warning count badge when validation findings belong to that tab; hover the tab for the full count. While the dashboard is active, the tab bar also shows **Validate**, **Run**, and **Stop** next to the widget title, matching OpenMC Studio. Results keeps **Validate**, **Save & Run**, **Stop**, **Export model.py**, and **Save project** in the Run panel above the run log. In a narrow docked panel the tab labels collapse to icon-only and stay available as tooltips. A dismissible **Quick start guide** sits at the top of the tab content on authoring tabs; Results has its own **How to run a simulation** guide so the checklist and run controls stay focused. Hover or click the project name to reveal the pencil; the inline form edits both name and description, Enter saves, and Escape cancels. The Theia tab title mirrors the project name and dirty state.
 
 ![FESTIM dashboard with the project header, wrapped tab bar, quick start guide, and 1D mesh editor](images/festim-dashboard.png)
 
@@ -32,7 +32,7 @@ The dashboard is a single widget with a header (FESTIM Studio eyebrow, editable 
 
 | Tab                     | What It Covers                                                                                                                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Mesh**                | 1D vertices and presets, disconnected blocks, 2D/3D XDMF/DOLFINx ingestion, coordinate system, 1D volume/surface subdomains                                                                                        |
+| **Mesh**                | 1D vertices and presets, disconnected blocks, 2D/3D XDMF/DOLFINx ingestion, coordinate system, 1D volume/surface subdomains, coverage summary with region links                                                    |
 | **Materials**           | Single or per-species Arrhenius materials, solubility law, thermal triple, fusion library                                                                                                                          |
 | **Species & Reactions** | Mobile/immobile species with volume-subdomain restrictions, implicit species, `Trap` builder, all four reaction classes                                                                                            |
 | **Sources & ICs**       | Particle/heat sources (constant, implantation, expression, species-dependent, checkpoint), initial concentrations/temperatures (constant, spatial, species-dependent, checkpoint)                                  |
@@ -104,6 +104,18 @@ CAD material names create **name-only** materials: `D_0`/`E_D` stay empty, the s
 ![FESTIM Mesh tab for the 3D layered component with the From CAD actions and project-relative XDMF volume and facet files](images/festim-cad-mesh.png)
 
 **3D workflow:** author or import the geometry in nuke-cad, run **Mesh for FESTIM**, and the volume/facet `id`s come from the CAD writer’s 1-based sorted block/sideset tags. A FESTIM domain is a material volume — a monoblock, a blanket module, or a first-wall tile — not a whole tokamak or stellarator assembly; mesh the component, not the coils or the plasma.
+
+### Coverage
+
+The **Coverage** panel below the mesh editors summarizes every surface, volume, and region link so omissions are visible before a run:
+
+- **Surfaces** report **Covered** when at least one boundary condition targets the surface `id`, **No-flux** when the linked CAD role is `symmetry` and no condition is needed, and **Unassigned** when a surface has no condition and no no-flux role. FESTIM still applies natural no-flux to an unassigned surface; the status is a warning to confirm that is intentional.
+- **Volumes** report **Covered** when a material is bound (by `id` or authored name) and **Missing material** otherwise. Each row also shows the source and initial-condition counts.
+- **Mesh links** list the selector ↔ subdomain `id` bindings with advisory findings for unknown ids, duplicate or missing selectors, an `exterior` fallback without a boundary condition, and named XDMF surfaces without a region link.
+
+The summary lines read like `12 surfaces · 9 covered · 1 no-flux · 2 unassigned` and `4 volumes · 4 materials`. Click a row (or its status chip) to focus the owning card: a covered surface opens its first boundary condition, a covered volume opens its material, and an unassigned surface or missing-material volume opens the Mesh subdomain card. **Fix** uses the same target.
+
+**Show in CAD** selects the mapped body in the CAD document the mesh came from. It is enabled only when the project carries a CAD source (`cadSource`), the file still exists, and nuke-cad’s internal region-selection command is available in the build; otherwise the action stays disabled with a tooltip explaining whether to open the source CAD document or that CAD is not part of the build. A selector selects a body when it maps directly or through a CAD surface that names its parent volume, so the selection is body-level, never a face-level highlight. A row with no CAD selector keeps the action disabled, and a facet-only selector with no body mapping is reported as unresolved instead of being guessed. If CAD cannot select the region, the dashboard shows the reason and stays usable.
 
 ---
 
@@ -185,6 +197,8 @@ Every condition sits on a surface subdomain; untagged boundaries are no-flux (ze
 | **OutflowBC**            | No value; cancels the divergence-form boundary term (no-op without drift)                                                    |
 
 A CAD-imported surface can carry a **role**, shown next to its name in the surface picker (for example `Surface 2 — front (plasma)`). When the role suggests a class, the card offers **Use suggested FixedConcentrationBC** or **Use suggested ParticleFluxBC**: `plasma`/`plasma-facing`/`gas`/`front` suggest a fixed concentration, and `coolant`/`back`/`vacuum`/`far-field` suggest a particle flux. The action changes only the class after you click it and preserves the selected surface and species; nothing is applied automatically. `symmetry` shows the intentional natural no-flux hint, while `wall`, `boundary`, and unknown roles stay inert.
+
+The Mesh tab’s **Coverage** panel tracks the same assignment: a surface with a condition is **Covered**, a `symmetry` surface without one is **No-flux**, and any other surface without one is **Unassigned** (advisory only — FESTIM still treats it as natural no-flux). Clicking the surface row focuses its first boundary-condition card. **Show in CAD** selects the mapped body when the selector resolves and the CAD source is available; a row with no CAD selector keeps the action disabled, and a facet-only selector with no body mapping is reported rather than guessed.
 
 A value picks **Constant**, **Time-dependent (t-only)**, **Spatial (x/T, ufl)**, or **Conditional step (ufl)**. Time-only expressions are functions of `t` only (for example `1e20 if t < 100 else 0`) and must return a number; any `x` or `T` reference is rejected inline because spatial expressions need `ufl` operators. Weak enforcement needs an explicit dimensionless penalty (~10–100); weak without a penalty fails at solve time. `GasSpecies` pressures are live enclosure pressures (one global DOF in a real function space): couple them weakly with a penalty, and spatial enclosed values (`x`/`T` callable pressures) stay refused — pick the gas-species name in the Enclosures tab.
 
@@ -311,6 +325,11 @@ The **Problem family** pick is the first Settings section. Switching to
 discontinuous fills every empty species/implicit-species subdomain list with
 all volume ids and keeps the authored content; switching back to continuous
 keeps the data and lets validation flag the sections that need the family.
+
+**Display units** selects the length, concentration, energy, pressure, and
+time units shown by the authoring fields. Values and generated Python stay in
+their canonical units; the preference only changes what is displayed and
+typed. See [Display Units and Coordinate Systems](units.md).
 `HydrogenTransportProblemDiscontinuousChangeVar` is refused with an
 explanation, never generated.
 
@@ -371,13 +390,33 @@ The **Environment** card checks only the Nuke Core–selected interpreter. It sh
 
 ### Validate
 
-**Validate** runs the backend validator without starting the solver and renders the findings inline: a green **Validation passed** summary or a red **Validation failed** summary with severity, message, and fix for the first findings. The Results Run panel runs the same validation and reports the counts.
+**Validate** runs the backend validator without starting the solver and renders every finding inline: a green **Validation passed** summary or a red **Validation failed** summary with severity, the stable code, the message, the suggested fix, and a **Fix** button. **Previous issue** and **Next issue** walk the findings in error-then-warning order and report the current position (`Fix error 2 of 5`); both are disabled at the ends. **Fix** or a Next/Previous jump switches to the owning tab, scrolls the affected card into view, and focuses its first editable control, so the field that needs attention is ready for input. The Results Run panel runs the same validation and reports the counts; tab badges summarize the same ownership across the authoring tabs. The **Setup Checklist** Fix chips and **First missing** action use the same tab/card navigation, even before Validate has run.
+
+### Review & Run
+
+**Review & Run** in the Run panel opens a preflight sheet before the solver starts. It projects the selected environment and package health, mesh kind/dimension/coordinates and tagged subdomains, material count with missing `D_0`/`E_D` or thermal values, species counts and discontinuous restrictions, boundary-condition coverage of surface subdomains, source and initial-condition counts, temperature plus heat/coupled presence, solver settings and PETSc preset, MPI processes/hosts with the parallel guards, export kinds and field formats, and the first three validation findings. Each section carries a Ready/Warning/Error chip; **Fix** closes the sheet, switches to the owning tab, and focuses the affected card or field, while **Change environment**, **Install packages**, and **Run serially** reuse the existing environment and run-configuration actions. The footer offers **Validate**, **Cancel**, and **Save & Run**: Save & Run is disabled only while an error section exists, so warnings such as an uncovered surface or a truncated parallel profile never block a run. When local schema validation reports errors, the Results **Save & Run** button opens this sheet instead of starting the run; the toolbar and Command Palette keep their direct path.
 
 ### Run and stop
 
 The Run panel starts with an **Execution** section: **Processes** (1–128, persisted in the project) and an optional **MPI hosts** disclosure for `mpirun --host a,b`. The summary reads **Serial (1 MPI process)** with the serial banner, or **N MPI processes** with the host list. Above 1 process the preflight uses the backend's parallel guards: a `Profile1D` export warns that parallel profiles are silently truncated, derived CSVs note that per-rank rows fold to one canonical file, and interior manifolds block the run with the `initialise()` explanation plus **Run serially** and **Review manifolds** actions. The settings survive save/reopen; `N > 1` launches `mpirun -np N`, `1` keeps the plain Python launch.
 
-The Run panel holds **Validate**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally, streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
+The Run panel holds **Validate**, **Review & Run**, **Save & Run** / **Run Simulation**, **Stop** while a job is active, **Export model.py**, and **Save project** when the case is unsaved, directly above the run log. **Save & Run** saves an unsaved project, generates `model.py` (plus `heat_model.py` / `coupled_model.py` when those problems are present), and executes it locally, streaming the log tail into the Run panel and listing written artifacts. The run starts immediately after the save and scrolls the Run log into view. An unsaved case is saved into the workspace root as `<project>-<timestamp>.nuke-festim`; **Save project** and the header save action still prompt for a path. A saved project shows **Run Simulation** instead. **Stop** cancels the in-flight job. The working directory follows the project file. Below the run actions, **NukeAI · Validation** offers **Diagnose Case** and **Validate and Explain**, and **NukeAI · Run** offers **Diagnose Run** and **Explain Run**; each opens a read-only chat with the active case attached. If NukeAI is excluded from the build, the groups disappear.
+
+### Run monitor
+
+Above the Run log, the **Run monitor** reports the live values the solver prints: the current phase (generate, run, collect, or validate), step and step total, simulated time and final time, timestep (`dt`), Newton iteration and cap, residual, nonlinear-solver status, elapsed time, ETA, and the process count. The values come from the log tail, and fields the solver does not print stay blank; the monitor never invents a residual or iteration. The ETA appears only when the log supplies a step or time fraction, and the existing progress bar still falls back from step to time. **Jump to first error** clears an active log filter and scrolls to the first error, failure, exception, or traceback line; it is disabled when the log has no failure line. Jumping pauses auto-scroll so the line stays in view; scroll to the bottom or use **Follow** to resume. **Cancel** in the monitor uses the same cancel path as **Stop**. The log remains the source of truth for every value.
+
+### Run queue
+
+The **Queue** panel runs a sequential set of local cases through the same generate/run/collect path. **Add current case** snapshots the case with the plan name and appends it to the queue; while the queue has pending rows, the Run panel button reads **Queue Run** and appends instead of starting immediately (it shows **Running...** while a case is active). **Run queue** starts or resumes the next row, **Cancel current** cancels the running job, pauses the remaining rows, and never starts the next case on its own, and **Clear completed** removes finished rows. Each row shows its queued/running/done/failed/cancelled state, plan, working folder, duration, and error. Successful runs record the usual run-history export summary under the row label, so a queued case is labeled instead of becoming another anonymous `Run N`.
+
+Queue state is in memory for the dashboard session only and is not saved into the project. Results stays mounted while the queue holds rows, so switching authoring tabs does not lose the queue. If the dashboard unloads during a run, Results reports on its next mount that the job is not reattached instead of claiming it is still running; check the working-directory log before starting another run.
+
+### Scalar sweep
+
+**Scalar sweep…** in the Queue panel plans a bounded parameter study without a new solver or remote execution. Pick one scalar path: Settings final time, `atol`, `rtol`, the constant temperature, or a boundary-condition value. Enter up to eight distinct values and review the preview before enqueueing. Each value becomes an independent state clone with a stable label (`T=600K`, `finalTime=7200s`, `BC#1=…`), and the completed run records that label with the existing export summary in run history. Callable tolerances, a non-constant temperature, and callable or value-less boundary conditions are rejected; a final-time sweep requires a transient problem.
+
+Each sweep run writes `model.py` and its exports into its own folder under `sweep-runs/<plan>-<timestamp>/<run-N-label>/`, so outputs never overwrite another run. The plan is capped at eight runs and enqueues only when the queue has room. Mesh and CAD sweeps are not part of this panel: remeshing stays a manual Mesh tab workflow.
 
 ### Restart from checkpoint
 
@@ -404,7 +443,7 @@ The panel reads each run CSV once per artifact change and tolerates variable col
 
 The **Run comparison** panel records each successful run's export summary so repeated mesh sizes can be compared. Recording is automatic: after a run completes and its CSV artifacts load, Results stores one entry with the summary rows, the hydrogen-problem final time, and the MPI process count. Failed runs, cancelled runs, and runs that wrote no CSV sample rows are not recorded. The project keeps the newest 20 entries; the next successful run drops the oldest. Entries store summary values, units, targets, and CSV file names only, never artifact paths or raw field data.
 
-This is a **manual mesh-convergence** workflow. Remesh with the Mesh tab's **Mesh for FESTIM** dialog, run the case, and repeat for each mesh size. The IDE does not remesh or rerun a sequence automatically.
+This is a **manual mesh-convergence** workflow. Remesh with the Mesh tab's **Mesh for FESTIM** dialog, run the case, and repeat for each mesh size. The Queue can repeat scalar cases on the same mesh, but the IDE never remeshes or changes the mesh automatically.
 
 Recorded runs appear with an inline label field. Use it to name the mesh sequence, for example `coarse`, `medium`, and `fine`. Label edits are project state and survive save/reopen. **Clear history** removes every recorded run summary after a confirmation; the CSV files on disk stay untouched.
 

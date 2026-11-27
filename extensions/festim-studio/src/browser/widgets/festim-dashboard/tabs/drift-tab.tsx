@@ -262,188 +262,214 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                         const peAdvisory =
                             term.kind === 'advection' ? pecletAdvisory(term.velocityMagnitude, spacing, diffusion) : undefined;
                         return (
-                            <NukeSection key={term.id} title={`${driftClassName(term.kind)} ${term.id}`} icon="arrow-right">
-                                <div className="festim-card-header">
-                                    <span className="festim-card-title">
-                                        {driftClassName(term.kind)} {term.id}
-                                    </span>
-                                    <Tooltip content={`Remove ${driftClassName(term.kind)} ${term.id}.`} position="bottom">
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-icon-button"
-                                            aria-label={`Remove ${driftClassName(term.kind)} ${term.id}`}
-                                            onClick={() => removeTerm(term.id)}
-                                        >
-                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                        </button>
-                                    </Tooltip>
-                                </div>
-                                {termError !== undefined && <p className="festim-error">{termError}</p>}
-                                {velocityError !== undefined && <p className="festim-error">{velocityError}</p>}
-                                {zeroWarning !== undefined && <p className="festim-warning">{zeroWarning}</p>}
-                                {uniformWarning !== undefined && <p className="festim-warning">{uniformWarning}</p>}
-                                <NukeFormRow label="Name" hint="Optional generator comment for the drift variable.">
-                                    <input
-                                        aria-label={`${driftClassName(term.kind)} ${term.id} name`}
-                                        className="theia-input festim-text-input"
-                                        type="text"
-                                        value={term.name ?? ''}
-                                        onChange={(event) => updateTerm(term.id, { name: event.target.value || undefined })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Species" hint="Species this drift acts on.">
-                                    <NukeSelect
-                                        ariaLabel={`Species for ${driftClassName(term.kind)} ${term.id}`}
-                                        value={term.speciesId !== undefined ? String(term.speciesId) : ''}
-                                        options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
-                                        onChange={(value) => updateTerm(term.id, { speciesId: value === '' ? undefined : Number(value) })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Subdomain" hint="The volume this drift acts on.">
-                                    <NukeSelect
-                                        ariaLabel={`Subdomain for ${driftClassName(term.kind)} ${term.id}`}
-                                        value={term.subdomainId !== undefined ? String(term.subdomainId) : ''}
-                                        options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
-                                        onChange={(value) => updateTerm(term.id, { subdomainId: value === '' ? undefined : Number(value) })}
-                                    />
-                                </NukeFormRow>
-                                {term.kind === 'soret' && (
-                                    <ValueEditor
-                                        label="Q* (eV)"
-                                        unit="Heat of transport in eV: `Q*` scales `v = -D Q*/k_B T^2 ∇T`; zero means no drift."
-                                        value={term.qStar ?? 0}
-                                        allowSpatial={true}
-                                        callableArgs="x, t, T"
-                                        onChange={(value) => updateTerm(term.id, { qStar: value as FestimCallableValue })}
-                                    />
-                                )}
-                                {term.kind === 'electromigration' && (
-                                    <React.Fragment>
-                                        <NukeFormRow
-                                            label="Charge z"
-                                            hint="Charge number (`+1` for a proton, `-1` for an electron); `z = 0` means no drift."
-                                        >
-                                            <input
-                                                aria-label={`Charge for ${driftClassName(term.kind)} ${term.id}`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(term.charge)}
-                                                onChange={(event) => {
-                                                    const parsed = parseNumberInput(event.target.value);
-                                                    if (Number.isFinite(parsed)) {
-                                                        updateTerm(term.id, { charge: parsed });
-                                                    }
-                                                }}
-                                            />
-                                        </NukeFormRow>
-                                        <ValueEditor
-                                            label="Potential φ (V)"
-                                            unit="Electric potential in volts: constant, `x`/`t`/`T` callable, or a time-only value."
-                                            value={term.potential ?? 0}
-                                            allowSpatial={true}
-                                            callableArgs="x, t, T"
-                                            onChange={(value) => updateTerm(term.id, { potential: value as FestimCallableValue })}
-                                        />
-                                    </React.Fragment>
-                                )}
-                                {term.kind === 'stress' && (
-                                    <React.Fragment>
-                                        <p className="festim-hint">{STRESS_DRIFT_HINT}</p>
-                                        <ValueEditor
-                                            label="V_H (m3/mol)"
-                                            unit="Partial molar volume in m3/mol; `V_H = 0` means no drift. FESTIM uses `R` (J/mol/K), not `k_B`."
-                                            value={term.partialMolarVolume ?? 0}
-                                            allowSpatial={true}
-                                            callableArgs="x, t, T"
-                                            onChange={(value) => updateTerm(term.id, { partialMolarVolume: value as FestimCallableValue })}
-                                        />
-                                        <ValueEditor
-                                            label="σ_h (Pa)"
-                                            unit="Hydrostatic stress in Pa, positive in tension; a constant stress has no gradient, so the term is inert."
-                                            value={term.hydrostaticStress ?? 0}
-                                            allowSpatial={true}
-                                            callableArgs="x, t, T"
-                                            onChange={(value) => updateTerm(term.id, { hydrostaticStress: value as FestimCallableValue })}
-                                        />
-                                    </React.Fragment>
-                                )}
-                                {term.kind === 'advection' && (
-                                    <React.Fragment>
-                                        <NukeFormRow
-                                            label="Velocity source"
-                                            hint="An uploaded multivalue `fem.Function` (built over the ambient dimension for manifolds), or `callable(t)` returning one."
-                                        >
-                                            <NukeSelect
-                                                ariaLabel={`Velocity source for ${driftClassName(term.kind)} ${term.id}`}
-                                                value={readVelocityKind(term)}
-                                                options={[
-                                                    { value: 'fem-function', label: 'fem.Function upload' },
-                                                    { value: 'callable-t', label: 'callable(t)' }
-                                                ]}
-                                                onChange={(value) => updateVelocityKind(term.id, value)}
-                                            />
-                                        </NukeFormRow>
-                                        {readVelocityKind(term) === 'fem-function' ? (
-                                            <NukeFormRow label="Velocity file" hint="Project-relative velocity field file.">
-                                                <Tooltip content="Project-relative path of the uploaded velocity field." position="bottom">
-                                                    <input
-                                                        aria-label={`Velocity file for ${driftClassName(term.kind)} ${term.id}`}
-                                                        className="theia-input festim-text-input"
-                                                        type="text"
-                                                        value={readVelocityFilename(term)}
-                                                        onChange={(event) => updateVelocityFilename(term.id, event.target.value)}
-                                                    />
-                                                </Tooltip>
-                                            </NukeFormRow>
-                                        ) : (
-                                            <NukeFormRow
-                                                label="callable(t) body"
-                                                hint="Exactly `callable(t)` returning a `fem.Function`; x-bearing callables are refused."
+                            <div className="festim-path-anchor" key={term.id} data-festim-path={`driftTerms.${term.id}`}>
+                                <NukeSection title={`${driftClassName(term.kind)} ${term.id}`} icon="arrow-right">
+                                    <div className="festim-card-header">
+                                        <span className="festim-card-title">
+                                            {driftClassName(term.kind)} {term.id}
+                                        </span>
+                                        <Tooltip content={`Remove ${driftClassName(term.kind)} ${term.id}.`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-icon-button"
+                                                aria-label={`Remove ${driftClassName(term.kind)} ${term.id}`}
+                                                onClick={() => removeTerm(term.id)}
                                             >
-                                                <Tooltip
-                                                    content="Time-only body (e.g. `field`); the emitted code is `lambda t: (field)`."
-                                                    position="bottom"
-                                                >
-                                                    <textarea
-                                                        aria-label={`Velocity callable for ${driftClassName(term.kind)} ${term.id}`}
-                                                        className="theia-input festim-mono-input"
-                                                        rows={2}
-                                                        value={readVelocityExpr(term)}
-                                                        onChange={(event) => updateVelocityExpr(term.id, event.target.value)}
-                                                    />
-                                                </Tooltip>
+                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    {termError !== undefined && <p className="festim-error">{termError}</p>}
+                                    {velocityError !== undefined && <p className="festim-error">{velocityError}</p>}
+                                    {zeroWarning !== undefined && <p className="festim-warning">{zeroWarning}</p>}
+                                    {uniformWarning !== undefined && <p className="festim-warning">{uniformWarning}</p>}
+                                    <NukeFormRow label="Name" hint="Optional generator comment for the drift variable.">
+                                        <input
+                                            aria-label={`${driftClassName(term.kind)} ${term.id} name`}
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            value={term.name ?? ''}
+                                            onChange={(event) => updateTerm(term.id, { name: event.target.value || undefined })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Species" hint="Species this drift acts on.">
+                                        <NukeSelect
+                                            ariaLabel={`Species for ${driftClassName(term.kind)} ${term.id}`}
+                                            value={term.speciesId !== undefined ? String(term.speciesId) : ''}
+                                            options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                            onChange={(value) =>
+                                                updateTerm(term.id, { speciesId: value === '' ? undefined : Number(value) })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Subdomain" hint="The volume this drift acts on.">
+                                        <NukeSelect
+                                            ariaLabel={`Subdomain for ${driftClassName(term.kind)} ${term.id}`}
+                                            value={term.subdomainId !== undefined ? String(term.subdomainId) : ''}
+                                            options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
+                                            onChange={(value) =>
+                                                updateTerm(term.id, { subdomainId: value === '' ? undefined : Number(value) })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                    {term.kind === 'soret' && (
+                                        <ValueEditor
+                                            label="Q*"
+                                            ariaLabel="Q* (eV)"
+                                            quantity="energy"
+                                            displayUnits={state.displayUnits}
+                                            unit="Heat of transport: `Q*` scales `v = -D Q*/k_B T^2 ∇T`; zero means no drift."
+                                            value={term.qStar ?? 0}
+                                            allowSpatial={true}
+                                            callableArgs="x, t, T"
+                                            onChange={(value) => updateTerm(term.id, { qStar: value as FestimCallableValue })}
+                                        />
+                                    )}
+                                    {term.kind === 'electromigration' && (
+                                        <React.Fragment>
+                                            <NukeFormRow
+                                                label="Charge z"
+                                                hint="Charge number (`+1` for a proton, `-1` for an electron); `z = 0` means no drift."
+                                            >
+                                                <input
+                                                    aria-label={`Charge for ${driftClassName(term.kind)} ${term.id}`}
+                                                    className="theia-input festim-number-input"
+                                                    type="text"
+                                                    inputMode="decimal"
+                                                    value={numberInputValue(term.charge)}
+                                                    onChange={(event) => {
+                                                        const parsed = parseNumberInput(event.target.value);
+                                                        if (Number.isFinite(parsed)) {
+                                                            updateTerm(term.id, { charge: parsed });
+                                                        }
+                                                    }}
+                                                />
                                             </NukeFormRow>
-                                        )}
-                                        <NukeFormRow
-                                            label="Velocity magnitude |v| (m/s)"
-                                            hint="For the cell Peclet `Pe = |v|h/D` refinement advisory; zero means no drift."
-                                        >
-                                            <input
-                                                aria-label={`Velocity magnitude for ${driftClassName(term.kind)} ${term.id}`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(term.velocityMagnitude)}
-                                                onChange={(event) => {
-                                                    const parsed = parseNumberInput(event.target.value);
-                                                    if (Number.isFinite(parsed)) {
-                                                        updateTerm(term.id, { velocityMagnitude: parsed });
-                                                    }
-                                                }}
+                                            <ValueEditor
+                                                label="Potential φ"
+                                                ariaLabel="Potential φ (V)"
+                                                quantity="voltage"
+                                                displayUnits={state.displayUnits}
+                                                unit="Electric potential: constant, `x`/`t`/`T` callable, or a time-only value."
+                                                value={term.potential ?? 0}
+                                                allowSpatial={true}
+                                                callableArgs="x, t, T"
+                                                onChange={(value) => updateTerm(term.id, { potential: value as FestimCallableValue })}
                                             />
-                                        </NukeFormRow>
-                                        {peAdvisory !== undefined && <p className="festim-warning">{peAdvisory}</p>}
-                                        {peAdvisory === undefined && (
-                                            <p className="festim-hint">
-                                                {Number.isFinite(term.velocityMagnitude ?? Number.NaN) && (term.velocityMagnitude ?? 0) > 0
-                                                    ? 'Cell Peclet `Pe = |v|h/D` stays below 1 on this mesh; refine where `Pe` is large.'
-                                                    : 'Set a velocity magnitude plus a material `D_0` and mesh spacing to evaluate the cell Peclet `Pe = |v|h/D` advisory.'}
-                                            </p>
-                                        )}
-                                    </React.Fragment>
-                                )}
-                            </NukeSection>
+                                        </React.Fragment>
+                                    )}
+                                    {term.kind === 'stress' && (
+                                        <React.Fragment>
+                                            <p className="festim-hint">{STRESS_DRIFT_HINT}</p>
+                                            <ValueEditor
+                                                label="V_H"
+                                                ariaLabel="V_H (m3/mol)"
+                                                quantity="molarVolume"
+                                                displayUnits={state.displayUnits}
+                                                unit="Partial molar volume; `V_H = 0` means no drift. FESTIM uses `R` (J/mol/K), not `k_B`."
+                                                value={term.partialMolarVolume ?? 0}
+                                                allowSpatial={true}
+                                                callableArgs="x, t, T"
+                                                onChange={(value) =>
+                                                    updateTerm(term.id, { partialMolarVolume: value as FestimCallableValue })
+                                                }
+                                            />
+                                            <ValueEditor
+                                                label="σ_h"
+                                                ariaLabel="σ_h (Pa)"
+                                                quantity="pressure"
+                                                displayUnits={state.displayUnits}
+                                                unit="Hydrostatic stress, positive in tension; a constant stress has no gradient, so the term is inert."
+                                                value={term.hydrostaticStress ?? 0}
+                                                allowSpatial={true}
+                                                callableArgs="x, t, T"
+                                                onChange={(value) =>
+                                                    updateTerm(term.id, { hydrostaticStress: value as FestimCallableValue })
+                                                }
+                                            />
+                                        </React.Fragment>
+                                    )}
+                                    {term.kind === 'advection' && (
+                                        <React.Fragment>
+                                            <NukeFormRow
+                                                label="Velocity source"
+                                                hint="An uploaded multivalue `fem.Function` (built over the ambient dimension for manifolds), or `callable(t)` returning one."
+                                            >
+                                                <NukeSelect
+                                                    ariaLabel={`Velocity source for ${driftClassName(term.kind)} ${term.id}`}
+                                                    value={readVelocityKind(term)}
+                                                    options={[
+                                                        { value: 'fem-function', label: 'fem.Function upload' },
+                                                        { value: 'callable-t', label: 'callable(t)' }
+                                                    ]}
+                                                    onChange={(value) => updateVelocityKind(term.id, value)}
+                                                />
+                                            </NukeFormRow>
+                                            {readVelocityKind(term) === 'fem-function' ? (
+                                                <NukeFormRow label="Velocity file" hint="Project-relative velocity field file.">
+                                                    <Tooltip
+                                                        content="Project-relative path of the uploaded velocity field."
+                                                        position="bottom"
+                                                    >
+                                                        <input
+                                                            aria-label={`Velocity file for ${driftClassName(term.kind)} ${term.id}`}
+                                                            className="theia-input festim-text-input"
+                                                            type="text"
+                                                            value={readVelocityFilename(term)}
+                                                            onChange={(event) => updateVelocityFilename(term.id, event.target.value)}
+                                                        />
+                                                    </Tooltip>
+                                                </NukeFormRow>
+                                            ) : (
+                                                <NukeFormRow
+                                                    label="callable(t) body"
+                                                    hint="Exactly `callable(t)` returning a `fem.Function`; x-bearing callables are refused."
+                                                >
+                                                    <Tooltip
+                                                        content="Time-only body (e.g. `field`); the emitted code is `lambda t: (field)`."
+                                                        position="bottom"
+                                                    >
+                                                        <textarea
+                                                            aria-label={`Velocity callable for ${driftClassName(term.kind)} ${term.id}`}
+                                                            className="theia-input festim-mono-input"
+                                                            rows={2}
+                                                            value={readVelocityExpr(term)}
+                                                            onChange={(event) => updateVelocityExpr(term.id, event.target.value)}
+                                                        />
+                                                    </Tooltip>
+                                                </NukeFormRow>
+                                            )}
+                                            <NukeFormRow
+                                                label="Velocity magnitude |v| (m/s)"
+                                                hint="For the cell Peclet `Pe = |v|h/D` refinement advisory; zero means no drift."
+                                            >
+                                                <input
+                                                    aria-label={`Velocity magnitude for ${driftClassName(term.kind)} ${term.id}`}
+                                                    className="theia-input festim-number-input"
+                                                    type="text"
+                                                    inputMode="decimal"
+                                                    value={numberInputValue(term.velocityMagnitude)}
+                                                    onChange={(event) => {
+                                                        const parsed = parseNumberInput(event.target.value);
+                                                        if (Number.isFinite(parsed)) {
+                                                            updateTerm(term.id, { velocityMagnitude: parsed });
+                                                        }
+                                                    }}
+                                                />
+                                            </NukeFormRow>
+                                            {peAdvisory !== undefined && <p className="festim-warning">{peAdvisory}</p>}
+                                            {peAdvisory === undefined && (
+                                                <p className="festim-hint">
+                                                    {Number.isFinite(term.velocityMagnitude ?? Number.NaN) &&
+                                                    (term.velocityMagnitude ?? 0) > 0
+                                                        ? 'Cell Peclet `Pe = |v|h/D` stays below 1 on this mesh; refine where `Pe` is large.'
+                                                        : 'Set a velocity magnitude plus a material `D_0` and mesh spacing to evaluate the cell Peclet `Pe = |v|h/D` advisory.'}
+                                                </p>
+                                            )}
+                                        </React.Fragment>
+                                    )}
+                                </NukeSection>
+                            </div>
                         );
                     })
                 )}
@@ -618,8 +644,11 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
             </NukeFormRow>
             {kind === 'soret' && (
                 <ValueEditor
-                    label="Q* (eV)"
-                    unit="Heat of transport in eV; the term vanishes for a uniform temperature."
+                    label="Q*"
+                    ariaLabel="Q* (eV)"
+                    quantity="energy"
+                    displayUnits={state.displayUnits}
+                    unit="Heat of transport; the term vanishes for a uniform temperature."
                     value={qStar}
                     allowSpatial={true}
                     callableArgs="x, t, T"
@@ -639,8 +668,11 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
                         />
                     </NukeFormRow>
                     <ValueEditor
-                        label="Potential φ (V)"
-                        unit="Electric potential in volts: constant, `x`/`t`/`T` callable, or a time-only value."
+                        label="Potential φ"
+                        ariaLabel="Potential φ (V)"
+                        quantity="voltage"
+                        displayUnits={state.displayUnits}
+                        unit="Electric potential: constant, `x`/`t`/`T` callable, or a time-only value."
                         value={potential}
                         allowSpatial={true}
                         callableArgs="x, t, T"
@@ -652,16 +684,22 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
                 <React.Fragment>
                     <p className="festim-hint">{STRESS_DRIFT_HINT}</p>
                     <ValueEditor
-                        label="V_H (m3/mol)"
-                        unit="Partial molar volume in m3/mol; `V_H = 0` means no drift."
+                        label="V_H"
+                        ariaLabel="V_H (m3/mol)"
+                        quantity="molarVolume"
+                        displayUnits={state.displayUnits}
+                        unit="Partial molar volume; `V_H = 0` means no drift."
                         value={partialMolarVolume}
                         allowSpatial={true}
                         callableArgs="x, t, T"
                         onChange={(value) => setPartialMolarVolume(value as FestimCallableValue)}
                     />
                     <ValueEditor
-                        label="σ_h (Pa)"
-                        unit="Hydrostatic stress in Pa, positive in tension; a constant stress has no gradient, so the term is inert."
+                        label="σ_h"
+                        ariaLabel="σ_h (Pa)"
+                        quantity="pressure"
+                        displayUnits={state.displayUnits}
+                        unit="Hydrostatic stress, positive in tension; a constant stress has no gradient, so the term is inert."
                         value={hydrostaticStress}
                         allowSpatial={true}
                         callableArgs="x, t, T"

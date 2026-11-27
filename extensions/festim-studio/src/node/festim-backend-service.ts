@@ -706,11 +706,14 @@ export function toHandoffFindings(findings: unknown): FestimValidationIssue[] {
 export function toHandoffPreviewResult(raw: AnyRecord): OpenMcHandoffPreviewResult {
     return {
         success: raw['success'] === true,
+        ...(raw['mode'] === 'uniform' || raw['mode'] === 'spatial' ? { mode: raw['mode'] as OpenMcHandoffPreviewResult['mode'] } : {}),
         findings: toHandoffFindings(raw['findings']),
         modelPyPatch: typeof raw['modelPyPatch'] === 'string' ? (raw['modelPyPatch'] as string) : '',
         sourceDescriptors: Array.isArray(raw['sourceDescriptors'])
             ? (raw['sourceDescriptors'] as OpenMcHandoffPreviewResult['sourceDescriptors'])
             : undefined,
+        meshTallies: Array.isArray(raw['meshTallies']) ? (raw['meshTallies'] as OpenMcHandoffPreviewResult['meshTallies']) : undefined,
+        ...(isRecord(raw['spatial']) ? { spatial: raw['spatial'] as OpenMcHandoffPreviewResult['spatial'] } : {}),
         temperaturePatch: isRecord(raw['temperaturePatch']) === true ? (raw['temperaturePatch'] as Record<string, unknown>) : undefined,
         changedPaths: Array.isArray(raw['changedPaths']) ? (raw['changedPaths'] as string[]) : [],
         ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
@@ -724,11 +727,14 @@ export function toHandoffPreviewResult(raw: AnyRecord): OpenMcHandoffPreviewResu
 export function toHandoffApplyResult(raw: AnyRecord): OpenMcHandoffApplyResult {
     return {
         success: raw['success'] === true,
+        ...(raw['mode'] === 'uniform' || raw['mode'] === 'spatial' ? { mode: raw['mode'] as OpenMcHandoffApplyResult['mode'] } : {}),
         findings: toHandoffFindings(raw['findings']),
         modelPyPatch: typeof raw['modelPyPatch'] === 'string' ? (raw['modelPyPatch'] as string) : '',
         sourceDescriptors: Array.isArray(raw['sourceDescriptors'])
             ? (raw['sourceDescriptors'] as OpenMcHandoffApplyResult['sourceDescriptors'])
             : undefined,
+        meshTallies: Array.isArray(raw['meshTallies']) ? (raw['meshTallies'] as OpenMcHandoffApplyResult['meshTallies']) : undefined,
+        ...(isRecord(raw['spatial']) ? { spatial: raw['spatial'] as OpenMcHandoffApplyResult['spatial'] } : {}),
         ...(isRecord(raw['state']) ? { state: raw['state'] as unknown as OpenMcHandoffApplyResult['state'] } : {}),
         changedPaths: Array.isArray(raw['changedPaths']) ? (raw['changedPaths'] as string[]) : [],
         ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})

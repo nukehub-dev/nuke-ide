@@ -84,7 +84,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   never silently dropping them.
 - OpenMC handoff: `nuke.festim.openMcHandoff` opens `tabs/openmc-handoff-dialog.tsx` from Sources → **From OpenMC**,
   the Command Palette, or OpenMC Studio's **Send to FESTIM**; preview returns descriptors + patch, apply writes
-  `model.py` + `<stem>.patched.nuke-festim` and adopts the returned state. NukeAI exposes preview/apply (apply never MCP).
+  `model.py` + `<stem>.patched.nuke-festim` and adopts the returned state. Uniform per-volume means stay the default;
+  **Spatial (same mesh)** turns one unstructured mesh-filter tally on a Cartesian `MeshFromXDMF` case into a DG0
+  `read_function_from_file` source checkpoint with explicit source rate/scale/unit and centroid/vertex proof. Structured
+  or mismatched meshes fall back to uniform without interpolation. NukeAI exposes preview/apply (apply never MCP).
   See `docs/user/openmc-handoff.md`.
 - Python requirements live in `src/common/packages.json` (single source of truth, groups `core` and
   `health`). `festim >=2.2,<2.3` is a required conda dependency with `minVersion: "2.2"` and
@@ -110,6 +113,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Run history/comparison (`tabs/run-comparison.ts`): successful runs append one export-summary entry (cap 20, no
   paths) and `compareRuns` reports delta/relative change, flags `|relative| > 5%`, and keeps missing rows visible.
   Results labels runs inline and clears behind a confirmation; remesh/rerun stays manual. See `docs/dev/state-model.md`.
+- Run observability/queue/sweeps (`tabs/run-progress.ts`, `run-queue.ts`, `sweep-plan.ts`, pure): Results parses the log
+  tail for step/time/dt/Newton/residual/elapsed/ETA, queues up to eight sequential local runs, and plans bounded scalar
+  sweeps with per-run folders. Queue state is in-memory; Results stays mounted while rows exist, and no new solver RPC
+  or remote execution is introduced. See `docs/dev/state-model.md`.
 - Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version. `petscOptions` keeps the
   curated slice and refuses SNES keys. `FESTIM_PETSC_PRESETS` (`default`, `3d-amg`, `coupled-fieldsplit`) writes
   `petscOptions` from the Settings pick; `festimPetscPresetOptions`/`matchFestimPetscPreset` keep custom JSON intact, and both
@@ -137,6 +144,22 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Field exports author **Times (s)** (finite positive, sorted/deduped, near-duplicate warning, empty = every step) for species,
   temperature, custom fields, reaction rates, and the 1D profile; checkpoint backends are inferred and emitted explicitly.
   Non-Cartesian derived quantities are refused except `SurfaceFlux`; mixed-domain `CustomFieldExport` time dependence is preflighted.
+- Validation navigation (`tabs/validation-navigation.ts`) maps findings and checklist items to the owning tab and card anchor; cards
+  carry `data-festim-path` (`<collection>.<id>`) and `FestimDashboardWidget.focusFinding(target)` switches tabs, scrolls, and focuses
+  the first editable control. Results Fix/Previous/Next and checklist chips share this model; see `docs/user/simulation-dashboard.md`.
+- Coverage (`src/common/coverage.ts`, pure) summarizes surfaces (covered / symmetry no-flux / unassigned), volumes (material binding
+  plus source/IC counts), advisory region-link findings, and counts. The Mesh tab renders it read-only; rows and Fix reuse
+  `focusFinding`, never a second focus mechanism. Coverage never adds validation errors or changes physics.
+- `displayUnits` is optional, display-only state (`length`, `concentration`, `energy`, `pressure`, `time`). `src/common/units.ts`
+  converts at input boundaries; tabs write canonical values, normalization preserves the preference, validation rejects unknown
+  enum values, and codegen ignores it. Expressions, per-species maps, and solubility units stay canonical. See `docs/user/units.md`.
+- `FestimState.cadSource` is a display/source hint copied from the CAD handoff and never emitted into `model.py`. Mesh **Show in CAD**
+  executes `nuke.cad.selectRegions` by command id only (no nuke-cad import), disables rows without a selector or an existing source, and
+  reports command failures without blocking the dashboard. A selector resolves directly or through a manifest surface that names its
+  parent volume; a facet-only selector is reported, never guessed. Selection is body-level; see `docs/user/coverage.md`.
+- Review & Run (`tabs/run-review.ts`, `tabs/run-review-dialog.tsx`) projects the Setup Checklist, validation findings, environment status,
+  and parallel guards into the preflight sheet. Section Fix actions reuse the navigation model, warnings never block Save & Run, and the
+  in-panel Results Save & Run opens the sheet only when local schema errors exist; see `docs/user/simulation-dashboard.md`.
 - Dashboard tabs (`src/browser/widgets/festim-dashboard/tabs/`) own the full-physics UI: `tab-registry.ts`
   exports the `DashboardTabContribution` symbol, the sorted registry, and static tab metadata (Mesh, Materials,
   Species & Reactions, Sources & ICs, Boundary Conditions, Drift, Temperature & Heat, Enclosures, Interfaces,

@@ -43,8 +43,9 @@
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeEmptyState, NukeFormRow, NukePanel, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimCheckpointImport, FestimState } from '../../../../common/festim-state-schema';
-import { asNumberValue, nextId, numberInputValue, parseNumberInput, type FestimHeatProblemExt } from './festim-permeation-state';
+import { asNumberValue, nextId, type FestimHeatProblemExt } from './festim-permeation-state';
 import { CheckpointEditor } from './checkpoint-editor';
+import { UnitAwareNumberField } from './units-field';
 
 export interface TemperatureHeatTabProps {
     state: FestimState;
@@ -72,7 +73,7 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
     const state = props.state;
     const [heatName, setHeatName] = React.useState('Heat');
     const [heatTransient, setHeatTransient] = React.useState(false);
-    const [heatFinalTime, setHeatFinalTime] = React.useState('');
+    const [heatFinalTime, setHeatFinalTime] = React.useState<number | undefined>(undefined);
     const [coupledTransient, setCoupledTransient] = React.useState(true);
     const [nonMatching, setNonMatching] = React.useState(false);
 
@@ -92,17 +93,14 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
             ? heatExt.finalTime !== state.settings.finalTime
             : false;
 
-    const setTemperatureConstant = (text: string): void => {
-        const parsed = parseNumberInput(text);
+    const setTemperatureConstant = (value: number): void => {
         commit((next) => {
             if (next.temperature.length === 0) {
                 next.temperature.push({ id: nextId(next.temperature), kind: 'constant', value: 573 });
             }
             const entry = next.temperature[0];
             entry.kind = 'constant';
-            if (Number.isFinite(parsed)) {
-                entry.value = parsed;
-            }
+            entry.value = value;
         });
     };
 
@@ -183,12 +181,11 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                 return;
             }
             const id = nextId(next.heatProblem);
-            const finalTime = parseNumberInput(heatFinalTime);
             next.heatProblem.push({
                 id,
                 name: heatName,
                 transient: heatTransient,
-                finalTime: Number.isFinite(finalTime) ? finalTime : undefined
+                finalTime: heatFinalTime
             });
         });
     };
@@ -253,181 +250,180 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                     </ol>
                 </div>
             </div>
-            <NukePanel title="Analytic temperature">
-                <NukeFormRow
-                    label="Preset"
-                    hint="Constant, x + t, or conditional step. Spatial forms use ufl; only t-only forms may use Python conditionals."
-                >
-                    <NukeSelect
-                        ariaLabel="Temperature preset"
-                        value={preset}
-                        options={[
-                            { value: 'constant', label: 'Constant' },
-                            { value: 'xt', label: 'Spatial + time (x + t)' },
-                            { value: 'conditional', label: 'Conditional step (ufl)' },
-                            { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
-                        ]}
-                        onChange={(value) => setTemperaturePreset(value as TemperaturePreset)}
-                    />
-                </NukeFormRow>
-                {preset === 'constant' && (
-                    <NukeFormRow label="Temperature (K)" hint="Constant analytic temperature for the hydrogen job.">
-                        <input
-                            aria-label="Temperature constant"
-                            className="theia-input festim-number-input"
-                            type="text"
-                            inputMode="decimal"
-                            value={numberInputValue(temperature?.value)}
-                            placeholder="573"
-                            onChange={(event) => setTemperatureConstant(event.target.value)}
-                        />
-                    </NukeFormRow>
-                )}
-                {(preset === 'xt' || preset === 'conditional') && (
+            <div
+                className="festim-path-anchor"
+                data-festim-path={temperature !== undefined ? `temperature.${temperature.id}` : 'temperature'}
+            >
+                <NukePanel title="Analytic temperature">
                     <NukeFormRow
-                        label="Expression (ufl)"
-                        hint={
-                            preset === 'xt'
-                                ? 'Callable over x and t (for example `573 + 100 * x[0]`). Use ufl operators for spatial terms.'
-                                : 'Conditional step over t (for example `ufl.conditional(t < 100, 573, 773)`). t-only forms may use Python conditionals.'
-                        }
+                        label="Preset"
+                        hint="Constant, x + t, or conditional step. Spatial forms use ufl; only t-only forms may use Python conditionals."
                     >
-                        <textarea
-                            aria-label="Temperature expression"
-                            className="theia-input festim-mono-input"
-                            rows={3}
-                            placeholder={preset === 'xt' ? '573 + 100 * x[0]' : 'ufl.conditional(t < 100, 573, 773)'}
-                            value={temperature?.expr ?? ''}
-                            onChange={(event) => setTemperatureExpr(event.target.value)}
+                        <NukeSelect
+                            ariaLabel="Temperature preset"
+                            value={preset}
+                            options={[
+                                { value: 'constant', label: 'Constant' },
+                                { value: 'xt', label: 'Spatial + time (x + t)' },
+                                { value: 'conditional', label: 'Conditional step (ufl)' },
+                                { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
+                            ]}
+                            onChange={(value) => setTemperaturePreset(value as TemperaturePreset)}
                         />
                     </NukeFormRow>
-                )}
-                <p className="festim-hint">
-                    Spatial expressions are emitted with `ufl` operators; Python `if` is only allowed in time-only values. The checkpoint
-                    route reads a `checkpoint` export with `read_function_from_file` and interpolates onto the selected mesh.
-                </p>
-                {preset === 'checkpoint' && temperature !== undefined && (
-                    <CheckpointEditor
-                        label="Temperature checkpoint"
-                        checkpoint={{
-                            filename: temperature.file ?? '',
-                            name: temperature.checkpointName ?? 'f',
-                            timestamp: temperature.checkpointTimestamp ?? 0,
-                            backend: temperature.checkpointBackend,
-                            family: temperature.checkpointFamily,
-                            order: temperature.checkpointOrder,
-                            meshId: temperature.checkpointMeshId
-                        }}
-                        meshes={state.mesh}
-                        defaultName="f"
-                        sourceFormat={temperature.checkpointSourceFormat}
-                        onChange={updateTemperatureCheckpoint}
-                        onClear={clearTemperatureCheckpoint}
-                        onBrowse={props.onBrowseCheckpoint}
-                    />
-                )}
-                {temperature !== undefined && (
-                    <Tooltip content="Clear the stored temperature." position="bottom">
-                        <button type="button" className="theia-button secondary festim-action-button" onClick={clearTemperature}>
-                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                            <span className="festim-action-label">Clear temperature</span>
-                        </button>
-                    </Tooltip>
-                )}
-            </NukePanel>
-
-            <NukePanel title="Standalone heat problem">
-                <p className="festim-hint">
-                    The standalone `HeatTransferProblem` solves T on its own. Its element degree is hard-coded to 1 (degree-1, read-only).
-                    Sources accept `HeatSource` only; boundary conditions accept `FixedTemperatureBC` / `HeatFluxBC` only; materials need
-                    `thermal_conductivity` always, plus `density` / `heat_capacity` when transient.
-                </p>
-                {heatProblem === undefined ? (
-                    <React.Fragment>
-                        <NukeFormRow label="Name" hint="Human-readable name.">
-                            <input
-                                aria-label="Heat problem name"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={heatName}
-                                onChange={(event) => setHeatName(event.target.value)}
+                    {preset === 'constant' && (
+                        <UnitAwareNumberField
+                            label="Temperature"
+                            ariaLabel="Temperature constant"
+                            quantity="temperature"
+                            displayUnits={state.displayUnits}
+                            value={temperature?.value}
+                            placeholder="573"
+                            hint="Constant analytic temperature for the hydrogen job."
+                            onChange={setTemperatureConstant}
+                        />
+                    )}
+                    {(preset === 'xt' || preset === 'conditional') && (
+                        <NukeFormRow
+                            label="Expression (ufl)"
+                            hint={
+                                preset === 'xt'
+                                    ? 'Callable over x and t (for example `573 + 100 * x[0]`). Use ufl operators for spatial terms.'
+                                    : 'Conditional step over t (for example `ufl.conditional(t < 100, 573, 773)`). t-only forms may use Python conditionals.'
+                            }
+                        >
+                            <textarea
+                                aria-label="Temperature expression"
+                                className="theia-input festim-mono-input"
+                                rows={3}
+                                placeholder={preset === 'xt' ? '573 + 100 * x[0]' : 'ufl.conditional(t < 100, 573, 773)'}
+                                value={temperature?.expr ?? ''}
+                                onChange={(event) => setTemperatureExpr(event.target.value)}
                             />
                         </NukeFormRow>
-                        <NukeFormRow label="Transient" hint="Transient heat problems also need density and heat capacity.">
-                            <Tooltip content="Toggle transient vs steady heat solve." position="bottom">
-                                <NukeCheckbox ariaLabel="Heat transient" checked={heatTransient} onChange={setHeatTransient}>
-                                    Transient
-                                </NukeCheckbox>
-                            </Tooltip>
-                        </NukeFormRow>
-                        <NukeFormRow
-                            label="Final time (s)"
-                            hint="Required when transient. Must match the hydrogen final time for the coupled problem."
-                        >
-                            <input
-                                aria-label="Heat final time"
-                                className="theia-input festim-number-input"
-                                type="text"
-                                inputMode="decimal"
-                                disabled={!heatTransient}
+                    )}
+                    <p className="festim-hint">
+                        Spatial expressions are emitted with `ufl` operators; Python `if` is only allowed in time-only values. The
+                        checkpoint route reads a `checkpoint` export with `read_function_from_file` and interpolates onto the selected mesh.
+                    </p>
+                    {preset === 'checkpoint' && temperature !== undefined && (
+                        <CheckpointEditor
+                            label="Temperature checkpoint"
+                            checkpoint={{
+                                filename: temperature.file ?? '',
+                                name: temperature.checkpointName ?? 'f',
+                                timestamp: temperature.checkpointTimestamp ?? 0,
+                                backend: temperature.checkpointBackend,
+                                family: temperature.checkpointFamily,
+                                order: temperature.checkpointOrder,
+                                meshId: temperature.checkpointMeshId
+                            }}
+                            meshes={state.mesh}
+                            defaultName="f"
+                            sourceFormat={temperature.checkpointSourceFormat}
+                            onChange={updateTemperatureCheckpoint}
+                            onClear={clearTemperatureCheckpoint}
+                            onBrowse={props.onBrowseCheckpoint}
+                        />
+                    )}
+                    {temperature !== undefined && (
+                        <Tooltip content="Clear the stored temperature." position="bottom">
+                            <button type="button" className="theia-button secondary festim-action-button" onClick={clearTemperature}>
+                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                <span className="festim-action-label">Clear temperature</span>
+                            </button>
+                        </Tooltip>
+                    )}
+                </NukePanel>
+            </div>
+
+            <div
+                className="festim-path-anchor"
+                data-festim-path={heatProblem !== undefined ? `heatProblem.${heatProblem.id}` : 'heatProblem'}
+            >
+                <NukePanel title="Standalone heat problem">
+                    <p className="festim-hint">
+                        The standalone `HeatTransferProblem` solves T on its own. Its element degree is hard-coded to 1 (degree-1,
+                        read-only). Sources accept `HeatSource` only; boundary conditions accept `FixedTemperatureBC` / `HeatFluxBC` only;
+                        materials need `thermal_conductivity` always, plus `density` / `heat_capacity` when transient.
+                    </p>
+                    {heatProblem === undefined ? (
+                        <React.Fragment>
+                            <NukeFormRow label="Name" hint="Human-readable name.">
+                                <input
+                                    aria-label="Heat problem name"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={heatName}
+                                    onChange={(event) => setHeatName(event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Transient" hint="Transient heat problems also need density and heat capacity.">
+                                <Tooltip content="Toggle transient vs steady heat solve." position="bottom">
+                                    <NukeCheckbox ariaLabel="Heat transient" checked={heatTransient} onChange={setHeatTransient}>
+                                        Transient
+                                    </NukeCheckbox>
+                                </Tooltip>
+                            </NukeFormRow>
+                            <UnitAwareNumberField
+                                label="Final time"
+                                ariaLabel="Heat final time"
+                                quantity="time"
+                                displayUnits={state.displayUnits}
                                 value={heatFinalTime}
                                 placeholder="3600"
-                                onChange={(event) => setHeatFinalTime(event.target.value)}
+                                disabled={!heatTransient}
+                                hint="Required when transient. Must match the hydrogen final time for the coupled problem."
+                                onChange={setHeatFinalTime}
                             />
-                        </NukeFormRow>
-                        <Tooltip content="Add the standalone heat problem (emits heat_model.py)." position="bottom">
-                            <button type="button" className="theia-button secondary festim-action-button" onClick={addHeatProblem}>
-                                <i className="codicon codicon-add" aria-hidden="true" />
-                                <span className="festim-action-label">Add heat problem</span>
-                            </button>
-                        </Tooltip>
-                    </React.Fragment>
-                ) : (
-                    <React.Fragment>
-                        <NukeFormRow label="Transient" hint="Transient heat problems also need density and heat capacity.">
-                            <Tooltip content="Toggle transient vs steady heat solve." position="bottom">
-                                <NukeCheckbox
-                                    ariaLabel="Heat transient"
-                                    checked={heatExt?.transient === true}
-                                    onChange={(checked) => updateHeatProblem({ transient: checked })}
-                                >
-                                    Transient
-                                </NukeCheckbox>
+                            <Tooltip content="Add the standalone heat problem (emits heat_model.py)." position="bottom">
+                                <button type="button" className="theia-button secondary festim-action-button" onClick={addHeatProblem}>
+                                    <i className="codicon codicon-add" aria-hidden="true" />
+                                    <span className="festim-action-label">Add heat problem</span>
+                                </button>
                             </Tooltip>
-                        </NukeFormRow>
-                        <NukeFormRow label="Final time (s)" hint="Must match the hydrogen final time for the coupled problem.">
-                            <input
-                                aria-label="Heat final time"
-                                className="theia-input festim-number-input"
-                                type="text"
-                                inputMode="decimal"
-                                disabled={heatExt?.transient !== true}
-                                value={numberInputValue(heatExt?.finalTime)}
+                        </React.Fragment>
+                    ) : (
+                        <React.Fragment>
+                            <NukeFormRow label="Transient" hint="Transient heat problems also need density and heat capacity.">
+                                <Tooltip content="Toggle transient vs steady heat solve." position="bottom">
+                                    <NukeCheckbox
+                                        ariaLabel="Heat transient"
+                                        checked={heatExt?.transient === true}
+                                        onChange={(checked) => updateHeatProblem({ transient: checked })}
+                                    >
+                                        Transient
+                                    </NukeCheckbox>
+                                </Tooltip>
+                            </NukeFormRow>
+                            <UnitAwareNumberField
+                                label="Final time"
+                                ariaLabel="Heat final time"
+                                quantity="time"
+                                displayUnits={state.displayUnits}
+                                value={heatExt?.finalTime}
                                 placeholder="3600"
-                                onChange={(event) => {
-                                    const parsed = parseNumberInput(event.target.value);
-                                    if (Number.isFinite(parsed)) {
-                                        updateHeatProblem({ finalTime: parsed });
-                                    }
-                                }}
+                                disabled={heatExt?.transient !== true}
+                                hint="Must match the hydrogen final time for the coupled problem."
+                                onChange={(value) => updateHeatProblem({ finalTime: value })}
                             />
-                        </NukeFormRow>
-                        {materialsMissingThermal.length > 0 && (
-                            <p className="festim-warning">
-                                {materialsMissingThermal.length} material(s) lack `thermal_conductivity` (
-                                {materialsMissingThermal.map((material) => material.name).join(', ')}). The heat problem needs it always,
-                                plus density / heat capacity when transient. Fill the thermal triple in Materials.
-                            </p>
-                        )}
-                        <Tooltip content="Remove the standalone heat problem." position="bottom">
-                            <button type="button" className="theia-button secondary festim-action-button" onClick={removeHeatProblem}>
-                                <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                <span className="festim-action-label">Remove heat problem</span>
-                            </button>
-                        </Tooltip>
-                    </React.Fragment>
-                )}
-            </NukePanel>
+                            {materialsMissingThermal.length > 0 && (
+                                <p className="festim-warning">
+                                    {materialsMissingThermal.length} material(s) lack `thermal_conductivity` (
+                                    {materialsMissingThermal.map((material) => material.name).join(', ')}). The heat problem needs it
+                                    always, plus density / heat capacity when transient. Fill the thermal triple in Materials.
+                                </p>
+                            )}
+                            <Tooltip content="Remove the standalone heat problem." position="bottom">
+                                <button type="button" className="theia-button secondary festim-action-button" onClick={removeHeatProblem}>
+                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                    <span className="festim-action-label">Remove heat problem</span>
+                                </button>
+                            </Tooltip>
+                        </React.Fragment>
+                    )}
+                </NukePanel>
+            </div>
 
             <NukePanel title="Steady handoff">
                 <p className="festim-hint">
@@ -445,80 +441,91 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                 )}
             </NukePanel>
 
-            <NukePanel title="Coupled transient (heat + hydrogen)">
-                <p className="festim-hint">
-                    The coupled problem solves sequentially per step: heat runs, temperature crosses over, then hydrogen runs. Both problems
-                    must be transient with equal final time; the timestep is `dt = min(dt_heat, dt_hydrogen)`. Matching meshes share
-                    `heat.u`; non-matching meshes interpolate with `nmm_interpolate`. The discontinuous and change-of-variable families are
-                    refused here.
-                </p>
-                {coupled === undefined ? (
-                    <React.Fragment>
-                        <NukeFormRow label="Both transient" hint="Required for the coupled problem.">
-                            <Tooltip content="Both heat and hydrogen must be transient." position="bottom">
-                                <NukeCheckbox ariaLabel="Coupled transient" checked={coupledTransient} onChange={setCoupledTransient}>
-                                    Both transient
-                                </NukeCheckbox>
+            <div
+                className="festim-path-anchor"
+                data-festim-path={coupled !== undefined ? `coupledProblem.${coupled.id}` : 'coupledProblem'}
+            >
+                <NukePanel title="Coupled transient (heat + hydrogen)">
+                    <p className="festim-hint">
+                        The coupled problem solves sequentially per step: heat runs, temperature crosses over, then hydrogen runs. Both
+                        problems must be transient with equal final time; the timestep is `dt = min(dt_heat, dt_hydrogen)`. Matching meshes
+                        share `heat.u`; non-matching meshes interpolate with `nmm_interpolate`. The discontinuous and change-of-variable
+                        families are refused here.
+                    </p>
+                    {coupled === undefined ? (
+                        <React.Fragment>
+                            <NukeFormRow label="Both transient" hint="Required for the coupled problem.">
+                                <Tooltip content="Both heat and hydrogen must be transient." position="bottom">
+                                    <NukeCheckbox ariaLabel="Coupled transient" checked={coupledTransient} onChange={setCoupledTransient}>
+                                        Both transient
+                                    </NukeCheckbox>
+                                </Tooltip>
+                            </NukeFormRow>
+                            <NukeFormRow label="Meshes" hint="Matching meshes share heat.u; non-matching interpolate per step.">
+                                <NukeSelect
+                                    ariaLabel="Coupled meshes"
+                                    value={nonMatching ? 'non-matching' : 'matching'}
+                                    options={[
+                                        { value: 'matching', label: 'Matching meshes (shared heat.u)' },
+                                        { value: 'non-matching', label: 'Non-matching meshes (nmm_interpolate)' }
+                                    ]}
+                                    onChange={(value) => setNonMatching(value === 'non-matching')}
+                                />
+                            </NukeFormRow>
+                            <Tooltip content="Add the coupled transient problem (emits coupled_model.py)." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary festim-action-button"
+                                    onClick={addCoupledProblem}
+                                    disabled={!coupledTransient}
+                                >
+                                    <i className="codicon codicon-add" aria-hidden="true" />
+                                    <span className="festim-action-label">Add coupled problem</span>
+                                </button>
                             </Tooltip>
-                        </NukeFormRow>
-                        <NukeFormRow label="Meshes" hint="Matching meshes share heat.u; non-matching interpolate per step.">
-                            <NukeSelect
-                                ariaLabel="Coupled meshes"
-                                value={nonMatching ? 'non-matching' : 'matching'}
-                                options={[
-                                    { value: 'matching', label: 'Matching meshes (shared heat.u)' },
-                                    { value: 'non-matching', label: 'Non-matching meshes (nmm_interpolate)' }
-                                ]}
-                                onChange={(value) => setNonMatching(value === 'non-matching')}
-                            />
-                        </NukeFormRow>
-                        <Tooltip content="Add the coupled transient problem (emits coupled_model.py)." position="bottom">
-                            <button
-                                type="button"
-                                className="theia-button secondary festim-action-button"
-                                onClick={addCoupledProblem}
-                                disabled={!coupledTransient}
-                            >
-                                <i className="codicon codicon-add" aria-hidden="true" />
-                                <span className="festim-action-label">Add coupled problem</span>
-                            </button>
-                        </Tooltip>
-                    </React.Fragment>
-                ) : (
-                    <React.Fragment>
-                        <NukeFormRow label="Meshes" hint="Matching meshes share heat.u; non-matching interpolate per step.">
-                            <NukeSelect
-                                ariaLabel="Coupled meshes"
-                                value={coupled.nonMatchingMeshes === true ? 'non-matching' : 'matching'}
-                                options={[
-                                    { value: 'matching', label: 'Matching meshes (shared heat.u)' },
-                                    { value: 'non-matching', label: 'Non-matching meshes (nmm_interpolate)' }
-                                ]}
-                                onChange={(value) => updateCoupled({ nonMatchingMeshes: value === 'non-matching' })}
-                            />
-                        </NukeFormRow>
-                        {coupled.nonMatchingMeshes === true && (
-                            <p className="festim-hint">Non-matching meshes interpolate the temperature per step with `nmm_interpolate`.</p>
-                        )}
-                        {finalTimeMismatch && (
-                            <p className="festim-error">
-                                Heat and hydrogen final times must be equal for the coupled problem (heat {heatExt?.finalTime}s vs hydrogen{' '}
-                                {state.settings.finalTime}s).
-                            </p>
-                        )}
-                        <Tooltip content="Remove the coupled problem." position="bottom">
-                            <button type="button" className="theia-button secondary festim-action-button" onClick={removeCoupledProblem}>
-                                <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                <span className="festim-action-label">Remove coupled problem</span>
-                            </button>
-                        </Tooltip>
-                    </React.Fragment>
-                )}
-                <p className="festim-hint">
-                    `HydrogenTransportProblemDiscontinuous` and `…DiscontinuousChangeVar` are not authored in the continuous editor; their
-                    families stay an explained boundary.
-                </p>
-            </NukePanel>
+                        </React.Fragment>
+                    ) : (
+                        <React.Fragment>
+                            <NukeFormRow label="Meshes" hint="Matching meshes share heat.u; non-matching interpolate per step.">
+                                <NukeSelect
+                                    ariaLabel="Coupled meshes"
+                                    value={coupled.nonMatchingMeshes === true ? 'non-matching' : 'matching'}
+                                    options={[
+                                        { value: 'matching', label: 'Matching meshes (shared heat.u)' },
+                                        { value: 'non-matching', label: 'Non-matching meshes (nmm_interpolate)' }
+                                    ]}
+                                    onChange={(value) => updateCoupled({ nonMatchingMeshes: value === 'non-matching' })}
+                                />
+                            </NukeFormRow>
+                            {coupled.nonMatchingMeshes === true && (
+                                <p className="festim-hint">
+                                    Non-matching meshes interpolate the temperature per step with `nmm_interpolate`.
+                                </p>
+                            )}
+                            {finalTimeMismatch && (
+                                <p className="festim-error">
+                                    Heat and hydrogen final times must be equal for the coupled problem (heat {heatExt?.finalTime}s vs
+                                    hydrogen {state.settings.finalTime}s).
+                                </p>
+                            )}
+                            <Tooltip content="Remove the coupled problem." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary festim-action-button"
+                                    onClick={removeCoupledProblem}
+                                >
+                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                    <span className="festim-action-label">Remove coupled problem</span>
+                                </button>
+                            </Tooltip>
+                        </React.Fragment>
+                    )}
+                    <p className="festim-hint">
+                        `HydrogenTransportProblemDiscontinuous` and `…DiscontinuousChangeVar` are not authored in the continuous editor;
+                        their families stay an explained boundary.
+                    </p>
+                </NukePanel>
+            </div>
         </div>
     );
 }

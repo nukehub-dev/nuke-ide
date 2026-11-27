@@ -43,6 +43,7 @@ import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, NukeSelect, Toolti
 import type { FestimState } from '../../../../common/festim-state-schema';
 import { inferCheckpointBackend } from '../../../../common/festim-state-schema';
 import { FestimGuide } from './festim-guide';
+import { CoordinateSystemGuide } from './coordinate-system-guide';
 import {
     asExportExt,
     DERIVED_EXPORT_KINDS,
@@ -175,6 +176,7 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                     Derived quantities write a scalar time series (`t(s)`, `title`, filename ends `.csv`/`.txt`), charted after a run. Only
                     Cartesian supports derived quantities (except `SurfaceFlux`).
                 </p>
+                {nonCartesian && <CoordinateSystemGuide system={coordinateSystem} showDerivedRule />}
                 <NukeFormRow label="Add derived export" hint="Volume and surface integrals, flux, and custom quantities.">
                     <div className="festim-inline-controls">
                         <Tooltip content="Choose a derived export class to add." position="bottom">
@@ -222,99 +224,101 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                         const ext = asExportExt(entry);
                         const filenameError = entry.filename !== undefined ? validateDerivedFilename(entry.filename) : undefined;
                         return (
-                            <NukeSection key={entry.id} title={`${entry.kind} ${entry.id}`} icon="graph-line">
-                                <div className="festim-card-header">
-                                    <span className="festim-card-title">{entry.kind}</span>
-                                    <Tooltip content={`Remove export ${entry.id}.`} position="bottom">
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-icon-button"
-                                            aria-label={`Remove export ${entry.id}`}
-                                            onClick={() => removeExport(entry.id)}
-                                        >
-                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                        </button>
-                                    </Tooltip>
-                                </div>
-                                <NukeFormRow label="Species" hint="Species this quantity tracks.">
-                                    <NukeSelect
-                                        ariaLabel={`Species for export ${entry.id}`}
-                                        value={ext.speciesId !== undefined ? String(ext.speciesId) : ''}
-                                        options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
-                                        onChange={(value) =>
-                                            updateExport(entry.id, { speciesId: value === '' ? undefined : Number(value) })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Subdomain" hint="Volume or surface subdomain the quantity integrates over.">
-                                    <NukeSelect
-                                        ariaLabel={`Subdomain for export ${entry.id}`}
-                                        value={ext.subdomainId !== undefined ? String(ext.subdomainId) : ''}
-                                        options={[{ value: '', label: 'Select subdomain...' }, ...volumeOptions]}
-                                        onChange={(value) =>
-                                            updateExport(entry.id, { subdomainId: value === '' ? undefined : Number(value) })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Filename (.csv/.txt)" hint="CSV header is t(s), title; one row per step.">
-                                    <input
-                                        aria-label={`Filename for export ${entry.id}`}
-                                        className="theia-input festim-text-input"
-                                        type="text"
-                                        value={entry.filename ?? ''}
-                                        onChange={(event) => updateExport(entry.id, { filename: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                {filenameError !== undefined && <p className="festim-error">{filenameError}</p>}
-                                {nonCartesian && entry.kind !== 'SurfaceFlux' && (
-                                    <p className="festim-error">
-                                        Derived quantity exports are not implemented on {coordinateSystem} meshes; keep SurfaceFlux or use a
-                                        Profile1D/SpeciesExport field file.
-                                    </p>
-                                )}
-                                {entry.kind === 'CustomQuantity' && (
-                                    <NukeFormRow
-                                        label="CSV title"
-                                        hint="Header title in the derived CSV; defaults to the custom name at codegen."
-                                    >
-                                        <input
-                                            aria-label={`CSV title for export ${entry.id}`}
-                                            className="theia-input festim-text-input"
-                                            type="text"
-                                            value={ext.title ?? ''}
-                                            placeholder={entry.name ?? 'custom'}
-                                            onChange={(event) =>
-                                                updateExport(entry.id, {
-                                                    title: event.target.value.trim().length > 0 ? event.target.value : undefined
-                                                })
+                            <div className="festim-path-anchor" key={entry.id} data-festim-path={`exports.${entry.id}`}>
+                                <NukeSection title={`${entry.kind} ${entry.id}`} icon="graph-line">
+                                    <div className="festim-card-header">
+                                        <span className="festim-card-title">{entry.kind}</span>
+                                        <Tooltip content={`Remove export ${entry.id}.`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-icon-button"
+                                                aria-label={`Remove export ${entry.id}`}
+                                                onClick={() => removeExport(entry.id)}
+                                            >
+                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    <NukeFormRow label="Species" hint="Species this quantity tracks.">
+                                        <NukeSelect
+                                            ariaLabel={`Species for export ${entry.id}`}
+                                            value={ext.speciesId !== undefined ? String(ext.speciesId) : ''}
+                                            options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                            onChange={(value) =>
+                                                updateExport(entry.id, { speciesId: value === '' ? undefined : Number(value) })
                                             }
                                         />
                                     </NukeFormRow>
-                                )}
-                                {entry.kind === 'CustomQuantity' && (
-                                    <NukeFormRow
-                                        label="Expression"
-                                        hint="Callable kwargs A/B/n/T/D/D_<species>/x/t; species names, n, T, D, x, t."
-                                    >
-                                        <textarea
-                                            aria-label={`Custom quantity expression for ${entry.id}`}
-                                            className="theia-input festim-mono-input"
-                                            rows={2}
-                                            value={ext.expression ?? ''}
-                                            onChange={(event) => updateExport(entry.id, { expression: event.target.value })}
+                                    <NukeFormRow label="Subdomain" hint="Volume or surface subdomain the quantity integrates over.">
+                                        <NukeSelect
+                                            ariaLabel={`Subdomain for export ${entry.id}`}
+                                            value={ext.subdomainId !== undefined ? String(ext.subdomainId) : ''}
+                                            options={[{ value: '', label: 'Select subdomain...' }, ...volumeOptions]}
+                                            onChange={(value) =>
+                                                updateExport(entry.id, { subdomainId: value === '' ? undefined : Number(value) })
+                                            }
                                         />
                                     </NukeFormRow>
-                                )}
-                                {(entry.kind === 'TotalVolume' || entry.kind === 'AverageVolume') && (
-                                    <p className="festim-hint">Derived CSV (`t(s),value`) charted in Results after a run.</p>
-                                )}
-                                {entry.kind === 'SurfaceFlux' && (
-                                    <p className="festim-hint">
-                                        Surface flux ∫(-D∇c·n + c·v·n)dΓ with drift injected. The one derived quantity allowed outside
-                                        Cartesian.
-                                    </p>
-                                )}
-                            </NukeSection>
+                                    <NukeFormRow label="Filename (.csv/.txt)" hint="CSV header is t(s), title; one row per step.">
+                                        <input
+                                            aria-label={`Filename for export ${entry.id}`}
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            value={entry.filename ?? ''}
+                                            onChange={(event) => updateExport(entry.id, { filename: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    {filenameError !== undefined && <p className="festim-error">{filenameError}</p>}
+                                    {nonCartesian && entry.kind !== 'SurfaceFlux' && (
+                                        <p className="festim-error">
+                                            Derived quantity exports are not implemented on {coordinateSystem} meshes; keep SurfaceFlux or
+                                            use a Profile1D/SpeciesExport field file.
+                                        </p>
+                                    )}
+                                    {entry.kind === 'CustomQuantity' && (
+                                        <NukeFormRow
+                                            label="CSV title"
+                                            hint="Header title in the derived CSV; defaults to the custom name at codegen."
+                                        >
+                                            <input
+                                                aria-label={`CSV title for export ${entry.id}`}
+                                                className="theia-input festim-text-input"
+                                                type="text"
+                                                value={ext.title ?? ''}
+                                                placeholder={entry.name ?? 'custom'}
+                                                onChange={(event) =>
+                                                    updateExport(entry.id, {
+                                                        title: event.target.value.trim().length > 0 ? event.target.value : undefined
+                                                    })
+                                                }
+                                            />
+                                        </NukeFormRow>
+                                    )}
+                                    {entry.kind === 'CustomQuantity' && (
+                                        <NukeFormRow
+                                            label="Expression"
+                                            hint="Callable kwargs A/B/n/T/D/D_<species>/x/t; species names, n, T, D, x, t."
+                                        >
+                                            <textarea
+                                                aria-label={`Custom quantity expression for ${entry.id}`}
+                                                className="theia-input festim-mono-input"
+                                                rows={2}
+                                                value={ext.expression ?? ''}
+                                                onChange={(event) => updateExport(entry.id, { expression: event.target.value })}
+                                            />
+                                        </NukeFormRow>
+                                    )}
+                                    {(entry.kind === 'TotalVolume' || entry.kind === 'AverageVolume') && (
+                                        <p className="festim-hint">Derived CSV (`t(s),value`) charted in Results after a run.</p>
+                                    )}
+                                    {entry.kind === 'SurfaceFlux' && (
+                                        <p className="festim-hint">
+                                            Surface flux ∫(-D∇c·n + c·v·n)dΓ with drift injected. The one derived quantity allowed outside
+                                            Cartesian.
+                                        </p>
+                                    )}
+                                </NukeSection>
+                            </div>
                         );
                     })}
             </NukePanel>
@@ -358,126 +362,133 @@ export function ExportsTab(props: ExportsTabProps): React.ReactElement {
                     .map((entry) => {
                         const ext = asExportExt(entry);
                         return (
-                            <NukeSection key={entry.id} title={`${entry.kind} ${entry.id}`} icon="archive">
-                                <div className="festim-card-header">
-                                    <span className="festim-card-title">{entry.kind}</span>
-                                    <Tooltip content={`Remove export ${entry.id}.`} position="bottom">
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-icon-button"
-                                            aria-label={`Remove export ${entry.id}`}
-                                            onClick={() => removeExport(entry.id)}
-                                        >
-                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                        </button>
-                                    </Tooltip>
-                                </div>
-                                <NukeFormRow label="Species" hint="Species this field tracks.">
-                                    <NukeSelect
-                                        ariaLabel={`Species for export ${entry.id}`}
-                                        value={ext.speciesId !== undefined ? String(ext.speciesId) : ''}
-                                        options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
-                                        onChange={(value) =>
-                                            updateExport(entry.id, { speciesId: value === '' ? undefined : Number(value) })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Filename" hint="Directory is part of the filename.">
-                                    <input
-                                        aria-label={`Filename for export ${entry.id}`}
-                                        className="theia-input festim-text-input"
-                                        type="text"
-                                        value={entry.filename ?? ''}
-                                        onChange={(event) => updateExport(entry.id, { filename: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <ExportTimesEditor
-                                    exportId={entry.id}
-                                    label="Times (s)"
-                                    times={entry.times}
-                                    atol={exportTimeAtol}
-                                    rtol={exportTimeRtol}
-                                    onChange={(times) => updateExport(entry.id, { times })}
-                                />
-                                {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
-                                    <NukeFormRow
-                                        label="Checkpoint backend"
-                                        hint="Inferred from the filename extension; the run script passes the matching io4dolfinx backend."
-                                    >
-                                        <span className="festim-placeholder-value" aria-label={`Checkpoint backend for export ${entry.id}`}>
-                                            {inferCheckpointBackend(entry.filename) ?? 'adios2'} (.bp/.h5)
-                                        </span>
-                                    </NukeFormRow>
-                                )}
-                                {state.problemKind === 'discontinuous' &&
-                                    entry.kind === 'CustomFieldExport' &&
-                                    entry.subdomainId !== undefined &&
-                                    entry.times !== undefined &&
-                                    entry.times.length > 0 && (
-                                        <p className="festim-warning">
-                                            Mixed-domain custom fields are evaluated on a submesh; a time-dependent expression is
-                                            unsupported there (dolfinx#3207). Times only select write steps.
-                                        </p>
-                                    )}
-                                {entry.kind === 'Profile1D' && (
-                                    <p className="festim-hint">
-                                        In-memory 1D profile. Parallel runs truncate it; Results warns before a multi-process run and
-                                        prefers the serial path for profiles.
-                                    </p>
-                                )}
-                                {entry.kind === 'TemperatureExport' && <p className="festim-hint">Skipped if T is not time-dependent.</p>}
-                                {entry.kind === 'CustomFieldExport' && (
-                                    <NukeFormRow label="Expression" hint="Callable over t, x, T plus species values.">
-                                        <textarea
-                                            aria-label={`Custom field expression for ${entry.id}`}
-                                            className="theia-input festim-mono-input"
-                                            rows={2}
-                                            value={ext.expression ?? ''}
-                                            onChange={(event) => updateExport(entry.id, { expression: event.target.value })}
+                            <div className="festim-path-anchor" key={entry.id} data-festim-path={`exports.${entry.id}`}>
+                                <NukeSection title={`${entry.kind} ${entry.id}`} icon="archive">
+                                    <div className="festim-card-header">
+                                        <span className="festim-card-title">{entry.kind}</span>
+                                        <Tooltip content={`Remove export ${entry.id}.`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-icon-button"
+                                                aria-label={`Remove export ${entry.id}`}
+                                                onClick={() => removeExport(entry.id)}
+                                            >
+                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    <NukeFormRow label="Species" hint="Species this field tracks.">
+                                        <NukeSelect
+                                            ariaLabel={`Species for export ${entry.id}`}
+                                            value={ext.speciesId !== undefined ? String(ext.speciesId) : ''}
+                                            options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                            onChange={(value) =>
+                                                updateExport(entry.id, { speciesId: value === '' ? undefined : Number(value) })
+                                            }
                                         />
                                     </NukeFormRow>
-                                )}
-                                {entry.kind === 'ReactionRateExport' && (
-                                    <React.Fragment>
-                                        <NukeFormRow label="Direction" hint="Both, forward, or backward rate.">
-                                            <NukeSelect
-                                                ariaLabel={`Direction for export ${entry.id}`}
-                                                value={ext.direction ?? 'both'}
-                                                options={[
-                                                    { value: 'both', label: 'Both' },
-                                                    { value: 'forward', label: 'Forward' },
-                                                    { value: 'backward', label: 'Backward' }
-                                                ]}
-                                                onChange={(value) =>
-                                                    updateExport(entry.id, { direction: value as 'both' | 'forward' | 'backward' })
-                                                }
+                                    <NukeFormRow label="Filename" hint="Directory is part of the filename.">
+                                        <input
+                                            aria-label={`Filename for export ${entry.id}`}
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            value={entry.filename ?? ''}
+                                            onChange={(event) => updateExport(entry.id, { filename: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <ExportTimesEditor
+                                        exportId={entry.id}
+                                        label="Times (s)"
+                                        times={entry.times}
+                                        atol={exportTimeAtol}
+                                        rtol={exportTimeRtol}
+                                        onChange={(times) => updateExport(entry.id, { times })}
+                                    />
+                                    {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
+                                        <NukeFormRow
+                                            label="Checkpoint backend"
+                                            hint="Inferred from the filename extension; the run script passes the matching io4dolfinx backend."
+                                        >
+                                            <span
+                                                className="festim-placeholder-value"
+                                                aria-label={`Checkpoint backend for export ${entry.id}`}
+                                            >
+                                                {inferCheckpointBackend(entry.filename) ?? 'adios2'} (.bp/.h5)
+                                            </span>
+                                        </NukeFormRow>
+                                    )}
+                                    {state.problemKind === 'discontinuous' &&
+                                        entry.kind === 'CustomFieldExport' &&
+                                        entry.subdomainId !== undefined &&
+                                        entry.times !== undefined &&
+                                        entry.times.length > 0 && (
+                                            <p className="festim-warning">
+                                                Mixed-domain custom fields are evaluated on a submesh; a time-dependent expression is
+                                                unsupported there (dolfinx#3207). Times only select write steps.
+                                            </p>
+                                        )}
+                                    {entry.kind === 'Profile1D' && (
+                                        <p className="festim-hint">
+                                            In-memory 1D profile. Parallel runs truncate it; Results warns before a multi-process run and
+                                            prefers the serial path for profiles.
+                                        </p>
+                                    )}
+                                    {entry.kind === 'TemperatureExport' && (
+                                        <p className="festim-hint">Skipped if T is not time-dependent.</p>
+                                    )}
+                                    {entry.kind === 'CustomFieldExport' && (
+                                        <NukeFormRow label="Expression" hint="Callable over t, x, T plus species values.">
+                                            <textarea
+                                                aria-label={`Custom field expression for ${entry.id}`}
+                                                className="theia-input festim-mono-input"
+                                                rows={2}
+                                                value={ext.expression ?? ''}
+                                                onChange={(event) => updateExport(entry.id, { expression: event.target.value })}
                                             />
                                         </NukeFormRow>
-                                        <NukeFormRow label="Reaction" hint="Reaction whose rate is exported.">
-                                            <NukeSelect
-                                                ariaLabel={`Reaction for export ${entry.id}`}
-                                                value={ext.reactionId !== undefined ? String(ext.reactionId) : ''}
-                                                options={[
-                                                    { value: '', label: 'Select reaction...' },
-                                                    ...state.reactions.map((reaction) => ({
-                                                        value: String(reaction.id),
-                                                        label: `Reaction ${reaction.id} (${reaction.kind})`
-                                                    }))
-                                                ]}
-                                                onChange={(value) =>
-                                                    updateExport(entry.id, { reactionId: value === '' ? undefined : Number(value) })
-                                                }
-                                            />
-                                        </NukeFormRow>
-                                    </React.Fragment>
-                                )}
-                                {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
-                                    <p className="festim-hint">
-                                        Checkpoint format (`.bp`/`.h5`) is a restart input for `read_function_from_file`, not a
-                                        visualization format.
-                                    </p>
-                                )}
-                            </NukeSection>
+                                    )}
+                                    {entry.kind === 'ReactionRateExport' && (
+                                        <React.Fragment>
+                                            <NukeFormRow label="Direction" hint="Both, forward, or backward rate.">
+                                                <NukeSelect
+                                                    ariaLabel={`Direction for export ${entry.id}`}
+                                                    value={ext.direction ?? 'both'}
+                                                    options={[
+                                                        { value: 'both', label: 'Both' },
+                                                        { value: 'forward', label: 'Forward' },
+                                                        { value: 'backward', label: 'Backward' }
+                                                    ]}
+                                                    onChange={(value) =>
+                                                        updateExport(entry.id, { direction: value as 'both' | 'forward' | 'backward' })
+                                                    }
+                                                />
+                                            </NukeFormRow>
+                                            <NukeFormRow label="Reaction" hint="Reaction whose rate is exported.">
+                                                <NukeSelect
+                                                    ariaLabel={`Reaction for export ${entry.id}`}
+                                                    value={ext.reactionId !== undefined ? String(ext.reactionId) : ''}
+                                                    options={[
+                                                        { value: '', label: 'Select reaction...' },
+                                                        ...state.reactions.map((reaction) => ({
+                                                            value: String(reaction.id),
+                                                            label: `Reaction ${reaction.id} (${reaction.kind})`
+                                                        }))
+                                                    ]}
+                                                    onChange={(value) =>
+                                                        updateExport(entry.id, { reactionId: value === '' ? undefined : Number(value) })
+                                                    }
+                                                />
+                                            </NukeFormRow>
+                                        </React.Fragment>
+                                    )}
+                                    {(entry.format ?? '').toLowerCase() === 'checkpoint' && (
+                                        <p className="festim-hint">
+                                            Checkpoint format (`.bp`/`.h5`) is a restart input for `read_function_from_file`, not a
+                                            visualization format.
+                                        </p>
+                                    )}
+                                </NukeSection>
+                            </div>
                         );
                     })}
             </NukePanel>
@@ -556,7 +567,10 @@ function ExportTimesEditor(props: {
     const parsed = parseExportTimesInput(text, props.atol, props.rtol);
     const preview = parsed.times.slice(0, 4).join(', ');
     return (
-        <NukeFormRow label={props.label} hint="Comma-separated finite positive times; sorted and deduped. Empty exports every step.">
+        <NukeFormRow
+            label={props.label}
+            hint="Comma-separated finite positive times; sorted and deduped. Empty exports every step. Times are SI seconds; display units apply to single-value time fields."
+        >
             <div className="festim-export-times">
                 <input
                     aria-label={`Times for export ${props.exportId}`}

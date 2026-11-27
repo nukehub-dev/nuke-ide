@@ -54,8 +54,10 @@ import type { FestimState } from '../../common/festim-state-schema';
 import type {
     OpenMcHandoffApplyRequest,
     OpenMcHandoffCheckpoint,
+    OpenMcHandoffMode,
     OpenMcHandoffPreviewRequest,
     OpenMcHandoffPreviewResult,
+    OpenMcHandoffSpatialOptions,
     OpenMcHandoffTallyFilter
 } from '../../common/festim-protocol';
 import { FestimStateManager } from '../festim-state-manager';
@@ -101,9 +103,48 @@ const CHECKPOINT_SCHEMA: NukeJsonSchemaProperty = {
     additionalProperties: false
 };
 
+const SPATIAL_SCHEMA: NukeJsonSchemaProperty = {
+    type: 'object',
+    properties: {
+        tallyId: { type: 'integer', description: 'Mesh-filter tally id (defaults to the only detected mesh tally).' },
+        score: { type: 'string', description: 'Tally score to map (defaults to the only score on the tally).' },
+        speciesId: { type: 'integer', description: 'Target species id for particle sources (defaults to the first species).' },
+        volumeId: { type: 'integer', description: 'Target volume subdomain id (defaults to the first volume).' },
+        sourceRate: { type: 'number', description: 'OpenMC source rate in source particles per second (default 1).' },
+        scale: {
+            type: 'number',
+            description: 'Explicit multiplier from tally-score units to the target field unit (default 1).'
+        },
+        perVolume: {
+            type: 'boolean',
+            description: 'Divide the tally score by each mesh element volume (OpenMC cm^3 -> m^3).'
+        },
+        unit: { type: 'string', description: 'Resulting source unit shown in the preview (required).' },
+        meshTolerance: {
+            type: 'number',
+            description: 'Relative centroid tolerance for the same-mesh proof (default 1e-6).'
+        },
+        checkpointFilename: {
+            type: 'string',
+            description: 'Project-relative checkpoint file name (default openmc_source_<tally>_<score>.h5).'
+        },
+        checkpointName: { type: 'string', description: 'Stored DG0 function name (default openmc_source_<tally>).' },
+        checkpointTimestamp: { type: 'number', description: 'Stored checkpoint timestamp (default 0).' },
+        backend: { type: 'string', enum: ['adios2', 'h5py'], description: 'io4dolfinx checkpoint backend.' }
+    },
+    required: ['unit'],
+    additionalProperties: false
+};
+
 const PREVIEW_INPUT_SCHEMA: NukeJsonSchema = {
     type: 'object',
     properties: {
+        mode: {
+            type: 'string',
+            enum: ['uniform', 'spatial'],
+            description: 'Uniform per-volume means (default) or a same-mesh DG0 checkpoint field.'
+        },
+        spatial: SPATIAL_SCHEMA,
         openmcProjectPath: {
             type: 'string',
             description: 'Absolute path to an OpenMC .nuke-openmc project whose tally definitions are mapped.'
@@ -121,7 +162,7 @@ const PREVIEW_INPUT_SCHEMA: NukeJsonSchema = {
         checkpoint: CHECKPOINT_SCHEMA,
         includeTritiumPreset: {
             type: 'boolean',
-            description: 'Add the tritium generation preset (default true).',
+            description: 'Add the tritium generation preset (default true; spatial mode skips it).',
             default: true
         },
         workingDirectory: {
@@ -289,6 +330,76 @@ function parseCheckpoint(value: unknown): OpenMcHandoffCheckpoint {
     return checkpoint;
 }
 
+/** Parse and validate the explicit spatial normalization block. */
+function parseSpatial(value: unknown): OpenMcHandoffSpatialOptions {
+    const record = asRecord(value);
+    if (Object.keys(record).length === 0) {
+        throw new Error('spatial must be an object with an explicit unit.');
+    }
+    const spatial: OpenMcHandoffSpatialOptions = {};
+    for (const field of ['tallyId', 'speciesId', 'volumeId'] as const) {
+        if (record[field] !== undefined) {
+            if (!isPositiveInteger(record[field])) {
+                throw new Error(`spatial.${field} must be a positive integer.`);
+            }
+            spatial[field] = record[field];
+        }
+    }
+    if (record['score'] !== undefined) {
+        const score = readNonEmptyString(record['score']);
+        if (score === undefined) {
+            throw new Error('spatial.score must be a non-empty string.');
+        }
+        spatial.score = score;
+    }
+    for (const field of ['sourceRate', 'scale', 'meshTolerance'] as const) {
+        if (record[field] !== undefined) {
+            if (!isFiniteNumber(record[field]) || record[field] <= 0) {
+                throw new Error(`spatial.${field} must be a finite positive number.`);
+            }
+            spatial[field] = record[field];
+        }
+    }
+    if (record['perVolume'] !== undefined) {
+        if (typeof record['perVolume'] !== 'boolean') {
+            throw new Error('spatial.perVolume must be a boolean.');
+        }
+        spatial.perVolume = record['perVolume'];
+    }
+    const unit = readNonEmptyString(record['unit']);
+    if (unit === undefined) {
+        throw new Error('spatial.unit is required; the handoff never guesses the result unit.');
+    }
+    spatial.unit = unit;
+    if (record['checkpointFilename'] !== undefined) {
+        const filename = readNonEmptyString(record['checkpointFilename']);
+        if (filename === undefined) {
+            throw new Error('spatial.checkpointFilename must be a non-empty string.');
+        }
+        spatial.checkpointFilename = filename;
+    }
+    if (record['checkpointName'] !== undefined) {
+        const name = readNonEmptyString(record['checkpointName']);
+        if (name === undefined) {
+            throw new Error('spatial.checkpointName must be a non-empty string.');
+        }
+        spatial.checkpointName = name;
+    }
+    if (record['checkpointTimestamp'] !== undefined) {
+        if (!isFiniteNumber(record['checkpointTimestamp']) || record['checkpointTimestamp'] < 0) {
+            throw new Error('spatial.checkpointTimestamp must be a finite non-negative number.');
+        }
+        spatial.checkpointTimestamp = record['checkpointTimestamp'];
+    }
+    if (record['backend'] !== undefined) {
+        if (record['backend'] !== 'adios2' && record['backend'] !== 'h5py') {
+            throw new Error('spatial.backend must be adios2 or h5py.');
+        }
+        spatial.backend = record['backend'];
+    }
+    return spatial;
+}
+
 /** Build a validated preview request from capability input. */
 export function buildHandoffCapabilityRequest(
     input: unknown,
@@ -328,13 +439,26 @@ export function buildHandoffCapabilityRequest(
     if (includeTritiumPreset !== undefined && typeof includeTritiumPreset !== 'boolean') {
         throw new Error('includeTritiumPreset must be a boolean.');
     }
+    let mode: OpenMcHandoffMode = 'uniform';
+    if (record['mode'] !== undefined) {
+        if (record['mode'] !== 'uniform' && record['mode'] !== 'spatial') {
+            throw new Error('mode must be uniform or spatial.');
+        }
+        mode = record['mode'];
+    }
+    const spatial = record['spatial'] !== undefined ? parseSpatial(record['spatial']) : undefined;
+    if (mode === 'spatial' && spatial === undefined) {
+        throw new Error('spatial mode needs a spatial normalization object with an explicit unit.');
+    }
     const request: OpenMcHandoffPreviewRequest = {
         state,
+        mode,
         ...(openmcProjectPath !== undefined ? { openmcProjectPath } : {}),
         ...(openmcStatepointPath !== undefined ? { openmcStatepointPath } : {}),
         ...(tallyFilter !== undefined ? { tallyFilter } : {}),
         ...(checkpoint !== undefined ? { checkpoint } : {}),
-        includeTritiumPreset: includeTritiumPreset ?? true,
+        ...(spatial !== undefined ? { spatial } : {}),
+        includeTritiumPreset: includeTritiumPreset ?? (mode === 'spatial' ? false : true),
         ...(workingDirectory !== undefined ? { workingDirectory } : {})
     };
     return { request, ...(workingDirectory !== undefined ? { workingDirectory } : {}) };
@@ -348,7 +472,9 @@ function previewChanges(preview: OpenMcHandoffPreviewResult): NukeChange[] {
         const provenance =
             descriptor.source === 'tritium-preset'
                 ? 'tritium preset'
-                : `tally ${descriptor.tallyId ?? '?'}${descriptor.score ? ` (${descriptor.score})` : ''}`;
+                : descriptor.spatial === 'checkpoint-field'
+                  ? `mesh-tally field ${descriptor.tallyId ?? '?'}${descriptor.score ? ` (${descriptor.score})` : ''}`
+                  : `tally ${descriptor.tallyId ?? '?'}${descriptor.score ? ` (${descriptor.score})` : ''}`;
         changes.push({
             path: `sources.${descriptor.id}`,
             label: `${kindLabel} from ${provenance}`,
@@ -370,7 +496,12 @@ function previewChanges(preview: OpenMcHandoffPreviewResult): NukeChange[] {
 /** One-line summary of the previewed work. */
 function previewSummary(preview: OpenMcHandoffPreviewResult): string {
     const descriptors = preview.sourceDescriptors?.length ?? 0;
-    return `${descriptors} source descriptor(s)${preview.temperaturePatch !== undefined ? ' and a checkpoint temperature' : ''}`;
+    const checkpoint = preview.temperaturePatch !== undefined ? ' and a checkpoint temperature' : '';
+    if (preview.mode === 'spatial') {
+        const elements = preview.spatial?.field?.elementCount ?? 0;
+        return `${descriptors} spatial source field(s) across ${elements} mesh element(s)${checkpoint}`;
+    }
+    return `${descriptors} source descriptor(s)${checkpoint}`;
 }
 
 /**
@@ -397,7 +528,7 @@ export class FestimOpenMcHandoffCapabilities implements NukeCapabilityContributi
             id: PREVIEW_OPENMC_HANDOFF,
             title: 'Preview OpenMC handoff',
             description:
-                'Map OpenMC tallies from a workspace .nuke-openmc project or statepoint onto uniform-per-volume FESTIM ParticleSource/HeatSource descriptors, plan a same-mesh checkpoint temperature, and return the descriptor table and model.py patch without writing. Call this before the apply capability.',
+                'Map OpenMC tallies from a workspace .nuke-openmc project or statepoint onto uniform-per-volume FESTIM ParticleSource/HeatSource descriptors, or a same-mesh unstructured mesh tally onto a DG0 checkpoint source field with explicit source rate, scale, and units. Plan a same-mesh checkpoint temperature and return the descriptor table and model.py patch without writing. Call this before the apply capability.',
             category: ['FESTIM', 'Sources'],
             inputSchema: PREVIEW_INPUT_SCHEMA,
             risk: 'read',
@@ -476,7 +607,10 @@ export class FestimOpenMcHandoffCapabilities implements NukeCapabilityContributi
                 message: `Previewed ${summary}.`,
                 data: {
                     proposalId: proposal.id,
+                    mode: preview.mode ?? 'uniform',
                     descriptors,
+                    meshTallies: preview.meshTallies,
+                    spatial: preview.spatial,
                     modelPyPatch: preview.modelPyPatch,
                     temperaturePatch: preview.temperaturePatch,
                     findings: preview.findings
@@ -578,8 +712,10 @@ export class FestimOpenMcHandoffCapabilities implements NukeCapabilityContributi
                 message: `Applied the OpenMC handoff: ${result.sourceDescriptors?.length ?? 0} source descriptor(s).`,
                 data: {
                     proposalId: proposal.id,
+                    mode: result.mode ?? 'uniform',
                     changedPaths: result.changedPaths,
                     sourceDescriptors: result.sourceDescriptors,
+                    spatial: result.spatial,
                     stateApplied
                 },
                 warnings,

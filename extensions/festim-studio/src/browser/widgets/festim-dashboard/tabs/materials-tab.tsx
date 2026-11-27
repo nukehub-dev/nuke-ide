@@ -51,7 +51,10 @@ import {
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState } from '../../../../common/festim-state-schema';
+import type { FestimDisplayUnits } from '../../../../common/units';
+import { formatQuantity, unitLabel } from '../../../../common/units';
 import { FestimGuide } from './festim-guide';
+import { UnitAwareNumberField } from './units-field';
 import {
     asMaterial,
     asNumberValue,
@@ -212,242 +215,215 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                                 validatePairedDictKeys(material.d0, material.eD) ?? validatePairedDictKeys(material.kS0, material.eKS);
                             const materialExt = asMaterial(material);
                             return (
-                                <NukeSection key={material.id} title={`Material ${material.id}`} icon="layers">
-                                    <div className="festim-card-header">
-                                        <span className="festim-card-title">{material.name}</span>
-                                        <Tooltip content={`Remove material ${material.id}.`} position="bottom">
-                                            <button
-                                                type="button"
-                                                className="theia-button secondary festim-icon-button"
-                                                aria-label={`Remove material ${material.id}`}
-                                                onClick={() => removeMaterial(material.id)}
-                                            >
-                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                            </button>
-                                        </Tooltip>
-                                    </div>
-                                    {dictForm && (
-                                        <p className="festim-warning">
-                                            Per-species dict values are authored below as species maps. Single-species numbers above stay
-                                            untouched; paired maps must share keys exactly.
-                                        </p>
-                                    )}
-                                    {pairError !== undefined && <p className="festim-error">{pairError}</p>}
-                                    {materialExt.library !== undefined && (
-                                        <p className="festim-hint">
-                                            Library: {materialExt.library}. Citation: {materialExt.citation ?? '—'}
-                                        </p>
-                                    )}
-                                    <NukeFormRow label="Name" hint="Unique within the project.">
-                                        <input
-                                            aria-label={`Material ${material.id} name`}
-                                            className="theia-input festim-text-input"
-                                            type="text"
-                                            value={material.name}
-                                            onChange={(event) => updateMaterial(material.id, { name: event.target.value })}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow
-                                        label="Arrhenius form"
-                                        hint="Single number applies to every species; per-species maps key on species name."
-                                    >
-                                        <NukeSelect
-                                            ariaLabel={`Arrhenius form for material ${material.id}`}
-                                            value={dictForm ? 'dict' : 'single'}
-                                            options={[
-                                                { value: 'single', label: 'Single-species (floats)' },
-                                                { value: 'dict', label: 'Per-species dict (by species name)' }
-                                            ]}
-                                            onChange={(value) => {
-                                                if (value === 'single') {
-                                                    updateMaterial(material.id, {
-                                                        d0: typeof material.d0 === 'number' ? material.d0 : 1e-7,
-                                                        eD: typeof material.eD === 'number' ? material.eD : 0.5,
-                                                        kS0: typeof material.kS0 === 'number' ? material.kS0 : 1e24,
-                                                        eKS: typeof material.eKS === 'number' ? material.eKS : 0.25
-                                                    });
-                                                } else if (state.species.length > 0) {
-                                                    const speciesName = state.species[0].name;
-                                                    updateMaterial(material.id, {
-                                                        d0: typeof material.d0 === 'number' ? { [speciesName]: material.d0 } : material.d0,
-                                                        eD: typeof material.eD === 'number' ? { [speciesName]: material.eD } : material.eD,
-                                                        kS0:
-                                                            typeof material.kS0 === 'number'
-                                                                ? { [speciesName]: material.kS0 }
-                                                                : material.kS0,
-                                                        eKS:
-                                                            typeof material.eKS === 'number'
-                                                                ? { [speciesName]: material.eKS }
-                                                                : material.eKS
-                                                    });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    {dictForm ? (
-                                        <DictMaterialEditor
-                                            speciesNames={state.species.map((entry) => entry.name)}
-                                            d0={material.d0}
-                                            eD={material.eD}
-                                            kS0={material.kS0}
-                                            eKS={material.eKS}
-                                            onChange={(updates) => updateMaterial(material.id, updates)}
-                                        />
-                                    ) : (
-                                        <React.Fragment>
-                                            <NukeFormRow label="Diffusion D_0 (m^2/s)" hint="Pre-exponential; D = D_0 exp(-E_D / k_B T).">
-                                                <input
-                                                    aria-label={`Material ${material.id} D0`}
-                                                    className="theia-input festim-number-input"
-                                                    type="text"
-                                                    inputMode="decimal"
-                                                    value={numberInputValue(d0)}
-                                                    onChange={(event) => {
-                                                        const parsed = parseNumberInput(event.target.value);
-                                                        if (Number.isFinite(parsed)) {
-                                                            updateMaterial(material.id, { d0: parsed });
-                                                        }
-                                                    }}
-                                                />
-                                            </NukeFormRow>
-                                            <NukeFormRow label="Diffusion E_D (eV)" hint="Activation energy.">
-                                                <input
-                                                    aria-label={`Material ${material.id} ED`}
-                                                    className="theia-input festim-number-input"
-                                                    type="text"
-                                                    inputMode="decimal"
-                                                    value={numberInputValue(eD)}
-                                                    onChange={(event) => {
-                                                        const parsed = parseNumberInput(event.target.value);
-                                                        if (Number.isFinite(parsed)) {
-                                                            updateMaterial(material.id, { eD: parsed });
-                                                        }
-                                                    }}
-                                                />
-                                            </NukeFormRow>
-                                        </React.Fragment>
-                                    )}
-                                    <NukeFormRow
-                                        label="Solubility law"
-                                        hint="Sievert: P=(c/K_S)^2 (atoms); Henry: P=c/K_H (molecules). Record the law and species with every library value."
-                                    >
-                                        <Tooltip
-                                            content="A Sievert solubility cannot be converted to a Henry solubility by a constant factor."
-                                            position="bottom"
+                                <div className="festim-path-anchor" key={material.id} data-festim-path={`materials.${material.id}`}>
+                                    <NukeSection title={`Material ${material.id}`} icon="layers">
+                                        <div className="festim-card-header">
+                                            <span className="festim-card-title">{material.name}</span>
+                                            <Tooltip content={`Remove material ${material.id}.`} position="bottom">
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary festim-icon-button"
+                                                    aria-label={`Remove material ${material.id}`}
+                                                    onClick={() => removeMaterial(material.id)}
+                                                >
+                                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                                </button>
+                                            </Tooltip>
+                                        </div>
+                                        {dictForm && (
+                                            <p className="festim-warning">
+                                                Per-species dict values are authored below as species maps. Single-species numbers above
+                                                stay untouched; paired maps must share keys exactly. Per-species values stay in SI/canonical
+                                                units; display units apply to single-value fields only.
+                                            </p>
+                                        )}
+                                        {pairError !== undefined && <p className="festim-error">{pairError}</p>}
+                                        {materialExt.library !== undefined && (
+                                            <p className="festim-hint">
+                                                Library: {materialExt.library}. Citation: {materialExt.citation ?? '—'}
+                                            </p>
+                                        )}
+                                        <NukeFormRow label="Name" hint="Unique within the project.">
+                                            <input
+                                                aria-label={`Material ${material.id} name`}
+                                                className="theia-input festim-text-input"
+                                                type="text"
+                                                value={material.name}
+                                                onChange={(event) => updateMaterial(material.id, { name: event.target.value })}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow
+                                            label="Arrhenius form"
+                                            hint="Single number applies to every species; per-species maps key on species name."
                                         >
                                             <NukeSelect
-                                                ariaLabel={`Solubility law for material ${material.id}`}
-                                                value={material.solubilityLaw ?? 'none'}
+                                                ariaLabel={`Arrhenius form for material ${material.id}`}
+                                                value={dictForm ? 'dict' : 'single'}
                                                 options={[
-                                                    { value: 'sievert', label: 'Sievert (P=(c/K_S)^2)' },
-                                                    { value: 'henry', label: 'Henry (P=c/K_H)' },
-                                                    { value: 'none', label: 'None (no interface use)' }
+                                                    { value: 'single', label: 'Single-species (floats)' },
+                                                    { value: 'dict', label: 'Per-species dict (by species name)' }
                                                 ]}
-                                                onChange={(value) =>
-                                                    updateMaterial(material.id, {
-                                                        solubilityLaw: value as 'sievert' | 'henry' | 'none'
-                                                    })
-                                                }
+                                                onChange={(value) => {
+                                                    if (value === 'single') {
+                                                        updateMaterial(material.id, {
+                                                            d0: typeof material.d0 === 'number' ? material.d0 : 1e-7,
+                                                            eD: typeof material.eD === 'number' ? material.eD : 0.5,
+                                                            kS0: typeof material.kS0 === 'number' ? material.kS0 : 1e24,
+                                                            eKS: typeof material.eKS === 'number' ? material.eKS : 0.25
+                                                        });
+                                                    } else if (state.species.length > 0) {
+                                                        const speciesName = state.species[0].name;
+                                                        updateMaterial(material.id, {
+                                                            d0:
+                                                                typeof material.d0 === 'number'
+                                                                    ? { [speciesName]: material.d0 }
+                                                                    : material.d0,
+                                                            eD:
+                                                                typeof material.eD === 'number'
+                                                                    ? { [speciesName]: material.eD }
+                                                                    : material.eD,
+                                                            kS0:
+                                                                typeof material.kS0 === 'number'
+                                                                    ? { [speciesName]: material.kS0 }
+                                                                    : material.kS0,
+                                                            eKS:
+                                                                typeof material.eKS === 'number'
+                                                                    ? { [speciesName]: material.eKS }
+                                                                    : material.eKS
+                                                        });
+                                                    }
+                                                }}
                                             />
-                                        </Tooltip>
-                                    </NukeFormRow>
-                                    {dictForm ? (
-                                        <DictSolubilityEditor
-                                            speciesNames={state.species.map((entry) => entry.name)}
-                                            kS0={material.kS0}
-                                            eKS={material.eKS}
-                                            onChange={(updates) => updateMaterial(material.id, updates)}
-                                        />
-                                    ) : (
-                                        <React.Fragment>
-                                            <NukeFormRow
-                                                label="Solubility K_S_0 (m^-3 Pa^-0.5)"
-                                                hint="Sievert pre-exponential; K_S = K_S_0 exp(-E_K_S / k_B T)."
+                                        </NukeFormRow>
+                                        {dictForm ? (
+                                            <DictMaterialEditor
+                                                speciesNames={state.species.map((entry) => entry.name)}
+                                                d0={material.d0}
+                                                eD={material.eD}
+                                                kS0={material.kS0}
+                                                eKS={material.eKS}
+                                                onChange={(updates) => updateMaterial(material.id, updates)}
+                                            />
+                                        ) : (
+                                            <React.Fragment>
+                                                <UnitAwareNumberField
+                                                    label="Diffusion D_0"
+                                                    ariaLabel={`Material ${material.id} D0`}
+                                                    quantity="diffusion"
+                                                    displayUnits={state.displayUnits}
+                                                    value={d0}
+                                                    hint="Pre-exponential; D = D_0 exp(-E_D / k_B T)."
+                                                    onChange={(value) => updateMaterial(material.id, { d0: value })}
+                                                />
+                                                <UnitAwareNumberField
+                                                    label="Diffusion E_D"
+                                                    ariaLabel={`Material ${material.id} ED`}
+                                                    quantity="energy"
+                                                    displayUnits={state.displayUnits}
+                                                    value={eD}
+                                                    hint="Activation energy; stored in eV (FESTIM's unit)."
+                                                    onChange={(value) => updateMaterial(material.id, { eD: value })}
+                                                />
+                                            </React.Fragment>
+                                        )}
+                                        <NukeFormRow
+                                            label="Solubility law"
+                                            hint="Sievert: P=(c/K_S)^2 (atoms); Henry: P=c/K_H (molecules). Record the law and species with every library value."
+                                        >
+                                            <Tooltip
+                                                content="A Sievert solubility cannot be converted to a Henry solubility by a constant factor."
+                                                position="bottom"
                                             >
-                                                <input
-                                                    aria-label={`Material ${material.id} KS0`}
-                                                    className="theia-input festim-number-input"
-                                                    type="text"
-                                                    inputMode="decimal"
-                                                    value={numberInputValue(kS0)}
-                                                    onChange={(event) => {
-                                                        const parsed = parseNumberInput(event.target.value);
-                                                        if (Number.isFinite(parsed)) {
-                                                            updateMaterial(material.id, { kS0: parsed });
-                                                        }
-                                                    }}
+                                                <NukeSelect
+                                                    ariaLabel={`Solubility law for material ${material.id}`}
+                                                    value={material.solubilityLaw ?? 'none'}
+                                                    options={[
+                                                        { value: 'sievert', label: 'Sievert (P=(c/K_S)^2)' },
+                                                        { value: 'henry', label: 'Henry (P=c/K_H)' },
+                                                        { value: 'none', label: 'None (no interface use)' }
+                                                    ]}
+                                                    onChange={(value) =>
+                                                        updateMaterial(material.id, {
+                                                            solubilityLaw: value as 'sievert' | 'henry' | 'none'
+                                                        })
+                                                    }
                                                 />
-                                            </NukeFormRow>
-                                            <NukeFormRow label="Solubility E_K_S (eV)" hint="Solubility activation energy.">
-                                                <input
-                                                    aria-label={`Material ${material.id} EKS`}
-                                                    className="theia-input festim-number-input"
-                                                    type="text"
-                                                    inputMode="decimal"
-                                                    value={numberInputValue(eKS)}
-                                                    onChange={(event) => {
-                                                        const parsed = parseNumberInput(event.target.value);
-                                                        if (Number.isFinite(parsed)) {
-                                                            updateMaterial(material.id, { eKS: parsed });
-                                                        }
-                                                    }}
+                                            </Tooltip>
+                                        </NukeFormRow>
+                                        {dictForm ? (
+                                            <DictSolubilityEditor
+                                                speciesNames={state.species.map((entry) => entry.name)}
+                                                kS0={material.kS0}
+                                                eKS={material.eKS}
+                                                onChange={(updates) => updateMaterial(material.id, updates)}
+                                            />
+                                        ) : (
+                                            <React.Fragment>
+                                                <NukeFormRow
+                                                    label="Solubility K_S_0 (m^-3 Pa^-0.5)"
+                                                    hint="Sievert pre-exponential; K_S = K_S_0 exp(-E_K_S / k_B T)."
+                                                >
+                                                    <input
+                                                        aria-label={`Material ${material.id} KS0`}
+                                                        className="theia-input festim-number-input"
+                                                        type="text"
+                                                        inputMode="decimal"
+                                                        value={numberInputValue(kS0)}
+                                                        onChange={(event) => {
+                                                            const parsed = parseNumberInput(event.target.value);
+                                                            if (Number.isFinite(parsed)) {
+                                                                updateMaterial(material.id, { kS0: parsed });
+                                                            }
+                                                        }}
+                                                    />
+                                                </NukeFormRow>
+                                                <UnitAwareNumberField
+                                                    label="Solubility E_K_S"
+                                                    ariaLabel={`Material ${material.id} EKS`}
+                                                    quantity="energy"
+                                                    displayUnits={state.displayUnits}
+                                                    value={eKS}
+                                                    hint="Solubility activation energy; stored in eV (FESTIM's unit)."
+                                                    onChange={(value) => updateMaterial(material.id, { eKS: value })}
                                                 />
-                                            </NukeFormRow>
-                                        </React.Fragment>
-                                    )}
-                                    <NukeFormRow label="Thermal conductivity (W/m/K)" hint="Lambda. Required by the heat problem.">
-                                        <input
-                                            aria-label={`Material ${material.id} thermal conductivity`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(asNumberValue(material.thermalConductivity))}
+                                            </React.Fragment>
+                                        )}
+                                        <UnitAwareNumberField
+                                            label="Thermal conductivity"
+                                            ariaLabel={`Material ${material.id} thermal conductivity`}
+                                            quantity="thermalConductivity"
+                                            displayUnits={state.displayUnits}
+                                            value={asNumberValue(material.thermalConductivity)}
                                             placeholder="173"
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateMaterial(material.id, { thermalConductivity: parsed });
-                                                }
-                                            }}
+                                            hint="Lambda. Required by the heat problem."
+                                            onChange={(value) => updateMaterial(material.id, { thermalConductivity: value })}
                                         />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Density (kg/m^3)" hint="Rho. Required for transient heat problems.">
-                                        <input
-                                            aria-label={`Material ${material.id} density`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(asNumberValue(material.density))}
+                                        <UnitAwareNumberField
+                                            label="Density"
+                                            ariaLabel={`Material ${material.id} density`}
+                                            quantity="density"
+                                            displayUnits={state.displayUnits}
+                                            value={asNumberValue(material.density)}
                                             placeholder="19300"
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateMaterial(material.id, { density: parsed });
-                                                }
-                                            }}
+                                            hint="Rho. Required for transient heat problems."
+                                            onChange={(value) => updateMaterial(material.id, { density: value })}
                                         />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Heat capacity (J/kg/K)" hint="C_p. Required for transient heat problems.">
-                                        <input
-                                            aria-label={`Material ${material.id} heat capacity`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(asNumberValue(material.heatCapacity))}
+                                        <UnitAwareNumberField
+                                            label="Heat capacity"
+                                            ariaLabel={`Material ${material.id} heat capacity`}
+                                            quantity="heatCapacity"
+                                            displayUnits={state.displayUnits}
+                                            value={asNumberValue(material.heatCapacity)}
                                             placeholder="250"
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateMaterial(material.id, { heatCapacity: parsed });
-                                                }
-                                            }}
+                                            hint="C_p. Required for transient heat problems."
+                                            onChange={(value) => updateMaterial(material.id, { heatCapacity: value })}
                                         />
-                                    </NukeFormRow>
-                                    <p className="festim-hint">
-                                        A direct `D: fem.Function` override stays outside the schema vocabulary: use the Arrhenius pairs
-                                        here, or hand-edit the generated `model.py` as an escape hatch.
-                                    </p>
-                                </NukeSection>
+                                        <p className="festim-hint">
+                                            A direct `D: fem.Function` override stays outside the schema vocabulary: use the Arrhenius pairs
+                                            here, or hand-edit the generated `model.py` as an escape hatch.
+                                        </p>
+                                    </NukeSection>
+                                </div>
                             );
                         })}
                     </React.Fragment>
@@ -490,7 +466,7 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                         />
                     </NukeFormRow>
                     {FUSION_LIBRARY.filter((entry) => entry.id === libraryPick).map((entry) => (
-                        <LibraryCitation key={entry.id} entry={entry} />
+                        <LibraryCitation key={entry.id} entry={entry} displayUnits={state.displayUnits} />
                     ))}
                 </NukeDialog>
             )}
@@ -498,14 +474,16 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
     );
 }
 
-function LibraryCitation(props: { entry: FusionLibraryEntry }): React.ReactElement {
+function LibraryCitation(props: { entry: FusionLibraryEntry; displayUnits?: FestimDisplayUnits }): React.ReactElement {
     const entry = props.entry;
+    const energyUnit = unitLabel('energy', props.displayUnits);
     return (
         <div className="festim-card">
             <p className="festim-placeholder-value">{entry.citation}</p>
             <p className="festim-hint">
-                Starting values: D_0 = {entry.d0} m²/s, E_D = {entry.eD} eV, K_S_0 = {entry.kS0}, E_K_S = {entry.eKS} eV, thermal
-                conductivity {entry.thermalConductivity} W/m/K.
+                Starting values: D_0 = {entry.d0} m²/s, E_D = {formatQuantity('energy', entry.eD, props.displayUnits)} {energyUnit}, K_S_0 ={' '}
+                {entry.kS0}, E_K_S = {formatQuantity('energy', entry.eKS, props.displayUnits)} {energyUnit}, thermal conductivity{' '}
+                {entry.thermalConductivity} W/m/K.
             </p>
         </div>
     );
@@ -559,7 +537,10 @@ function DictMaterialEditor(props: {
                     />
                 </div>
             ))}
-            <p className="festim-hint">Per-species D_0 / E_D columns (m²/s, eV). Paired maps must share keys exactly.</p>
+            <p className="festim-hint">
+                Per-species D_0 / E_D columns (m²/s, eV). Paired maps must share keys exactly. Per-species values stay in SI/canonical
+                units; no display conversion is applied.
+            </p>
         </React.Fragment>
     );
 }
@@ -610,7 +591,10 @@ function DictSolubilityEditor(props: {
                     />
                 </div>
             ))}
-            <p className="festim-hint">Per-species K_S_0 / E_K_S columns (m⁻³ Pa⁻⁰·⁵, eV). Paired maps must share keys exactly.</p>
+            <p className="festim-hint">
+                Per-species K_S_0 / E_K_S columns (m⁻³ Pa⁻⁰·⁵, eV). Paired maps must share keys exactly. Solubility units do not convert to
+                mol; these columns stay SI/canonical.
+            </p>
         </React.Fragment>
     );
 }

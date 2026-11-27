@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Save and Save As persist `.nuke-festim` projects from the dashboard and menu
 - festim-studio: inline project rename, header Save/Open/New actions, and in-tab guides on every physics tab
 - festim-studio: Results leads with Validate and Save & Run plus an inline findings report
+- festim-studio: validation Fix and Previous/Next issue jump to the owning tab, card, and first field; tab badges count errors/warnings
 - festim-studio: an Environment card selects the Nuke Core interpreter and installs missing FESTIM/FEniCSx packages
 - festim-studio: the Nuke environment status bar stays visible in the dashboard, so the interpreter can be switched in place
 - festim-studio: the tab bar shows Validate, Run, and Stop while the dashboard is active
@@ -47,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: named surfaces in the region manifest become distinct FESTIM boundary targets, with a warning when the mesher skips one
 - nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
 - festim-studio: OpenMC tallies and checkpoint temperatures import into the active case with preview, apply, and a patched project copy
+- festim-studio: OpenMC handoff imports a same-mesh unstructured mesh tally as a DG0 source checkpoint with explicit source rate, scale, and units, falling back to uniform per volume on a mesh mismatch
 - nuke-ai: preview and apply OpenMC→FESTIM handoffs; preview is MCP read-only, apply is confirmed and never MCP
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
@@ -57,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: XDMF/VTKHDF/VTX field viewers probe point/line values across every exported time with CSV export
 - festim-studio: PETSc presets tune large 3D and coupled heat/hydrogen solves from Settings
 - festim-studio: Results restarts a case from a checkpoint into a new unsaved project without touching the original
+- festim-studio: Review & Run projects the configured case before a run, links each error to its owning card, and blocks Save & Run only on errors
+- festim-studio: Mesh Coverage lists surface, volume, and region-link completeness and focuses the owning card from each row
+- festim-studio: Show in CAD selects the mapped CAD body from a coverage row when the source document is available
+- festim-studio: read and enter display units (mm, mol/m³, J, bar, hours) while saved values and model.py stay canonical, with coordinate-system and CAD unit-scale guidance
+- festim-studio: Results shows live step/time/dt, Newton/residual, elapsed/ETA, process count, and a first-error jump while a case runs
+- festim-studio: Results queues up to eight labeled local runs, cancels the current case, pauses the rest, and keeps the queue across tab switches
+- festim-studio: Results plans bounded scalar sweeps over final time, tolerances, temperature, or a BC value with per-run folders and history labels
 
 ### Changed
 

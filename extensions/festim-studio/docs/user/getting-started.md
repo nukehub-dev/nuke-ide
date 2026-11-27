@@ -51,7 +51,8 @@ The five starter templates open already validated (the 1D cases are pinned to th
 - Hover or click the project name in the header, then click the pencil. The inline form edits both the name and description; Enter saves, Escape cancels. The Theia tab title follows the project name and dirty state.
 - The header icons save (disk), open a project (folder), and start a new project (plus). Validate, Run, and Stop also appear in the widget's tab-bar toolbar while the dashboard is active, and in the Results Run panel.
 - Open **Results** and use the Run panel actions: **Validate** checks the case, then **Save & Run** writes the project and `model.py` and starts the solver (1 MPI process by default; set **Processes** above 1 for `mpirun -np N`). **Stop** appears while a job is active.
-- The same **Validate** action renders the full findings list with severities and fixes, and reports the error/warning counts.
+- **Review & Run** shows the whole case before starting: environment, mesh, materials, species, boundary coverage, sources, temperature, settings, MPI, exports, and the first validation findings. **Fix** jumps to the owning field, and only error sections disable the sheet's **Save & Run**; warnings stay runnable.
+- The same **Validate** action renders the full findings list with severities, stable codes, suggestions, and Fix buttons; tab badges show which sections still carry errors or warnings, and Previous issue / Next issue walk the list.
 
 ![FESTIM Results tab with the environment card, setup checklist, and run controls](images/festim-results.png)
 
@@ -68,7 +69,7 @@ The walkthrough below is the smallest runnable 1D permeation job — a millimetr
 5. **Boundary Conditions.** Add **Fixed concentration** `1e20` atoms/m³ on the left surface and **Particle flux** `0` on the right surface.
 6. **Temperature & Heat.** Keep the **Constant** temperature at `573` K.
 7. **Settings.** Keep `atol = 1e10`, `rtol = 1e-10`, `maxIterations = 30`; enable **Transient**, set **Final time** to `3600` s and the stepsize initial value to `1` s.
-8. **Exports / Results.** Add **TotalVolume** and **Profile1DExport** in Exports, then open **Results**, choose **Validate**, fix any error findings, and choose **Save & Run**. The log tail streams into the panel, the **Export summary** and inventory CSV chart read the written CSVs, and the **model.py preview** shows the generated script with **Copy**; **Export model.py** downloads it. Each successful run is also recorded in **Run comparison** for manual mesh convergence: remesh, run again, then compare per-export deltas against the 5% warning.
+8. **Exports / Results.** Add **TotalVolume** and **Profile1DExport** in Exports, then open **Results**, choose **Review & Run** (or **Validate**), fix any error findings, and choose **Save & Run**. The log tail streams into the panel, the **Export summary** and inventory CSV chart read the written CSVs, and the **model.py preview** shows the generated script with **Copy**; **Export model.py** downloads it. Each successful run is also recorded in **Run comparison** for manual mesh convergence: remesh, run again, then compare per-export deltas against the 5% warning.
 
 See [Coverage and Limitations](coverage.md) for exactly which FESTIM classes the dashboard authors and which stay outside it.
 
@@ -128,6 +129,6 @@ When a workspace is open and a case is loaded, NukeAI can inspect and edit it th
 - `nuke_festim_getRunStatus` — run state and a bounded log tail (never starts a run).
 - `nuke_festim_diagnoseRun` — SNES log triage with dt/mesh and absolute-tolerance guidance.
 - `nuke_festim_previewMaterialChange` / `nuke_festim_applyMaterialChange` (`previewSpeciesChange`, `previewBcChange`, `previewSettingsChange`, `previewMeshChange`, `previewEnclosureChange` and their applies) — preview a diff, confirm, and apply with undo. The generic pair (`previewFestimChange` with a `scope`) routes the same scopes.
-- `nuke_festim_previewOpenMcHandoff` / `nuke_festim_applyOpenMcHandoff` — import OpenMC tallies as uniform-per-volume sources and plan a same-mesh checkpoint temperature; preview, confirm, and apply with undo. See [OpenMC Handoff](openmc-handoff.md).
+- `nuke_festim_previewOpenMcHandoff` / `nuke_festim_applyOpenMcHandoff` — import OpenMC tallies as uniform-per-volume sources or a same-mesh DG0 source field, and plan a same-mesh checkpoint temperature; preview, confirm, and apply with undo. See [OpenMC Handoff](openmc-handoff.md).
 
 Paths must be absolute and inside the workspace. The model never authors raw `model.py`, shell commands, or solver files.

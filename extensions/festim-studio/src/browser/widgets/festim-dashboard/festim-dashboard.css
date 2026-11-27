@@ -91,6 +91,31 @@
     color: var(--theia-foreground);
 }
 
+/* Tab finding badges: compact, fixed-size pills that never wrap the label. */
+.festim-dashboard .festim-tab-badge {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 5px;
+    border: 1px solid var(--theia-inputValidation-errorBorder, transparent);
+    border-radius: 9px;
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-errorForeground, #c00);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0;
+}
+
+.festim-dashboard .festim-tab-badge.warning {
+    border-color: var(--theia-inputValidation-warningBorder, transparent);
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--theia-warningForeground);
+}
+
 .festim-dashboard .festim-tab-content {
     gap: 12px;
 }
@@ -1632,24 +1657,81 @@
 
 .festim-dashboard .festim-validation-list {
     margin: 8px 0 0;
-    padding: 0;
+    padding: 0 4px 0 0;
     list-style: none;
     display: grid;
     gap: 5px;
+    max-height: 360px;
+    overflow-y: auto;
 }
 
 .festim-dashboard .festim-validation-list li {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     gap: 8px;
+    padding: 4px 6px;
+    border-radius: 4px;
     font-size: 12px;
     line-height: 1.45;
     color: var(--theia-foreground);
 }
 
-.festim-dashboard .festim-validation-list li em {
+.festim-dashboard .festim-validation-list li.is-active {
+    background: var(--theia-list-hoverBackground);
+}
+
+.festim-dashboard .festim-validation-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.festim-dashboard .festim-validation-message {
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-validation-code {
+    margin-right: 6px;
     color: var(--theia-descriptionForeground);
-    font-style: normal;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+}
+
+/* Long suggestions stay readable without stretching every row. */
+.festim-dashboard .festim-validation-suggestion {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.festim-dashboard .festim-validation-fix {
+    flex: 0 0 auto;
+    align-self: flex-start;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-findings-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.festim-dashboard .festim-findings-position {
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
 }
 
 .festim-dashboard .festim-validation-severity {
@@ -1684,6 +1766,18 @@
     .festim-dashboard .festim-run-button {
         min-width: 0;
         flex: 1 1 160px;
+    }
+
+    .festim-dashboard .festim-validation-list li {
+        flex-wrap: wrap;
+    }
+
+    .festim-dashboard .festim-validation-fix {
+        margin-left: 62px;
+    }
+
+    .festim-dashboard .festim-findings-nav {
+        align-items: flex-start;
     }
 }
 

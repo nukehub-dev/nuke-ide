@@ -45,6 +45,7 @@
 import * as React from '@theia/core/shared/react';
 import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState, FestimTCallableValue } from '../../../../common/festim-state-schema';
+import type { FestimDisplayUnits } from '../../../../common/units';
 import { FestimGuide } from './festim-guide';
 import { ProblemFamilyNotice } from './problem-family-notice';
 import {
@@ -55,8 +56,6 @@ import {
     GAS_CONSTANT_K_B_SI,
     GAS_CONSTANT_R,
     nextId,
-    numberInputValue,
-    parseNumberInput,
     STEADY_DETERMINED_HINT,
     steadyDeterminedFinding,
     surfaceAreaFinding,
@@ -67,6 +66,7 @@ import {
     type FestimEnclosureOpeningKind
 } from './festim-permeation-state';
 import { ValueEditor } from './value-editor';
+import { UnitAwareNumberField } from './units-field';
 
 export interface EnclosuresTabProps {
     state: FestimState;
@@ -171,91 +171,93 @@ export function EnclosuresTab(props: EnclosuresTabProps): React.ReactElement {
                     const steadyFinding = steadyDeterminedFinding(enclosure, state.settings.transient);
                     const areaFinding = surfaceAreaFinding(enclosure, state);
                     return (
-                        <NukeSection key={entry.id} title={`Enclosure ${entry.id}`} icon="globe">
-                            <div className="festim-card-header">
-                                <span className="festim-card-title">{enclosure.name ?? `Enclosure ${entry.id}`}</span>
-                                <Tooltip content={`Remove enclosure ${entry.id}.`} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove enclosure ${entry.id}`}
-                                        onClick={() => removeEnclosure(entry.id)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            {validationError !== undefined && <p className="festim-error">{validationError}</p>}
-                            {steadyFinding !== undefined && <p className="festim-error">{steadyFinding}</p>}
-                            <NukeFormRow label="Name" hint="Human-readable enclosure name.">
-                                <input
-                                    aria-label={`Enclosure ${entry.id} name`}
-                                    className="theia-input festim-text-input"
-                                    type="text"
-                                    value={enclosure.name ?? ''}
-                                    onChange={(event) => updateEnclosure(entry.id, { name: event.target.value })}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Volume (m^3)" hint="Gas volume; must be positive.">
-                                <input
-                                    aria-label={`Enclosure ${entry.id} volume`}
-                                    className="theia-input festim-number-input"
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={numberInputValue(enclosure.volume)}
-                                    onChange={(event) => {
-                                        const parsed = parseNumberInput(event.target.value);
-                                        if (Number.isFinite(parsed)) {
-                                            updateEnclosure(entry.id, { volume: parsed });
-                                        }
-                                    }}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Gas constant" hint="Picks the per-species gas law.">
-                                <Tooltip
-                                    content={`k_B_SI = ${GAS_CONSTANT_K_B_SI} J/K for atom counts; R = ${GAS_CONSTANT_R} J/mol/K for mole counts.`}
-                                    position="bottom"
-                                >
-                                    <NukeSelect
-                                        ariaLabel={`Gas constant for enclosure ${entry.id}`}
-                                        value={enclosure.gasConstant ?? 'k_B_SI'}
-                                        options={GAS_CONSTANT_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-                                        onChange={(value) => updateEnclosure(entry.id, { gasConstant: value as 'k_B_SI' | 'R' })}
+                        <div className="festim-path-anchor" key={entry.id} data-festim-path={`enclosures.${entry.id}`}>
+                            <NukeSection title={`Enclosure ${entry.id}`} icon="globe">
+                                <div className="festim-card-header">
+                                    <span className="festim-card-title">{enclosure.name ?? `Enclosure ${entry.id}`}</span>
+                                    <Tooltip content={`Remove enclosure ${entry.id}.`} position="bottom">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove enclosure ${entry.id}`}
+                                            onClick={() => removeEnclosure(entry.id)}
+                                        >
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                                {validationError !== undefined && <p className="festim-error">{validationError}</p>}
+                                {steadyFinding !== undefined && <p className="festim-error">{steadyFinding}</p>}
+                                <NukeFormRow label="Name" hint="Human-readable enclosure name.">
+                                    <input
+                                        aria-label={`Enclosure ${entry.id} name`}
+                                        className="theia-input festim-text-input"
+                                        type="text"
+                                        value={enclosure.name ?? ''}
+                                        onChange={(event) => updateEnclosure(entry.id, { name: event.target.value })}
                                     />
-                                </Tooltip>
-                            </NukeFormRow>
-                            <ValueEditor
-                                label="Temperature (K)"
-                                unit="Enclosure temperature; constant or t-only callable."
-                                value={enclosure.temperature ?? 573}
-                                onChange={(value) => updateEnclosure(entry.id, { temperature: value as number | FestimTCallableValue })}
-                                callableArgs="t"
-                            />
-                            <GasSpeciesEditor
-                                enclosureId={entry.id}
-                                species={enclosure.species ?? []}
-                                onChange={(species) => updateEnclosure(entry.id, { species })}
-                            />
-                            <EnclosureSurfacesEditor
-                                enclosureId={entry.id}
-                                form={enclosure.surfacesForm ?? 'dict'}
-                                surfaces={enclosure.surfaces ?? []}
-                                surfaceIds={enclosure.surfaceIds ?? []}
-                                surfaceOptions={surfaceOptions}
-                                onChange={(updates) => updateEnclosure(entry.id, updates)}
-                            />
-                            {areaFinding !== undefined && <p className="festim-warning">{areaFinding}</p>}
-                            <EnclosureOpeningsEditor
-                                enclosureId={entry.id}
-                                openings={enclosure.openings ?? []}
-                                gasSpecies={enclosure.species ?? []}
-                                onChange={(openings) => updateEnclosure(entry.id, { openings })}
-                            />
-                            <p className="festim-hint">
-                                {STEADY_DETERMINED_HINT} Steadiness is read from Settings (`transient`); findings appear here, never as
-                                silent solver failures.
-                            </p>
-                        </NukeSection>
+                                </NukeFormRow>
+                                <UnitAwareNumberField
+                                    label="Volume"
+                                    ariaLabel={`Enclosure ${entry.id} volume`}
+                                    quantity="volume"
+                                    displayUnits={state.displayUnits}
+                                    value={enclosure.volume}
+                                    hint="Gas volume; must be positive."
+                                    onChange={(value) => updateEnclosure(entry.id, { volume: value })}
+                                />
+                                <NukeFormRow label="Gas constant" hint="Picks the per-species gas law.">
+                                    <Tooltip
+                                        content={`k_B_SI = ${GAS_CONSTANT_K_B_SI} J/K for atom counts; R = ${GAS_CONSTANT_R} J/mol/K for mole counts.`}
+                                        position="bottom"
+                                    >
+                                        <NukeSelect
+                                            ariaLabel={`Gas constant for enclosure ${entry.id}`}
+                                            value={enclosure.gasConstant ?? 'k_B_SI'}
+                                            options={GAS_CONSTANT_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                                            onChange={(value) => updateEnclosure(entry.id, { gasConstant: value as 'k_B_SI' | 'R' })}
+                                        />
+                                    </Tooltip>
+                                </NukeFormRow>
+                                <ValueEditor
+                                    label="Temperature"
+                                    ariaLabel="Temperature (K)"
+                                    quantity="temperature"
+                                    displayUnits={state.displayUnits}
+                                    unit="Enclosure temperature; constant or t-only callable."
+                                    value={enclosure.temperature ?? 573}
+                                    onChange={(value) => updateEnclosure(entry.id, { temperature: value as number | FestimTCallableValue })}
+                                    callableArgs="t"
+                                />
+                                <GasSpeciesEditor
+                                    enclosureId={entry.id}
+                                    species={enclosure.species ?? []}
+                                    displayUnits={state.displayUnits}
+                                    onChange={(species) => updateEnclosure(entry.id, { species })}
+                                />
+                                <EnclosureSurfacesEditor
+                                    enclosureId={entry.id}
+                                    form={enclosure.surfacesForm ?? 'dict'}
+                                    surfaces={enclosure.surfaces ?? []}
+                                    surfaceIds={enclosure.surfaceIds ?? []}
+                                    surfaceOptions={surfaceOptions}
+                                    displayUnits={state.displayUnits}
+                                    onChange={(updates) => updateEnclosure(entry.id, updates)}
+                                />
+                                {areaFinding !== undefined && <p className="festim-warning">{areaFinding}</p>}
+                                <EnclosureOpeningsEditor
+                                    enclosureId={entry.id}
+                                    openings={enclosure.openings ?? []}
+                                    gasSpecies={enclosure.species ?? []}
+                                    displayUnits={state.displayUnits}
+                                    onChange={(openings) => updateEnclosure(entry.id, { openings })}
+                                />
+                                <p className="festim-hint">
+                                    {STEADY_DETERMINED_HINT} Steadiness is read from Settings (`transient`); findings appear here, never as
+                                    silent solver failures.
+                                </p>
+                            </NukeSection>
+                        </div>
                     );
                 })}
                 <div className="festim-inline-controls">
@@ -274,6 +276,7 @@ export function EnclosuresTab(props: EnclosuresTabProps): React.ReactElement {
 function GasSpeciesEditor(props: {
     enclosureId: number;
     species: FestimEnclosureExt['species'];
+    displayUnits?: FestimDisplayUnits;
     onChange: (species: FestimEnclosureExt['species']) => void;
 }): React.ReactElement {
     const species = props.species ?? [];
@@ -310,21 +313,15 @@ function GasSpeciesEditor(props: {
                             onChange={(event) => updateSpecies(index, { name: event.target.value })}
                         />
                     </NukeFormRow>
-                    <NukeFormRow label="Initial pressure (Pa)" hint="Initial gas pressure.">
-                        <input
-                            aria-label={`Enclosure ${props.enclosureId} gas species ${index} initial pressure`}
-                            className="theia-input festim-number-input"
-                            type="text"
-                            inputMode="decimal"
-                            value={numberInputValue(entry.initialPressure)}
-                            onChange={(event) => {
-                                const parsed = parseNumberInput(event.target.value);
-                                if (Number.isFinite(parsed)) {
-                                    updateSpecies(index, { initialPressure: parsed });
-                                }
-                            }}
-                        />
-                    </NukeFormRow>
+                    <UnitAwareNumberField
+                        label="Initial pressure"
+                        ariaLabel={`Enclosure ${props.enclosureId} gas species ${index} initial pressure`}
+                        quantity="pressure"
+                        displayUnits={props.displayUnits}
+                        value={entry.initialPressure}
+                        hint="Initial gas pressure; stored in Pa."
+                        onChange={(value) => updateSpecies(index, { initialPressure: value })}
+                    />
                     <Tooltip content={`Remove gas species ${index + 1}.`} position="bottom">
                         <button
                             type="button"
@@ -347,6 +344,7 @@ function EnclosureSurfacesEditor(props: {
     surfaces: FestimEnclosureExt['surfaces'];
     surfaceIds: number[];
     surfaceOptions: Array<{ value: string; label: string }>;
+    displayUnits?: FestimDisplayUnits;
     onChange: (updates: Partial<FestimEnclosureExt>) => void;
 }): React.ReactElement {
     const dictSurfaces = props.surfaces ?? [];
@@ -394,21 +392,15 @@ function EnclosureSurfacesEditor(props: {
                               onChange={(value) => updateDictSurface(index, { surfaceId: value === '' ? 0 : Number(value) })}
                           />
                       </NukeFormRow>
-                      <NukeFormRow label="Area (m^2)" hint="Explicit surface area.">
-                          <input
-                              aria-label={`Surface ${index + 1} area for enclosure ${props.enclosureId}`}
-                              className="theia-input festim-number-input"
-                              type="text"
-                              inputMode="decimal"
-                              value={numberInputValue(entry.area)}
-                              onChange={(event) => {
-                                  const parsed = parseNumberInput(event.target.value);
-                                  if (Number.isFinite(parsed)) {
-                                      updateDictSurface(index, { area: parsed });
-                                  }
-                              }}
-                          />
-                      </NukeFormRow>
+                      <UnitAwareNumberField
+                          label="Area"
+                          ariaLabel={`Surface ${index + 1} area for enclosure ${props.enclosureId}`}
+                          quantity="area"
+                          displayUnits={props.displayUnits}
+                          value={entry.area}
+                          hint="Explicit surface area."
+                          onChange={(value) => updateDictSurface(index, { area: value })}
+                      />
                       <Tooltip content={`Remove surface ${index + 1}.`} position="bottom">
                           <button
                               type="button"
@@ -477,6 +469,7 @@ function EnclosureOpeningsEditor(props: {
     enclosureId: number;
     openings: FestimEnclosureOpeningExt[];
     gasSpecies: FestimEnclosureExt['species'];
+    displayUnits?: FestimDisplayUnits;
     onChange: (openings: FestimEnclosureOpeningExt[]) => void;
 }): React.ReactElement {
     const updateOpening = (index: number, updates: Partial<FestimEnclosureOpeningExt>): void => {
@@ -528,7 +521,10 @@ function EnclosureOpeningsEditor(props: {
                     </NukeFormRow>
                     {opening.kind === 'pump' && (
                         <ValueEditor
-                            label="Pumping speed (m^3/s)"
+                            label="Pumping speed"
+                            ariaLabel="Pumping speed (m^3/s)"
+                            quantity="volumetricFlow"
+                            displayUnits={props.displayUnits}
                             unit="Pump removes particles; the speed must be positive."
                             value={opening.pumpingSpeed ?? 1e-3}
                             onChange={(value) => updateOpening(index, { pumpingSpeed: value as number | FestimTCallableValue })}
@@ -538,15 +534,21 @@ function EnclosureOpeningsEditor(props: {
                     {opening.kind === 'reservoir' && (
                         <React.Fragment>
                             <ValueEditor
-                                label="Conductance (m^3/s)"
+                                label="Conductance"
+                                ariaLabel="Conductance (m^3/s)"
+                                quantity="volumetricFlow"
+                                displayUnits={props.displayUnits}
                                 unit="Reservoir conductance."
                                 value={opening.conductance ?? 1e-3}
                                 onChange={(value) => updateOpening(index, { conductance: value as number | FestimTCallableValue })}
                                 callableArgs="t"
                             />
                             <ValueEditor
-                                label="Pressure (Pa)"
-                                unit="Reservoir pressure."
+                                label="Pressure"
+                                ariaLabel="Pressure (Pa)"
+                                quantity="pressure"
+                                displayUnits={props.displayUnits}
+                                unit="Reservoir pressure; stored in Pa."
                                 value={opening.pressure ?? 1e5}
                                 onChange={(value) => updateOpening(index, { pressure: value as number | FestimTCallableValue })}
                                 callableArgs="t"
@@ -555,7 +557,10 @@ function EnclosureOpeningsEditor(props: {
                     )}
                     {opening.kind === 'prescribed-flow-rate' && (
                         <ValueEditor
-                            label="Flow rate (particles/s)"
+                            label="Flow rate"
+                            ariaLabel="Flow rate (particles/s)"
+                            quantity="particleRate"
+                            displayUnits={props.displayUnits}
                             unit="Positive flows into the enclosure, negative out."
                             value={opening.flowRate ?? 1e18}
                             onChange={(value) => updateOpening(index, { flowRate: value as number | FestimTCallableValue })}
@@ -565,7 +570,10 @@ function EnclosureOpeningsEditor(props: {
                     {opening.kind === 'enclosure-connection' && (
                         <React.Fragment>
                             <ValueEditor
-                                label="Conductance (m^3/s)"
+                                label="Conductance"
+                                ariaLabel="Conductance (m^3/s)"
+                                quantity="volumetricFlow"
+                                displayUnits={props.displayUnits}
                                 unit="Connection conductance."
                                 value={opening.conductance ?? 1e-3}
                                 onChange={(value) => updateOpening(index, { conductance: value as number | FestimTCallableValue })}

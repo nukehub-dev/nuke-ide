@@ -4,12 +4,13 @@ Welcome! This section explains what the FESTIM workbench can do: build 1D and mu
 
 ## Guides
 
-| Guide                                           | What You'll Learn                                                                                                                         |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| [Getting Started](getting-started.md)           | Open the dashboard, create a 1D permeation case, and run it end to end                                                                    |
-| [Simulation Dashboard](simulation-dashboard.md) | Walk through all thirteen tabs and the Results run/preview loop                                                                           |
-| [OpenMC Handoff](openmc-handoff.md)             | Import OpenMC tallies and checkpoint temperatures as a previewed, one-shot source/temperature update                                      |
-| [Coverage and Limitations](coverage.md)         | The source of truth for FESTIM coverage: every FESTIM class and its status, with boundary notes for what is limited or outside the schema |
+| Guide                                            | What You'll Learn                                                                                                                         |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [Getting Started](getting-started.md)            | Open the dashboard, create a 1D permeation case, and run it end to end                                                                    |
+| [Simulation Dashboard](simulation-dashboard.md)  | Walk through all thirteen tabs and the Results run/preview loop                                                                           |
+| [Display Units and Coordinate Systems](units.md) | Read and enter engineering units while state and codegen stay canonical; use the coordinate-system and CAD-unit guidance                  |
+| [OpenMC Handoff](openmc-handoff.md)              | Import OpenMC tallies and checkpoint temperatures as a previewed, one-shot source/temperature update                                      |
+| [Coverage and Limitations](coverage.md)          | The source of truth for FESTIM coverage: every FESTIM class and its status, with boundary notes for what is limited or outside the schema |
 
 ## Status
 

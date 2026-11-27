@@ -1,0 +1,304 @@
+/* ============================================================================
+   FESTIM Review & Run preflight sheet
+   Scoped to the dialog so the dashboard tokens stay the single source.
+   ============================================================================ */
+
+.festim-run-review-dialog {
+    container-type: inline-size;
+    width: 100%;
+}
+
+.festim-run-review-body {
+    gap: 12px;
+}
+
+.festim-run-review-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-left: 4px solid var(--theia-focusBorder);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+}
+
+.festim-run-review-banner > .codicon {
+    font-size: 18px;
+    margin-top: 1px;
+    flex: 0 0 auto;
+}
+
+.festim-run-review-banner > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.festim-run-review-banner strong {
+    font-size: 13px;
+}
+
+.festim-run-review-banner span {
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.festim-run-review-banner.status-ready {
+    border-left-color: var(--theia-inputValidation-infoBorder);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.festim-run-review-banner.status-ready > .codicon,
+.festim-run-review-banner.status-ready strong {
+    color: var(--theia-inputValidation-infoBorder);
+}
+
+.festim-run-review-banner.status-warning {
+    border-left-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-run-review-banner.status-warning > .codicon,
+.festim-run-review-banner.status-warning strong {
+    color: var(--theia-inputValidation-warningBorder);
+}
+
+.festim-run-review-banner.status-error {
+    border-left-color: var(--theia-inputValidation-errorBorder);
+    background: var(--theia-inputValidation-errorBackground);
+}
+
+.festim-run-review-banner.status-error > .codicon,
+.festim-run-review-banner.status-error strong {
+    color: var(--theia-inputValidation-errorBorder);
+}
+
+.festim-run-review-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.festim-run-review-section {
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+    min-width: 0;
+}
+
+.festim-run-review-section.status-ready {
+    border-left-color: var(--theia-inputValidation-infoBorder);
+}
+
+.festim-run-review-section.status-warning {
+    border-left-color: var(--theia-inputValidation-warningBorder);
+}
+
+.festim-run-review-section.status-error {
+    border-left-color: var(--theia-inputValidation-errorBorder);
+}
+
+.festim-run-review-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 9px 12px;
+    cursor: pointer;
+    list-style: none;
+    min-width: 0;
+}
+
+.festim-run-review-summary::-webkit-details-marker {
+    display: none;
+}
+
+.festim-run-review-summary::before {
+    content: '▸';
+    flex: 0 0 auto;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.festim-run-review-section[open] > .festim-run-review-summary::before {
+    content: '▾';
+}
+
+.festim-run-review-summary:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.festim-run-review-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--theia-panel-border);
+    font-size: 11px;
+    font-weight: 600;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.festim-run-review-chip.status-ready {
+    color: var(--theia-inputValidation-infoBorder);
+    border-color: var(--theia-inputValidation-infoBorder);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.festim-run-review-chip.status-warning {
+    color: var(--theia-inputValidation-warningBorder);
+    border-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-run-review-chip.status-error {
+    color: var(--theia-inputValidation-errorBorder);
+    border-color: var(--theia-inputValidation-errorBorder);
+    background: var(--theia-inputValidation-errorBackground);
+}
+
+.festim-run-review-label {
+    font-weight: 600;
+    font-size: 13px;
+    flex: 0 0 auto;
+}
+
+.festim-run-review-summary-text {
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.festim-run-review-section-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px 12px;
+    min-width: 0;
+}
+
+.festim-run-review-details {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.festim-run-review-details li {
+    overflow-wrap: anywhere;
+}
+
+.festim-run-review-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.festim-run-review-findings {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.festim-run-review-finding {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.festim-run-review-finding:last-child {
+    border-bottom: none;
+}
+
+.festim-run-review-finding-severity {
+    text-transform: uppercase;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-run-review-finding-severity.severity-error {
+    color: var(--theia-inputValidation-errorBorder);
+}
+
+.festim-run-review-finding-severity.severity-warning {
+    color: var(--theia-inputValidation-warningBorder);
+}
+
+.festim-run-review-finding-message {
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.festim-run-review-more,
+.festim-run-review-empty {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
+.festim-run-review-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+}
+
+.festim-run-review-footer-spacer {
+    flex: 1 1 auto;
+}
+
+@container (max-width: 560px) {
+    .festim-run-review-summary-text {
+        flex-basis: 100%;
+        padding-left: 18px;
+    }
+
+    .festim-run-review-actions .theia-button {
+        flex: 1 1 auto;
+    }
+
+    .festim-run-review-finding {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .festim-run-review-finding-severity {
+        grid-column: 1 / -1;
+    }
+
+    .festim-run-review-footer {
+        justify-content: flex-start;
+    }
+
+    .festim-run-review-footer .theia-button {
+        flex: 1 1 auto;
+    }
+
+    .festim-run-review-footer-spacer {
+        display: none;
+    }
+}

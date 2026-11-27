@@ -60,10 +60,9 @@ import { URI } from '@theia/core/lib/common/uri';
 import type { CommandRegistry } from '@theia/core/lib/common/command';
 import type { GeometryBuildResult, SandboxedScriptBuildRequest } from '../../common/nuke-cad-protocol';
 import type { WorkspaceService } from '@theia/workspace/lib/browser';
-import type { CadDocumentStore } from '../document/cad-document-store';
 import type { CadModel, NukeCadStateManager } from '../state/nuke-cad-state-manager';
 import { NukeCadCommands } from '../commands';
-import { NukeCadCommandContribution } from './nuke-cad-command-contribution';
+import { NukeCadCommandContribution, type CadSelectRegionsArgs, type CadSelectRegionsResult } from './nuke-cad-command-contribution';
 
 const WORKSPACE = '/workspace/project';
 const SCRIPT_PATH = `${WORKSPACE}/pincell_model.py`;
@@ -95,9 +94,11 @@ interface Harness {
         buildSandboxedScript: ReturnType<typeof vi.fn>;
         getScriptSandboxStatus: ReturnType<typeof vi.fn>;
     };
-    stateManager: NukeCadStateManager & { setModel: ReturnType<typeof vi.fn> };
+    stateManager: NukeCadStateManager & { setModel: ReturnType<typeof vi.fn>; setSelection: ReturnType<typeof vi.fn> };
     messageService: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
     fileService: { createFolder: ReturnType<typeof vi.fn> };
+    openHandler: { open: ReturnType<typeof vi.fn> };
+    documentStore: { hasDocument: boolean; uri?: string };
     scriptBuilds: SandboxedScriptBuildRequest[];
     viewport: {
         setLoading: ReturnType<typeof vi.fn>;
@@ -106,20 +107,43 @@ interface Harness {
     };
 }
 
-function createHarness(options: { sandboxed?: boolean; sandboxAvailable?: boolean; sandboxSuccess?: boolean } = {}): Harness {
+interface HarnessOptions {
+    sandboxed?: boolean;
+    sandboxAvailable?: boolean;
+    sandboxSuccess?: boolean;
+    selectorMap?: Record<string, number[]> | null;
+    activeDocumentUri?: string;
+    modelPresent?: boolean;
+    regionManifest?: GeometryBuildResult['regionManifest'];
+}
+
+function createHarness(options: HarnessOptions = {}): Harness {
     const handlers = new Map<string, { execute: (...args: unknown[]) => unknown }>();
     const scriptBuilds: SandboxedScriptBuildRequest[] = [];
     const viewport = { setLoading: vi.fn(), showBuildError: vi.fn(), exportFestimMesh: vi.fn(async () => undefined) };
+    const selectorMap =
+        options.selectorMap === null
+            ? undefined
+            : (options.selectorMap ?? {
+                  tile: [1, 2],
+                  blanket: [3]
+              });
     const model: CadModel = {
         scriptPath: SCRIPT_PATH,
-        result: BUILD_RESULT,
+        result: {
+            ...BUILD_RESULT,
+            ...(selectorMap !== undefined ? { selectorMap } : {}),
+            ...(options.regionManifest !== undefined ? { regionManifest: options.regionManifest } : {})
+        },
         ...(options.sandboxed === true ? { sandboxed: true } : {})
     };
+    const modelPresent = options.modelPresent ?? true;
     const stateManager = {
-        model,
-        scriptPath: SCRIPT_PATH,
-        setModel: vi.fn()
-    } as unknown as NukeCadStateManager & { setModel: ReturnType<typeof vi.fn> };
+        model: modelPresent ? model : undefined,
+        scriptPath: modelPresent ? SCRIPT_PATH : undefined,
+        setModel: vi.fn(),
+        setSelection: vi.fn()
+    } as unknown as NukeCadStateManager & { setModel: ReturnType<typeof vi.fn>; setSelection: ReturnType<typeof vi.fn> };
     const backendService = {
         buildGeometry: vi.fn(async () => BUILD_RESULT),
         getScriptSandboxStatus: vi.fn(async () => ({
@@ -134,16 +158,27 @@ function createHarness(options: { sandboxed?: boolean; sandboxAvailable?: boolea
     };
     const messageService = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const fileService = { createFolder: vi.fn(async () => undefined) };
+    const documentStore: Harness['documentStore'] = {
+        hasDocument: options.activeDocumentUri !== undefined,
+        ...(options.activeDocumentUri !== undefined ? { uri: options.activeDocumentUri } : {})
+    };
+    const openHandler = {
+        open: vi.fn(async (uri: URI) => {
+            documentStore.hasDocument = true;
+            documentStore.uri = uri.toString();
+        })
+    };
     const contribution = new NukeCadCommandContribution();
     Object.assign(contribution as unknown as Record<string, unknown>, {
         widgetManager: {
             getWidget: vi.fn(async () => viewport),
             getOrCreateWidget: vi.fn(async () => viewport)
         },
-        shell: { addWidget: vi.fn(), activateWidget: vi.fn() },
+        shell: { addWidget: vi.fn(), activateWidget: vi.fn(), revealWidget: vi.fn() },
         backendService,
         stateManager,
-        documentStore: { hasDocument: false } as unknown as CadDocumentStore,
+        documentStore,
+        openHandler,
         fileService,
         fileDialogService: {},
         quickInput: {},
@@ -164,6 +199,8 @@ function createHarness(options: { sandboxed?: boolean; sandboxAvailable?: boolea
         stateManager,
         messageService: messageService as unknown as Harness['messageService'],
         fileService: fileService as unknown as Harness['fileService'],
+        openHandler,
+        documentStore,
         scriptBuilds,
         viewport
     };
@@ -174,6 +211,14 @@ async function rebuild(harness: Harness): Promise<void> {
     expect(handler).toBeDefined();
     await handler!.execute();
 }
+
+async function selectRegions(harness: Harness, args: CadSelectRegionsArgs): Promise<CadSelectRegionsResult> {
+    const handler = harness.handlers.get(NukeCadCommands.SELECT_REGIONS.id);
+    expect(handler).toBeDefined();
+    return (await handler!.execute(args)) as CadSelectRegionsResult;
+}
+
+const ACTIVE_DOCUMENT = 'file:///workspace/project/component.nuke-cad';
 
 describe('NukeCadCommandContribution FESTIM handoff', () => {
     it('runs the FESTIM mesh export through the active viewport', async () => {
@@ -243,5 +288,92 @@ describe('NukeCadCommandContribution script rebuild routing', () => {
         expect(failed.stateManager.setModel).not.toHaveBeenCalled();
         expect(failed.messageService.error).toHaveBeenCalledWith('The sandbox rejected the script.');
         expect(failed.viewport.showBuildError).toHaveBeenCalledWith('The sandbox rejected the script.');
+    });
+});
+
+describe('NukeCadCommandContribution selectRegions', () => {
+    it('registers the internal command', () => {
+        const harness = createHarness();
+        expect(harness.handlers.has(NukeCadCommands.SELECT_REGIONS.id)).toBe(true);
+    });
+
+    it('maps selectors to solids, unions duplicates, and sorts the selection', async () => {
+        const harness = createHarness({ activeDocumentUri: ACTIVE_DOCUMENT });
+
+        const result = await selectRegions(harness, {
+            selectors: ['blanket', 'tile', 'tile'],
+            uri: '/workspace/project/component.nuke-cad'
+        });
+
+        expect(result).toEqual({ success: true, selected: [1, 2, 3] });
+        expect(harness.openHandler.open).not.toHaveBeenCalled();
+        expect(harness.stateManager.setSelection).toHaveBeenCalledWith({ solidId: 1, solidIds: [1, 2, 3] });
+    });
+
+    it('opens a non-active CAD document through the open handler', async () => {
+        const harness = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad' });
+
+        const result = await selectRegions(harness, {
+            selectors: ['tile'],
+            uri: '/workspace/project/component.nuke-cad'
+        });
+
+        expect(harness.openHandler.open).toHaveBeenCalledTimes(1);
+        expect(harness.openHandler.open.mock.calls[0][0]).toBeInstanceOf(URI);
+        expect((harness.openHandler.open.mock.calls[0][0] as URI).path.toString()).toBe('/workspace/project/component.nuke-cad');
+        expect(result).toEqual({ success: true, selected: [1, 2] });
+        expect(harness.stateManager.setSelection).toHaveBeenCalledWith({ solidId: 1, solidIds: [1, 2] });
+    });
+
+    it('resolves a named surface through its parent volume selector', async () => {
+        const harness = createHarness({
+            activeDocumentUri: ACTIVE_DOCUMENT,
+            selectorMap: { tile: [4] },
+            regionManifest: {
+                version: 1,
+                volumes: [{ selector: 'tile', name: 'tile' }],
+                surfaces: [{ selector: 'tile', name: 'front', role: 'plasma', side: '+z' }]
+            }
+        });
+
+        const result = await selectRegions(harness, { selectors: ['front'], uri: ACTIVE_DOCUMENT });
+
+        expect(result).toEqual({ success: true, selected: [4] });
+    });
+
+    it('reports a missing selector without applying a partial selection', async () => {
+        const harness = createHarness({ activeDocumentUri: ACTIVE_DOCUMENT });
+
+        const result = await selectRegions(harness, { selectors: ['tile', 'ghost'], uri: ACTIVE_DOCUMENT });
+
+        expect(result).toEqual({ success: false, error: 'selector not found: ghost' });
+        expect(harness.stateManager.setSelection).not.toHaveBeenCalled();
+    });
+
+    it('reports no active document when no CAD model is loaded', async () => {
+        const harness = createHarness({ modelPresent: false });
+
+        const result = await selectRegions(harness, { selectors: ['tile'] });
+
+        expect(result).toEqual({ success: false, error: 'no active document' });
+        expect(harness.stateManager.setSelection).not.toHaveBeenCalled();
+    });
+
+    it('reports unavailable mapping when the build carries no selector map', async () => {
+        const harness = createHarness({ activeDocumentUri: ACTIVE_DOCUMENT, selectorMap: null });
+
+        const result = await selectRegions(harness, { selectors: ['tile'], uri: ACTIVE_DOCUMENT });
+
+        expect(result).toEqual({ success: false, error: 'mapped solids unavailable' });
+        expect(harness.stateManager.setSelection).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty selector list', async () => {
+        const harness = createHarness({ activeDocumentUri: ACTIVE_DOCUMENT });
+
+        const result = await selectRegions(harness, { selectors: ['  '], uri: ACTIVE_DOCUMENT });
+
+        expect(result).toEqual({ success: false, error: 'no selectors requested' });
+        expect(harness.stateManager.setSelection).not.toHaveBeenCalled();
     });
 });

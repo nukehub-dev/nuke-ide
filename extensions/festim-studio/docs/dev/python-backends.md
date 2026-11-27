@@ -41,7 +41,7 @@ Findings return through `validate` (`ValidateRequest`/`ValidateResult`) with `su
 
 ## OpenMC handoff driver
 
-`openmc_handoff.py` is a separate declare-only driver (like `run_r2s.py`), never imported by `festim_service.py`. It maps tally definitions/data to uniform-per-volume descriptors, plans the checkpoint temperature, writes `model.py` plus `<stem>.patched.nuke-festim`, and returns the updated `state` alongside `changedPaths`. A statepoint path probes `openmc` lazily (`HAS_OPENMC`); synthetic `tallyFilter` values and `.nuke-openmc` tally definitions need no heavy dependency. The same-mesh checkpoint rule is a preview error, not a silent fallback.
+`openmc_handoff.py` is a separate declare-only driver (like `run_r2s.py`), never imported by `festim_service.py`. It maps tally definitions/data to uniform-per-volume descriptors, or one unstructured mesh-filter tally to a DG0 source checkpoint when the tally cell centroids/vertices match the Cartesian MeshFromXDMF case mesh, plans the checkpoint temperature, writes `model.py`, the spatial checkpoint when present, and `<stem>.patched.nuke-festim`, then returns the updated `state` alongside `changedPaths`. Spatial normalization is explicit (`sourceRate × scale`, optional per-element volume, user-supplied unit); a structured or mismatched mesh falls back to uniform with a finding. A statepoint path probes `openmc` lazily (`HAS_OPENMC`); the spatial checkpoint path additionally needs `HAS_DOLFINX`. Synthetic `tallyFilter` values and `.nuke-openmc` tally definitions need no heavy dependency. The temperature same-mesh rule is a preview error, not a silent fallback.
 
 ## RPC surface
 

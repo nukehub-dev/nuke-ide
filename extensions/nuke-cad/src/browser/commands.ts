@@ -199,6 +199,11 @@ export namespace NukeCadCommands {
         id: NUKE_CAD_MESH_FOR_FESTIM_COMMAND,
         label: nls.localize('nuke/cad/meshForFestim', 'Mesh for FESTIM (XDMF)')
     };
+
+    export const SELECT_REGIONS: Command = {
+        id: 'nuke.cad.selectRegions',
+        label: nls.localize('nuke/cad/selectRegions', 'Select CAD Regions')
+    };
     export const IMPORT_CAD_BODY: Command = {
         id: 'nuke.cad.importCadBody',
         label: nls.localize('nuke/cad/importCadBody', 'Import CAD as Body…')

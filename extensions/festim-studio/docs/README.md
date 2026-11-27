@@ -26,6 +26,7 @@ docs/
 │   ├── getting-started.md
 │   ├── simulation-dashboard.md
 │   ├── openmc-handoff.md
+│   ├── units.md
 │   └── coverage.md
 └── dev/                   # Developer guides
     ├── index.md

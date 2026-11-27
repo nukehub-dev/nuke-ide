@@ -266,6 +266,160 @@ export interface OpenMcHandoffTallyFilter {
     name?: string;
 }
 
+/** Handoff resolution: uniform per-volume means or a same-mesh spatial field. */
+export type OpenMcHandoffMode = 'uniform' | 'spatial';
+
+/**
+ * Explicit normalization for a same-mesh spatial import. The driver never
+ * infers a source rate or unit: `unit` is required and `scale` is the
+ * user-supplied multiplier from the tally score to the target field unit.
+ */
+export interface OpenMcHandoffSpatialOptions {
+    /** Mesh-filter tally id (defaults to the only detected mesh tally). */
+    tallyId?: number;
+    /** Tally score to map (defaults to the only score on the tally). */
+    score?: string;
+    /** Target species id for particle sources (defaults to the first species). */
+    speciesId?: number;
+    /** Target volume subdomain id (defaults to the first volume). */
+    volumeId?: number;
+    /** OpenMC source rate in source particles per second (default 1). */
+    sourceRate?: number;
+    /** Explicit multiplier from tally-score units to the target field unit (default 1). */
+    scale?: number;
+    /** Divide the tally score by each mesh element volume (OpenMC cm^3 -> m^3). */
+    perVolume?: boolean;
+    /** Resulting FESTIM source unit; required so the preview can show it. */
+    unit?: string;
+    /** Relative centroid tolerance for the same-mesh proof (default 1e-6). */
+    meshTolerance?: number;
+    /** Project-relative checkpoint file name (default `openmc_source_<tally>_<score>.h5`). */
+    checkpointFilename?: string;
+    /** Stored DG0 function name (default `openmc_source_<tally>`). */
+    checkpointName?: string;
+    /** Stored checkpoint timestamp (default 0). */
+    checkpointTimestamp?: number;
+    /** io4dolfinx checkpoint backend (inferred from the filename when omitted). */
+    backend?: 'adios2' | 'h5py';
+}
+
+/** One mesh-filter tally detected in the selected source. */
+export interface OpenMcHandoffMeshTally {
+    /** Tally id (null when a synthetic entry carries no id). */
+    id: number | null;
+    /** Human-readable tally name. */
+    name?: string;
+    /** Tally scores. */
+    scores: string[];
+    /** Mesh type (`unstructured`, `regular`, ...). */
+    meshType: string;
+    /** Mesh element count when the source carries it. */
+    elementCount?: number;
+    /** Whether the tally can back a same-mesh spatial import. */
+    supported: boolean;
+    /** Why the tally is not spatially importable. */
+    reason?: string;
+}
+
+/** Same-mesh proof between an OpenMC tally mesh and the FESTIM case mesh. */
+export interface OpenMcHandoffMeshMatch {
+    /** `match` proves every tally cell into the case mesh. */
+    status: 'match' | 'mismatch' | 'unsupported';
+    /** Convenience flag for `status === 'match'`. */
+    matched?: boolean;
+    /** Tally mesh type (`unstructured`, `regular`, ...). */
+    tallyMeshType?: string;
+    /** Case mesh kind (`xdmf` when materialized). */
+    caseMeshKind?: string | null;
+    /** Tally mesh element count. */
+    tallyElementCount?: number;
+    /** FESTIM case mesh element count. */
+    caseElementCount?: number;
+    /** Relative centroid tolerance used for the proof. */
+    tolerance?: number;
+    /** Largest tally-centroid to case-centroid distance in metres. */
+    maxCentroidDistance?: number;
+    /** Largest distance relative to the case mesh extent. */
+    relativeMaxDistance?: number;
+    /** Used tally-mesh vertex count when the source carries connectivity. */
+    tallyVertexCount?: number;
+    /** Used case-mesh vertex count when the tally carries connectivity. */
+    caseVertexCount?: number;
+    /** Tally mesh bounds in metres (OpenMC coordinates converted from cm). */
+    tallyBounds?: number[][];
+    /** Case mesh bounds in metres. */
+    caseBounds?: number[][];
+    /** Mismatch/unsupported reason. */
+    reason?: string;
+}
+
+/** One preview row of a mapped spatial field. */
+export interface OpenMcHandoffFieldRow {
+    /** Case mesh cell index. */
+    element: number;
+    /** Case cell centroid in metres. */
+    centroid: number[];
+    /** Mapped source value. */
+    value: number;
+}
+
+/** Field statistics for a spatial import. */
+export interface OpenMcHandoffFieldStats {
+    /** Number of mapped mesh elements. */
+    elementCount: number;
+    /** Minimum mapped value. */
+    min?: number | null;
+    /** Maximum mapped value. */
+    max?: number | null;
+    /** Mean mapped value. */
+    mean?: number | null;
+    /** Sum of mapped values. */
+    sum?: number | null;
+    /** Resulting source unit. */
+    unit?: string;
+    /** First mapped rows for the dialog preview. */
+    preview?: OpenMcHandoffFieldRow[];
+}
+
+/** Explicit spatial normalization shown by the preview. */
+export interface OpenMcHandoffNormalization {
+    /** Source particles per second. */
+    sourceRate: number;
+    /** User-supplied tally-to-field multiplier. */
+    scale: number;
+    /** Whether the tally score is divided by mesh-element volume. */
+    perVolume: boolean;
+    /** Resulting field unit. */
+    unit: string;
+    /** Human-readable conversion formula. */
+    formula?: string;
+}
+
+/** Outcome of a requested spatial handoff. */
+export interface OpenMcHandoffSpatialResult {
+    /** Whether spatial mode was requested. */
+    requested: boolean;
+    /** Whether the same-mesh field was proven and planned. */
+    applied: boolean;
+    /** Fallback reason when `applied` is false. */
+    reason?: string;
+    /** Selected tally and score. */
+    tally?: {
+        id?: number | null;
+        name?: string;
+        score?: string | null;
+        scores?: string[];
+    };
+    /** Same-mesh proof. */
+    meshMatch?: OpenMcHandoffMeshMatch;
+    /** Explicit normalization. */
+    normalization?: OpenMcHandoffNormalization;
+    /** Field statistics and preview rows. */
+    field?: OpenMcHandoffFieldStats;
+    /** Written checkpoint descriptor (same shape as the source checkpoint field). */
+    checkpoint?: OpenMcHandoffCheckpoint;
+}
+
 /** Checkpoint import used to plan `model.temperature` in the handoff preview. */
 export interface OpenMcHandoffCheckpoint {
     /** Checkpoint file (project-relative `.bp` or `.h5`). */
@@ -300,13 +454,17 @@ export interface OpenMcHandoffPreviewRequest {
     tallies?: Array<Record<string, unknown>>;
     /** Checkpoint import planned into `model.temperature` (same-mesh rule applies). */
     checkpoint?: OpenMcHandoffCheckpoint;
-    /** Whether to add the tritium generation-rate preset (defaults to `true`). */
+    /** Handoff resolution (`uniform` default; `spatial` requires the same-mesh proof). */
+    mode?: OpenMcHandoffMode;
+    /** Explicit normalization for spatial mode. */
+    spatial?: OpenMcHandoffSpatialOptions;
+    /** Whether to add the tritium generation-rate preset (defaults to `true`; never added in spatial mode). */
     includeTritiumPreset?: boolean;
     /** Working directory for apply (preview accepts it for path planning only). */
     workingDirectory?: string;
 }
 
-/** One uniform-per-volume value descriptor mapped from an OpenMC tally. */
+/** One source value descriptor mapped from an OpenMC tally (uniform or checkpoint field). */
 export interface OpenMcHandoffSourceDescriptor {
     /** Descriptor id (sequential within one preview, starting at 1). */
     id: number;
@@ -318,7 +476,7 @@ export interface OpenMcHandoffSourceDescriptor {
     volumeId?: number;
     /** Target species id (particle sources only). */
     speciesId?: number;
-    /** Mapped value (per-volume mean; `null` when the tally carries no value). */
+    /** Mapped value (per-volume mean; `null` for a checkpoint field or a tally without a value). */
     value?: number | null;
     /** Value unit (`atoms/m^3/s` for particle, `W/m^3` for heat). */
     unit?: string;
@@ -326,8 +484,10 @@ export interface OpenMcHandoffSourceDescriptor {
     tallyId?: number | null;
     /** Source tally score (when the descriptor came from a tally). */
     score?: string | null;
-    /** Spatial resolution (`uniform-per-volume` first; mesh fields are a follow-up). */
+    /** Spatial resolution (`uniform-per-volume` or `checkpoint-field`). */
     spatial?: string;
+    /** DG0 checkpoint source field (spatial descriptors only). */
+    checkpoint?: OpenMcHandoffCheckpoint;
     /** Provenance (`openmc-tally` or `tritium-preset`). */
     source?: string;
 }
@@ -336,12 +496,18 @@ export interface OpenMcHandoffSourceDescriptor {
 export interface OpenMcHandoffPreviewResult {
     /** Whether the preview resolved without error findings. */
     success: boolean;
+    /** Actual resolution used (`uniform` after a spatial fallback). */
+    mode?: OpenMcHandoffMode;
     /** Preview findings (tally mapping, same-mesh rule, preset). */
     findings: FestimValidationIssue[];
     /** Standalone patch text: `F.ParticleSource` / `F.HeatSource` / temperature lines. */
     modelPyPatch: string;
     /** Mapped value descriptors (tally sources plus the tritium preset). */
     sourceDescriptors?: OpenMcHandoffSourceDescriptor[];
+    /** Every mesh-filter tally detected in the selected source. */
+    meshTallies?: OpenMcHandoffMeshTally[];
+    /** Spatial outcome (present when spatial mode was requested). */
+    spatial?: OpenMcHandoffSpatialResult;
     /** Planned checkpoint temperature import (when a checkpoint was requested). */
     temperaturePatch?: Record<string, unknown>;
     /** Paths the preview would write (always empty: preview is read-only). */
@@ -362,15 +528,21 @@ export interface OpenMcHandoffApplyRequest extends OpenMcHandoffPreviewRequest {
 export interface OpenMcHandoffApplyResult {
     /** Whether the apply wrote its files. */
     success: boolean;
+    /** Actual resolution used (`uniform` after a spatial fallback). */
+    mode?: OpenMcHandoffMode;
     /** Preview findings carried into the apply. */
     findings: FestimValidationIssue[];
     /** Applied patch text (identical to the preview patch). */
     modelPyPatch: string;
     /** Mapped value descriptors written into the patched project state. */
     sourceDescriptors?: OpenMcHandoffSourceDescriptor[];
+    /** Every mesh-filter tally detected in the selected source. */
+    meshTallies?: OpenMcHandoffMeshTally[];
+    /** Spatial outcome (present when spatial mode was requested). */
+    spatial?: OpenMcHandoffSpatialResult;
     /** Updated case state written to the patched project copy (adopt it without re-reading the file). */
     state?: FestimState;
-    /** Paths written (`model.py` plus `*.patched.nuke-festim`). */
+    /** Paths written (`model.py`, a spatial checkpoint when present, and `*.patched.nuke-festim`). */
     changedPaths: string[];
     /** Error message if the apply failed. */
     error?: string;

@@ -844,6 +844,16 @@ describe('FESTIM Python exporter', () => {
         expect(output).toContain('enforce_weakly=True, penalty=100');
     });
 
+    it('ignores display units so generated Python stays canonical', () => {
+        const baseline = createPopulatedState();
+        const displayed = createPopulatedState();
+        displayed.displayUnits = { length: 'mm', concentration: 'mol/m3', energy: 'J', pressure: 'bar', time: 'h' };
+        const displayedOutput = exporter.generate(displayed);
+        expect(displayedOutput).toBe(exporter.generate(baseline));
+        expect(displayedOutput).toContain('1.0 if t < 10 else 2.0');
+        expect(displayedOutput).not.toContain('0.00111111');
+    });
+
     it('emits runnable starter templates with resolved materials, traps, and export volumes', () => {
         for (const template of FESTIM_PROJECT_TEMPLATE_DEFINITIONS) {
             const output = exporter.generate(buildFestimProjectTemplate(template.id));

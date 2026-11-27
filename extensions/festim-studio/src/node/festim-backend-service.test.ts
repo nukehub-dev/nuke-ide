@@ -88,6 +88,30 @@ describe('toHandoffPreviewResult / toHandoffApplyResult', () => {
         expect(result.sourceDescriptors).toEqual([{ id: 1, kind: 'particle', value: 1.5 }]);
     });
 
+    it('carries spatial mode, mesh tallies, and field results through the RPC', () => {
+        const result = toHandoffPreviewResult({
+            success: true,
+            mode: 'spatial',
+            findings: [],
+            modelPyPatch: '# patch\n',
+            sourceDescriptors: [
+                {
+                    id: 1,
+                    kind: 'particle',
+                    spatial: 'checkpoint-field',
+                    checkpoint: { filename: 'openmc_source_1_flux.h5', name: 'openmc_source_1', family: 'DG', order: 0 }
+                }
+            ],
+            meshTallies: [{ id: 1, scores: ['flux'], meshType: 'unstructured', supported: true }],
+            spatial: { requested: true, applied: true, field: { elementCount: 6, unit: 'atoms/m^3/s' } },
+            changedPaths: []
+        });
+        expect(result.mode).toBe('spatial');
+        expect(result.meshTallies).toHaveLength(1);
+        expect(result.spatial?.applied).toBe(true);
+        expect(result.sourceDescriptors?.[0].checkpoint?.filename).toBe('openmc_source_1_flux.h5');
+    });
+
     it('normalizes an error apply result with empty defaults', () => {
         const result = toHandoffApplyResult({ success: false, error: 'boom' });
         expect(result.success).toBe(false);

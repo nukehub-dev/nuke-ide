@@ -30,9 +30,10 @@
  *
  * Every builder returns a complete {@link FestimState} using the same schema
  * as an imported or user-authored project — there is no second template
- * format. The four templates are ported from the upstream FESTIM workshop
- * examples and each is pinned to {@link FESTIM_TEMPLATE_REF} so a template
- * drift surfaces as a renamespaced commit bump, not a silent behavior change.
+ * format. The starter set is ported from the upstream FESTIM workshop
+ * examples and each template is pinned to {@link FESTIM_TEMPLATE_REF} so a
+ * template drift surfaces as a renamespaced commit bump, not a silent
+ * behavior change.
  *
  * Templates open already validated (`validateFestimState().valid` is true);
  * the generated `model.py` is an export, never the durable artifact.
@@ -43,7 +44,7 @@
 import { FESTIM_STATE_SCHEMA_VERSION, FestimState, createDefaultFestimState, validateFestimState } from './festim-state-schema';
 
 /** FESTIM source this template set was ported from (commit-pinned). */
-export const FESTIM_TEMPLATE_REF = 'festim-dev/FESTIM@1bd7a80f';
+export const FESTIM_TEMPLATE_REF = 'festim-dev/FESTIM@01f90bb2';
 
 /** Numeric/string template parameter values keyed by parameter name. */
 export type FestimProjectTemplateParameters = Record<string, number | string | undefined>;

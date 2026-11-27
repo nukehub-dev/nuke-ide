@@ -187,162 +187,167 @@ export function InterfacesTab(props: InterfacesTabProps): React.ReactElement {
                         });
                     };
                     return (
-                        <NukeSection key={entry.id} title={`Interface ${entry.id}`} icon="link">
-                            <div className="festim-card-header">
-                                <span className="festim-card-title">{iface.name ?? `Interface ${entry.id}`}</span>
-                                <Tooltip content={`Remove interface ${entry.id}.`} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove interface ${entry.id}`}
-                                        onClick={() => removeInterface(entry.id)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            {validationError !== undefined && <p className="festim-error">{validationError}</p>}
-                            <NukeFormRow label="Name" hint="Human-readable interface name.">
-                                <input
-                                    aria-label={`Interface ${entry.id} name`}
-                                    className="theia-input festim-text-input"
-                                    type="text"
-                                    value={iface.name ?? ''}
-                                    onChange={(event) => updateInterface(entry.id, { name: event.target.value })}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Mode" hint="LTE continuity, or interface-reaction kinetics.">
-                                <NukeSelect
-                                    ariaLabel={`Interface ${entry.id} mode`}
-                                    value={mode}
-                                    options={MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-                                    onChange={(value) => updateInterface(entry.id, { mode: value as FestimInterfaceMode })}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow
-                                label="Subdomains (exactly two)"
-                                hint={
-                                    mode === 'lte'
-                                        ? 'The two sides; LTE species must exist on both sides.'
-                                        : 'Reactants live on the first, products on the second.'
-                                }
-                            >
-                                <div className="festim-inline-controls">
-                                    {[0, 1].map((slot) => (
-                                        <NukeSelect
-                                            key={slot}
-                                            ariaLabel={`Interface ${entry.id} subdomain ${slot + 1}`}
-                                            value={subdomains[slot] !== undefined ? String(subdomains[slot]) : ''}
-                                            options={[{ value: '', label: `Select subdomain ${slot + 1}...` }, ...subdomainOptions]}
-                                            onChange={(value) => setSubdomain(slot, value)}
-                                        />
-                                    ))}
+                        <div className="festim-path-anchor" key={entry.id} data-festim-path={`interfaces.${entry.id}`}>
+                            <NukeSection title={`Interface ${entry.id}`} icon="link">
+                                <div className="festim-card-header">
+                                    <span className="festim-card-title">{iface.name ?? `Interface ${entry.id}`}</span>
+                                    <Tooltip content={`Remove interface ${entry.id}.`} position="bottom">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove interface ${entry.id}`}
+                                            onClick={() => removeInterface(entry.id)}
+                                        >
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
                                 </div>
-                            </NukeFormRow>
-                            {mode === 'lte' ? (
-                                <React.Fragment>
-                                    <NukeFormRow label="Method" hint="Penalty is the default; Nitsche is the stabilised DG form.">
-                                        <NukeSelect
-                                            ariaLabel={`Interface ${entry.id} method`}
-                                            value={iface.method ?? 'penalty'}
-                                            options={[
-                                                { value: 'penalty', label: 'Penalty (InterfaceMethod.penalty)' },
-                                                { value: 'nitsche', label: 'Nitsche (stabilised, average gradients)' }
-                                            ]}
-                                            onChange={(value) => updateInterface(entry.id, { method: value as 'penalty' | 'nitsche' })}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Penalty term" hint="Scales the penalty (upstream default 10.0).">
-                                        <input
-                                            aria-label={`Interface ${entry.id} penalty term`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(iface.penaltyTerm ?? 10)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateInterface(entry.id, { penaltyTerm: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                </React.Fragment>
-                            ) : (
-                                <React.Fragment>
-                                    <NukeFormRow label="Reactants (first subdomain)" hint="Listing a species twice squares it (2H-style).">
-                                        <div className="festim-check-list">
-                                            {speciesOptions.map((option) => (
-                                                <NukeCheckbox
-                                                    key={option.value}
-                                                    ariaLabel={`Reactant ${option.label} for interface ${entry.id}`}
-                                                    checked={(iface.reactantIds ?? []).includes(Number(option.value))}
-                                                    onChange={(checked) => toggleSpecies('reactantIds', Number(option.value), checked)}
-                                                >
-                                                    {option.label}
-                                                </NukeCheckbox>
-                                            ))}
-                                        </div>
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Products (second subdomain)" hint="Products live on the second side.">
-                                        <div className="festim-check-list">
-                                            {speciesOptions.map((option) => (
-                                                <NukeCheckbox
-                                                    key={option.value}
-                                                    ariaLabel={`Product ${option.label} for interface ${entry.id}`}
-                                                    checked={(iface.productIds ?? []).includes(Number(option.value))}
-                                                    onChange={(checked) => toggleSpecies('productIds', Number(option.value), checked)}
-                                                >
-                                                    {option.label}
-                                                </NukeCheckbox>
-                                            ))}
-                                        </div>
-                                    </NukeFormRow>
-                                    <NukeFormRow label="k_plus" hint="Forward interface rate constant.">
-                                        <input
-                                            aria-label={`Interface ${entry.id} k plus`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(iface.kPlus)}
-                                            placeholder="1e-10"
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateInterface(entry.id, { kPlus: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="k_minus" hint="Backward interface rate constant.">
-                                        <input
-                                            aria-label={`Interface ${entry.id} k minus`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(iface.kMinus)}
-                                            placeholder="1e-10"
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateInterface(entry.id, { kMinus: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    <p className="festim-hint">{DETAILED_BALANCE_HINT}</p>
-                                    {ratio !== undefined && (
-                                        <p className="festim-warning">
-                                            k_plus/k_minus = {ratio}. Check the ratio against the two solubilities before running; an
-                                            unphysical ratio never reaches equilibrium.
-                                        </p>
-                                    )}
-                                    {(iface.reactantIds ?? []).length === 0 && (iface.productIds ?? []).length === 0 && (
-                                        <p className="festim-warning">Pick at least one reactant or product side.</p>
-                                    )}
-                                </React.Fragment>
-                            )}
-                        </NukeSection>
+                                {validationError !== undefined && <p className="festim-error">{validationError}</p>}
+                                <NukeFormRow label="Name" hint="Human-readable interface name.">
+                                    <input
+                                        aria-label={`Interface ${entry.id} name`}
+                                        className="theia-input festim-text-input"
+                                        type="text"
+                                        value={iface.name ?? ''}
+                                        onChange={(event) => updateInterface(entry.id, { name: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Mode" hint="LTE continuity, or interface-reaction kinetics.">
+                                    <NukeSelect
+                                        ariaLabel={`Interface ${entry.id} mode`}
+                                        value={mode}
+                                        options={MODE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                                        onChange={(value) => updateInterface(entry.id, { mode: value as FestimInterfaceMode })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow
+                                    label="Subdomains (exactly two)"
+                                    hint={
+                                        mode === 'lte'
+                                            ? 'The two sides; LTE species must exist on both sides.'
+                                            : 'Reactants live on the first, products on the second.'
+                                    }
+                                >
+                                    <div className="festim-inline-controls">
+                                        {[0, 1].map((slot) => (
+                                            <NukeSelect
+                                                key={slot}
+                                                ariaLabel={`Interface ${entry.id} subdomain ${slot + 1}`}
+                                                value={subdomains[slot] !== undefined ? String(subdomains[slot]) : ''}
+                                                options={[{ value: '', label: `Select subdomain ${slot + 1}...` }, ...subdomainOptions]}
+                                                onChange={(value) => setSubdomain(slot, value)}
+                                            />
+                                        ))}
+                                    </div>
+                                </NukeFormRow>
+                                {mode === 'lte' ? (
+                                    <React.Fragment>
+                                        <NukeFormRow label="Method" hint="Penalty is the default; Nitsche is the stabilised DG form.">
+                                            <NukeSelect
+                                                ariaLabel={`Interface ${entry.id} method`}
+                                                value={iface.method ?? 'penalty'}
+                                                options={[
+                                                    { value: 'penalty', label: 'Penalty (InterfaceMethod.penalty)' },
+                                                    { value: 'nitsche', label: 'Nitsche (stabilised, average gradients)' }
+                                                ]}
+                                                onChange={(value) => updateInterface(entry.id, { method: value as 'penalty' | 'nitsche' })}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Penalty term" hint="Scales the penalty (upstream default 10.0).">
+                                            <input
+                                                aria-label={`Interface ${entry.id} penalty term`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(iface.penaltyTerm ?? 10)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateInterface(entry.id, { penaltyTerm: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                    </React.Fragment>
+                                ) : (
+                                    <React.Fragment>
+                                        <NukeFormRow
+                                            label="Reactants (first subdomain)"
+                                            hint="Listing a species twice squares it (2H-style)."
+                                        >
+                                            <div className="festim-check-list">
+                                                {speciesOptions.map((option) => (
+                                                    <NukeCheckbox
+                                                        key={option.value}
+                                                        ariaLabel={`Reactant ${option.label} for interface ${entry.id}`}
+                                                        checked={(iface.reactantIds ?? []).includes(Number(option.value))}
+                                                        onChange={(checked) => toggleSpecies('reactantIds', Number(option.value), checked)}
+                                                    >
+                                                        {option.label}
+                                                    </NukeCheckbox>
+                                                ))}
+                                            </div>
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Products (second subdomain)" hint="Products live on the second side.">
+                                            <div className="festim-check-list">
+                                                {speciesOptions.map((option) => (
+                                                    <NukeCheckbox
+                                                        key={option.value}
+                                                        ariaLabel={`Product ${option.label} for interface ${entry.id}`}
+                                                        checked={(iface.productIds ?? []).includes(Number(option.value))}
+                                                        onChange={(checked) => toggleSpecies('productIds', Number(option.value), checked)}
+                                                    >
+                                                        {option.label}
+                                                    </NukeCheckbox>
+                                                ))}
+                                            </div>
+                                        </NukeFormRow>
+                                        <NukeFormRow label="k_plus" hint="Forward interface rate constant.">
+                                            <input
+                                                aria-label={`Interface ${entry.id} k plus`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(iface.kPlus)}
+                                                placeholder="1e-10"
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateInterface(entry.id, { kPlus: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="k_minus" hint="Backward interface rate constant.">
+                                            <input
+                                                aria-label={`Interface ${entry.id} k minus`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(iface.kMinus)}
+                                                placeholder="1e-10"
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateInterface(entry.id, { kMinus: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        <p className="festim-hint">{DETAILED_BALANCE_HINT}</p>
+                                        {ratio !== undefined && (
+                                            <p className="festim-warning">
+                                                k_plus/k_minus = {ratio}. Check the ratio against the two solubilities before running; an
+                                                unphysical ratio never reaches equilibrium.
+                                            </p>
+                                        )}
+                                        {(iface.reactantIds ?? []).length === 0 && (iface.productIds ?? []).length === 0 && (
+                                            <p className="festim-warning">Pick at least one reactant or product side.</p>
+                                        )}
+                                    </React.Fragment>
+                                )}
+                            </NukeSection>
+                        </div>
                     );
                 })}
                 {state.interfaces.length > 0 && (

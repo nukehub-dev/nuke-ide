@@ -44,15 +44,12 @@
 import * as React from '@theia/core/shared/react';
 import { NukeFormRow, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimBCValue, FestimCheckpointImport, FestimMesh } from '../../../../common/festim-state-schema';
+import type { FestimDisplayUnits, FestimQuantity } from '../../../../common/units';
+import { canonicalUnitLabel, unitLabel } from '../../../../common/units';
 import type { FestimValueDescriptorExt } from './festim-permeation-state';
-import {
-    numberInputValue,
-    parseNumberInput,
-    readCallableExpression,
-    readConstantValue,
-    validateTOnlyExpression
-} from './festim-permeation-state';
+import { readCallableExpression, readConstantValue, validateTOnlyExpression } from './festim-permeation-state';
 import { CheckpointEditor } from './checkpoint-editor';
+import { UnitNumberInput } from './units-field';
 
 type ValueKind = 'constant' | 't-only' | 'spatial' | 'conditional' | 'checkpoint';
 
@@ -75,8 +72,14 @@ function kindOf(value: FestimValueDescriptorExt | FestimBCValue, hasCheckpoint: 
 export interface ValueEditorProps {
     /** Label shown above the control. */
     label: string;
+    /** Accessible name for the kind/constant/expression controls; defaults to `label`. */
+    ariaLabel?: string;
     /** Unit hint shown under the control. */
     unit?: string;
+    /** Quantity kind; constants display in the project unit and write the canonical value back. */
+    quantity?: FestimQuantity;
+    /** Project display preferences (constants only; expression text stays canonical). */
+    displayUnits?: FestimDisplayUnits;
     /** Current value (constant number or an expression descriptor). */
     value: FestimValueDescriptorExt | FestimBCValue;
     /** Change handler for the new value. */
@@ -104,14 +107,18 @@ export interface ValueEditorProps {
  */
 export function ValueEditor(props: ValueEditorProps): React.ReactElement {
     const kind: ValueKind = kindOf(props.value, props.checkpoint !== undefined);
-    const [constantText, setConstantText] = React.useState<string>(numberInputValue(readConstantValue(props.value as FestimBCValue, 0)));
     const [expression, setExpression] = React.useState<string>(readCallableExpression(props.value as FestimBCValue));
     const argsHint = props.callableArgs ?? 't';
     const expressionError = kind === 't-only' ? validateTOnlyExpression(expression) : undefined;
     const spatialError =
         kind === 'spatial' && expression.trim().length === 0 ? 'Enter a spatial expression using `ufl` operators.' : undefined;
-
-    const hint = props.unit ?? 'Constant magnitude.';
+    const constantValue = readConstantValue(props.value as FestimBCValue, 0);
+    const accessibleLabel = props.ariaLabel ?? props.label;
+    const displayNote =
+        props.quantity !== undefined
+            ? `Constants display in ${unitLabel(props.quantity, props.displayUnits)} and are stored in ${canonicalUnitLabel(props.quantity)}.`
+            : undefined;
+    const hint = [props.unit ?? 'Constant magnitude.', displayNote].filter((part) => part !== undefined).join(' ');
 
     const options = [
         { value: 'constant', label: 'Constant' },
@@ -134,7 +141,7 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                         position="bottom"
                     >
                         <NukeSelect
-                            ariaLabel={`${props.label} kind`}
+                            ariaLabel={`${accessibleLabel} kind`}
                             value={kind}
                             options={options}
                             onChange={(next) => {
@@ -150,8 +157,7 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                                 }
                                 let nextValue: FestimValueDescriptorExt;
                                 if (next === 'constant') {
-                                    const parsed = parseNumberInput(constantText);
-                                    nextValue = Number.isFinite(parsed) ? parsed : 0;
+                                    nextValue = constantValue;
                                 } else if (next === 't-only') {
                                     nextValue = { kind: 'tCallable', expr: expression };
                                 } else if (next === 'spatial') {
@@ -168,20 +174,16 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                         />
                     </Tooltip>
                     {kind === 'constant' && (
-                        <Tooltip content="Constant magnitude as a finite number." position="bottom">
-                            <input
-                                aria-label={`${props.label} constant`}
-                                className="theia-input festim-number-input"
-                                type="text"
-                                inputMode="decimal"
-                                value={constantText}
-                                onChange={(event) => {
-                                    setConstantText(event.target.value);
-                                    const parsed = parseNumberInput(event.target.value);
-                                    if (Number.isFinite(parsed)) {
-                                        props.onChange(parsed);
-                                    }
-                                }}
+                        <Tooltip
+                            content="Finite constant in the project display unit; state always stores the canonical value."
+                            position="bottom"
+                        >
+                            <UnitNumberInput
+                                ariaLabel={`${accessibleLabel} constant`}
+                                quantity={props.quantity}
+                                displayUnits={props.displayUnits}
+                                value={constantValue}
+                                onChange={(next) => props.onChange(next)}
                             />
                         </Tooltip>
                     )}
@@ -198,7 +200,7 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
                             position="bottom"
                         >
                             <textarea
-                                aria-label={`${props.label} expression`}
+                                aria-label={`${accessibleLabel} expression`}
                                 className="theia-input festim-mono-input"
                                 rows={3}
                                 placeholder={kind === 't-only' ? '1e20 if t < 100 else 0' : '1e20 * (1 - x[0] / 0.001)'}
@@ -237,6 +239,11 @@ export function ValueEditor(props: ValueEditorProps): React.ReactElement {
             )}
             {kind === 'conditional' && (
                 <p className="festim-hint">Conditional steps are emitted as `ufl.conditional(condition, a, b)`; keep the test spatial.</p>
+            )}
+            {props.quantity !== undefined && kind !== 'constant' && kind !== 'checkpoint' && (
+                <p className="festim-hint">
+                    Expression is SI ({canonicalUnitLabel(props.quantity)}); display units apply to constant values only.
+                </p>
             )}
         </div>
     );

@@ -36,6 +36,7 @@ import { CommandContribution, CommandRegistry } from '@theia/core/lib/common';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { URI } from '@theia/core/lib/common/uri';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import { WidgetManager, ApplicationShell } from '@theia/core/lib/browser';
 import { QuickInputService } from '@theia/core/lib/browser/quick-input';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -56,6 +57,41 @@ import { CadReviewPanelWidget } from '../widgets/review-panel/review-panel-widge
 import { DrawingSheetWidget } from '../widgets/drawing-sheet/drawing-sheet-widget';
 import { FemPanelWidget } from '../widgets/fem-panel/fem-panel-widget';
 import { FoamPanelWidget } from '../widgets/foam-panel/foam-panel-widget';
+
+/** Arguments for the internal `nuke.cad.selectRegions` command. */
+export interface CadSelectRegionsArgs {
+    /** CAD selectors or region-manifest names to select. */
+    selectors: string[];
+    /** CAD document/script URI; opened first when it is not active. */
+    uri?: string;
+}
+
+/** Result of mapping selectors to CAD solids. */
+export interface CadSelectRegionsResult {
+    /** Whether every selector resolved and the selection was applied. */
+    success: boolean;
+    /** Selected 1-based solid indices (sorted, deduplicated). */
+    selected?: number[];
+    /** Clear failure reason (`no active document`, `selector not found`, `mapped solids unavailable`). */
+    error?: string;
+}
+
+/** Compare a document URI and a path/URI candidate as resource identifiers. */
+function sameResource(left: string | undefined, right: URI): boolean {
+    if (left === undefined) {
+        return false;
+    }
+    try {
+        return new URI(left).toString() === right.toString();
+    } catch {
+        return left === right.path.toString();
+    }
+}
+
+/** File URI for a requested CAD path (also accepts an explicit file/scheme URI). */
+function requestedCadUri(uri: string): URI {
+    return /^file:/i.test(uri) || /^[a-z][a-z0-9+.-]*:\/\//i.test(uri) ? new URI(uri) : FileUri.create(uri);
+}
 
 @injectable()
 export class NukeCadCommandContribution implements CommandContribution {
@@ -450,6 +486,12 @@ export class NukeCadCommandContribution implements CommandContribution {
             }
         });
 
+        commands.registerCommand(NukeCadCommands.SELECT_REGIONS, {
+            // Internal bridge used by physics dashboards; no menu or palette entry.
+            isVisible: () => false,
+            execute: async (args?: CadSelectRegionsArgs) => this.selectRegions(args)
+        });
+
         commands.registerCommand(NukeCadCommands.IMPORT_CAD_BODY, {
             execute: async () => {
                 let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
@@ -508,6 +550,119 @@ export class NukeCadCommandContribution implements CommandContribution {
                 await widget.createW7xShapeStudy();
             }
         });
+    }
+
+    /**
+     * Map CAD selector/region names to the active model's solids and select
+     * them. Used by physics dashboards to reveal the geometry behind a region;
+     * it never imports or knows about any physics extension.
+     *
+     * A provided URI that is not the active document/script is opened through
+     * the regular CAD open handler, so loading and rebuild caching stay in one
+     * place. Selectors resolve directly or through a manifest surface whose
+     * selector names a parent volume; a facet-only selector has no body
+     * mapping. The command selects bodies, not faces.
+     */
+    protected async selectRegions(args?: CadSelectRegionsArgs): Promise<CadSelectRegionsResult> {
+        const rawSelectors = Array.isArray(args?.selectors) ? args.selectors : [];
+        const selectors: string[] = [];
+        for (const candidate of rawSelectors) {
+            if (typeof candidate !== 'string') {
+                continue;
+            }
+            const selector = candidate.trim();
+            if (selector.length > 0 && !selectors.includes(selector)) {
+                selectors.push(selector);
+            }
+        }
+        if (selectors.length === 0) {
+            return { success: false, error: 'no selectors requested' };
+        }
+
+        const requestedUri = typeof args?.uri === 'string' && args.uri.trim().length > 0 ? requestedCadUri(args.uri.trim()) : undefined;
+        if (
+            requestedUri !== undefined &&
+            !sameResource(this.documentStore.uri, requestedUri) &&
+            !sameResource(this.stateManager.scriptPath, requestedUri)
+        ) {
+            try {
+                await this.openHandler.open(requestedUri);
+            } catch (error) {
+                return { success: false, error: `could not open CAD document: ${error instanceof Error ? error.message : String(error)}` };
+            }
+            if (!sameResource(this.documentStore.uri, requestedUri) && !sameResource(this.stateManager.scriptPath, requestedUri)) {
+                return { success: false, error: 'could not open CAD document' };
+            }
+        }
+
+        const model = this.stateManager.model;
+        if (model === undefined) {
+            return { success: false, error: 'no active document' };
+        }
+        const selectorMap = model.result.selectorMap;
+        if (selectorMap === undefined || Object.keys(selectorMap).length === 0) {
+            return { success: false, error: 'mapped solids unavailable' };
+        }
+        const manifest = model.manifest ?? model.result.regionManifest;
+        const solidsForSelector = (selector: string): readonly number[] => {
+            const direct = selectorMap[selector];
+            if (direct !== undefined && direct.length > 0) {
+                return direct;
+            }
+            const volume = manifest?.volumes.find((entry) => entry.selector === selector || entry.name?.trim() === selector);
+            if (volume !== undefined) {
+                const solids = selectorMap[volume.selector];
+                if (solids !== undefined && solids.length > 0) {
+                    return solids;
+                }
+            }
+            const surface = manifest?.surfaces.find((entry) => entry.name?.trim() === selector || entry.selector === selector);
+            if (surface !== undefined) {
+                const solids = selectorMap[surface.selector];
+                if (solids !== undefined && solids.length > 0) {
+                    return solids;
+                }
+            }
+            return [];
+        };
+
+        const missing: string[] = [];
+        const selected = new Set<number>();
+        for (const selector of selectors) {
+            const solids = solidsForSelector(selector);
+            if (solids.length === 0) {
+                missing.push(selector);
+                continue;
+            }
+            for (const solid of solids) {
+                if (Number.isInteger(solid) && solid > 0) {
+                    selected.add(solid);
+                }
+            }
+        }
+        if (missing.length > 0) {
+            return { success: false, error: `selector not found: ${missing.join(', ')}` };
+        }
+        const selectedIds = [...selected].sort((left, right) => left - right);
+        if (selectedIds.length === 0) {
+            return { success: false, error: 'mapped solids unavailable' };
+        }
+
+        this.stateManager.setSelection({ solidId: selectedIds[0], solidIds: selectedIds });
+        try {
+            const viewport = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+            if (viewport !== undefined) {
+                await this.shell.activateWidget(viewport.id);
+            }
+            const outline = await this.widgetManager.getOrCreateWidget(CadOutlinePanelWidget.ID);
+            if (!outline.isAttached) {
+                await this.shell.addWidget(outline, { area: 'right' });
+            }
+            await this.shell.revealWidget(outline.id);
+        } catch {
+            // Selection is applied even when the CAD editor cannot be revealed.
+        }
+        return { success: true, selected: selectedIds };
     }
 
     /**

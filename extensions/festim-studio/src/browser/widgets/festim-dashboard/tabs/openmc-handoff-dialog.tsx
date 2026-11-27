@@ -43,20 +43,25 @@ import type { FestimState, FestimValidationIssue } from '../../../../common/fest
 import type {
     OpenMcHandoffApplyRequest,
     OpenMcHandoffApplyResult,
+    OpenMcHandoffMeshTally,
     OpenMcHandoffPreviewRequest,
     OpenMcHandoffPreviewResult
 } from '../../../../common/festim-protocol';
 import type { OpenMcHandoffCommandArgs } from '../../../../common/openmc-handoff-command';
 import {
     buildHandoffPreviewRequest,
+    caseMeshSupportsSpatial,
     createHandoffForm,
     createHandoffTallyRow,
+    defaultSpatialUnit,
     previewHasErrors,
+    spatialModeAvailable,
     summarizeHandoffPreview,
     type OpenMcHandoffCheckpointBackend,
     type OpenMcHandoffForm,
     type OpenMcHandoffTallyRow
 } from './openmc-handoff-model';
+import './openmc-handoff.css';
 
 /** File kinds the dialog can browse for. */
 export type OpenMcHandoffFileKind = 'openmcProject' | 'openmcStatepoint' | 'checkpoint';
@@ -126,6 +131,7 @@ function DescriptorTable(props: { preview: OpenMcHandoffPreviewResult }): React.
                         <th>Species</th>
                         <th>Value</th>
                         <th>Unit</th>
+                        <th>Checkpoint</th>
                         <th>Provenance</th>
                     </tr>
                 </thead>
@@ -138,6 +144,7 @@ function DescriptorTable(props: { preview: OpenMcHandoffPreviewResult }): React.
                             <td>{descriptor.speciesId ?? '—'}</td>
                             <td>{descriptorValue(descriptor.value)}</td>
                             <td>{descriptor.unit ?? '—'}</td>
+                            <td>{descriptor.checkpoint?.filename ?? '—'}</td>
                             <td>
                                 {descriptor.source === 'tritium-preset'
                                     ? 'Tritium preset'
@@ -173,6 +180,135 @@ function TemperatureSummary(props: { patch: Record<string, unknown> }): React.Re
     );
 }
 
+/** Render the same-mesh status, normalization, and field preview. */
+function SpatialSummary(props: { preview: OpenMcHandoffPreviewResult }): React.ReactElement | undefined {
+    const spatial = props.preview.spatial;
+    if (spatial === undefined) {
+        return undefined;
+    }
+    const match = spatial.meshMatch;
+    const field = spatial.field;
+    return (
+        <div className="festim-handoff-spatial" aria-label="Spatial handoff details">
+            <h4>Same-mesh import</h4>
+            <p className={spatial.applied ? 'festim-handoff-spatial-ok' : 'festim-handoff-spatial-fallback'}>
+                {spatial.applied
+                    ? `Spatial field ready: ${field?.elementCount ?? 0} case-mesh cells mapped without interpolation.`
+                    : `Uniform fallback: ${spatial.reason ?? 'the same-mesh rule could not be proven.'}`}
+            </p>
+            {match !== undefined && (
+                <dl className="festim-handoff-summary">
+                    {spatial.tally !== undefined && (
+                        <>
+                            <dt>Tally / score</dt>
+                            <dd>
+                                {spatial.tally.id ?? '—'} / {spatial.tally.score ?? '—'}
+                            </dd>
+                        </>
+                    )}
+                    <dt>Mesh match</dt>
+                    <dd>{match.status}</dd>
+                    <dt>Tally mesh</dt>
+                    <dd>
+                        {match.tallyMeshType ?? '—'} ({match.tallyElementCount ?? '—'} elements)
+                    </dd>
+                    <dt>Case mesh</dt>
+                    <dd>
+                        {match.caseMeshKind ?? '—'} ({match.caseElementCount ?? '—'} elements)
+                    </dd>
+                    {match.tallyVertexCount !== undefined && (
+                        <>
+                            <dt>Vertices</dt>
+                            <dd>
+                                {match.tallyVertexCount} tally / {match.caseVertexCount ?? '—'} case
+                            </dd>
+                        </>
+                    )}
+                    <dt>Max centroid delta</dt>
+                    <dd>
+                        {match.maxCentroidDistance !== undefined
+                            ? `${match.maxCentroidDistance.toExponential(3)} m (relative ${match.relativeMaxDistance?.toExponential(3) ?? '—'}, tolerance ${match.tolerance?.toExponential(3) ?? '—'})`
+                            : '—'}
+                    </dd>
+                    {match.reason !== undefined && (
+                        <>
+                            <dt>Reason</dt>
+                            <dd>{match.reason}</dd>
+                        </>
+                    )}
+                </dl>
+            )}
+            {spatial.normalization !== undefined && (
+                <>
+                    <h4>Normalization</h4>
+                    <p className="festim-hint">{spatial.normalization.formula}</p>
+                </>
+            )}
+            {field !== undefined && spatial.applied && (
+                <>
+                    <h4>Field preview</h4>
+                    <dl className="festim-handoff-summary">
+                        <dt>Elements</dt>
+                        <dd>{field.elementCount}</dd>
+                        <dt>Min / max</dt>
+                        <dd>
+                            {field.min !== null && field.min !== undefined ? field.min.toExponential(4) : '—'} /{' '}
+                            {field.max !== null && field.max !== undefined ? field.max.toExponential(4) : '—'} {field.unit ?? ''}
+                        </dd>
+                        <dt>Mean / sum</dt>
+                        <dd>
+                            {field.mean !== null && field.mean !== undefined ? field.mean.toExponential(4) : '—'} /{' '}
+                            {field.sum !== null && field.sum !== undefined ? field.sum.toExponential(4) : '—'} {field.unit ?? ''}
+                        </dd>
+                    </dl>
+                    {(field.preview?.length ?? 0) > 0 && (
+                        <div className="festim-handoff-table-wrap">
+                            <table className="festim-handoff-table" aria-label="Spatial field preview rows">
+                                <thead>
+                                    <tr>
+                                        <th>Cell</th>
+                                        <th>Centroid (m)</th>
+                                        <th>Value</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {field.preview?.map((row) => (
+                                        <tr key={row.element}>
+                                            <td>{row.element}</td>
+                                            <td>{row.centroid.map((value) => value.toPrecision(4)).join(', ')}</td>
+                                            <td>{row.value.toExponential(4)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </>
+            )}
+            {spatial.checkpoint !== undefined && spatial.applied && (
+                <>
+                    <h4>Source checkpoint</h4>
+                    <dl className="festim-handoff-summary">
+                        <dt>File</dt>
+                        <dd>{spatial.checkpoint.filename}</dd>
+                        <dt>Function</dt>
+                        <dd>{spatial.checkpoint.name ?? '—'}</dd>
+                        <dt>Space</dt>
+                        <dd>
+                            {spatial.checkpoint.family ?? 'DG'}
+                            {spatial.checkpoint.order ?? 0}
+                        </dd>
+                        <dt>Timestamp</dt>
+                        <dd>{spatial.checkpoint.timestamp ?? 0}</dd>
+                        <dt>Backend</dt>
+                        <dd>{spatial.checkpoint.backend ?? 'inferred'}</dd>
+                    </dl>
+                </>
+            )}
+        </div>
+    );
+}
+
 /**
  * Render the one-shot OpenMC handoff dialog.
  */
@@ -183,6 +319,7 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
     const [preview, setPreview] = React.useState<OpenMcHandoffPreviewResult | undefined>();
     const [previewedState, setPreviewedState] = React.useState<string | undefined>();
     const [previewedRequest, setPreviewedRequest] = React.useState<OpenMcHandoffPreviewRequest | undefined>();
+    const [detectedMeshTallies, setDetectedMeshTallies] = React.useState<OpenMcHandoffMeshTally[]>([]);
     const [confirming, setConfirming] = React.useState(false);
     const [applyResult, setApplyResult] = React.useState<OpenMcHandoffApplyResult | undefined>();
     const [error, setError] = React.useState<string | undefined>();
@@ -196,6 +333,27 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
         setConfirming(false);
         setApplyResult(undefined);
         setError(undefined);
+    };
+
+    const updateSource = (updates: Partial<OpenMcHandoffForm>): void => {
+        setDetectedMeshTallies([]);
+        updateForm({
+            ...updates,
+            ...(form.mode === 'spatial' ? { mode: 'uniform', includeTritiumPreset: true } : {})
+        });
+    };
+
+    const supportedMeshTallies = detectedMeshTallies.filter((tally) => tally.supported);
+    const spatialAvailable = spatialModeAvailable(props.state, props.workingDirectory, detectedMeshTallies);
+    const selectedMeshTally = supportedMeshTallies.find((tally) => String(tally.id ?? '') === form.spatialTallyId.trim());
+    const switchMode = (mode: OpenMcHandoffForm['mode']): void => {
+        if (mode === 'spatial' && !spatialAvailable) {
+            return;
+        }
+        updateForm({
+            mode,
+            ...(mode === 'spatial' ? { includeTritiumPreset: false } : { includeTritiumPreset: true })
+        });
     };
 
     const updateRow = (key: string, updates: Partial<OpenMcHandoffTallyRow>): void => {
@@ -221,9 +379,9 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                 return;
             }
             if (kind === 'openmcProject') {
-                updateForm({ openmcProjectPath: picked });
+                updateSource({ openmcProjectPath: picked });
             } else if (kind === 'openmcStatepoint') {
-                updateForm({ openmcStatepointPath: picked });
+                updateSource({ openmcStatepointPath: picked });
             } else {
                 updateForm({ checkpointFilename: picked, checkpointEnabled: true });
             }
@@ -243,6 +401,23 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
             setPreview(result);
             setPreviewedState(JSON.stringify(props.state));
             setPreviewedRequest(request);
+            if (result.meshTallies !== undefined) {
+                setDetectedMeshTallies(result.meshTallies);
+                const supported = result.meshTallies.filter((tally) => tally.supported);
+                if (supported.length > 0) {
+                    setForm((current) => {
+                        const currentId = current.spatialTallyId.trim();
+                        const chosen = supported.find((tally) => String(tally.id ?? '') === currentId) ?? supported[0];
+                        const score = chosen.scores.includes(current.spatialScore) ? current.spatialScore : (chosen.scores[0] ?? '');
+                        return {
+                            ...current,
+                            spatialTallyId: String(chosen.id ?? ''),
+                            spatialScore: score,
+                            spatialUnit: defaultSpatialUnit(score)
+                        };
+                    });
+                }
+            }
             if (result.error !== undefined) {
                 setError(result.error);
             }
@@ -354,8 +529,10 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
             bodyClassName="festim-handoff-body"
         >
             <p className="festim-hint">
-                Maps OpenMC tallies onto uniform-per-volume <code>ParticleSource</code> / <code>HeatSource</code> descriptors and can plan a
-                checkpoint temperature. It writes <code>model.py</code> and a patched project copy; it never runs OpenMC or FESTIM.
+                Maps OpenMC tallies onto uniform-per-volume <code>ParticleSource</code> / <code>HeatSource</code> descriptors, or — when an
+                unstructured mesh tally matches the case XDMF mesh — a same-mesh DG0 checkpoint source field with explicit normalization. It
+                can also plan a checkpoint temperature. It writes <code>model.py</code>, the spatial checkpoint, and a patched project copy;
+                it never runs OpenMC or FESTIM.
             </p>
 
             {props.workingDirectory === undefined && (
@@ -363,6 +540,177 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                     Save the FESTIM project before applying; the handoff needs the project directory for its writes. Preview stays
                     available.
                 </p>
+            )}
+
+            <div className="festim-handoff-block festim-handoff-mode">
+                <h3>Import mode</h3>
+                <div className="festim-handoff-mode-options" role="radiogroup" aria-label="OpenMC handoff import mode">
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={form.mode === 'uniform'}
+                        className={`festim-handoff-mode-option${form.mode === 'uniform' ? ' is-active' : ''}`}
+                        onClick={() => switchMode('uniform')}
+                    >
+                        Uniform per volume
+                    </button>
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={form.mode === 'spatial'}
+                        className={`festim-handoff-mode-option${form.mode === 'spatial' ? ' is-active' : ''}`}
+                        disabled={!spatialAvailable && form.mode !== 'spatial'}
+                        onClick={() => switchMode('spatial')}
+                    >
+                        Spatial (same mesh)
+                    </button>
+                </div>
+                <p className="festim-hint">
+                    {form.mode === 'uniform'
+                        ? 'Uniform maps each tally mean onto a ParticleSource/HeatSource value. Spatial imports one unstructured mesh-filter tally as a DG0 field on the case mesh and never interpolates.'
+                        : 'Spatial requires an unstructured tally mesh whose cell centroids match the case XDMF mesh. A mismatch, a structured mesh, or a missing dolfinx environment falls back to uniform with a finding.'}
+                </p>
+                {form.mode === 'uniform' &&
+                    caseMeshSupportsSpatial(props.state) &&
+                    props.workingDirectory !== undefined &&
+                    detectedMeshTallies.length === 0 && (
+                        <p className="festim-hint">
+                            Preview once to detect mesh-filter tallies. Spatial enables when a supported unstructured mesh tally is present.
+                        </p>
+                    )}
+                {form.mode === 'uniform' && supportedMeshTallies.length > 0 && (
+                    <p className="festim-hint">
+                        {supportedMeshTallies.length} unstructured mesh tally(ies) detected; switch to Spatial (same mesh) to import the
+                        per-element field.
+                    </p>
+                )}
+                {!caseMeshSupportsSpatial(props.state) && (
+                    <p className="festim-handoff-warning" role="status">
+                        Spatial mode needs a materialized <code>MeshFromXDMF</code> case mesh with dolfinx available; Mesh1D and external
+                        DOLFINx meshes stay uniform.
+                    </p>
+                )}
+                {caseMeshSupportsSpatial(props.state) && props.workingDirectory === undefined && (
+                    <p className="festim-handoff-warning" role="status">
+                        Save the project before spatial apply; the checkpoint is written next to the <code>.nuke-festim</code> file.
+                    </p>
+                )}
+            </div>
+
+            {form.mode === 'spatial' && (
+                <div className="festim-handoff-block">
+                    <h3>Spatial mesh tally</h3>
+                    {supportedMeshTallies.length === 0 ? (
+                        <p className="festim-handoff-empty">
+                            No supported unstructured mesh tally is detected yet. Preview the selected project or statepoint first.
+                        </p>
+                    ) : (
+                        <React.Fragment>
+                            <div className="festim-handoff-grid festim-handoff-spatial-grid">
+                                <NukeFormRow label="Mesh tally">
+                                    <NukeSelect
+                                        ariaLabel="Spatial mesh tally"
+                                        value={form.spatialTallyId}
+                                        options={supportedMeshTallies.map((tally) => ({
+                                            value: String(tally.id ?? ''),
+                                            label: `${tally.name ?? `Tally ${tally.id ?? '—'}`} (${tally.elementCount ?? '?'} elements)`
+                                        }))}
+                                        onChange={(value) => {
+                                            const tally = supportedMeshTallies.find((entry) => String(entry.id ?? '') === value);
+                                            const score = tally?.scores[0] ?? '';
+                                            updateForm({
+                                                spatialTallyId: value,
+                                                spatialScore: score,
+                                                spatialUnit: defaultSpatialUnit(score)
+                                            });
+                                        }}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Score">
+                                    <NukeSelect
+                                        ariaLabel="Spatial tally score"
+                                        value={form.spatialScore}
+                                        options={(selectedMeshTally?.scores ?? []).map((score) => ({ value: score, label: score }))}
+                                        onChange={(value) => updateForm({ spatialScore: value, spatialUnit: defaultSpatialUnit(value) })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Source rate (1/s)" hint="OpenMC source particles per second.">
+                                    <input
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="decimal"
+                                        aria-label="OpenMC source rate"
+                                        value={form.spatialSourceRate}
+                                        onChange={(event) => updateForm({ spatialSourceRate: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Scale" hint="Explicit tally-unit to field-unit multiplier.">
+                                    <input
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="decimal"
+                                        aria-label="Spatial scale"
+                                        value={form.spatialScale}
+                                        onChange={(event) => updateForm({ spatialScale: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Result unit" hint="Shown in the preview and stored on the descriptor.">
+                                    <input
+                                        className="theia-input festim-text-input"
+                                        type="text"
+                                        aria-label="Spatial result unit"
+                                        value={form.spatialUnit}
+                                        onChange={(event) => updateForm({ spatialUnit: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Mesh tolerance" hint="Relative centroid tolerance, default 1e-6.">
+                                    <input
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="decimal"
+                                        aria-label="Spatial mesh tolerance"
+                                        value={form.spatialMeshTolerance}
+                                        onChange={(event) => updateForm({ spatialMeshTolerance: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Species id" hint="Blank uses the first species.">
+                                    <input
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="numeric"
+                                        aria-label="Spatial species id"
+                                        value={form.spatialSpeciesId}
+                                        onChange={(event) => updateForm({ spatialSpeciesId: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Volume id" hint="Blank uses the first volume.">
+                                    <input
+                                        className="theia-input festim-number-input"
+                                        type="text"
+                                        inputMode="numeric"
+                                        aria-label="Spatial volume id"
+                                        value={form.spatialVolumeId}
+                                        onChange={(event) => updateForm({ spatialVolumeId: event.target.value })}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Volume normalization">
+                                    <NukeCheckbox
+                                        checked={form.spatialPerVolume}
+                                        onChange={(checked) => updateForm({ spatialPerVolume: checked })}
+                                        ariaLabel="Divide the spatial tally by mesh element volume"
+                                    >
+                                        Divide by element volume
+                                    </NukeCheckbox>
+                                </NukeFormRow>
+                            </div>
+                            <p className="festim-hint">
+                                value = tally mean × source rate × scale{form.spatialPerVolume ? ' ÷ element volume (cm³ → m³)' : ''}.
+                                OpenMC mesh coordinates are converted from cm to m before the centroid match. The tritium preset is not
+                                added in spatial mode.
+                            </p>
+                        </React.Fragment>
+                    )}
+                </div>
             )}
 
             <div className="festim-handoff-block">
@@ -375,7 +723,7 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                             aria-label="OpenMC project path"
                             placeholder="blanket.nuke-openmc"
                             value={form.openmcProjectPath}
-                            onChange={(event) => updateForm({ openmcProjectPath: event.target.value })}
+                            onChange={(event) => updateSource({ openmcProjectPath: event.target.value })}
                         />
                         {props.onBrowse !== undefined && (
                             <button type="button" className="theia-button secondary" onClick={() => void browse('openmcProject')}>
@@ -392,7 +740,7 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                             aria-label="OpenMC statepoint path"
                             placeholder="statepoint.100.h5"
                             value={form.openmcStatepointPath}
-                            onChange={(event) => updateForm({ openmcStatepointPath: event.target.value })}
+                            onChange={(event) => updateSource({ openmcStatepointPath: event.target.value })}
                         />
                         {props.onBrowse !== undefined && (
                             <button type="button" className="theia-button secondary" onClick={() => void browse('openmcStatepoint')}>
@@ -401,109 +749,116 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                         )}
                     </div>
                 </NukeFormRow>
-                <NukeCheckbox
-                    checked={form.includeTritiumPreset}
-                    onChange={(checked) => updateForm({ includeTritiumPreset: checked })}
-                    ariaLabel="Include tritium generation preset"
-                >
-                    Add the tritium generation preset (1e18 atoms/m^3/s on the first volume)
-                </NukeCheckbox>
-            </div>
-
-            <div className="festim-handoff-block">
-                <div className="festim-handoff-block-head">
-                    <h3>Tally selections</h3>
-                    <Tooltip content="Add a synthetic tally selector or an explicit per-volume value." position="top">
-                        <button type="button" className="theia-button secondary" onClick={addRow}>
-                            <i className="codicon codicon-add" aria-hidden="true" />
-                            Add tally row
-                        </button>
-                    </Tooltip>
-                </div>
-                <p className="festim-hint">
-                    Leave the rows empty to map every tally in the project or statepoint. A row with a value adds a synthetic tally; score
-                    <code>heating</code> becomes a heat source. A preselected tally row without a value still maps the source tallies.
-                </p>
-                {form.rows.length === 0 ? (
-                    <p className="festim-handoff-empty">No explicit tally selectors; all tallies from the selected source are mapped.</p>
-                ) : (
-                    <div className="festim-handoff-rows">
-                        {form.rows.map((row, index) => (
-                            <div className="festim-handoff-row" key={row.key}>
-                                <NukeFormRow label="Tally id">
-                                    <input
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="numeric"
-                                        aria-label={`Tally row ${index + 1} id`}
-                                        value={row.tallyId}
-                                        onChange={(event) => updateRow(row.key, { tallyId: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Score">
-                                    <input
-                                        className="theia-input festim-text-input"
-                                        type="text"
-                                        aria-label={`Tally row ${index + 1} score`}
-                                        value={row.score}
-                                        onChange={(event) => updateRow(row.key, { score: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Value">
-                                    <input
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="decimal"
-                                        aria-label={`Tally row ${index + 1} value`}
-                                        placeholder="2.5e13"
-                                        value={row.value}
-                                        onChange={(event) => updateRow(row.key, { value: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Volume id">
-                                    <input
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="numeric"
-                                        aria-label={`Tally row ${index + 1} volume`}
-                                        value={row.volumeId}
-                                        onChange={(event) => updateRow(row.key, { volumeId: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Species id">
-                                    <input
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="numeric"
-                                        aria-label={`Tally row ${index + 1} species`}
-                                        value={row.speciesId}
-                                        onChange={(event) => updateRow(row.key, { speciesId: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Name">
-                                    <input
-                                        className="theia-input festim-text-input"
-                                        type="text"
-                                        aria-label={`Tally row ${index + 1} name`}
-                                        value={row.name}
-                                        onChange={(event) => updateRow(row.key, { name: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                                <Tooltip content="Remove this tally row." position="left">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove tally row ${index + 1}`}
-                                        onClick={() => removeRow(row.key)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                        ))}
-                    </div>
+                {form.mode === 'uniform' && (
+                    <NukeCheckbox
+                        checked={form.includeTritiumPreset}
+                        onChange={(checked) => updateForm({ includeTritiumPreset: checked })}
+                        ariaLabel="Include tritium generation preset"
+                    >
+                        Add the tritium generation preset (1e18 atoms/m^3/s on the first volume)
+                    </NukeCheckbox>
                 )}
             </div>
+
+            {form.mode === 'uniform' && (
+                <div className="festim-handoff-block">
+                    <div className="festim-handoff-block-head">
+                        <h3>Tally selections</h3>
+                        <Tooltip content="Add a synthetic tally selector or an explicit per-volume value." position="top">
+                            <button type="button" className="theia-button secondary" onClick={addRow}>
+                                <i className="codicon codicon-add" aria-hidden="true" />
+                                Add tally row
+                            </button>
+                        </Tooltip>
+                    </div>
+                    <p className="festim-hint">
+                        Leave the rows empty to map every tally in the project or statepoint. A row with a value adds a synthetic tally;
+                        score
+                        <code>heating</code> becomes a heat source. A preselected tally row without a value still maps the source tallies.
+                    </p>
+                    {form.rows.length === 0 ? (
+                        <p className="festim-handoff-empty">
+                            No explicit tally selectors; all tallies from the selected source are mapped.
+                        </p>
+                    ) : (
+                        <div className="festim-handoff-rows">
+                            {form.rows.map((row, index) => (
+                                <div className="festim-handoff-row" key={row.key}>
+                                    <NukeFormRow label="Tally id">
+                                        <input
+                                            className="theia-input festim-number-input"
+                                            type="text"
+                                            inputMode="numeric"
+                                            aria-label={`Tally row ${index + 1} id`}
+                                            value={row.tallyId}
+                                            onChange={(event) => updateRow(row.key, { tallyId: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Score">
+                                        <input
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            aria-label={`Tally row ${index + 1} score`}
+                                            value={row.score}
+                                            onChange={(event) => updateRow(row.key, { score: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Value">
+                                        <input
+                                            className="theia-input festim-number-input"
+                                            type="text"
+                                            inputMode="decimal"
+                                            aria-label={`Tally row ${index + 1} value`}
+                                            placeholder="2.5e13"
+                                            value={row.value}
+                                            onChange={(event) => updateRow(row.key, { value: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Volume id">
+                                        <input
+                                            className="theia-input festim-number-input"
+                                            type="text"
+                                            inputMode="numeric"
+                                            aria-label={`Tally row ${index + 1} volume`}
+                                            value={row.volumeId}
+                                            onChange={(event) => updateRow(row.key, { volumeId: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Species id">
+                                        <input
+                                            className="theia-input festim-number-input"
+                                            type="text"
+                                            inputMode="numeric"
+                                            aria-label={`Tally row ${index + 1} species`}
+                                            value={row.speciesId}
+                                            onChange={(event) => updateRow(row.key, { speciesId: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Name">
+                                        <input
+                                            className="theia-input festim-text-input"
+                                            type="text"
+                                            aria-label={`Tally row ${index + 1} name`}
+                                            value={row.name}
+                                            onChange={(event) => updateRow(row.key, { name: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                    <Tooltip content="Remove this tally row." position="left">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove tally row ${index + 1}`}
+                                            onClick={() => removeRow(row.key)}
+                                        >
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
 
             <div className="festim-handoff-block">
                 <h3>Checkpoint temperature</h3>
@@ -637,6 +992,7 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                             ))}
                         </div>
                     )}
+                    <SpatialSummary preview={preview} />
                     <h4>Source descriptors</h4>
                     <DescriptorTable preview={preview} />
                     {preview.temperaturePatch !== undefined && (
@@ -656,8 +1012,15 @@ export function OpenMcHandoffDialog(props: OpenMcHandoffDialogProps): React.Reac
                 <div className="festim-handoff-confirm" role="alertdialog" aria-label="Confirm OpenMC handoff apply">
                     <h3>Apply the handoff?</h3>
                     <p>
-                        This writes <code>model.py</code> and a patched project copy to <code>{props.workingDirectory}</code>, then adopts
-                        the updated case ({summarizeHandoffPreview(preview)}). The patched copy records the same applied state for review.
+                        This writes <code>model.py</code>
+                        {preview.spatial?.applied && preview.spatial.checkpoint !== undefined ? (
+                            <>
+                                {' '}
+                                and the spatial checkpoint <code>{preview.spatial.checkpoint.filename}</code>
+                            </>
+                        ) : null}{' '}
+                        plus a patched project copy to <code>{props.workingDirectory}</code>, then adopts the updated case (
+                        {summarizeHandoffPreview(preview)}). The patched copy records the same applied state for review.
                     </p>
                     <div className="festim-inline-controls">
                         <button type="button" className="theia-button secondary" onClick={() => setConfirming(false)} disabled={applying}>

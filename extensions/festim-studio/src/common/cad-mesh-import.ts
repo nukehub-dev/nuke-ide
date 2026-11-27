@@ -226,6 +226,9 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
     state.metadata.description = handoff.sourceDocument
         ? `Imported from ${handoff.sourceDocument.split(/[\\/]/).pop()}. Review the imported materials and assign boundary conditions, then run.`
         : 'Imported CAD mesh. Review the imported materials and assign boundary conditions, then run.';
+    if (handoff.sourceDocument !== undefined) {
+        state.cadSource = handoff.sourceDocument;
+    }
     state.mesh = [
         {
             id: 1,

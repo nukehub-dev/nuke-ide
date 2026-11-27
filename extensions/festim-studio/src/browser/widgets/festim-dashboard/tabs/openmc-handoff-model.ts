@@ -39,8 +39,11 @@
 import type { FestimState } from '../../../../common/festim-state-schema';
 import type {
     OpenMcHandoffCheckpoint,
+    OpenMcHandoffMeshTally,
+    OpenMcHandoffMode,
     OpenMcHandoffPreviewRequest,
     OpenMcHandoffPreviewResult,
+    OpenMcHandoffSpatialOptions,
     OpenMcHandoffTallyFilter
 } from '../../../../common/festim-protocol';
 import type { OpenMcHandoffCommandArgs } from '../../../../common/openmc-handoff-command';
@@ -69,10 +72,20 @@ export interface OpenMcHandoffTallyRow {
 
 /** Every value the handoff dialog collects. */
 export interface OpenMcHandoffForm {
+    mode: OpenMcHandoffMode;
     openmcProjectPath: string;
     openmcStatepointPath: string;
     includeTritiumPreset: boolean;
     rows: OpenMcHandoffTallyRow[];
+    spatialTallyId: string;
+    spatialScore: string;
+    spatialSpeciesId: string;
+    spatialVolumeId: string;
+    spatialSourceRate: string;
+    spatialScale: string;
+    spatialPerVolume: boolean;
+    spatialUnit: string;
+    spatialMeshTolerance: string;
     checkpointEnabled: boolean;
     checkpointFilename: string;
     checkpointName: string;
@@ -81,6 +94,26 @@ export interface OpenMcHandoffForm {
     checkpointFamily: string;
     checkpointOrder: string;
     checkpointMeshId: string;
+}
+
+/** Default resulting unit for a score (the user still supplies the scale). */
+export function defaultSpatialUnit(score: string | undefined): string {
+    return (score ?? '').trim().toLowerCase().includes('heating') ? 'W/m^3' : 'atoms/m^3/s';
+}
+
+/** Whether the case carries a materialized Cartesian mesh a spatial import can read. */
+export function caseMeshSupportsSpatial(state: FestimState): boolean {
+    const mesh = state.mesh[0];
+    return mesh?.kind === 'xdmf' && (mesh.coordinateSystem ?? 'cartesian') === 'cartesian';
+}
+
+/** Whether the dialog may offer spatial mode (XDMF case, saved project, detected tally). */
+export function spatialModeAvailable(
+    state: FestimState,
+    workingDirectory: string | undefined,
+    meshTallies: OpenMcHandoffMeshTally[] | undefined
+): boolean {
+    return caseMeshSupportsSpatial(state) && workingDirectory !== undefined && (meshTallies ?? []).some((tally) => tally.supported);
 }
 
 /** Create an empty tally row with a stable local key. */
@@ -102,10 +135,20 @@ export function createHandoffForm(state: FestimState, args?: OpenMcHandoffComman
     const meshId = state.mesh[0]?.id;
     const hasCommandRow = args?.tallyId !== undefined || args?.score !== undefined;
     return {
+        mode: 'uniform',
         openmcProjectPath: '',
         openmcStatepointPath: args?.statepointPath ?? '',
         includeTritiumPreset: true,
         rows: hasCommandRow ? [createHandoffTallyRow('handoff-row-1', args)] : [],
+        spatialTallyId: args?.tallyId !== undefined ? String(args.tallyId) : '',
+        spatialScore: args?.score ?? '',
+        spatialSpeciesId: '',
+        spatialVolumeId: '',
+        spatialSourceRate: '1',
+        spatialScale: '1',
+        spatialPerVolume: false,
+        spatialUnit: defaultSpatialUnit(args?.score),
+        spatialMeshTolerance: '1e-6',
         checkpointEnabled: checkpoint !== undefined,
         checkpointFilename: checkpoint?.file ?? '',
         checkpointName: checkpoint?.checkpointName ?? 'f',
@@ -199,6 +242,43 @@ export function checkpointFromForm(form: OpenMcHandoffForm): OpenMcHandoffCheckp
     return checkpoint;
 }
 
+/** Convert the spatial block into the backend spatial options. */
+export function spatialOptionsFromForm(form: OpenMcHandoffForm): OpenMcHandoffSpatialOptions {
+    const options: OpenMcHandoffSpatialOptions = {
+        perVolume: form.spatialPerVolume,
+        unit: form.spatialUnit.trim()
+    };
+    const tallyId = optionalInteger(form.spatialTallyId);
+    if (tallyId !== undefined) {
+        options.tallyId = tallyId;
+    }
+    const score = form.spatialScore.trim();
+    if (score.length > 0) {
+        options.score = score;
+    }
+    const speciesId = optionalInteger(form.spatialSpeciesId);
+    if (speciesId !== undefined) {
+        options.speciesId = speciesId;
+    }
+    const volumeId = optionalInteger(form.spatialVolumeId);
+    if (volumeId !== undefined) {
+        options.volumeId = volumeId;
+    }
+    const sourceRate = optionalNumber(form.spatialSourceRate);
+    if (sourceRate !== undefined) {
+        options.sourceRate = sourceRate;
+    }
+    const scale = optionalNumber(form.spatialScale);
+    if (scale !== undefined) {
+        options.scale = scale;
+    }
+    const meshTolerance = optionalNumber(form.spatialMeshTolerance);
+    if (meshTolerance !== undefined) {
+        options.meshTolerance = meshTolerance;
+    }
+    return options;
+}
+
 /** Build the preview request from the current case and dialog values. */
 export function buildHandoffPreviewRequest(
     state: FestimState,
@@ -209,19 +289,24 @@ export function buildHandoffPreviewRequest(
     const projectPath = form.openmcProjectPath.trim();
     const statepointPath = form.openmcStatepointPath.trim();
     const readsSource = projectPath.length > 0 || statepointPath.length > 0;
-    const tallyFilter = form.rows
-        .filter((row) => !readsSource || row.value.trim().length > 0)
-        .map(tallyFilterFromRow)
-        .filter((entry): entry is OpenMcHandoffTallyFilter => entry !== undefined);
+    const tallyFilter =
+        form.mode === 'uniform'
+            ? form.rows
+                  .filter((row) => !readsSource || row.value.trim().length > 0)
+                  .map(tallyFilterFromRow)
+                  .filter((entry): entry is OpenMcHandoffTallyFilter => entry !== undefined)
+            : undefined;
     const checkpoint = checkpointFromForm(form);
     return {
         state,
+        mode: form.mode,
         ...(casePath !== undefined ? { projectPath: casePath } : {}),
         ...(projectPath.length > 0 ? { openmcProjectPath: projectPath } : {}),
         ...(statepointPath.length > 0 ? { openmcStatepointPath: statepointPath } : {}),
-        ...(tallyFilter.length > 0 ? { tallyFilter } : {}),
+        ...(tallyFilter !== undefined && tallyFilter.length > 0 ? { tallyFilter } : {}),
+        ...(form.mode === 'spatial' ? { spatial: spatialOptionsFromForm(form) } : {}),
         ...(checkpoint !== undefined ? { checkpoint } : {}),
-        includeTritiumPreset: form.includeTritiumPreset,
+        includeTritiumPreset: form.mode === 'spatial' ? false : form.includeTritiumPreset,
         ...(workingDirectory !== undefined ? { workingDirectory } : {})
     };
 }
@@ -235,5 +320,12 @@ export function previewHasErrors(preview: OpenMcHandoffPreviewResult | undefined
 export function summarizeHandoffPreview(preview: OpenMcHandoffPreviewResult): string {
     const descriptors = preview.sourceDescriptors?.length ?? 0;
     const checkpoint = preview.temperaturePatch !== undefined ? ' and a checkpoint temperature' : '';
+    if (preview.mode === 'spatial') {
+        const elements = preview.spatial?.field?.elementCount ?? 0;
+        const unit = preview.spatial?.field?.unit;
+        return `${descriptors} spatial source field(s) across ${elements} mesh elements${
+            unit !== undefined ? ` [${unit}]` : ''
+        }${checkpoint}`;
+    }
     return `${descriptors} source descriptor(s)${checkpoint}`;
 }

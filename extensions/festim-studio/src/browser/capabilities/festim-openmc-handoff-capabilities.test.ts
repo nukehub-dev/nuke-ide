@@ -206,6 +206,50 @@ describe('FESTIM OpenMC handoff capabilities', () => {
         expect((result.data as { descriptors: OpenMcHandoffSourceDescriptor[] }).descriptors).toHaveLength(1);
     });
 
+    it('maps spatial mode and explicit normalization into the preview request', async () => {
+        const { capabilities, preview } = harness();
+        const result = await capabilities.get(PREVIEW_OPENMC_HANDOFF)!.invoke(
+            {
+                mode: 'spatial',
+                openmcStatepointPath: '/workspace/statepoint.10.h5',
+                spatial: {
+                    tallyId: 2,
+                    score: 'flux',
+                    sourceRate: 1e18,
+                    scale: 0.5,
+                    perVolume: true,
+                    unit: 'atoms/m^3/s',
+                    meshTolerance: 1e-5
+                }
+            },
+            context
+        );
+
+        expect(result.ok).toBe(true);
+        const request = preview.mock.calls[0][0] as OpenMcHandoffPreviewRequest;
+        expect(request.mode).toBe('spatial');
+        expect(request.includeTritiumPreset).toBe(false);
+        expect(request.spatial).toEqual({
+            tallyId: 2,
+            score: 'flux',
+            sourceRate: 1e18,
+            scale: 0.5,
+            perVolume: true,
+            unit: 'atoms/m^3/s',
+            meshTolerance: 1e-5
+        });
+    });
+
+    it('rejects spatial mode without an explicit unit and invalid normalization', async () => {
+        const { capabilities } = harness();
+        const preview = capabilities.get(PREVIEW_OPENMC_HANDOFF)!;
+
+        expect((await preview.invoke({ mode: 'spatial', spatial: { scale: 1 } }, context)).message).toContain('unit');
+        expect((await preview.invoke({ mode: 'spatial', spatial: { unit: 'W/m^3', scale: 0 } }, context)).message).toContain('scale');
+        expect((await preview.invoke({ mode: 'spatial' }, context)).message).toContain('spatial normalization');
+        expect((await preview.invoke({ mode: 'bogus' }, context)).message).toContain('mode must be uniform or spatial');
+    });
+
     it('rejects raw state, raw files, relative paths, and outside-workspace paths', async () => {
         const { capabilities } = harness();
         const preview = capabilities.get(PREVIEW_OPENMC_HANDOFF)!;

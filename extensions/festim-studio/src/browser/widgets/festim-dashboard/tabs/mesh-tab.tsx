@@ -40,9 +40,29 @@
  */
 
 import * as React from '@theia/core/shared/react';
-import { NukeEmptyState, NukeFormRow, NukePanel, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import {
+    NukeBadge,
+    NukeEmptyState,
+    NukeFormRow,
+    NukePanel,
+    NukeSection,
+    NukeSelect,
+    Tooltip
+} from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimLocator, FestimState, FestimSubdomain } from '../../../../common/festim-state-schema';
+import {
+    computeFestimCoverage,
+    coverageSurfaceTarget,
+    coverageVolumeTarget,
+    type FestimCoverageTarget,
+    type FestimSurfaceCoverage,
+    type FestimVolumeCoverage
+} from '../../../../common/coverage';
 import { FestimGuide } from './festim-guide';
+import type { FestimFindingTarget } from './validation-navigation';
+import { unitLabel } from '../../../../common/units';
+import { CadUnitScaleNote, CoordinateSystemGuide } from './coordinate-system-guide';
+import { UnitAwareNumberField, UnitNumberInput } from './units-field';
 import {
     coordinateSystemHint,
     DISCONNECTED_BLOCK_GAP_HINT,
@@ -72,6 +92,7 @@ import {
     XDMF_TAG_VALUE_NOTE,
     xdmfTagNames
 } from './festim-permeation-state';
+import './coverage.css';
 
 export interface MeshTabProps {
     state: FestimState;
@@ -80,6 +101,31 @@ export interface MeshTabProps {
     onMeshActiveCad?: () => void;
     /** Import a `<stem>.festim-mesh.json` manifest written by nuke-cad. */
     onImportCadMesh?: () => void;
+    /** Focus a coverage row's owning card through the dashboard navigation model. */
+    onNavigateToFinding?: (target: FestimFindingTarget) => void;
+    /** Select the given CAD selectors in nuke-cad (internal command bridge). */
+    onShowInCad?: (selectors: readonly string[]) => void;
+    /** Whether the internal nuke-cad region selection command is registered. */
+    cadSelectRegionsAvailable?: boolean;
+    /** Whether the persisted CAD source exists on disk (`undefined` while checking). */
+    cadSourceExists?: boolean;
+}
+
+const SURFACE_STATUS_LABEL: Record<FestimSurfaceCoverage['status'], string> = {
+    covered: 'Covered',
+    'no-flux': 'No-flux',
+    unassigned: 'Unassigned'
+};
+
+const VOLUME_STATUS_LABEL: Record<FestimVolumeCoverage['status'], string> = {
+    covered: 'Covered',
+    'missing-material': 'Missing material'
+};
+
+/** Display basename for a persisted CAD source path. */
+function cadSourceBasename(source: string): string {
+    const parts = source.split(/[\\/]/);
+    return parts[parts.length - 1] || source;
 }
 
 export function MeshTab(props: MeshTabProps): React.ReactElement {
@@ -98,10 +144,13 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
     const blocksError = blocksActive ? validateBlocks(blocks) : undefined;
     const regionLinks = regionLinksOf(state);
     const regionAudit = regionLinksAudit(state);
+    const coverage = computeFestimCoverage(state);
+    const cadSource = state.cadSource?.trim();
+    const cadSourceName = cadSource !== undefined && cadSource.length > 0 ? cadSourceBasename(cadSource) : undefined;
 
     const [presetKind, setPresetKind] = React.useState<'uniform' | 'linear'>('uniform');
-    const [domainMin, setDomainMin] = React.useState('0');
-    const [domainMax, setDomainMax] = React.useState('0.001');
+    const [domainMin, setDomainMin] = React.useState(0);
+    const [domainMax, setDomainMax] = React.useState(0.001);
     const [cellCount, setCellCount] = React.useState('100');
 
     const volumeSubdomains = state.subdomains.filter((entry) => entry.kind === 'volume');
@@ -187,13 +236,14 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
     };
 
     const applyPreset = (): void => {
-        const min = parseNumberInput(domainMin);
-        const max = parseNumberInput(domainMax);
         const count = parseNumberInput(cellCount);
-        if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(count) || max <= min || count < 2) {
+        if (!Number.isFinite(count) || domainMax <= domainMin || count < 2) {
             return;
         }
-        const generated = presetKind === 'uniform' ? generateUniformVertices(min, max, count) : generateLinearVertices(min, max, count);
+        const generated =
+            presetKind === 'uniform'
+                ? generateUniformVertices(domainMin, domainMax, count)
+                : generateLinearVertices(domainMin, domainMax, count);
         commit((next) => {
             const entry = ensureMeshEntry(next);
             entry.blocks = undefined;
@@ -214,13 +264,10 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         });
     };
 
-    const updateVertex = (index: number, text: string): void => {
-        const parsed = parseNumberInput(text);
+    const updateVertex = (index: number, value: number): void => {
         commit((next) => {
             const list = [...(ensureMeshEntry(next).vertices ?? [])];
-            if (Number.isFinite(parsed)) {
-                list[index] = parsed;
-            }
+            list[index] = value;
             ensureMeshEntry(next).blocks = undefined;
             ensureMeshEntry(next).vertices = list;
         });
@@ -255,12 +302,11 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         });
     };
 
-    const updateBlockVertex = (blockIndex: number, vertexIndex: number, text: string): void => {
-        const parsed = parseNumberInput(text);
+    const updateBlockVertex = (blockIndex: number, vertexIndex: number, value: number): void => {
         commit((next) => {
             const list = (ensureMeshEntry(next).blocks ?? []).map((block) => [...block]);
-            if (Number.isFinite(parsed) && list[blockIndex] !== undefined) {
-                list[blockIndex][vertexIndex] = parsed;
+            if (list[blockIndex] !== undefined) {
+                list[blockIndex][vertexIndex] = value;
             }
             ensureMeshEntry(next).blocks = list;
         });
@@ -313,13 +359,12 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         });
     };
 
-    const updateVolumeBorders = (id: number, which: 0 | 1, text: string): void => {
-        const parsed = parseNumberInput(text);
+    const updateVolumeBorders = (id: number, which: 0 | 1, value: number): void => {
         commit((next) => {
             const entry = next.subdomains.find((candidate) => candidate.id === id);
-            if (entry !== undefined && Number.isFinite(parsed)) {
+            if (entry !== undefined) {
                 const borders = entry.borders ?? [0, 0.001];
-                borders[which] = parsed;
+                borders[which] = value;
                 entry.borders = borders;
             }
         });
@@ -350,12 +395,11 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         });
     };
 
-    const updateSurfacePosition = (id: number, text: string): void => {
-        const parsed = parseNumberInput(text);
+    const updateSurfacePosition = (id: number, value: number): void => {
         commit((next) => {
             const entry = next.subdomains.find((candidate) => candidate.id === id);
-            if (entry !== undefined && Number.isFinite(parsed)) {
-                entry.x = parsed;
+            if (entry !== undefined) {
+                entry.x = value;
             }
         });
     };
@@ -386,6 +430,17 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                 locator[field] = Number.isFinite(parsed) ? parsed : undefined;
             }
             entry.locator = locator;
+        });
+    };
+
+    /** Persist a locator threshold that is always stored in metres. */
+    const updateLocatorLength = (id: number, field: 'value' | 'min' | 'max', value: number): void => {
+        commit((next) => {
+            const entry = next.subdomains.find((candidate) => candidate.id === id);
+            if (entry === undefined) {
+                return;
+            }
+            entry.locator = { ...(entry.locator ?? { kind: 'x-le' as const }), [field]: value };
         });
     };
 
@@ -461,35 +516,38 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                             />
                         </NukeFormRow>
                         {(locator.kind === 'x-le' || locator.kind === 'x-ge' || locator.kind === 'x-eq' || locator.kind === 'isclose') && (
-                            <NukeFormRow label="Value (m)" hint="Threshold in metres.">
-                                <input
-                                    aria-label={`Locator value for subdomain ${entry.id}`}
-                                    className="theia-input festim-number-input"
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={numberInputValue(locator.value ?? 0)}
-                                    onChange={(event) => updateLocatorField(entry.id, 'value', event.target.value)}
+                            <NukeFormRow
+                                label={`Value (${unitLabel('length', state.displayUnits)})`}
+                                hint={`Threshold in ${unitLabel('length', state.displayUnits)}; stored in metres.`}
+                            >
+                                <UnitNumberInput
+                                    ariaLabel={`Locator value for subdomain ${entry.id}`}
+                                    quantity="length"
+                                    displayUnits={state.displayUnits}
+                                    value={locator.value ?? 0}
+                                    onChange={(value) => updateLocatorLength(entry.id, 'value', value)}
                                 />
                             </NukeFormRow>
                         )}
                         {locator.kind === 'x-between' && (
-                            <NukeFormRow label="Bounds (m)" hint="Lower and upper bounds with min < max.">
+                            <NukeFormRow
+                                label={`Bounds (${unitLabel('length', state.displayUnits)})`}
+                                hint="Lower and upper bounds with min < max; stored in metres."
+                            >
                                 <div className="festim-inline-controls">
-                                    <input
-                                        aria-label={`Locator min for subdomain ${entry.id}`}
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={numberInputValue(locator.min ?? 0)}
-                                        onChange={(event) => updateLocatorField(entry.id, 'min', event.target.value)}
+                                    <UnitNumberInput
+                                        ariaLabel={`Locator min for subdomain ${entry.id}`}
+                                        quantity="length"
+                                        displayUnits={state.displayUnits}
+                                        value={locator.min ?? 0}
+                                        onChange={(value) => updateLocatorLength(entry.id, 'min', value)}
                                     />
-                                    <input
-                                        aria-label={`Locator max for subdomain ${entry.id}`}
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={numberInputValue(locator.max ?? 0)}
-                                        onChange={(event) => updateLocatorField(entry.id, 'max', event.target.value)}
+                                    <UnitNumberInput
+                                        ariaLabel={`Locator max for subdomain ${entry.id}`}
+                                        quantity="length"
+                                        displayUnits={state.displayUnits}
+                                        value={locator.max ?? 0}
+                                        onChange={(value) => updateLocatorLength(entry.id, 'max', value)}
                                     />
                                 </div>
                             </NukeFormRow>
@@ -513,6 +571,173 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
         );
     };
 
+    /** Invoke the dashboard focus mechanism for a coverage row. */
+    const activateCoverage = (target: FestimCoverageTarget): void => {
+        props.onNavigateToFinding?.(target);
+    };
+
+    /** Keyboard/click activation for a whole coverage row. */
+    const coverageRowProps = (target: FestimCoverageTarget): React.HTMLAttributes<HTMLDivElement> => ({
+        role: 'button',
+        tabIndex: 0,
+        onClick: () => activateCoverage(target),
+        onKeyDown: (event) => {
+            if (event.target !== event.currentTarget) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                activateCoverage(target);
+            }
+        }
+    });
+
+    /** Fix button that uses the same target as the row. */
+    const renderFixButton = (target: FestimCoverageTarget, label: string): React.ReactElement => (
+        <Tooltip content={`Focus ${label} in the dashboard.`} position="bottom">
+            <button
+                type="button"
+                className="theia-button secondary festim-action-button festim-coverage-action"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    activateCoverage(target);
+                }}
+            >
+                <i className="codicon codicon-tools" aria-hidden="true" />
+                <span className="festim-action-label">Fix</span>
+            </button>
+        </Tooltip>
+    );
+
+    /** Availability and explanation for the Show in CAD action of one row. */
+    const cadAvailability = (selector: string | undefined): { disabled: boolean; tooltip: string } => {
+        if (props.cadSelectRegionsAvailable !== true) {
+            return { disabled: true, tooltip: 'CAD is not part of this build.' };
+        }
+        if (cadSource === undefined || cadSource.length === 0 || cadSourceName === undefined) {
+            return { disabled: true, tooltip: 'Open the source CAD document to enable Show in CAD.' };
+        }
+        if (props.cadSourceExists === undefined) {
+            return { disabled: true, tooltip: 'Checking the source CAD document…' };
+        }
+        if (!props.cadSourceExists) {
+            return {
+                disabled: true,
+                tooltip: `The source CAD document is not on disk. Open the source CAD document to enable Show in CAD.`
+            };
+        }
+        if (selector === undefined || selector.trim().length === 0) {
+            return { disabled: true, tooltip: 'This entry has no CAD selector; import it from CAD to enable Show in CAD.' };
+        }
+        if (props.onShowInCad === undefined) {
+            return { disabled: true, tooltip: 'Open the source CAD document to enable Show in CAD.' };
+        }
+        return {
+            disabled: false,
+            tooltip: `Show the mapped CAD body in ${cadSourceName}. A surface selects a body only when the CAD manifest maps one.`
+        };
+    };
+
+    /** Show in CAD action shared by surface and volume rows. */
+    const renderCadButton = (label: string, selector: string | undefined): React.ReactElement => {
+        const availability = cadAvailability(selector);
+        return (
+            <Tooltip content={availability.tooltip} position="bottom">
+                <button
+                    type="button"
+                    className="theia-button secondary festim-action-button festim-coverage-action"
+                    aria-label={`Show ${label} in CAD`}
+                    disabled={availability.disabled}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        if (!availability.disabled && selector !== undefined) {
+                            props.onShowInCad?.([selector]);
+                        }
+                    }}
+                >
+                    <i className="codicon codicon-globe" aria-hidden="true" />
+                    <span className="festim-action-label">Show in CAD</span>
+                </button>
+            </Tooltip>
+        );
+    };
+
+    /** Status chip on the shared badge primitive, with the status detail as its tooltip. */
+    const renderCoverageChip = (status: string, label: string, tooltip: string): React.ReactElement => (
+        <Tooltip content={tooltip} position="bottom">
+            <NukeBadge className={`festim-coverage-chip is-${status}`}>{label}</NukeBadge>
+        </Tooltip>
+    );
+
+    const surfaceRows = coverage.surfaces.map((surface) => {
+        const target = coverageSurfaceTarget(surface);
+        const title = surface.name !== undefined && surface.name.trim().length > 0 ? surface.name : `Surface ${surface.id}`;
+        const meta = [
+            surface.role !== undefined ? `role ${surface.role}` : undefined,
+            surface.selector !== undefined ? `selector ${surface.selector}` : undefined,
+            `surface id ${surface.id}`,
+            `BCs ${surface.bcIds.length > 0 ? surface.bcIds.join(', ') : 'none'}`
+        ].filter((entry): entry is string => entry !== undefined);
+        return (
+            <div
+                className={`festim-coverage-row is-${surface.status}`}
+                key={`coverage-surface-${surface.id}`}
+                {...coverageRowProps(target)}
+                aria-label={`${title}: ${SURFACE_STATUS_LABEL[surface.status]}`}
+            >
+                <div className="festim-coverage-main">
+                    {renderCoverageChip(surface.status, SURFACE_STATUS_LABEL[surface.status], surface.detail)}
+                    <div className="festim-coverage-text">
+                        <span className="festim-coverage-title">
+                            {title} <span className="festim-coverage-id">Surface {surface.id}</span>
+                        </span>
+                        <span className="festim-coverage-meta">{surface.detail}</span>
+                        <span className="festim-coverage-meta">{meta.join(' · ')}</span>
+                    </div>
+                </div>
+                <div className="festim-coverage-actions" onClick={(event) => event.stopPropagation()}>
+                    {surface.status === 'unassigned' && renderFixButton(target, 'this surface')}
+                    {renderCadButton(`surface ${surface.id}`, surface.selector)}
+                </div>
+            </div>
+        );
+    });
+
+    const volumeRows = coverage.volumes.map((volume) => {
+        const target = coverageVolumeTarget(volume);
+        const title = volume.name !== undefined && volume.name.trim().length > 0 ? volume.name : `Volume ${volume.id}`;
+        const meta = [
+            `volume id ${volume.id}`,
+            volume.selector !== undefined ? `selector ${volume.selector}` : undefined,
+            volume.materialName !== undefined ? `material ${volume.materialName}` : undefined
+        ].filter((entry): entry is string => entry !== undefined);
+        return (
+            <div
+                className={`festim-coverage-row is-${volume.status}`}
+                key={`coverage-volume-${volume.id}`}
+                {...coverageRowProps(target)}
+                aria-label={`${title}: ${VOLUME_STATUS_LABEL[volume.status]}`}
+            >
+                <div className="festim-coverage-main">
+                    {renderCoverageChip(volume.status, VOLUME_STATUS_LABEL[volume.status], volume.detail)}
+                    <div className="festim-coverage-text">
+                        <span className="festim-coverage-title">
+                            {title} <span className="festim-coverage-id">Volume {volume.id}</span>
+                        </span>
+                        <span className="festim-coverage-meta">{volume.detail}</span>
+                        <span className="festim-coverage-meta">{meta.join(' · ')}</span>
+                    </div>
+                </div>
+                <div className="festim-coverage-actions" onClick={(event) => event.stopPropagation()}>
+                    {volume.status === 'missing-material' && renderFixButton(target, 'this volume')}
+                    {renderCadButton(`volume ${volume.id}`, volume.selector)}
+                </div>
+            </div>
+        );
+    });
+
+    const materialCount = coverage.counts.volumes - coverage.counts.missingMaterials;
+
     return (
         <div className="festim-tab-pane">
             <FestimGuide
@@ -529,47 +754,50 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                 tagged for the solver.
             </FestimGuide>
             <NukePanel title="Mesh">
-                <NukeSection title="Mesh source" icon="grid">
-                    <NukeFormRow label="Mesh source" hint="1D vertices, XDMF files, or an external DOLFINx mesh object.">
-                        <Tooltip
-                            content="2D/3D meshes arrive as XDMF files or as a DOLFINx mesh built outside the schema."
-                            position="bottom"
+                <div className="festim-path-anchor" data-festim-path={mesh.id !== undefined ? `mesh.${mesh.id}` : 'mesh'}>
+                    <NukeSection title="Mesh source" icon="grid">
+                        <NukeFormRow label="Mesh source" hint="1D vertices, XDMF files, or an external DOLFINx mesh object.">
+                            <Tooltip
+                                content="2D/3D meshes arrive as XDMF files or as a DOLFINx mesh built outside the schema."
+                                position="bottom"
+                            >
+                                <NukeSelect
+                                    ariaLabel="Mesh source"
+                                    value={meshKind}
+                                    options={[
+                                        { value: 'mesh1d', label: 'Mesh1D (1D vertices)' },
+                                        { value: 'xdmf', label: 'MeshFromXDMF (XDMF files)' },
+                                        { value: 'dolfinx', label: 'DOLFINx Mesh (external)' }
+                                    ]}
+                                    onChange={setMeshKind}
+                                />
+                            </Tooltip>
+                        </NukeFormRow>
+                        <NukeFormRow
+                            label="Mesh dimension"
+                            hint="Topological mesh dimension (1, 2, or 3); spherical is 1D-only, cylindrical is 1D/2D-only."
                         >
                             <NukeSelect
-                                ariaLabel="Mesh source"
-                                value={meshKind}
+                                ariaLabel="Mesh dimension"
+                                value={String(mesh.meshDimension ?? (meshKind === 'mesh1d' ? 1 : 3))}
                                 options={[
-                                    { value: 'mesh1d', label: 'Mesh1D (1D vertices)' },
-                                    { value: 'xdmf', label: 'MeshFromXDMF (XDMF files)' },
-                                    { value: 'dolfinx', label: 'DOLFINx Mesh (external)' }
+                                    { value: '1', label: '1' },
+                                    { value: '2', label: '2' },
+                                    { value: '3', label: '3' }
                                 ]}
-                                onChange={setMeshKind}
+                                onChange={setMeshDimension}
                             />
-                        </Tooltip>
-                    </NukeFormRow>
-                    <NukeFormRow
-                        label="Mesh dimension"
-                        hint="Topological mesh dimension (1, 2, or 3); spherical is 1D-only, cylindrical is 1D/2D-only."
-                    >
-                        <NukeSelect
-                            ariaLabel="Mesh dimension"
-                            value={String(mesh.meshDimension ?? (meshKind === 'mesh1d' ? 1 : 3))}
-                            options={[
-                                { value: '1', label: '1' },
-                                { value: '2', label: '2' },
-                                { value: '3', label: '3' }
-                            ]}
-                            onChange={setMeshDimension}
-                        />
-                    </NukeFormRow>
-                    {kindCoordsError !== undefined && <p className="festim-error">{kindCoordsError}</p>}
-                </NukeSection>
+                        </NukeFormRow>
+                        {kindCoordsError !== undefined && <p className="festim-error">{kindCoordsError}</p>}
+                    </NukeSection>
+                </div>
 
                 <NukeSection title="From CAD" icon="link">
                     <p className="festim-hint">
                         Mesh a component in nuke-cad (FEM mesh + XDMF enabled), or import a saved <code>.festim-mesh.json</code> handoff.
                         The volume/facet tags become subdomain ids; assign materials and boundary conditions after import.
                     </p>
+                    <CadUnitScaleNote />
                     <div className="festim-inline-controls">
                         <Tooltip
                             content="Build the FEM volume/facet XDMF pair for the active CAD document and open it here."
@@ -599,94 +827,104 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                     </div>
                 </NukeSection>
 
-                <NukeSection title="Coordinate system" icon="grid">
-                    <NukeFormRow label="Coordinate system" hint={coordinateSystemHint(mesh.coordinateSystem)}>
-                        <Tooltip
-                            content="Spherical is 1D-only; cylindrical is 1D/2D-only. Derived exports integrate with the coordinate-system weight."
-                            position="bottom"
-                        >
-                            <NukeSelect
-                                ariaLabel="Coordinate system"
-                                value={mesh.coordinateSystem ?? 'cartesian'}
-                                options={[
-                                    { value: 'cartesian', label: 'Cartesian' },
-                                    { value: 'cylindrical', label: 'Cylindrical (x[0]=r, x[1]=z)' },
-                                    { value: 'spherical', label: 'Spherical (x[0]=r)' }
-                                ]}
-                                onChange={setCoordinateSystem}
-                            />
-                        </Tooltip>
-                    </NukeFormRow>
-                    {coordinateError !== undefined && <p className="festim-error">{coordinateError}</p>}
-                </NukeSection>
+                <div className="festim-path-anchor" data-festim-path="mesh.coordinateSystem">
+                    <NukeSection title="Coordinate system" icon="grid">
+                        <NukeFormRow label="Coordinate system" hint={coordinateSystemHint(mesh.coordinateSystem)}>
+                            <Tooltip
+                                content="Spherical is 1D-only; cylindrical is 1D/2D-only. Derived exports integrate with the coordinate-system weight."
+                                position="bottom"
+                            >
+                                <NukeSelect
+                                    ariaLabel="Coordinate system"
+                                    value={mesh.coordinateSystem ?? 'cartesian'}
+                                    options={[
+                                        { value: 'cartesian', label: 'Cartesian' },
+                                        { value: 'cylindrical', label: 'Cylindrical (x[0]=r, x[1]=z)' },
+                                        { value: 'spherical', label: 'Spherical (x[0]=r)' }
+                                    ]}
+                                    onChange={setCoordinateSystem}
+                                />
+                            </Tooltip>
+                        </NukeFormRow>
+                        {coordinateError !== undefined && <p className="festim-error">{coordinateError}</p>}
+                        <CoordinateSystemGuide system={mesh.coordinateSystem} />
+                    </NukeSection>
+                </div>
 
                 {meshKind === 'mesh1d' && (
                     <React.Fragment>
-                        <NukeSection title="Vertices (metres)" icon="list">
-                            {blocksActive ? (
+                        <div className="festim-path-anchor" data-festim-path="mesh.vertices">
+                            <NukeSection title="Vertices" icon="list">
                                 <p className="festim-hint">
-                                    This mesh uses disconnected blocks; author the block vertices below (or start single-block authoring
-                                    again from the refinement preset).
+                                    Positions are stored in metres and shown in {unitLabel('length', state.displayUnits)}.
                                 </p>
-                            ) : (
-                                <React.Fragment>
-                                    {verticesError !== undefined && <p className="festim-error">{verticesError}</p>}
-                                    <div className="festim-vertex-list">
-                                        {vertices.map((vertex, index) => (
-                                            <div className="festim-vertex-row" key={index}>
-                                                <span className="festim-vertex-index">{index}</span>
-                                                <Tooltip content={`Vertex ${index} position in metres.`} position="bottom">
-                                                    <input
-                                                        aria-label={`Vertex ${index}`}
-                                                        className="theia-input festim-number-input"
-                                                        type="text"
-                                                        inputMode="decimal"
-                                                        value={numberInputValue(vertex)}
-                                                        onChange={(event) => updateVertex(index, event.target.value)}
-                                                    />
-                                                </Tooltip>
-                                                <Tooltip content={`Remove vertex ${index}.`} position="bottom">
-                                                    <button
-                                                        type="button"
-                                                        className="theia-button secondary festim-icon-button"
-                                                        aria-label={`Remove vertex ${index}`}
-                                                        onClick={() => removeVertex(index)}
-                                                        disabled={vertices.length <= 2}
+                                {blocksActive ? (
+                                    <p className="festim-hint">
+                                        This mesh uses disconnected blocks; author the block vertices below (or start single-block authoring
+                                        again from the refinement preset).
+                                    </p>
+                                ) : (
+                                    <React.Fragment>
+                                        {verticesError !== undefined && <p className="festim-error">{verticesError}</p>}
+                                        <div className="festim-vertex-list">
+                                            {vertices.map((vertex, index) => (
+                                                <div className="festim-vertex-row" key={index}>
+                                                    <span className="festim-vertex-index">{index}</span>
+                                                    <Tooltip
+                                                        content={`Vertex ${index} position in ${unitLabel('length', state.displayUnits)} (stored in metres).`}
+                                                        position="bottom"
                                                     >
-                                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                                    </button>
-                                                </Tooltip>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    <div className="festim-inline-controls">
-                                        <Tooltip content="Append a vertex after the last one." position="bottom">
-                                            <button
-                                                type="button"
-                                                className="theia-button secondary festim-action-button"
-                                                onClick={addVertex}
+                                                        <UnitNumberInput
+                                                            ariaLabel={`Vertex ${index}`}
+                                                            quantity="length"
+                                                            displayUnits={state.displayUnits}
+                                                            value={vertex}
+                                                            onChange={(value) => updateVertex(index, value)}
+                                                        />
+                                                    </Tooltip>
+                                                    <Tooltip content={`Remove vertex ${index}.`} position="bottom">
+                                                        <button
+                                                            type="button"
+                                                            className="theia-button secondary festim-icon-button"
+                                                            aria-label={`Remove vertex ${index}`}
+                                                            onClick={() => removeVertex(index)}
+                                                            disabled={vertices.length <= 2}
+                                                        >
+                                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                                        </button>
+                                                    </Tooltip>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="festim-inline-controls">
+                                            <Tooltip content="Append a vertex after the last one." position="bottom">
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary festim-action-button"
+                                                    onClick={addVertex}
+                                                >
+                                                    <i className="codicon codicon-add" aria-hidden="true" />
+                                                    <span className="festim-action-label">Add vertex</span>
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip
+                                                content="Author disconnected blocks (gap coupled through an enclosure in the discontinuous family)."
+                                                position="bottom"
                                             >
-                                                <i className="codicon codicon-add" aria-hidden="true" />
-                                                <span className="festim-action-label">Add vertex</span>
-                                            </button>
-                                        </Tooltip>
-                                        <Tooltip
-                                            content="Author disconnected blocks (gap coupled through an enclosure in the discontinuous family)."
-                                            position="bottom"
-                                        >
-                                            <button
-                                                type="button"
-                                                className="theia-button secondary festim-action-button"
-                                                onClick={startBlocks}
-                                            >
-                                                <i className="codicon codicon-add" aria-hidden="true" />
-                                                <span className="festim-action-label">Disconnected blocks</span>
-                                            </button>
-                                        </Tooltip>
-                                    </div>
-                                </React.Fragment>
-                            )}
-                        </NukeSection>
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary festim-action-button"
+                                                    onClick={startBlocks}
+                                                >
+                                                    <i className="codicon codicon-add" aria-hidden="true" />
+                                                    <span className="festim-action-label">Disconnected blocks</span>
+                                                </button>
+                                            </Tooltip>
+                                        </div>
+                                    </React.Fragment>
+                                )}
+                            </NukeSection>
+                        </div>
 
                         <NukeSection title="Refinement preset" icon="symbol-method">
                             <NukeFormRow label="Preset" hint="Uniform spreads vertices evenly; linear refines toward the domain start.">
@@ -700,26 +938,22 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                                     onChange={(value) => setPresetKind(value as 'uniform' | 'linear')}
                                 />
                             </NukeFormRow>
-                            <NukeFormRow label="Domain min (m)">
-                                <input
-                                    aria-label="Domain minimum"
-                                    className="theia-input festim-number-input"
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={domainMin}
-                                    onChange={(event) => setDomainMin(event.target.value)}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Domain max (m)">
-                                <input
-                                    aria-label="Domain maximum"
-                                    className="theia-input festim-number-input"
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={domainMax}
-                                    onChange={(event) => setDomainMax(event.target.value)}
-                                />
-                            </NukeFormRow>
+                            <UnitAwareNumberField
+                                label="Domain min"
+                                ariaLabel="Domain minimum"
+                                quantity="length"
+                                displayUnits={state.displayUnits}
+                                value={domainMin}
+                                onChange={setDomainMin}
+                            />
+                            <UnitAwareNumberField
+                                label="Domain max"
+                                ariaLabel="Domain maximum"
+                                quantity="length"
+                                displayUnits={state.displayUnits}
+                                value={domainMax}
+                                onChange={setDomainMax}
+                            />
                             <NukeFormRow label="Vertex count">
                                 <input
                                     aria-label="Vertex count"
@@ -738,192 +972,198 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                             </Tooltip>
                         </NukeSection>
 
-                        <NukeSection title="Disconnected blocks" icon="list">
-                            {blocksError !== undefined && <p className="festim-error">{blocksError}</p>}
-                            <p className="festim-hint">{DISCONNECTED_BLOCK_GAP_HINT}</p>
-                            {blocks.map((block, blockIndex) => {
-                                const blockError = validateMeshBlock(block);
-                                return (
-                                    <div className="festim-card" key={blockIndex}>
-                                        <div className="festim-card-header">
-                                            <span className="festim-card-title">Block {blockIndex + 1}</span>
-                                            <Tooltip content={`Remove block ${blockIndex + 1}.`} position="bottom">
+                        <div className="festim-path-anchor" data-festim-path="mesh.blocks">
+                            <NukeSection title="Disconnected blocks" icon="list">
+                                {blocksError !== undefined && <p className="festim-error">{blocksError}</p>}
+                                <p className="festim-hint">{DISCONNECTED_BLOCK_GAP_HINT}</p>
+                                {blocks.map((block, blockIndex) => {
+                                    const blockError = validateMeshBlock(block);
+                                    return (
+                                        <div className="festim-card" key={blockIndex}>
+                                            <div className="festim-card-header">
+                                                <span className="festim-card-title">Block {blockIndex + 1}</span>
+                                                <Tooltip content={`Remove block ${blockIndex + 1}.`} position="bottom">
+                                                    <button
+                                                        type="button"
+                                                        className="theia-button secondary festim-icon-button"
+                                                        aria-label={`Remove block ${blockIndex + 1}`}
+                                                        onClick={() => removeBlock(blockIndex)}
+                                                    >
+                                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                                    </button>
+                                                </Tooltip>
+                                            </div>
+                                            {blockError !== undefined && <p className="festim-error">{blockError}</p>}
+                                            <div className="festim-vertex-list">
+                                                {block.map((vertex, vertexIndex) => (
+                                                    <div className="festim-vertex-row" key={vertexIndex}>
+                                                        <span className="festim-vertex-index">{vertexIndex}</span>
+                                                        <Tooltip
+                                                            content={`Block ${blockIndex + 1} vertex ${vertexIndex} position in ${unitLabel(
+                                                                'length',
+                                                                state.displayUnits
+                                                            )} (stored in metres).`}
+                                                            position="bottom"
+                                                        >
+                                                            <UnitNumberInput
+                                                                ariaLabel={`Block ${blockIndex + 1} vertex ${vertexIndex}`}
+                                                                quantity="length"
+                                                                displayUnits={state.displayUnits}
+                                                                value={vertex}
+                                                                onChange={(value) => updateBlockVertex(blockIndex, vertexIndex, value)}
+                                                            />
+                                                        </Tooltip>
+                                                        <Tooltip
+                                                            content={`Remove vertex ${vertexIndex} from block ${blockIndex + 1}.`}
+                                                            position="bottom"
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                className="theia-button secondary festim-icon-button"
+                                                                aria-label={`Remove block ${blockIndex + 1} vertex ${vertexIndex}`}
+                                                                onClick={() => removeBlockVertex(blockIndex, vertexIndex)}
+                                                                disabled={block.length <= 2}
+                                                            >
+                                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                                            </button>
+                                                        </Tooltip>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <Tooltip content={`Append a vertex to block ${blockIndex + 1}.`} position="bottom">
                                                 <button
                                                     type="button"
-                                                    className="theia-button secondary festim-icon-button"
-                                                    aria-label={`Remove block ${blockIndex + 1}`}
-                                                    onClick={() => removeBlock(blockIndex)}
+                                                    className="theia-button secondary festim-action-button"
+                                                    onClick={() => addBlockVertex(blockIndex)}
                                                 >
-                                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                                    <i className="codicon codicon-add" aria-hidden="true" />
+                                                    <span className="festim-action-label">Add vertex</span>
                                                 </button>
                                             </Tooltip>
                                         </div>
-                                        {blockError !== undefined && <p className="festim-error">{blockError}</p>}
-                                        <div className="festim-vertex-list">
-                                            {block.map((vertex, vertexIndex) => (
-                                                <div className="festim-vertex-row" key={vertexIndex}>
-                                                    <span className="festim-vertex-index">{vertexIndex}</span>
-                                                    <Tooltip
-                                                        content={`Block ${blockIndex + 1} vertex ${vertexIndex} position in metres.`}
-                                                        position="bottom"
-                                                    >
-                                                        <input
-                                                            aria-label={`Block ${blockIndex + 1} vertex ${vertexIndex}`}
-                                                            className="theia-input festim-number-input"
-                                                            type="text"
-                                                            inputMode="decimal"
-                                                            value={numberInputValue(vertex)}
-                                                            onChange={(event) =>
-                                                                updateBlockVertex(blockIndex, vertexIndex, event.target.value)
-                                                            }
-                                                        />
-                                                    </Tooltip>
-                                                    <Tooltip
-                                                        content={`Remove vertex ${vertexIndex} from block ${blockIndex + 1}.`}
-                                                        position="bottom"
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            className="theia-button secondary festim-icon-button"
-                                                            aria-label={`Remove block ${blockIndex + 1} vertex ${vertexIndex}`}
-                                                            onClick={() => removeBlockVertex(blockIndex, vertexIndex)}
-                                                            disabled={block.length <= 2}
-                                                        >
-                                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                                        </button>
-                                                    </Tooltip>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <Tooltip content={`Append a vertex to block ${blockIndex + 1}.`} position="bottom">
-                                            <button
-                                                type="button"
-                                                className="theia-button secondary festim-action-button"
-                                                onClick={() => addBlockVertex(blockIndex)}
-                                            >
-                                                <i className="codicon codicon-add" aria-hidden="true" />
-                                                <span className="festim-action-label">Add vertex</span>
-                                            </button>
-                                        </Tooltip>
-                                    </div>
-                                );
-                            })}
-                            <Tooltip content="Append a disconnected block after the last one." position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary festim-action-button"
-                                    onClick={() => (blocksActive ? addBlock() : startBlocks())}
-                                >
-                                    <i className="codicon codicon-add" aria-hidden="true" />
-                                    <span className="festim-action-label">Add block</span>
-                                </button>
-                            </Tooltip>
-                        </NukeSection>
+                                    );
+                                })}
+                                <Tooltip content="Append a disconnected block after the last one." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => (blocksActive ? addBlock() : startBlocks())}
+                                    >
+                                        <i className="codicon codicon-add" aria-hidden="true" />
+                                        <span className="festim-action-label">Add block</span>
+                                    </button>
+                                </Tooltip>
+                            </NukeSection>
+                        </div>
                     </React.Fragment>
                 )}
 
                 {meshKind === 'xdmf' && (
-                    <NukeSection title="XDMF ingestion (MeshFromXDMF)" icon="archive">
-                        <p className="festim-hint">{XDMF_TAG_VALUE_NOTE}</p>
-                        {xdmfError !== undefined && <p className="festim-error">{xdmfError}</p>}
-                        <NukeFormRow label="Volume file" hint="Project-relative `volume_file` (mesh reads from this file only).">
-                            <input
-                                aria-label="XDMF volume file"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={mesh.volumeFile ?? ''}
-                                onChange={(event) => setXdmfField('volumeFile', event.target.value)}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow label="Facet file" hint="Project-relative `facet_file` (facet tags come from this file).">
-                            <input
-                                aria-label="XDMF facet file"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={mesh.facetFile ?? ''}
-                                onChange={(event) => setXdmfField('facetFile', event.target.value)}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow
-                            label="Tag names"
-                            hint="Meshio writers use `Grid` everywhere; direct `XDMFFile` writers use `mesh` / `mesh_tags`."
-                        >
-                            <NukeSelect
-                                ariaLabel="XDMF tag name preset"
-                                value={
-                                    tagNames.meshName === 'Grid' &&
-                                    tagNames.volumeMeshtagsName === 'Grid' &&
-                                    tagNames.surfaceMeshtagsName === 'Grid'
-                                        ? 'grid'
-                                        : tagNames.meshName === 'mesh' &&
-                                            tagNames.volumeMeshtagsName === 'mesh_tags' &&
-                                            tagNames.surfaceMeshtagsName === 'mesh_tags'
-                                          ? 'dolfinx'
-                                          : 'custom'
-                                }
-                                options={[
-                                    { value: 'grid', label: 'Grid (meshio)' },
-                                    { value: 'dolfinx', label: 'mesh / mesh_tags (XDMFFile)' },
-                                    { value: 'custom', label: 'Custom names' }
-                                ]}
-                                onChange={(value) => {
-                                    if (value === 'grid' || value === 'dolfinx') {
-                                        applyTagPreset(value);
+                    <div className="festim-path-anchor" data-festim-path="mesh.volumeFile">
+                        <NukeSection title="XDMF ingestion (MeshFromXDMF)" icon="archive">
+                            <p className="festim-hint">{XDMF_TAG_VALUE_NOTE}</p>
+                            {xdmfError !== undefined && <p className="festim-error">{xdmfError}</p>}
+                            <NukeFormRow label="Volume file" hint="Project-relative `volume_file` (mesh reads from this file only).">
+                                <input
+                                    aria-label="XDMF volume file"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={mesh.volumeFile ?? ''}
+                                    onChange={(event) => setXdmfField('volumeFile', event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Facet file" hint="Project-relative `facet_file` (facet tags come from this file).">
+                                <input
+                                    aria-label="XDMF facet file"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={mesh.facetFile ?? ''}
+                                    onChange={(event) => setXdmfField('facetFile', event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow
+                                label="Tag names"
+                                hint="Meshio writers use `Grid` everywhere; direct `XDMFFile` writers use `mesh` / `mesh_tags`."
+                            >
+                                <NukeSelect
+                                    ariaLabel="XDMF tag name preset"
+                                    value={
+                                        tagNames.meshName === 'Grid' &&
+                                        tagNames.volumeMeshtagsName === 'Grid' &&
+                                        tagNames.surfaceMeshtagsName === 'Grid'
+                                            ? 'grid'
+                                            : tagNames.meshName === 'mesh' &&
+                                                tagNames.volumeMeshtagsName === 'mesh_tags' &&
+                                                tagNames.surfaceMeshtagsName === 'mesh_tags'
+                                              ? 'dolfinx'
+                                              : 'custom'
                                     }
-                                }}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow label="Mesh name" hint="`mesh_name` in the volume file (meshio default: `Grid`).">
-                            <input
-                                aria-label="XDMF mesh name"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={tagNames.meshName}
-                                onChange={(event) => setXdmfField('meshName', event.target.value)}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow label="Volume meshtags name" hint="`volume_meshtags_name` (meshio default: `Grid`).">
-                            <input
-                                aria-label="XDMF volume meshtags name"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={tagNames.volumeMeshtagsName}
-                                onChange={(event) => setXdmfField('volumeMeshtagsName', event.target.value)}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow label="Surface meshtags name" hint="`surface_meshtags_name` (meshio default: `Grid`).">
-                            <input
-                                aria-label="XDMF surface meshtags name"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={tagNames.surfaceMeshtagsName}
-                                onChange={(event) => setXdmfField('surfaceMeshtagsName', event.target.value)}
-                            />
-                        </NukeFormRow>
-                    </NukeSection>
+                                    options={[
+                                        { value: 'grid', label: 'Grid (meshio)' },
+                                        { value: 'dolfinx', label: 'mesh / mesh_tags (XDMFFile)' },
+                                        { value: 'custom', label: 'Custom names' }
+                                    ]}
+                                    onChange={(value) => {
+                                        if (value === 'grid' || value === 'dolfinx') {
+                                            applyTagPreset(value);
+                                        }
+                                    }}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Mesh name" hint="`mesh_name` in the volume file (meshio default: `Grid`).">
+                                <input
+                                    aria-label="XDMF mesh name"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={tagNames.meshName}
+                                    onChange={(event) => setXdmfField('meshName', event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Volume meshtags name" hint="`volume_meshtags_name` (meshio default: `Grid`).">
+                                <input
+                                    aria-label="XDMF volume meshtags name"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={tagNames.volumeMeshtagsName}
+                                    onChange={(event) => setXdmfField('volumeMeshtagsName', event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Surface meshtags name" hint="`surface_meshtags_name` (meshio default: `Grid`).">
+                                <input
+                                    aria-label="XDMF surface meshtags name"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={tagNames.surfaceMeshtagsName}
+                                    onChange={(event) => setXdmfField('surfaceMeshtagsName', event.target.value)}
+                                />
+                            </NukeFormRow>
+                        </NukeSection>
+                    </div>
                 )}
 
                 {meshKind === 'dolfinx' && (
-                    <NukeSection title="DOLFINx mesh (Mesh)" icon="archive">
-                        <p className="festim-hint">
-                            The mesh object is built outside the schema (`dolfinx.mesh.Mesh`); generated code is
-                            `F.Mesh(mesh=&lt;variable&gt;)`.
-                        </p>
-                        <NukeFormRow
-                            label="DOLFINx mesh variable"
-                            hint="Variable name holding the `dolfinx.mesh.Mesh` object (built in the generated script)."
-                        >
-                            <input
-                                aria-label="DOLFINx mesh variable"
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={mesh.dolfinxMesh ?? ''}
-                                onChange={(event) => setDolfinxMesh(event.target.value)}
-                            />
-                        </NukeFormRow>
-                        <p className="festim-hint">{DOLFINX_NO_LOCATOR_NOTE}</p>
-                        {locatorFinding !== undefined && <p className="festim-error">{locatorFinding}</p>}
-                    </NukeSection>
+                    <div className="festim-path-anchor" data-festim-path="mesh.dolfinxMesh">
+                        <NukeSection title="DOLFINx mesh (Mesh)" icon="archive">
+                            <p className="festim-hint">
+                                The mesh object is built outside the schema (`dolfinx.mesh.Mesh`); generated code is
+                                `F.Mesh(mesh=&lt;variable&gt;)`.
+                            </p>
+                            <NukeFormRow
+                                label="DOLFINx mesh variable"
+                                hint="Variable name holding the `dolfinx.mesh.Mesh` object (built in the generated script)."
+                            >
+                                <input
+                                    aria-label="DOLFINx mesh variable"
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={mesh.dolfinxMesh ?? ''}
+                                    onChange={(event) => setDolfinxMesh(event.target.value)}
+                                />
+                            </NukeFormRow>
+                            <p className="festim-hint">{DOLFINX_NO_LOCATOR_NOTE}</p>
+                            {locatorFinding !== undefined && <p className="festim-error">{locatorFinding}</p>}
+                        </NukeSection>
+                    </div>
                 )}
 
                 <NukeSection title="Region links" icon="link">
@@ -970,7 +1210,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                     {volumeSubdomains.map((entry) => {
                         const borders = entry.borders ?? [0, 0.001];
                         return (
-                            <div className="festim-card" key={entry.id}>
+                            <div className="festim-card" key={`volume-${entry.id}`} data-festim-path={`subdomains.${entry.id}`}>
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">Volume {entry.id}</span>
                                     <Tooltip content={`Remove volume subdomain ${entry.id}.`} position="bottom">
@@ -1007,25 +1247,23 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                                 </NukeFormRow>
                                 {meshKind === 'mesh1d' && (
                                     <NukeFormRow
-                                        label="Borders (m)"
-                                        hint={`Domain [${borders[0]}, ${borders[1]}]. Borders must tile each mesh block contiguously.`}
+                                        label={`Borders (${unitLabel('length', state.displayUnits)})`}
+                                        hint={`Domain [${borders[0]}, ${borders[1]}] m. Borders must tile each mesh block contiguously.`}
                                     >
                                         <div className="festim-inline-controls">
-                                            <input
-                                                aria-label={`Volume ${entry.id} min`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(borders[0])}
-                                                onChange={(event) => updateVolumeBorders(entry.id, 0, event.target.value)}
+                                            <UnitNumberInput
+                                                ariaLabel={`Volume ${entry.id} min`}
+                                                quantity="length"
+                                                displayUnits={state.displayUnits}
+                                                value={borders[0]}
+                                                onChange={(value) => updateVolumeBorders(entry.id, 0, value)}
                                             />
-                                            <input
-                                                aria-label={`Volume ${entry.id} max`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(borders[1])}
-                                                onChange={(event) => updateVolumeBorders(entry.id, 1, event.target.value)}
+                                            <UnitNumberInput
+                                                ariaLabel={`Volume ${entry.id} max`}
+                                                quantity="length"
+                                                displayUnits={state.displayUnits}
+                                                value={borders[1]}
+                                                onChange={(value) => updateVolumeBorders(entry.id, 1, value)}
                                             />
                                         </div>
                                     </NukeFormRow>
@@ -1065,7 +1303,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                     )}
                     {surfaceSubdomains.map((entry) => {
                         return (
-                            <div className="festim-card" key={entry.id}>
+                            <div className="festim-card" key={`surface-${entry.id}`} data-festim-path={`subdomains.${entry.id}`}>
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">Surface {entry.id}</span>
                                     <Tooltip content={`Remove surface subdomain ${entry.id}.`} position="bottom">
@@ -1080,14 +1318,16 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                                     </Tooltip>
                                 </div>
                                 {meshKind === 'mesh1d' && (
-                                    <NukeFormRow label="Position x (m)" hint="Surface position along the 1D domain.">
-                                        <input
-                                            aria-label={`Surface ${entry.id} position`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(entry.x)}
-                                            onChange={(event) => updateSurfacePosition(entry.id, event.target.value)}
+                                    <NukeFormRow
+                                        label={`Position x (${unitLabel('length', state.displayUnits)})`}
+                                        hint="Surface position along the 1D domain; stored in metres."
+                                    >
+                                        <UnitNumberInput
+                                            ariaLabel={`Surface ${entry.id} position`}
+                                            quantity="length"
+                                            displayUnits={state.displayUnits}
+                                            value={entry.x}
+                                            onChange={(value) => updateSurfacePosition(entry.id, value)}
                                         />
                                     </NukeFormRow>
                                 )}
@@ -1124,6 +1364,81 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                         {surfaceSubdomains.map((entry) => renderLocatorEditor(entry))}
                     </NukeSection>
                 )}
+            </NukePanel>
+
+            <NukePanel title="Coverage" className="festim-coverage-panel">
+                <div className="festim-coverage-summary" role="status" aria-live="polite">
+                    <span>
+                        {coverage.counts.surfaces} surfaces · {coverage.counts.covered} covered · {coverage.counts.noFlux} no-flux ·{' '}
+                        {coverage.counts.unassigned} unassigned
+                    </span>
+                    <span>
+                        {coverage.counts.volumes} volumes · {materialCount} materials
+                    </span>
+                    {cadSourceName !== undefined && <span className="festim-coverage-source">CAD source: {cadSourceName}</span>}
+                </div>
+                <p className="festim-hint">
+                    Coverage is advisory: an untagged surface or a surface with no boundary condition stays natural no-flux. Click a row to
+                    focus the owning card; Show in CAD selects the mapped body when the source document is available.
+                </p>
+
+                <NukeSection title="Surfaces" icon="location">
+                    {coverage.surfaces.length === 0 ? (
+                        <NukeEmptyState
+                            icon="location"
+                            title="No surface subdomain"
+                            message="Add the boundaries that carry boundary conditions; coverage tracks each surface status here."
+                        />
+                    ) : (
+                        <div className="festim-coverage-list">{surfaceRows}</div>
+                    )}
+                </NukeSection>
+
+                <NukeSection title="Volumes" icon="archive">
+                    {coverage.volumes.length === 0 ? (
+                        <NukeEmptyState
+                            icon="archive"
+                            title="No volume subdomain"
+                            message="Add the volumes the physics fills; coverage reports missing materials and source/initial-condition counts here."
+                        />
+                    ) : (
+                        <div className="festim-coverage-list">{volumeRows}</div>
+                    )}
+                </NukeSection>
+
+                <NukeSection title="Mesh links" icon="link">
+                    <p className="festim-hint">
+                        CAD selector ↔ subdomain id bindings persist across remeshes. A surface selects a body only when its selector maps
+                        directly or its CAD surface names a parent volume; selection is body-level, not a face.
+                    </p>
+                    {regionLinks.length === 0 ? (
+                        <NukeEmptyState
+                            icon="link"
+                            title="No region link"
+                            message="Import a CAD mesh or author region links to bind selectors to subdomain ids."
+                        />
+                    ) : (
+                        <div className="festim-coverage-links">
+                            {regionLinks.map((link, index) => (
+                                <div className="festim-coverage-link" key={`${link.selector}-${link.kind ?? 'volume'}-${link.id}-${index}`}>
+                                    <span className="festim-coverage-selector">{link.selector}</span>
+                                    <span className="festim-coverage-link-target">
+                                        → {link.kind ?? 'volume'} id {link.id}
+                                    </span>
+                                    {link.role !== undefined && <span className="festim-coverage-link-note">role {link.role}</span>}
+                                    {link.materialId !== undefined && (
+                                        <span className="festim-coverage-link-note">material id {link.materialId}</span>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {coverage.linkIssues.map((issue, index) => (
+                        <p className="festim-coverage-issue" key={`coverage-link-issue-${index}`}>
+                            {issue}
+                        </p>
+                    ))}
+                </NukeSection>
             </NukePanel>
         </div>
     );

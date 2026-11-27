@@ -40,7 +40,7 @@ import { createDefaultFestimState, validateFestimState } from './festim-state-sc
 
 describe('FESTIM project templates', () => {
     it('pins the FESTIM source commit', () => {
-        expect(FESTIM_TEMPLATE_REF).toMatch(/^festim-dev\/FESTIM@[0-9a-f]{7,40}$/);
+        expect(FESTIM_TEMPLATE_REF).toBe('festim-dev/FESTIM@01f90bb2');
     });
 
     it('ships the five starters', () => {

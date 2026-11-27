@@ -43,6 +43,11 @@
  * @module festim-studio/common
  */
 
+import type { FestimDisplayUnits } from './units';
+import { FESTIM_DISPLAY_UNIT_CHOICES } from './units';
+
+export type { FestimDisplayUnits } from './units';
+
 // ============================================================================
 // Core Metadata
 // ============================================================================
@@ -1215,6 +1220,8 @@ export interface FestimCoupledProblem {
 export interface FestimState {
     /** Project metadata. */
     metadata: FestimProjectMetadata;
+    /** Display-only unit preferences (never stored in generated Python; stored numbers stay canonical). */
+    displayUnits?: FestimDisplayUnits;
     /** Mesh definitions (empty, single-mesh, or disconnected 1D blocks). */
     mesh: FestimMesh[];
     /** Volume and surface subdomains. */
@@ -1263,6 +1270,8 @@ export interface FestimState {
     advectionTerms?: FestimDriftTerm[];
     /** CAD selector to subdomain links (persisted so a remesh never rebinds physics). */
     regionLinks?: FestimRegionLink[];
+    /** Source CAD document the mesh came from (display/source hint only; never emitted into model.py). */
+    cadSource?: string;
     /** Standalone heat problems (at most one entry). */
     heatProblem: FestimHeatProblem[];
     /** Coupled heat + hydrogen problems (at most one entry). */
@@ -5136,6 +5145,20 @@ function validateHeatAndCoupledEntries(state: FestimState, issues: FestimValidat
     }
 }
 
+/** Validate the optional CAD source hint (display only; path existence is never checked here). */
+function validateCadSource(state: FestimState, issues: FestimValidationIssue[]): void {
+    if (state.cadSource !== undefined && typeof state.cadSource !== 'string') {
+        issues.push({
+            severity: 'error',
+            category: 'mesh',
+            code: 'invalid-cad-source',
+            message: 'cadSource must be a string when set.',
+            path: 'cadSource',
+            suggestion: 'Use the CAD document path from the mesh handoff, or remove the field.'
+        });
+    }
+}
+
 /** Validate region links (deterministic sorted-volume ids; remesh-stability audit). */
 function validateRegionLinks(state: FestimState, issues: FestimValidationIssue[]): void {
     if (state.regionLinks === undefined) {
@@ -6364,6 +6387,47 @@ function validateUnsupportedSections(state: FestimState, issues: FestimValidatio
 }
 
 /**
+ * Validate the optional display-unit preference. Unknown enum values are
+ * rejected with a fix suggestion; the stored SI/canonical numbers are never
+ * inspected or changed here.
+ */
+function validateDisplayUnits(state: FestimState, issues: FestimValidationIssue[]): void {
+    const raw = (state as unknown as Record<string, unknown>).displayUnits;
+    if (raw === undefined) {
+        return;
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        issues.push({
+            severity: 'error',
+            category: 'settings',
+            code: 'invalid-display-units',
+            message: 'displayUnits must be an object of unit preferences.',
+            path: 'displayUnits',
+            suggestion: 'Remove the field for canonical units, or set length/concentration/energy/pressure/time to supported values.'
+        });
+        return;
+    }
+    const values = raw as Record<string, unknown>;
+    for (const key of Object.keys(FESTIM_DISPLAY_UNIT_CHOICES) as Array<keyof typeof FESTIM_DISPLAY_UNIT_CHOICES>) {
+        const value = values[key];
+        if (value === undefined) {
+            continue;
+        }
+        const choices = FESTIM_DISPLAY_UNIT_CHOICES[key] as readonly string[];
+        if (typeof value !== 'string' || !choices.includes(value)) {
+            issues.push({
+                severity: 'error',
+                category: 'settings',
+                code: 'invalid-display-units',
+                message: `displayUnits.${key} has an unsupported unit '${String(value)}'.`,
+                path: `displayUnits.${key}`,
+                suggestion: `Use one of ${choices.join(', ')}, or remove the field for the canonical unit.`
+            });
+        }
+    }
+}
+
+/**
  * Validate the structural shape of a {@link FestimState}.
  *
  * Checks state presence, collection shape, settings sanity, and `id != 0`
@@ -6782,6 +6846,8 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
         }
     }
 
+    validateCadSource(state, issues);
+    validateDisplayUnits(state, issues);
     validateMeshEntries(state, issues);
     validateSubdomainEntries(state, issues);
     validateBordersTiling(state, issues);

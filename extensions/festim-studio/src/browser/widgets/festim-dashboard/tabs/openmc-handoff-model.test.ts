@@ -29,9 +29,13 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultFestimState } from '../../../../common/festim-state-schema';
 import {
     buildHandoffPreviewRequest,
+    caseMeshSupportsSpatial,
     createHandoffForm,
     createHandoffTallyRow,
+    defaultSpatialUnit,
     previewHasErrors,
+    spatialModeAvailable,
+    spatialOptionsFromForm,
     summarizeHandoffPreview
 } from './openmc-handoff-model';
 
@@ -147,6 +151,98 @@ describe('OpenMC handoff form model', () => {
         form.rows[0].value = '1.5e13';
         const withValue = buildHandoffPreviewRequest(state, form);
         expect(withValue.tallyFilter).toEqual([{ tallyId: 4, score: 'flux', value: 1.5e13 }]);
+    });
+
+    it('defaults to uniform mode with explicit spatial normalization fields', () => {
+        const form = createHandoffForm(handoffState(), { tallyId: 3, score: 'heating' });
+
+        expect(form.mode).toBe('uniform');
+        expect(form.spatialTallyId).toBe('3');
+        expect(form.spatialScore).toBe('heating');
+        expect(form.spatialUnit).toBe('W/m^3');
+        expect(form.spatialSourceRate).toBe('1');
+        expect(form.spatialScale).toBe('1');
+        expect(form.spatialPerVolume).toBe(false);
+        expect(form.spatialMeshTolerance).toBe('1e-6');
+    });
+
+    it('maps spatial mode to explicit options without tally rows or the preset', () => {
+        const state = handoffState();
+        const form = createHandoffForm(state, { tallyId: 6, score: 'flux' });
+        form.mode = 'spatial';
+        form.spatialTallyId = '6';
+        form.spatialScore = 'flux';
+        form.spatialSpeciesId = '2';
+        form.spatialVolumeId = '4';
+        form.spatialSourceRate = '1e18';
+        form.spatialScale = '0.5';
+        form.spatialPerVolume = true;
+        form.spatialUnit = 'atoms/m^3/s';
+        form.spatialMeshTolerance = '1e-5';
+        form.includeTritiumPreset = true;
+        form.rows = [{ ...createHandoffTallyRow('row-1'), tallyId: '6', value: '1.0' }];
+
+        const request = buildHandoffPreviewRequest(state, form, '/workspace/case', '/workspace/case.nuke-festim');
+
+        expect(request.mode).toBe('spatial');
+        expect(request.tallyFilter).toBeUndefined();
+        expect(request.includeTritiumPreset).toBe(false);
+        expect(request.spatial).toEqual({
+            tallyId: 6,
+            score: 'flux',
+            speciesId: 2,
+            volumeId: 4,
+            sourceRate: 1e18,
+            scale: 0.5,
+            perVolume: true,
+            unit: 'atoms/m^3/s',
+            meshTolerance: 1e-5
+        });
+    });
+
+    it('keeps blank spatial numbers out of the request for backend validation', () => {
+        const state = handoffState();
+        const form = createHandoffForm(state);
+        form.mode = 'spatial';
+        form.spatialSourceRate = '';
+        form.spatialScale = '';
+        form.spatialMeshTolerance = '';
+        form.spatialUnit = '';
+
+        const options = spatialOptionsFromForm(form);
+        expect(options).toEqual({ perVolume: false, unit: '' });
+        expect(defaultSpatialUnit('heating')).toBe('W/m^3');
+        expect(defaultSpatialUnit('flux')).toBe('atoms/m^3/s');
+    });
+
+    it('gates spatial availability on an XDMF case, saved project, and mesh tally', () => {
+        const state = handoffState();
+        expect(caseMeshSupportsSpatial(state)).toBe(false);
+        expect(
+            spatialModeAvailable(state, '/workspace/case', [{ id: 1, scores: ['flux'], meshType: 'unstructured', supported: true }])
+        ).toBe(false);
+
+        state.mesh = [{ id: 4, kind: 'xdmf', coordinateSystem: 'cartesian', volumeFile: 'case.xdmf', facetFile: 'case.xdmf' }];
+        const tally = { id: 1, scores: ['flux'], meshType: 'unstructured', supported: true };
+        expect(caseMeshSupportsSpatial(state)).toBe(true);
+        expect(spatialModeAvailable(state, undefined, [tally])).toBe(false);
+        expect(spatialModeAvailable(state, '/workspace/case', [])).toBe(false);
+        expect(spatialModeAvailable(state, '/workspace/case', [{ ...tally, supported: false }])).toBe(false);
+        expect(spatialModeAvailable(state, '/workspace/case', [tally])).toBe(true);
+    });
+
+    it('summarizes a spatial preview with field size and unit', () => {
+        expect(
+            summarizeHandoffPreview({
+                success: true,
+                mode: 'spatial',
+                findings: [],
+                modelPyPatch: '',
+                sourceDescriptors: [{ id: 1, kind: 'particle', spatial: 'checkpoint-field' }],
+                spatial: { requested: true, applied: true, field: { elementCount: 12, unit: 'atoms/m^3/s' } },
+                changedPaths: []
+            })
+        ).toBe('1 spatial source field(s) across 12 mesh elements [atoms/m^3/s]');
     });
 
     it('flags preview errors and summarizes the mapped work', () => {

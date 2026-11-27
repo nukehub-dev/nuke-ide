@@ -46,13 +46,13 @@ import { FestimGuide } from './festim-guide';
 import {
     expressionReferencesTemperature,
     nextId,
-    numberInputValue,
     parseNumberInput,
     type FestimInitialConditionExt,
     type FestimSourceExt
 } from './festim-permeation-state';
 import type { FestimCallableValue, FestimCheckpointImport } from '../../../../common/festim-state-schema';
 import { ValueEditor } from './value-editor';
+import { UnitAwareNumberField } from './units-field';
 import { CheckpointEditor } from './checkpoint-editor';
 
 export interface SourcesIcsTabProps {
@@ -202,223 +202,206 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                     .map((source) => {
                         const valueKind = particleValueKindOf(source);
                         return (
-                            <NukeSection key={source.id} title={`Source ${source.id}`} icon="source">
-                                <div className="festim-card-header">
-                                    <span className="festim-card-title">Particle source</span>
-                                    <Tooltip content={`Remove source ${source.id}.`} position="bottom">
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-icon-button"
-                                            aria-label={`Remove source ${source.id}`}
-                                            onClick={() => removeSource(source.id)}
-                                        >
-                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                        </button>
-                                    </Tooltip>
-                                </div>
-                                <NukeFormRow label="Volume" hint="Volume subdomain the source fills.">
-                                    <NukeSelect
-                                        ariaLabel={`Volume for source ${source.id}`}
-                                        value={source.volumeId !== undefined ? String(source.volumeId) : ''}
-                                        options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
-                                        onChange={(value) =>
-                                            updateSource(source.id, { volumeId: value === '' ? undefined : Number(value) })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow label="Species" hint="Species this source feeds.">
-                                    <NukeSelect
-                                        ariaLabel={`Species for source ${source.id}`}
-                                        value={source.speciesId !== undefined ? String(source.speciesId) : ''}
-                                        options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
-                                        onChange={(value) =>
-                                            updateSource(source.id, { speciesId: value === '' ? undefined : Number(value) })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                <NukeFormRow
-                                    label="Value shape"
-                                    hint="Constant, implantation Gaussian, spatial expression, or species-dependent."
-                                >
-                                    <NukeSelect
-                                        ariaLabel={`Value shape for source ${source.id}`}
-                                        value={valueKind}
-                                        options={[
-                                            { value: 'constant', label: 'Constant' },
-                                            { value: 'implantation', label: 'Implantation Gaussian' },
-                                            { value: 'expression', label: 'Spatial expression (ufl)' },
-                                            { value: 'speciesDependent', label: 'Species-dependent' },
-                                            { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
-                                        ]}
-                                        onChange={(value) => {
-                                            const kind = value as ParticleValueKind;
-                                            if (kind === 'checkpoint') {
-                                                updateSource(source.id, {
-                                                    checkpoint: source.checkpoint ?? defaultCheckpoint(speciesNameOf(source.speciesId))
-                                                });
-                                            } else if (kind === 'implantation') {
-                                                updateSource(source.id, {
-                                                    checkpoint: undefined,
-                                                    implantation: source.implantation ?? { phi: 1e20, rP: 5e-4, sigma: 1e-4 }
-                                                });
-                                            } else if (kind === 'constant') {
-                                                updateSource(source.id, {
-                                                    checkpoint: undefined,
-                                                    implantation: undefined,
-                                                    value: typeof source.value === 'number' ? source.value : 0
-                                                });
-                                            } else if (kind === 'expression') {
-                                                updateSource(source.id, {
-                                                    checkpoint: undefined,
-                                                    implantation: undefined,
-                                                    value:
-                                                        source.value !== undefined && typeof source.value === 'object'
-                                                            ? source.value
-                                                            : { kind: 'callable', expr: '1e20', args: ['x'] }
-                                                });
-                                            } else {
-                                                updateSource(source.id, { checkpoint: undefined, implantation: undefined });
+                            <div className="festim-path-anchor" key={source.id} data-festim-path={`sources.${source.id}`}>
+                                <NukeSection title={`Source ${source.id}`} icon="source">
+                                    <div className="festim-card-header">
+                                        <span className="festim-card-title">Particle source</span>
+                                        <Tooltip content={`Remove source ${source.id}.`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-icon-button"
+                                                aria-label={`Remove source ${source.id}`}
+                                                onClick={() => removeSource(source.id)}
+                                            >
+                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    <NukeFormRow label="Volume" hint="Volume subdomain the source fills.">
+                                        <NukeSelect
+                                            ariaLabel={`Volume for source ${source.id}`}
+                                            value={source.volumeId !== undefined ? String(source.volumeId) : ''}
+                                            options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
+                                            onChange={(value) =>
+                                                updateSource(source.id, { volumeId: value === '' ? undefined : Number(value) })
                                             }
-                                        }}
-                                    />
-                                </NukeFormRow>
-                                {valueKind === 'constant' && (
-                                    <NukeFormRow label="Value (particles/m^3/s)" hint="Constant volumetric source.">
-                                        <input
-                                            aria-label={`Source ${source.id} value`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(typeof source.value === 'number' ? source.value : undefined)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateSource(source.id, { value: parsed });
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow label="Species" hint="Species this source feeds.">
+                                        <NukeSelect
+                                            ariaLabel={`Species for source ${source.id}`}
+                                            value={source.speciesId !== undefined ? String(source.speciesId) : ''}
+                                            options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                            onChange={(value) =>
+                                                updateSource(source.id, { speciesId: value === '' ? undefined : Number(value) })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                    <NukeFormRow
+                                        label="Value shape"
+                                        hint="Constant, implantation Gaussian, spatial expression, or species-dependent."
+                                    >
+                                        <NukeSelect
+                                            ariaLabel={`Value shape for source ${source.id}`}
+                                            value={valueKind}
+                                            options={[
+                                                { value: 'constant', label: 'Constant' },
+                                                { value: 'implantation', label: 'Implantation Gaussian' },
+                                                { value: 'expression', label: 'Spatial expression (ufl)' },
+                                                { value: 'speciesDependent', label: 'Species-dependent' },
+                                                { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
+                                            ]}
+                                            onChange={(value) => {
+                                                const kind = value as ParticleValueKind;
+                                                if (kind === 'checkpoint') {
+                                                    updateSource(source.id, {
+                                                        checkpoint: source.checkpoint ?? defaultCheckpoint(speciesNameOf(source.speciesId))
+                                                    });
+                                                } else if (kind === 'implantation') {
+                                                    updateSource(source.id, {
+                                                        checkpoint: undefined,
+                                                        implantation: source.implantation ?? { phi: 1e20, rP: 5e-4, sigma: 1e-4 }
+                                                    });
+                                                } else if (kind === 'constant') {
+                                                    updateSource(source.id, {
+                                                        checkpoint: undefined,
+                                                        implantation: undefined,
+                                                        value: typeof source.value === 'number' ? source.value : 0
+                                                    });
+                                                } else if (kind === 'expression') {
+                                                    updateSource(source.id, {
+                                                        checkpoint: undefined,
+                                                        implantation: undefined,
+                                                        value:
+                                                            source.value !== undefined && typeof source.value === 'object'
+                                                                ? source.value
+                                                                : { kind: 'callable', expr: '1e20', args: ['x'] }
+                                                    });
+                                                } else {
+                                                    updateSource(source.id, { checkpoint: undefined, implantation: undefined });
                                                 }
                                             }}
                                         />
                                     </NukeFormRow>
-                                )}
-                                {valueKind === 'implantation' && (
-                                    <React.Fragment>
-                                        <NukeFormRow
-                                            label="Fluence phi (m^-2 s^-1)"
-                                            hint="Gaussian source: phi/(sigma sqrt(2 pi)) exp(-((x - Rp)/sigma)^2 / 2), emitted with ufl."
-                                        >
-                                            <input
-                                                aria-label={`Source ${source.id} phi`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(source.implantation?.phi)}
-                                                onChange={(event) => {
-                                                    const parsed = parseNumberInput(event.target.value);
-                                                    if (Number.isFinite(parsed)) {
-                                                        updateSource(source.id, {
-                                                            implantation: {
-                                                                ...(source.implantation ?? { rP: 5e-4, sigma: 1e-4 }),
-                                                                phi: parsed
-                                                            }
-                                                        });
-                                                    }
-                                                }}
-                                            />
-                                        </NukeFormRow>
-                                        <NukeFormRow label="Range Rp (m)" hint="Gaussian centre (projected range).">
-                                            <input
-                                                aria-label={`Source ${source.id} Rp`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(source.implantation?.rP)}
-                                                onChange={(event) => {
-                                                    const parsed = parseNumberInput(event.target.value);
-                                                    if (Number.isFinite(parsed)) {
-                                                        updateSource(source.id, {
-                                                            implantation: {
-                                                                ...(source.implantation ?? { phi: 1e20, sigma: 1e-4 }),
-                                                                rP: parsed
-                                                            }
-                                                        });
-                                                    }
-                                                }}
-                                            />
-                                        </NukeFormRow>
-                                        <NukeFormRow label="Sigma sigma (m)" hint="Gaussian width. Must be positive.">
-                                            <input
-                                                aria-label={`Source ${source.id} sigma`}
-                                                className="theia-input festim-number-input"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={numberInputValue(source.implantation?.sigma)}
-                                                onChange={(event) => {
-                                                    const parsed = parseNumberInput(event.target.value);
-                                                    if (Number.isFinite(parsed)) {
-                                                        updateSource(source.id, {
-                                                            implantation: {
-                                                                ...(source.implantation ?? { phi: 1e20, rP: 5e-4 }),
-                                                                sigma: parsed
-                                                            }
-                                                        });
-                                                    }
-                                                }}
-                                            />
-                                        </NukeFormRow>
-                                        {source.implantation !== undefined && source.implantation.sigma <= 0 && (
-                                            <p className="festim-error">Sigma must be positive.</p>
-                                        )}
-                                    </React.Fragment>
-                                )}
-                                {valueKind === 'expression' && (
-                                    <NukeFormRow
-                                        label="Expression (ufl)"
-                                        hint="Spatial expression over x, t, T. Use ufl operators; numpy callables are rejected."
-                                    >
-                                        <textarea
-                                            aria-label={`Source ${source.id} expression`}
-                                            className="theia-input festim-mono-input"
-                                            rows={3}
-                                            placeholder="1e20 * ufl.exp(-x[0] / 1e-3)"
-                                            value={source.value !== undefined && typeof source.value === 'object' ? source.value.expr : ''}
-                                            onChange={(event) =>
-                                                updateSource(source.id, {
-                                                    value: { kind: 'callable', expr: event.target.value, args: ['x', 't', 'T'] }
-                                                })
-                                            }
+                                    {valueKind === 'constant' && (
+                                        <UnitAwareNumberField
+                                            label="Value"
+                                            ariaLabel={`Source ${source.id} value`}
+                                            quantity="sourceDensity"
+                                            displayUnits={state.displayUnits}
+                                            value={typeof source.value === 'number' ? source.value : undefined}
+                                            hint="Constant volumetric source."
+                                            onChange={(value) => updateSource(source.id, { value })}
                                         />
-                                    </NukeFormRow>
-                                )}
-                                {valueKind === 'speciesDependent' && (
-                                    <SpeciesDependentValueEditor
-                                        label={`Species-dependent value for source ${source.id}`}
-                                        speciesOptions={speciesOptions}
-                                        mapping={source.speciesDependentValue ?? {}}
-                                        onChange={(mapping) => updateSource(source.id, { speciesDependentValue: mapping })}
-                                    />
-                                )}
-                                {valueKind === 'checkpoint' && source.checkpoint !== undefined && (
-                                    <CheckpointEditor
-                                        label={`Source ${source.id} checkpoint`}
-                                        checkpoint={source.checkpoint}
-                                        meshes={state.mesh}
-                                        defaultName={speciesNameOf(source.speciesId)}
-                                        onChange={(checkpoint) => updateSource(source.id, { checkpoint })}
-                                        onClear={() => updateSource(source.id, { checkpoint: undefined })}
-                                        onBrowse={props.onBrowseCheckpoint}
-                                    />
-                                )}
-                                {valueKind === 'checkpoint' &&
-                                    source.checkpoint !== undefined &&
-                                    (source.value !== undefined ||
-                                        source.implantation !== undefined ||
-                                        (source.speciesDependentValue !== undefined &&
-                                            Object.keys(source.speciesDependentValue).length > 0)) && (
-                                        <p className="festim-warning">
-                                            The checkpoint value takes precedence; the stored constant/expression/implantation/species
-                                            mapping is ignored by codegen.
-                                        </p>
                                     )}
-                            </NukeSection>
+                                    {valueKind === 'implantation' && (
+                                        <React.Fragment>
+                                            <UnitAwareNumberField
+                                                label="Fluence phi"
+                                                ariaLabel={`Source ${source.id} phi`}
+                                                quantity="flux"
+                                                displayUnits={state.displayUnits}
+                                                value={source.implantation?.phi}
+                                                hint="Gaussian source: phi/(sigma sqrt(2 pi)) exp(-((x - Rp)/sigma)^2 / 2), emitted with ufl."
+                                                onChange={(value) =>
+                                                    updateSource(source.id, {
+                                                        implantation: {
+                                                            ...(source.implantation ?? { rP: 5e-4, sigma: 1e-4 }),
+                                                            phi: value
+                                                        }
+                                                    })
+                                                }
+                                            />
+                                            <UnitAwareNumberField
+                                                label="Range Rp"
+                                                ariaLabel={`Source ${source.id} Rp`}
+                                                quantity="length"
+                                                displayUnits={state.displayUnits}
+                                                value={source.implantation?.rP}
+                                                hint="Gaussian centre (projected range); stored in metres."
+                                                onChange={(value) =>
+                                                    updateSource(source.id, {
+                                                        implantation: {
+                                                            ...(source.implantation ?? { phi: 1e20, sigma: 1e-4 }),
+                                                            rP: value
+                                                        }
+                                                    })
+                                                }
+                                            />
+                                            <UnitAwareNumberField
+                                                label="Sigma sigma"
+                                                ariaLabel={`Source ${source.id} sigma`}
+                                                quantity="length"
+                                                displayUnits={state.displayUnits}
+                                                value={source.implantation?.sigma}
+                                                hint="Gaussian width; must be positive and is stored in metres."
+                                                onChange={(value) =>
+                                                    updateSource(source.id, {
+                                                        implantation: {
+                                                            ...(source.implantation ?? { phi: 1e20, rP: 5e-4 }),
+                                                            sigma: value
+                                                        }
+                                                    })
+                                                }
+                                            />
+                                            {source.implantation !== undefined && source.implantation.sigma <= 0 && (
+                                                <p className="festim-error">Sigma must be positive.</p>
+                                            )}
+                                        </React.Fragment>
+                                    )}
+                                    {valueKind === 'expression' && (
+                                        <NukeFormRow
+                                            label="Expression (ufl)"
+                                            hint="Spatial expression over x, t, T. Use ufl operators; numpy callables are rejected."
+                                        >
+                                            <textarea
+                                                aria-label={`Source ${source.id} expression`}
+                                                className="theia-input festim-mono-input"
+                                                rows={3}
+                                                placeholder="1e20 * ufl.exp(-x[0] / 1e-3)"
+                                                value={
+                                                    source.value !== undefined && typeof source.value === 'object' ? source.value.expr : ''
+                                                }
+                                                onChange={(event) =>
+                                                    updateSource(source.id, {
+                                                        value: { kind: 'callable', expr: event.target.value, args: ['x', 't', 'T'] }
+                                                    })
+                                                }
+                                            />
+                                        </NukeFormRow>
+                                    )}
+                                    {valueKind === 'speciesDependent' && (
+                                        <SpeciesDependentValueEditor
+                                            label={`Species-dependent value for source ${source.id}`}
+                                            speciesOptions={speciesOptions}
+                                            mapping={source.speciesDependentValue ?? {}}
+                                            onChange={(mapping) => updateSource(source.id, { speciesDependentValue: mapping })}
+                                        />
+                                    )}
+                                    {valueKind === 'checkpoint' && source.checkpoint !== undefined && (
+                                        <CheckpointEditor
+                                            label={`Source ${source.id} checkpoint`}
+                                            checkpoint={source.checkpoint}
+                                            meshes={state.mesh}
+                                            defaultName={speciesNameOf(source.speciesId)}
+                                            onChange={(checkpoint) => updateSource(source.id, { checkpoint })}
+                                            onClear={() => updateSource(source.id, { checkpoint: undefined })}
+                                            onBrowse={props.onBrowseCheckpoint}
+                                        />
+                                    )}
+                                    {valueKind === 'checkpoint' &&
+                                        source.checkpoint !== undefined &&
+                                        (source.value !== undefined ||
+                                            source.implantation !== undefined ||
+                                            (source.speciesDependentValue !== undefined &&
+                                                Object.keys(source.speciesDependentValue).length > 0)) && (
+                                            <p className="festim-warning">
+                                                The checkpoint value takes precedence; the stored constant/expression/implantation/species
+                                                mapping is ignored by codegen.
+                                            </p>
+                                        )}
+                                </NukeSection>
+                            </div>
                         );
                     })}
                 <div className="festim-inline-controls">
@@ -449,48 +432,53 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                 ? 'Heat sources reject temperature-dependent values; remove the T reference.'
                                 : undefined;
                         return (
-                            <NukeSection key={source.id} title={`Heat source ${source.id}`} icon="flame">
-                                <div className="festim-card-header">
-                                    <span className="festim-card-title">Heat source</span>
-                                    <Tooltip content={`Remove heat source ${source.id}.`} position="bottom">
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-icon-button"
-                                            aria-label={`Remove heat source ${source.id}`}
-                                            onClick={() => removeSource(source.id)}
-                                        >
-                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                        </button>
-                                    </Tooltip>
-                                </div>
-                                <NukeFormRow label="Volume" hint="Volume subdomain the source fills.">
-                                    <NukeSelect
-                                        ariaLabel={`Volume for heat source ${source.id}`}
-                                        value={source.volumeId !== undefined ? String(source.volumeId) : ''}
-                                        options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
-                                        onChange={(value) =>
-                                            updateSource(source.id, { volumeId: value === '' ? undefined : Number(value) })
+                            <div className="festim-path-anchor" key={source.id} data-festim-path={`sources.${source.id}`}>
+                                <NukeSection title={`Heat source ${source.id}`} icon="flame">
+                                    <div className="festim-card-header">
+                                        <span className="festim-card-title">Heat source</span>
+                                        <Tooltip content={`Remove heat source ${source.id}.`} position="bottom">
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-icon-button"
+                                                aria-label={`Remove heat source ${source.id}`}
+                                                onClick={() => removeSource(source.id)}
+                                            >
+                                                <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                            </button>
+                                        </Tooltip>
+                                    </div>
+                                    <NukeFormRow label="Volume" hint="Volume subdomain the source fills.">
+                                        <NukeSelect
+                                            ariaLabel={`Volume for heat source ${source.id}`}
+                                            value={source.volumeId !== undefined ? String(source.volumeId) : ''}
+                                            options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
+                                            onChange={(value) =>
+                                                updateSource(source.id, { volumeId: value === '' ? undefined : Number(value) })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                    <ValueEditor
+                                        label="Heat value"
+                                        ariaLabel="Heat value (W/m^3)"
+                                        quantity="heatSourceDensity"
+                                        displayUnits={state.displayUnits}
+                                        unit="Constant, spatial expression over x and t, or a checkpoint import. T references are rejected."
+                                        value={source.value ?? 0}
+                                        onChange={(value) => updateSource(source.id, { value })}
+                                        allowSpatial
+                                        allowCheckpoint
+                                        checkpoint={source.checkpoint}
+                                        onCheckpointChange={(checkpoint, value) =>
+                                            updateSource(source.id, value === undefined ? { checkpoint } : { checkpoint, value })
                                         }
+                                        meshes={state.mesh}
+                                        checkpointDefaultName="f"
+                                        onBrowseCheckpoint={props.onBrowseCheckpoint}
+                                        callableArgs="x, t"
                                     />
-                                </NukeFormRow>
-                                <ValueEditor
-                                    label="Heat value (W/m^3)"
-                                    unit="Constant, spatial expression over x and t, or a checkpoint import. T references are rejected."
-                                    value={source.value ?? 0}
-                                    onChange={(value) => updateSource(source.id, { value })}
-                                    allowSpatial
-                                    allowCheckpoint
-                                    checkpoint={source.checkpoint}
-                                    onCheckpointChange={(checkpoint, value) =>
-                                        updateSource(source.id, value === undefined ? { checkpoint } : { checkpoint, value })
-                                    }
-                                    meshes={state.mesh}
-                                    checkpointDefaultName="f"
-                                    onBrowseCheckpoint={props.onBrowseCheckpoint}
-                                    callableArgs="x, t"
-                                />
-                                {temperatureError !== undefined && <p className="festim-error">{temperatureError}</p>}
-                            </NukeSection>
+                                    {temperatureError !== undefined && <p className="festim-error">{temperatureError}</p>}
+                                </NukeSection>
+                            </div>
                         );
                     })}
                 <div className="festim-inline-controls">
@@ -522,175 +510,170 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                 ? 'expression'
                                 : 'constant';
                     return (
-                        <NukeSection key={condition.id} title={`IC ${condition.id}`} icon="clock">
-                            <div className="festim-card-header">
-                                <span className="festim-card-title">{condition.kind}</span>
-                                <Tooltip content={`Remove initial condition ${condition.id}.`} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove initial condition ${condition.id}`}
-                                        onClick={() => removeInitialCondition(condition.id)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            <NukeFormRow label="Kind" hint="Concentration or temperature.">
-                                <NukeSelect
-                                    ariaLabel={`IC kind ${condition.id}`}
-                                    value={condition.kind}
-                                    options={[
-                                        { value: 'concentration', label: 'Concentration (atoms/m^3)' },
-                                        { value: 'temperature', label: 'Temperature (K)' }
-                                    ]}
-                                    onChange={(value) =>
-                                        updateInitialCondition(condition.id, { kind: value as FestimInitialConditionExt['kind'] })
-                                    }
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Volume" hint="Volume this condition initializes.">
-                                <NukeSelect
-                                    ariaLabel={`Volume for IC ${condition.id}`}
-                                    value={condition.volumeId !== undefined ? String(condition.volumeId) : ''}
-                                    options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
-                                    onChange={(value) =>
-                                        updateInitialCondition(condition.id, { volumeId: value === '' ? undefined : Number(value) })
-                                    }
-                                />
-                            </NukeFormRow>
-                            {condition.kind === 'concentration' && (
-                                <NukeFormRow label="Species" hint="Species this condition initializes.">
+                        <div className="festim-path-anchor" key={condition.id} data-festim-path={`initialConditions.${condition.id}`}>
+                            <NukeSection title={`IC ${condition.id}`} icon="clock">
+                                <div className="festim-card-header">
+                                    <span className="festim-card-title">{condition.kind}</span>
+                                    <Tooltip content={`Remove initial condition ${condition.id}.`} position="bottom">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove initial condition ${condition.id}`}
+                                            onClick={() => removeInitialCondition(condition.id)}
+                                        >
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                                <NukeFormRow label="Kind" hint="Concentration or temperature.">
                                     <NukeSelect
-                                        ariaLabel={`Species for IC ${condition.id}`}
-                                        value={condition.speciesId !== undefined ? String(condition.speciesId) : ''}
-                                        options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                        ariaLabel={`IC kind ${condition.id}`}
+                                        value={condition.kind}
+                                        options={[
+                                            { value: 'concentration', label: 'Concentration (atoms/m^3)' },
+                                            { value: 'temperature', label: 'Temperature (K)' }
+                                        ]}
                                         onChange={(value) =>
-                                            updateInitialCondition(condition.id, {
-                                                speciesId: value === '' ? undefined : Number(value)
-                                            })
+                                            updateInitialCondition(condition.id, { kind: value as FestimInitialConditionExt['kind'] })
                                         }
                                     />
                                 </NukeFormRow>
-                            )}
-                            <NukeFormRow
-                                label="Value source"
-                                hint="One source is active: constant, spatial expression, species-dependent (concentration), or checkpoint."
-                            >
-                                <NukeSelect
-                                    ariaLabel={`Value shape for IC ${condition.id}`}
-                                    value={valueKind}
-                                    options={[
-                                        { value: 'constant', label: 'Constant' },
-                                        { value: 'expression', label: 'Spatial expression (ufl)' },
-                                        ...(condition.kind === 'concentration'
-                                            ? [{ value: 'speciesDependent', label: 'Species-dependent' }]
-                                            : []),
-                                        { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
-                                    ]}
-                                    onChange={(value) => {
-                                        if (value === 'checkpoint') {
-                                            updateInitialCondition(condition.id, {
-                                                checkpoint:
-                                                    condition.checkpoint ??
-                                                    defaultCheckpoint(
-                                                        condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)
-                                                    )
-                                            });
-                                        } else if (value === 'expression') {
-                                            updateInitialCondition(condition.id, {
-                                                checkpoint: undefined,
-                                                value:
-                                                    condition.value !== undefined && typeof condition.value === 'object'
-                                                        ? condition.value
-                                                        : { kind: 'callable', expr: '1e20', args: ['x'] }
-                                            });
-                                        } else if (value === 'constant') {
-                                            updateInitialCondition(condition.id, {
-                                                checkpoint: undefined,
-                                                value: typeof condition.value === 'number' ? condition.value : 0
-                                            });
-                                        } else {
-                                            updateInitialCondition(condition.id, { checkpoint: undefined });
+                                <NukeFormRow label="Volume" hint="Volume this condition initializes.">
+                                    <NukeSelect
+                                        ariaLabel={`Volume for IC ${condition.id}`}
+                                        value={condition.volumeId !== undefined ? String(condition.volumeId) : ''}
+                                        options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
+                                        onChange={(value) =>
+                                            updateInitialCondition(condition.id, { volumeId: value === '' ? undefined : Number(value) })
                                         }
-                                    }}
-                                />
-                            </NukeFormRow>
-                            {valueKind === 'constant' && (
+                                    />
+                                </NukeFormRow>
+                                {condition.kind === 'concentration' && (
+                                    <NukeFormRow label="Species" hint="Species this condition initializes.">
+                                        <NukeSelect
+                                            ariaLabel={`Species for IC ${condition.id}`}
+                                            value={condition.speciesId !== undefined ? String(condition.speciesId) : ''}
+                                            options={[{ value: '', label: 'Select species...' }, ...speciesOptions]}
+                                            onChange={(value) =>
+                                                updateInitialCondition(condition.id, {
+                                                    speciesId: value === '' ? undefined : Number(value)
+                                                })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                )}
                                 <NukeFormRow
-                                    label={condition.kind === 'temperature' ? 'Value (K)' : 'Value (atoms/m^3)'}
-                                    hint="Constant initial value."
+                                    label="Value source"
+                                    hint="One source is active: constant, spatial expression, species-dependent (concentration), or checkpoint."
                                 >
-                                    <input
-                                        aria-label={`IC ${condition.id} value`}
-                                        className="theia-input festim-number-input"
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={numberInputValue(typeof condition.value === 'number' ? condition.value : undefined)}
-                                        onChange={(event) => {
-                                            const parsed = parseNumberInput(event.target.value);
-                                            if (Number.isFinite(parsed)) {
-                                                updateInitialCondition(condition.id, { value: parsed });
+                                    <NukeSelect
+                                        ariaLabel={`Value shape for IC ${condition.id}`}
+                                        value={valueKind}
+                                        options={[
+                                            { value: 'constant', label: 'Constant' },
+                                            { value: 'expression', label: 'Spatial expression (ufl)' },
+                                            ...(condition.kind === 'concentration'
+                                                ? [{ value: 'speciesDependent', label: 'Species-dependent' }]
+                                                : []),
+                                            { value: 'checkpoint', label: 'Checkpoint import (read_function_from_file)' }
+                                        ]}
+                                        onChange={(value) => {
+                                            if (value === 'checkpoint') {
+                                                updateInitialCondition(condition.id, {
+                                                    checkpoint:
+                                                        condition.checkpoint ??
+                                                        defaultCheckpoint(
+                                                            condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)
+                                                        )
+                                                });
+                                            } else if (value === 'expression') {
+                                                updateInitialCondition(condition.id, {
+                                                    checkpoint: undefined,
+                                                    value:
+                                                        condition.value !== undefined && typeof condition.value === 'object'
+                                                            ? condition.value
+                                                            : { kind: 'callable', expr: '1e20', args: ['x'] }
+                                                });
+                                            } else if (value === 'constant') {
+                                                updateInitialCondition(condition.id, {
+                                                    checkpoint: undefined,
+                                                    value: typeof condition.value === 'number' ? condition.value : 0
+                                                });
+                                            } else {
+                                                updateInitialCondition(condition.id, { checkpoint: undefined });
                                             }
                                         }}
                                     />
                                 </NukeFormRow>
-                            )}
-                            {valueKind === 'expression' && (
-                                <NukeFormRow
-                                    label="Expression (ufl)"
-                                    hint={
-                                        condition.kind === 'temperature'
-                                            ? 'Callable over x only; t in the argument is rejected.'
-                                            : 'Callable over x or T only; t in the argument is rejected.'
-                                    }
-                                >
-                                    <textarea
-                                        aria-label={`IC ${condition.id} expression`}
-                                        className="theia-input festim-mono-input"
-                                        rows={3}
-                                        placeholder="1e20 * (1 - x[0] / 0.001)"
-                                        value={
-                                            condition.value !== undefined && typeof condition.value === 'object' ? condition.value.expr : ''
-                                        }
-                                        onChange={(event) =>
-                                            updateInitialCondition(condition.id, {
-                                                value: { kind: 'callable', expr: event.target.value, args: ['x'] }
-                                            })
-                                        }
+                                {valueKind === 'constant' && (
+                                    <UnitAwareNumberField
+                                        label="Value"
+                                        ariaLabel={`IC ${condition.id} value`}
+                                        quantity={condition.kind === 'temperature' ? 'temperature' : 'concentration'}
+                                        displayUnits={state.displayUnits}
+                                        value={typeof condition.value === 'number' ? condition.value : undefined}
+                                        hint="Constant initial value."
+                                        onChange={(value) => updateInitialCondition(condition.id, { value })}
                                     />
-                                </NukeFormRow>
-                            )}
-                            {valueKind === 'speciesDependent' && (
-                                <SpeciesDependentValueEditor
-                                    label={`Species-dependent value for IC ${condition.id}`}
-                                    speciesOptions={speciesOptions}
-                                    mapping={condition.speciesDependentValue ?? {}}
-                                    onChange={(mapping) => updateInitialCondition(condition.id, { speciesDependentValue: mapping })}
-                                />
-                            )}
-                            {valueKind === 'checkpoint' && condition.checkpoint !== undefined && (
-                                <CheckpointEditor
-                                    label={`IC ${condition.id} checkpoint`}
-                                    checkpoint={condition.checkpoint}
-                                    meshes={state.mesh}
-                                    defaultName={condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)}
-                                    onChange={(checkpoint) => updateInitialCondition(condition.id, { checkpoint })}
-                                    onClear={() => updateInitialCondition(condition.id, { checkpoint: undefined })}
-                                    onBrowse={props.onBrowseCheckpoint}
-                                />
-                            )}
-                            {valueKind === 'checkpoint' &&
-                                condition.checkpoint !== undefined &&
-                                (condition.value !== undefined ||
-                                    (condition.speciesDependentValue !== undefined &&
-                                        Object.keys(condition.speciesDependentValue).length > 0)) && (
-                                    <p className="festim-warning">
-                                        The checkpoint value takes precedence; keep exactly one value source. The stored value/expression is
-                                        ignored by codegen.
-                                    </p>
                                 )}
-                        </NukeSection>
+                                {valueKind === 'expression' && (
+                                    <NukeFormRow
+                                        label="Expression (ufl)"
+                                        hint={
+                                            condition.kind === 'temperature'
+                                                ? 'Callable over x only; t in the argument is rejected.'
+                                                : 'Callable over x or T only; t in the argument is rejected.'
+                                        }
+                                    >
+                                        <textarea
+                                            aria-label={`IC ${condition.id} expression`}
+                                            className="theia-input festim-mono-input"
+                                            rows={3}
+                                            placeholder="1e20 * (1 - x[0] / 0.001)"
+                                            value={
+                                                condition.value !== undefined && typeof condition.value === 'object'
+                                                    ? condition.value.expr
+                                                    : ''
+                                            }
+                                            onChange={(event) =>
+                                                updateInitialCondition(condition.id, {
+                                                    value: { kind: 'callable', expr: event.target.value, args: ['x'] }
+                                                })
+                                            }
+                                        />
+                                    </NukeFormRow>
+                                )}
+                                {valueKind === 'speciesDependent' && (
+                                    <SpeciesDependentValueEditor
+                                        label={`Species-dependent value for IC ${condition.id}`}
+                                        speciesOptions={speciesOptions}
+                                        mapping={condition.speciesDependentValue ?? {}}
+                                        onChange={(mapping) => updateInitialCondition(condition.id, { speciesDependentValue: mapping })}
+                                    />
+                                )}
+                                {valueKind === 'checkpoint' && condition.checkpoint !== undefined && (
+                                    <CheckpointEditor
+                                        label={`IC ${condition.id} checkpoint`}
+                                        checkpoint={condition.checkpoint}
+                                        meshes={state.mesh}
+                                        defaultName={condition.kind === 'temperature' ? 'f' : speciesNameOf(condition.speciesId)}
+                                        onChange={(checkpoint) => updateInitialCondition(condition.id, { checkpoint })}
+                                        onClear={() => updateInitialCondition(condition.id, { checkpoint: undefined })}
+                                        onBrowse={props.onBrowseCheckpoint}
+                                    />
+                                )}
+                                {valueKind === 'checkpoint' &&
+                                    condition.checkpoint !== undefined &&
+                                    (condition.value !== undefined ||
+                                        (condition.speciesDependentValue !== undefined &&
+                                            Object.keys(condition.speciesDependentValue).length > 0)) && (
+                                        <p className="festim-warning">
+                                            The checkpoint value takes precedence; keep exactly one value source. The stored
+                                            value/expression is ignored by codegen.
+                                        </p>
+                                    )}
+                            </NukeSection>
+                        </div>
                     );
                 })}
                 <div className="festim-inline-controls">
@@ -771,6 +754,9 @@ function SpeciesDependentValueEditor(props: {
                     />
                 </div>
             </NukeFormRow>
+            <p className="festim-hint">
+                Species-dependent maps have no single numeric unit: values stay in SI/canonical units with no display conversion.
+            </p>
             <Tooltip content="Add a species-dependent value." position="bottom">
                 <button
                     type="button"

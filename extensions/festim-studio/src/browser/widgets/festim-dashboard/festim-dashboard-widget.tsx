@@ -48,6 +48,7 @@ import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { URI } from '@theia/core/lib/common/uri';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
@@ -75,6 +76,7 @@ import { FestimStateManager } from '../../festim-state-manager';
 import { FestimEnvironmentService } from '../../festim-environment-service';
 import { FestimFrontendService } from '../../festim-frontend-service';
 import { FESTIM_DASHBOARD_TABS, FestimDashboardTabId } from './tabs/tab-registry';
+import { FestimFindingTarget, FestimTabBadgeCount, badgeCounts } from './tabs/validation-navigation';
 import { MeshTab } from './tabs/mesh-tab';
 import { MaterialsTab } from './tabs/materials-tab';
 import { SpeciesReactionsTab } from './tabs/species-reactions-tab';
@@ -95,6 +97,49 @@ import '../../icons/festim-icon-classes.css';
 import '../shared/festim-widget.css';
 import './festim-dashboard.css';
 import '../new-project/new-project.css';
+
+/** Compact badge text; very large counts stay inside the reserved pill width. */
+function formatTabBadgeCount(count: number): string {
+    return count > 99 ? '99+' : String(count);
+}
+
+/** Internal nuke-cad command id (string only: FESTIM never imports nuke-cad). */
+const NUKE_CAD_SELECT_REGIONS_COMMAND = 'nuke.cad.selectRegions';
+
+/** Result shape of the internal nuke-cad selection command. */
+interface FestimCadSelectRegionsResult {
+    success: boolean;
+    selected?: number[];
+    error?: string;
+}
+
+/** File URI for a persisted CAD source path (also accepts an explicit file/scheme URI). */
+function cadSourceUri(source: string): URI {
+    return /^file:/i.test(source) || /^[a-z][a-z0-9+.-]*:\/\//i.test(source) ? new URI(source) : FileUri.create(source);
+}
+
+/** Accessible tab name that keeps the visible label and appends the finding counts. */
+function tabFindingSummary(counts: FestimTabBadgeCount): string {
+    const parts: string[] = [];
+    if (counts.errors > 0) {
+        parts.push(`${counts.errors} error${counts.errors === 1 ? '' : 's'}`);
+    }
+    if (counts.warnings > 0) {
+        parts.push(`${counts.warnings} warning${counts.warnings === 1 ? '' : 's'}`);
+    }
+    return parts.join(', ');
+}
+
+function tabAccessibleLabel(label: string, counts: FestimTabBadgeCount): string {
+    const summary = tabFindingSummary(counts);
+    return summary.length > 0 ? `${label}, ${summary}` : label;
+}
+
+/** Tooltip text that explains why the tab is badged. */
+function tabBadgeTooltip(label: string, counts: FestimTabBadgeCount): string {
+    const summary = tabFindingSummary(counts);
+    return summary.length > 0 ? `${label} — ${summary}` : label;
+}
 
 @injectable()
 export class FestimDashboardWidget extends ReactWidget {
@@ -159,12 +204,22 @@ export class FestimDashboardWidget extends ReactWidget {
     private projectDescriptionDraft = '';
     /** Whether a FESTIM job is running; header actions sync to it. */
     private runActive = false;
+    /** Whether Results owns an in-memory queue; keeps the tab mounted across switches. */
+    private queueActive = false;
     /** Signature of the validation findings the user dismissed; a different signature re-shows the banner. */
     private dismissedFindingsSignature?: string;
     /** Scroll container for tab content; switching tabs resets it to the top. */
     private readonly tabContentRef = React.createRef<HTMLDivElement>();
     /** Results tab handle used by the tab-bar toolbar commands. */
     private readonly resultsRef = React.createRef<ResultsTabHandle>();
+    /** Finding target applied after the next render; cleared once focus lands. */
+    private pendingFindingFocus?: FestimFindingTarget;
+    /** Cached CAD-source existence check; keyed by the persisted source string. */
+    private cadSourceCheck?: { source: string; exists: boolean };
+    /** Source currently being probed (deduplicates edits while the probe runs). */
+    private cadSourcePending?: string;
+    /** Invalidate late file probes when the source or project changes. */
+    private cadSourceCheckGeneration = 0;
 
     constructor() {
         super();
@@ -223,6 +278,87 @@ export class FestimDashboardWidget extends ReactWidget {
                   }`;
         if (this.title.label !== label) {
             this.title.label = label;
+        }
+        this.ensureCadSourceChecked(this.stateManager.getState().cadSource);
+    }
+
+    /**
+     * Probe the persisted CAD source once per source string. A missing file
+     * disables Show in CAD instead of letting a stale path reach the CAD open
+     * handler; a late probe after a project switch is discarded.
+     */
+    private ensureCadSourceChecked(source: string | undefined): void {
+        const normalized = source?.trim();
+        if (normalized === undefined || normalized.length === 0) {
+            this.cadSourceCheckGeneration += 1;
+            this.cadSourceCheck = undefined;
+            this.cadSourcePending = undefined;
+            return;
+        }
+        if (this.cadSourceCheck?.source === normalized || this.cadSourcePending === normalized) {
+            return;
+        }
+        const generation = ++this.cadSourceCheckGeneration;
+        this.cadSourceCheck = undefined;
+        this.cadSourcePending = normalized;
+        const settle = (exists: boolean): void => {
+            if (generation !== this.cadSourceCheckGeneration || this.isDisposed) {
+                return;
+            }
+            this.cadSourcePending = undefined;
+            this.cadSourceCheck = { source: normalized, exists };
+            this.update();
+        };
+        void this.fileService.exists(cadSourceUri(normalized)).then(settle, () => settle(false));
+    }
+
+    /** Whether the persisted CAD source exists (`undefined` while the probe runs). */
+    private cadSourceExists(source: string | undefined): boolean | undefined {
+        const normalized = source?.trim();
+        if (normalized === undefined || normalized.length === 0) {
+            return false;
+        }
+        return this.cadSourceCheck?.source === normalized ? this.cadSourceCheck.exists : undefined;
+    }
+
+    /**
+     * Select the mapped CAD bodies for a coverage row. The command lives in
+     * nuke-cad; FESTIM only knows its id and arguments, so the action degrades
+     * cleanly when CAD is excluded from the build.
+     */
+    public async showCadSelection(selectors: readonly string[]): Promise<void> {
+        const source = this.stateManager.getState().cadSource?.trim();
+        if (source === undefined || source.length === 0) {
+            await this.messageService.warn('Open the source CAD document to enable Show in CAD.', { timeout: 5000 });
+            return;
+        }
+        if (this.commands.getCommand(NUKE_CAD_SELECT_REGIONS_COMMAND) === undefined) {
+            await this.messageService.warn('CAD is not part of this build.', { timeout: 5000 });
+            return;
+        }
+        try {
+            const result = await this.commands.executeCommand<FestimCadSelectRegionsResult | undefined>(NUKE_CAD_SELECT_REGIONS_COMMAND, {
+                selectors: [...selectors],
+                uri: source
+            });
+            if (result === undefined) {
+                await this.messageService.warn('The CAD selection command did not respond.', { timeout: 5000 });
+                return;
+            }
+            if (result.success !== true) {
+                await this.messageService.warn(`Could not show the region in CAD: ${result.error ?? 'unknown reason'}.`, { timeout: 6000 });
+                return;
+            }
+            if (result.selected !== undefined && result.selected.length > 0) {
+                const name = source.split(/[\\/]/).pop() ?? source;
+                await this.messageService.info(
+                    `Selected ${result.selected.length} CAD solid${result.selected.length === 1 ? '' : 's'} in ${name}.`,
+                    { timeout: 4000 }
+                );
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Could not show the region in CAD: ${message}`, { timeout: 6000 });
         }
     }
 
@@ -364,9 +500,67 @@ export class FestimDashboardWidget extends ReactWidget {
 
     /** Activate one dashboard tab. */
     public showTab(tabId: FestimDashboardTabId): void {
+        this.pendingFindingFocus = undefined;
         this.activeTab = tabId;
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /**
+     * Activate the owning tab, scroll to the finding's card, and focus its first
+     * editable control. Missing anchors fall back to the top of the tab content;
+     * navigation never throws on stale validation paths.
+     * @param target - Tab and optional `data-festim-path` anchor from the navigation model.
+     */
+    public focusFinding(target: FestimFindingTarget): void {
+        this.activeTab = target.tabId;
+        this.pendingFindingFocus = target;
+        this.update();
+        window.requestAnimationFrame(() => this.applyPendingFindingFocus());
+    }
+
+    /** Apply the queued finding focus after React has rendered the target tab. */
+    private applyPendingFindingFocus(): void {
+        const pending = this.pendingFindingFocus;
+        this.pendingFindingFocus = undefined;
+        if (pending === undefined || this.isDisposed) {
+            return;
+        }
+        const root = this.node;
+        const focusPath = pending.focusPath?.trim();
+        let anchor: HTMLElement | null = null;
+        if (focusPath !== undefined && focusPath.length > 0) {
+            anchor = this.findPathAnchor(root, focusPath);
+        }
+        if (anchor !== null) {
+            anchor.scrollIntoView({ block: 'center' });
+            // Prefer a real editable control; card headers often start with a
+            // destructive icon button, which must not receive Enter first.
+            const control = anchor.querySelector<HTMLElement>('input, textarea, select') ?? anchor.querySelector<HTMLElement>('button');
+            if (control !== null) {
+                control.focus({ preventScroll: true });
+            }
+            return;
+        }
+        this.tabContentRef.current?.scrollTo({ top: 0 });
+    }
+
+    /** Find the element carrying an exact `data-festim-path` value. */
+    private findPathAnchor(root: HTMLElement, focusPath: string): HTMLElement | null {
+        try {
+            return root.querySelector<HTMLElement>(`[data-festim-path="${this.escapeSelectorValue(focusPath)}"]`);
+        } catch {
+            return null;
+        }
+    }
+
+    /** Escape a data-attribute value for use inside a CSS attribute selector. */
+    private escapeSelectorValue(value: string): string {
+        const css = globalThis.CSS;
+        if (css !== undefined && typeof css.escape === 'function') {
+            return css.escape(value);
+        }
+        return value.replace(/["\\]/g, '\\$&');
     }
 
     /**
@@ -777,6 +971,7 @@ export class FestimDashboardWidget extends ReactWidget {
         const hasProject = this.stateManager.hasProject || activeCasePath !== undefined;
         const state = this.stateManager.getState();
         const validation = hasProject ? validateFestimState(state) : undefined;
+        const tabBadges = badgeCounts(validation?.issues ?? []);
         const projectDirectory = this.stateManager.projectPath !== undefined ? path.dirname(this.stateManager.projectPath) : undefined;
 
         return (
@@ -1002,20 +1197,33 @@ export class FestimDashboardWidget extends ReactWidget {
                 ) : (
                     <React.Fragment>
                         <div className="festim-tab-bar" role="tablist" aria-label="FESTIM dashboard tabs">
-                            {FESTIM_DASHBOARD_TABS.map((tab) => (
-                                <Tooltip key={tab.id} content={tab.label} position="bottom">
-                                    <button
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={this.activeTab === tab.id}
-                                        className={`festim-tab tab-button${this.activeTab === tab.id ? ' is-active' : ''}`}
-                                        onClick={() => this.showTab(tab.id)}
-                                    >
-                                        <i className={`codicon codicon-${tab.icon}`} aria-hidden="true" />
-                                        <span className="festim-tab-label tab-label">{tab.label}</span>
-                                    </button>
-                                </Tooltip>
-                            ))}
+                            {FESTIM_DASHBOARD_TABS.map((tab) => {
+                                const counts = tabBadges[tab.id];
+                                const badgeCount = counts.errors > 0 ? counts.errors : counts.warnings;
+                                return (
+                                    <Tooltip key={tab.id} content={tabBadgeTooltip(tab.label, counts)} position="bottom">
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={this.activeTab === tab.id}
+                                            aria-label={tabAccessibleLabel(tab.label, counts)}
+                                            className={`festim-tab tab-button${this.activeTab === tab.id ? ' is-active' : ''}`}
+                                            onClick={() => this.showTab(tab.id)}
+                                        >
+                                            <i className={`codicon codicon-${tab.icon}`} aria-hidden="true" />
+                                            <span className="festim-tab-label tab-label">{tab.label}</span>
+                                            {badgeCount > 0 && (
+                                                <span
+                                                    className={`festim-tab-badge${counts.errors > 0 ? ' error' : ' warning'}`}
+                                                    aria-hidden="true"
+                                                >
+                                                    {formatTabBadgeCount(badgeCount)}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </Tooltip>
+                                );
+                            })}
                         </div>
                         <div
                             className="festim-content festim-tab-content"
@@ -1030,6 +1238,10 @@ export class FestimDashboardWidget extends ReactWidget {
                                     onChange={(next) => this.commitState(next)}
                                     onMeshActiveCad={() => void this.meshActiveCadDocument()}
                                     onImportCadMesh={() => void this.importCadMeshFile()}
+                                    onNavigateToFinding={(target) => this.focusFinding(target)}
+                                    onShowInCad={(selectors) => void this.showCadSelection(selectors)}
+                                    cadSelectRegionsAvailable={this.commands.getCommand(NUKE_CAD_SELECT_REGIONS_COMMAND) !== undefined}
+                                    cadSourceExists={this.cadSourceExists(state.cadSource)}
                                 />
                             )}
                             {this.activeTab === 'materials' && <MaterialsTab state={state} onChange={(next) => this.commitState(next)} />}
@@ -1060,7 +1272,7 @@ export class FestimDashboardWidget extends ReactWidget {
                             {this.activeTab === 'manifolds' && <ManifoldsTab state={state} onChange={(next) => this.commitState(next)} />}
                             {this.activeTab === 'settings' && <SettingsTab state={state} onChange={(next) => this.commitState(next)} />}
                             {this.activeTab === 'exports' && <ExportsTab state={state} onChange={(next) => this.commitState(next)} />}
-                            {this.activeTab === 'results' || this.runActive ? (
+                            {this.activeTab === 'results' || this.runActive || this.queueActive ? (
                                 <div
                                     className={`festim-results-slot${this.activeTab === 'results' ? '' : ' is-hidden'}`}
                                     aria-hidden={this.activeTab !== 'results'}
@@ -1073,6 +1285,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                         onJumpToTab={(tabId) => {
                                             this.showTab(tabId as FestimDashboardTabId);
                                         }}
+                                        onNavigateToFinding={(target) => this.focusFinding(target)}
                                         onSaveProject={() => this.saveProject()}
                                         onSaveProjectForRun={() => this.saveProjectForRun()}
                                         environmentService={this.environmentService}
@@ -1081,6 +1294,12 @@ export class FestimDashboardWidget extends ReactWidget {
                                         onRunningChange={(running) => {
                                             this.runActive = running;
                                             this.update();
+                                        }}
+                                        onQueueActiveChange={(active) => {
+                                            if (this.queueActive !== active) {
+                                                this.queueActive = active;
+                                                this.update();
+                                            }
                                         }}
                                         onOpenArtifact={(file) => void this.openArtifact(file)}
                                         onBrowseCheckpoint={() => this.browseCheckpointFile()}

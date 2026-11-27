@@ -132,7 +132,7 @@ def test_preview_checkpoint_mesh_mismatch_errors() -> None:
 
 
 def test_preview_mesh_filter_is_info_not_spatial() -> None:
-    """Mesh-filter tallies keep the uniform mean and note the .h5 follow-up."""
+    """Uniform mesh-filter tallies keep the mean and point at the spatial mode."""
     request = {
         "state": _handoff_state(),
         "tallies": [
@@ -142,12 +142,21 @@ def test_preview_mesh_filter_is_info_not_spatial() -> None:
                 "scores": ["flux"],
                 "mean": [1.0],
                 "filters": [{"type": "mesh"}],
+                "mesh": {
+                    "type": "regular",
+                    "id": 2,
+                    "nElements": 1,
+                    "bounds": [[0, 0, 0], [1, 1, 1]],
+                },
             }
         ],
     }
     result = openmc_handoff.preview_handoff(request)
     assert result["success"] is True
-    assert any(".h5" in message for message in _messages(result))
+    assert result["mode"] == "uniform"
+    assert any("Spatial (same mesh)" in message for message in _messages(result))
+    assert result["meshTallies"][0]["meshType"] == "regular"
+    assert result["meshTallies"][0]["supported"] is False
     descriptors = result["sourceDescriptors"]
     for descriptor in descriptors:
         assert descriptor["spatial"] == "uniform-per-volume"
@@ -296,6 +305,353 @@ def test_cli_apply(tmp_path: Path) -> None:
     assert parsed["success"] is True
     assert len(parsed["changedPaths"]) == 2
     assert (tmp_path / "model.py").is_file()
+
+
+def _spatial_request(
+    state: dict,
+    tally: dict,
+    *,
+    unit: str = "atoms/m^3/s",
+    source_rate: float = 1.0,
+    scale: float = 1.0,
+    per_volume: bool = False,
+    **extra,
+) -> dict:
+    request = {
+        "state": state,
+        "mode": "spatial",
+        "tallies": [tally],
+        "includeTritiumPreset": False,
+        "spatial": {
+            "tallyId": tally["id"],
+            "score": tally["scores"][0],
+            "sourceRate": source_rate,
+            "scale": scale,
+            "perVolume": per_volume,
+            "unit": unit,
+        },
+    }
+    request["spatial"].update(extra)
+    return request
+
+
+def _regular_mesh_tally() -> dict:
+    return {
+        "id": 4,
+        "name": "regular flux",
+        "scores": ["flux"],
+        "mean": [[1.0], [2.0]],
+        "filters": [{"type": "mesh"}],
+        "mesh": {
+            "type": "regular",
+            "id": 2,
+            "nElements": 2,
+            "bounds": [[0, 0, 0], [1, 1, 1]],
+        },
+    }
+
+
+def test_spatial_regular_mesh_falls_back_to_uniform() -> None:
+    """A structured tally mesh is never treated as a same-mesh field."""
+    result = openmc_handoff.preview_handoff(
+        _spatial_request(_handoff_state(), _regular_mesh_tally())
+    )
+    assert result["success"] is True
+    assert result["mode"] == "uniform"
+    assert result["spatial"]["applied"] is False
+    assert any("only an unstructured tally mesh" in message for message in _messages(result))
+    assert any(
+        descriptor.get("spatial") == "uniform-per-volume"
+        for descriptor in result["sourceDescriptors"]
+    )
+
+
+def test_spatial_transformed_mesh_filter_falls_back() -> None:
+    """A translated/rotated mesh filter cannot use the untransformed mesh coordinates."""
+    tally = {
+        "id": 6,
+        "name": "transformed flux",
+        "scores": ["flux"],
+        "mean": [[1.0], [2.0]],
+        "filters": [{"type": "meshfilter"}],
+        "meshFilterTransformed": True,
+        "mesh": {
+            "type": "unstructured",
+            "id": 3,
+            "nElements": 2,
+            "centroids": [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+        },
+    }
+    result = openmc_handoff.preview_handoff(_spatial_request(_handoff_state(), tally))
+    assert result["success"] is True
+    assert result["mode"] == "uniform"
+    assert any("translation or rotation" in message for message in _messages(result))
+
+
+def test_spatial_requires_explicit_unit() -> None:
+    """Spatial normalization refuses to guess the result unit."""
+    request = _spatial_request(_handoff_state(), _regular_mesh_tally())
+    del request["spatial"]["unit"]
+    result = openmc_handoff.preview_handoff(request)
+    assert result["success"] is False
+    assert any("unit" in message.lower() for message in _messages(result))
+
+
+def test_spatial_requires_positive_scale() -> None:
+    """A zero scale is rejected before any field is planned."""
+    result = openmc_handoff.preview_handoff(
+        _spatial_request(_handoff_state(), _regular_mesh_tally(), scale=0.0)
+    )
+    assert result["success"] is False
+    assert any("scale" in message.lower() for message in _messages(result))
+
+
+def test_spatial_without_dolfinx_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing dolfinx environment keeps the uniform plan with a clear finding."""
+    volume_file = tmp_path / "case.xdmf"
+    volume_file.write_text("<Xdmf/>", encoding="utf-8")
+    state = _handoff_state()
+    state["mesh"] = [{"id": 1, "kind": "xdmf", "volumeFile": str(volume_file), "meshName": "mesh"}]
+    tally = {
+        "id": 5,
+        "name": "mesh flux",
+        "scores": ["flux"],
+        "mean": [[1.0], [2.0]],
+        "filters": [{"type": "meshfilter"}],
+        "mesh": {
+            "type": "unstructured",
+            "id": 3,
+            "nElements": 2,
+            "centroids": [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+        },
+    }
+    monkeypatch.setattr(openmc_handoff, "HAS_DOLFINX", False)
+    result = openmc_handoff.preview_handoff(_spatial_request(state, tally))
+    assert result["success"] is True
+    assert result["mode"] == "uniform"
+    assert any("dolfinx" in message for message in _messages(result))
+
+
+def _build_case_mesh(tmp_path: Path):
+    """Write a unit-cube tetrahedral XDMF mesh and return its cell geometry."""
+    import numpy as np
+
+    pytest.importorskip("mpi4py")
+    from mpi4py import MPI
+
+    dolfinx_mesh = pytest.importorskip("dolfinx.mesh")
+    from dolfinx.io import XDMFFile
+
+    case_mesh = dolfinx_mesh.create_unit_cube(
+        MPI.COMM_WORLD, 1, 1, 1, cell_type=dolfinx_mesh.CellType.tetrahedron
+    )
+    volume_file = tmp_path / "case.xdmf"
+    with XDMFFile(MPI.COMM_WORLD, str(volume_file), "w") as handle:
+        handle.write_mesh(case_mesh)
+    tdim = case_mesh.topology.dim
+    cells = np.arange(case_mesh.topology.index_map(tdim).size_local)
+    centroids = dolfinx_mesh.compute_midpoints(case_mesh, tdim, cells)
+    connectivity = case_mesh.topology.connectivity(tdim, 0).array.reshape(-1, 4)
+    state = {
+        "mesh": [
+            {
+                "id": 1,
+                "kind": "xdmf",
+                "volumeFile": "case.xdmf",
+                "meshName": "mesh",
+            }
+        ],
+        "subdomains": [{"id": 1, "kind": "volume", "material": "W"}],
+        "species": [{"id": 1, "name": "H"}],
+        "metadata": {"name": "spatial probe"},
+    }
+    return case_mesh, state, centroids, connectivity
+
+
+def _same_mesh_tally(centroids, values, volumes=None) -> dict:
+    volumes = volumes or [1e6 / len(values)] * len(values)
+    return {
+        "id": 7,
+        "name": "mesh flux",
+        "scores": ["flux"],
+        "mean": [[value] for value in values],
+        "filters": [{"type": "meshfilter"}],
+        "mesh": {
+            "type": "unstructured",
+            "id": 3,
+            "nElements": len(values),
+            "centroids": (centroids * 100.0).tolist(),
+            "volumes": volumes,
+            "bounds": [[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]],
+        },
+    }
+
+
+def test_spatial_same_mesh_writes_dg0_checkpoint(tmp_path: Path) -> None:
+    """A matching unstructured tally becomes a DG0 checkpoint source field."""
+    import numpy as np
+
+    case_mesh, state, centroids, _connectivity = _build_case_mesh(tmp_path)
+    values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    tally = _same_mesh_tally(centroids, values)
+    request = _spatial_request(
+        state,
+        tally,
+        source_rate=100.0,
+        scale=2.0,
+        per_volume=True,
+    )
+    request["projectPath"] = str(tmp_path / "probe.nuke-festim")
+    preview = openmc_handoff.preview_handoff(request)
+    assert preview["success"] is True
+    assert preview["mode"] == "spatial"
+    assert preview["spatial"]["applied"] is True
+    assert preview["spatial"]["meshMatch"]["status"] == "match"
+    assert preview["spatial"]["meshMatch"]["tallyElementCount"] == 6
+    expected = np.asarray(values) * 100.0 * 2.0 / (1.0 / 6.0)
+    assert preview["spatial"]["field"]["min"] == pytest.approx(float(expected.min()))
+    assert preview["spatial"]["field"]["max"] == pytest.approx(float(expected.max()))
+    checkpoint = preview["spatial"]["checkpoint"]
+    assert checkpoint["family"] == "DG"
+    assert checkpoint["order"] == 0
+    assert checkpoint["meshId"] == 1
+    assert checkpoint["filename"].endswith(".h5")
+    descriptor = preview["sourceDescriptors"][0]
+    assert descriptor["spatial"] == "checkpoint-field"
+    assert descriptor["checkpoint"] == checkpoint
+    assert "read_function_from_file(" in preview["modelPyPatch"]
+    assert "family='DG'" in preview["modelPyPatch"]
+
+    request["workingDirectory"] = str(tmp_path)
+    applied = openmc_handoff.apply_handoff(request)
+    assert applied["success"] is True
+    checkpoint_path = tmp_path / checkpoint["filename"]
+    assert checkpoint_path.is_file()
+    assert str(checkpoint_path) in applied["changedPaths"]
+    assert len(applied["changedPaths"]) == 3
+    source = applied["state"]["sources"][0]
+    assert source["checkpoint"] == checkpoint
+    assert "value" not in source
+
+    festim = pytest.importorskip("festim")
+    restored = festim.read_function_from_file(
+        filename=str(checkpoint_path),
+        name=checkpoint["name"],
+        timestamp=checkpoint["timestamp"],
+        family="DG",
+        order=0,
+        mesh=case_mesh,
+        backend="h5py",
+    )
+    assert np.allclose(restored.x.array, expected)
+
+
+def test_spatial_mesh_mismatch_falls_back(tmp_path: Path) -> None:
+    """A tally on different cell coordinates never interpolates."""
+    _case_mesh, state, centroids, _connectivity = _build_case_mesh(tmp_path)
+    shifted = centroids + 0.1
+    tally = _same_mesh_tally(shifted, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    request = _spatial_request(state, tally)
+    request["projectPath"] = str(tmp_path / "probe.nuke-festim")
+    preview = openmc_handoff.preview_handoff(request)
+    assert preview["success"] is True
+    assert preview["mode"] == "uniform"
+    assert preview["spatial"]["applied"] is False
+    assert any("does not match the case mesh" in message for message in _messages(preview))
+    assert preview["meshTallies"][0]["supported"] is True
+
+
+def _write_statepoint(path: Path, vertices_m, connectivity, values) -> None:
+    """Write a minimal OpenMC 0.15/0.16 statepoint with one unstructured tally."""
+    h5py = pytest.importorskip("h5py")
+    import numpy as np
+
+    vertices_cm = np.asarray(vertices_m, dtype=float) * 100.0
+    connectivity_array = np.full((len(values), 8), -1, dtype=np.int32)
+    connectivity_array[:, :4] = np.asarray(connectivity, dtype=np.int32)
+    results = np.zeros((len(values), 1, 3), dtype=float)
+    results[:, 0, 0] = np.asarray(values, dtype=float)
+    results[:, 0, 1] = np.asarray(values, dtype=float)
+    with h5py.File(path, "w") as handle:
+        handle.attrs["filetype"] = np.bytes_("statepoint")
+        handle.attrs["version"] = np.array([18, 0, 0], dtype=np.int32)
+        handle.attrs["tallies_present"] = 1
+        handle.create_dataset("n_realizations", data=1)
+        tallies = handle.create_group("tallies")
+        tallies.attrs["n_tallies"] = 1
+        tallies.attrs["ids"] = np.array([1], dtype=np.int32)
+        tally = tallies.create_group("tally 1")
+        tally.create_dataset("name", data=np.bytes_("mesh flux"))
+        tally.create_dataset("estimator", data=np.bytes_("tracklength"))
+        tally.create_dataset("n_filters", data=1)
+        tally.create_dataset("filters", data=np.array([1], dtype=np.int32))
+        tally.create_dataset("nuclides", data=np.array([], dtype="S1"))
+        tally.create_dataset("n_score_bins", data=1)
+        tally.create_dataset("score_bins", data=np.array([b"flux"]))
+        tally.create_dataset("n_realizations", data=1)
+        tally.create_dataset("results", data=results)
+        meshes = tallies.create_group("meshes")
+        mesh = meshes.create_group("mesh 3")
+        mesh.create_dataset("type", data=np.bytes_("unstructured"))
+        mesh.create_dataset("filename", data=np.bytes_("mesh.h5m"))
+        mesh.create_dataset("library", data=np.bytes_("moab"))
+        mesh.create_dataset("volumes", data=np.full(len(values), 1e6 / len(values)))
+        mesh.create_dataset("vertices", data=vertices_cm)
+        mesh.create_dataset("connectivity", data=connectivity_array)
+        mesh.create_dataset("element_types", data=np.full((len(values), 1), 2, dtype=np.int32))
+        filters = tallies.create_group("filters")
+        filters.attrs["n_filters"] = 1
+        filters.attrs["ids"] = np.array([1], dtype=np.int32)
+        mesh_filter = filters.create_group("filter 1")
+        mesh_filter.create_dataset("type", data=np.bytes_("mesh"))
+        mesh_filter.create_dataset("bins", data=3)
+        runtime = handle.create_group("runtime")
+        runtime.create_dataset("simulation", data=1.0)
+
+
+def test_spatial_statepoint_unstructured_mesh(tmp_path: Path) -> None:
+    """The real OpenMC statepoint reader supplies the mesh for spatial mode."""
+    pytest.importorskip("openmc")
+    import numpy as np
+
+    _case_mesh, state, _centroids, connectivity = _build_case_mesh(tmp_path)
+    vertices_m = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ]
+    )
+    statepoint = tmp_path / "statepoint.1.h5"
+    _write_statepoint(statepoint, vertices_m, connectivity, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    request = {
+        "state": state,
+        "mode": "spatial",
+        "openmcStatepointPath": str(statepoint),
+        "projectPath": str(tmp_path / "probe.nuke-festim"),
+        "includeTritiumPreset": False,
+        "spatial": {
+            "tallyId": 1,
+            "score": "flux",
+            "sourceRate": 1.0,
+            "scale": 1.0,
+            "perVolume": False,
+            "unit": "atoms/m^3/s",
+        },
+    }
+    preview = openmc_handoff.preview_handoff(request)
+    assert preview["success"] is True
+    assert preview["mode"] == "spatial"
+    assert preview["spatial"]["applied"] is True
+    assert preview["spatial"]["meshMatch"]["status"] == "match"
+    assert preview["spatial"]["field"]["max"] == pytest.approx(6.0)
 
 
 def test_score_kind_mapping() -> None:

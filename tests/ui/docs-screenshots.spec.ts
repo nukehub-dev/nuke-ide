@@ -549,30 +549,36 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
 
         // The bundled 3D starter shows CAD ingestion with tagged subdomains.
-        await dashboard.getByRole('button', { name: 'New project' }).click();
-        const cadDialog = dashboard.locator('.new-project-dialog');
-        await expect(cadDialog).toBeVisible({ timeout: 30_000 });
-        await cadDialog.locator('.new-project-card', { hasText: '3D layered component' }).click();
-        await expect(cadDialog).toContainText('bundled 3D tetrahedral mesh');
-        await cadDialog.getByRole('button', { name: 'Create Project' }).click();
-        await expect(cadDialog).toBeHidden();
+        // Skip this unrelated, slower creation when a targeted capture does not
+        // include the CAD-mesh image.
+        if (CAPTURE_ONLY.length === 0 || CAPTURE_ONLY.includes('festim-cad-mesh')) {
+            await dashboard.getByRole('button', { name: 'New project' }).click();
+            const cadDialog = dashboard.locator('.new-project-dialog');
+            await expect(cadDialog).toBeVisible({ timeout: 30_000 });
+            await cadDialog.locator('.new-project-card', { hasText: '3D layered component' }).click();
+            await expect(cadDialog).toContainText('bundled 3D tetrahedral mesh');
+            await cadDialog.getByRole('button', { name: 'Create Project' }).click();
+            // The first project's Results render and the mesh materialization can
+            // exceed the default expect timeout on a cold workbench.
+            await expect(cadDialog).toBeHidden({ timeout: 120_000 });
 
-        const cadMeshTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Mesh' });
-        await cadMeshTab.click();
-        const volumeInput = dashboard.locator('input[aria-label="XDMF volume file"]');
-        const facetInput = dashboard.locator('input[aria-label="XDMF facet file"]');
-        await expect(volumeInput).toHaveValue(/festim-meshes\/cad-component-3d\/volume\.xdmf$/, { timeout: 30_000 });
-        await expect(dashboard).toContainText('armour');
-        await expect(dashboard).toContainText('substrate');
-        await dashboard.getByRole('button', { name: 'Hide the quick start guide' }).click();
-        // Show the supported project-relative form instead of a machine-specific path.
-        await volumeInput.fill('festim-meshes/cad-component-3d/volume.xdmf');
-        await facetInput.fill('festim-meshes/cad-component-3d/facet.xdmf');
-        await dashboard.getByText('From CAD', { exact: true }).scrollIntoViewIfNeeded();
-        await dashboard.locator('.festim-content').evaluate((element) => {
-            element.scrollTop += 40;
-        });
-        await capture(page, 'festim-cad-mesh', dashboard);
+            const cadMeshTab = dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Mesh' });
+            await cadMeshTab.click();
+            const volumeInput = dashboard.locator('input[aria-label="XDMF volume file"]');
+            const facetInput = dashboard.locator('input[aria-label="XDMF facet file"]');
+            await expect(volumeInput).toHaveValue(/festim-meshes\/cad-component-3d\/volume\.xdmf$/, { timeout: 30_000 });
+            await expect(dashboard).toContainText('armour');
+            await expect(dashboard).toContainText('substrate');
+            await dashboard.getByRole('button', { name: 'Hide the quick start guide' }).click();
+            // Show the supported project-relative form instead of a machine-specific path.
+            await volumeInput.fill('festim-meshes/cad-component-3d/volume.xdmf');
+            await facetInput.fill('festim-meshes/cad-component-3d/facet.xdmf');
+            await dashboard.getByText('From CAD', { exact: true }).scrollIntoViewIfNeeded();
+            await dashboard.locator('.festim-content').evaluate((element) => {
+                element.scrollTop += 40;
+            });
+            await capture(page, 'festim-cad-mesh', dashboard);
+        }
 
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     } finally {

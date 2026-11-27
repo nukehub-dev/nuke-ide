@@ -87,6 +87,16 @@ describe('FESTIM state migration', () => {
         expect(normalized.gasSpecies).toEqual(authored.gasSpecies);
     });
 
+    it('round-trips display-unit preferences through normalization', () => {
+        const authored = createDefaultFestimState();
+        authored.displayUnits = { length: 'mm', concentration: 'mol/m3', energy: 'J', pressure: 'bar', time: 'h' };
+        const normalized = normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: authored }).project.state;
+        expect(normalized.displayUnits).toEqual(authored.displayUnits);
+
+        const absent = createDefaultFestimState();
+        expect(normalizeProjectFile({ version: FESTIM_STATE_SCHEMA_VERSION, state: absent }).project.state.displayUnits).toBeUndefined();
+    });
+
     it('round-trips run history through normalization', () => {
         const authored = createDefaultFestimState();
         authored.runHistory = [

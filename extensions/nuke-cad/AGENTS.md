@@ -221,6 +221,12 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF, reviews element/node/block/sideset
   counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command. Quality is advisory
   (`minDihedralDeg < 10` or `maxAspectRatio > 50` warns; only zero elements blocks). See `docs/dev/fem-mesh-foam.md`.
+- Internal `nuke.cad.selectRegions` (`NukeCadCommands.SELECT_REGIONS`, hidden from menus/palette) accepts
+  `{ selectors: string[]; uri?: string }`: opens a non-active URI through the CAD open handler, maps selectors through `selectorMap`
+  (a manifest surface may resolve through the parent volume its selector names), unions/dedupes solids, calls `setSelection`, reveals
+  the outline, and returns `{ success, selected }` or a clear `no active document` / `selector not found` /
+  `mapped solids unavailable` error. It selects bodies, never faces; a facet-only selector with no body mapping returns
+  `selector not found`, and it imports no physics extension.
 - Handoff tags are sorted 1-based block/sideset maps; the payload carries optional `warnings`, `quality`/`qualityReportPath`,
   and `regionMaterials`/`surfaceRoles` keyed by emitted tag names. FESTIM Studio turns them into name-only materials bound to
   volumes and surface-role boundary-condition hints; it never invents Arrhenius values. The contract lives in nuke-core; the

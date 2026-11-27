@@ -370,7 +370,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                 ) : (
                     <React.Fragment>
                         {state.species.map((species) => (
-                            <div className="festim-card" key={species.id}>
+                            <div className="festim-card" key={species.id} data-festim-path={`species.${species.id}`}>
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">{species.name}</span>
                                     <Tooltip content={`Remove species ${species.id}.`} position="bottom">
@@ -455,73 +455,75 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                     />
                 )}
                 {implicitSpecies.map((entry) => (
-                    <NukeSection key={entry.id} title={`Implicit species ${entry.id}`} icon="symbol-miscellaneous">
-                        <div className="festim-card-header">
-                            <span className="festim-card-title">{entry.name ?? `Implicit ${entry.id}`}</span>
-                            <Tooltip content={`Remove implicit species ${entry.id}.`} position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary festim-icon-button"
-                                    aria-label={`Remove implicit species ${entry.id}`}
-                                    onClick={() => removeImplicitSpecies(entry.id)}
-                                >
-                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                </button>
-                            </Tooltip>
-                        </div>
-                        <NukeFormRow label="Name" hint="Human-readable name.">
-                            <input
-                                aria-label={`Implicit species ${entry.id} name`}
-                                className="theia-input festim-text-input"
-                                type="text"
-                                value={entry.name ?? ''}
-                                onChange={(event) => updateImplicitSpecies(entry.id, { name: event.target.value })}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow
-                            label="Trap density n (atoms/m^3)"
-                            hint="Float, or a callable over x and t (bulk-only; manifolds need float / callable(x, t))."
-                        >
-                            <input
-                                aria-label={`Trap density n for implicit species ${entry.id}`}
-                                className="theia-input festim-number-input"
-                                type="text"
-                                inputMode="decimal"
-                                value={numberInputValue(asNumberValue(entry.n))}
-                                onChange={(event) => {
-                                    const parsed = parseNumberInput(event.target.value);
-                                    if (Number.isFinite(parsed)) {
-                                        updateImplicitSpecies(entry.id, { n: parsed });
-                                    }
-                                }}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow
-                            label="Others (trapped species)"
-                            hint="Concentrations subtracted from n. Leave empty for a constant site density."
-                        >
-                            {immobileSpeciesOptions.length > 0 ? (
-                                <SearchableMultiSelect
-                                    options={immobileSpeciesOptions}
-                                    selectedIds={(entry.others ?? []).map(String)}
-                                    onChange={(ids) => updateImplicitSpecies(entry.id, { others: ids.map(Number) })}
-                                    placeholder="Select trapped species…"
-                                    searchPlaceholder="Search species…"
-                                    emptyMessage="No immobile species"
-                                    maxHeight={180}
+                    <div className="festim-path-anchor" key={entry.id} data-festim-path={`implicitSpecies.${entry.id}`}>
+                        <NukeSection title={`Implicit species ${entry.id}`} icon="symbol-miscellaneous">
+                            <div className="festim-card-header">
+                                <span className="festim-card-title">{entry.name ?? `Implicit ${entry.id}`}</span>
+                                <Tooltip content={`Remove implicit species ${entry.id}.`} position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-icon-button"
+                                        aria-label={`Remove implicit species ${entry.id}`}
+                                        onClick={() => removeImplicitSpecies(entry.id)}
+                                    >
+                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                            <NukeFormRow label="Name" hint="Human-readable name.">
+                                <input
+                                    aria-label={`Implicit species ${entry.id} name`}
+                                    className="theia-input festim-text-input"
+                                    type="text"
+                                    value={entry.name ?? ''}
+                                    onChange={(event) => updateImplicitSpecies(entry.id, { name: event.target.value })}
                                 />
-                            ) : (
-                                <span className="festim-hint">Add an immobile species to subtract occupied trap sites from n.</span>
-                            )}
-                        </NukeFormRow>
-                        {discontinuous &&
-                            speciesSubdomainEditor(
-                                entry.name ?? `Implicit species ${entry.id}`,
-                                entry.subdomains ?? [],
-                                (ids) => updateImplicitSpecies(entry.id, { subdomains: ids }),
-                                `implicit species ${entry.id}`
-                            )}
-                    </NukeSection>
+                            </NukeFormRow>
+                            <NukeFormRow
+                                label="Trap density n (atoms/m^3)"
+                                hint="Float, or a callable over x and t (bulk-only; manifolds need float / callable(x, t))."
+                            >
+                                <input
+                                    aria-label={`Trap density n for implicit species ${entry.id}`}
+                                    className="theia-input festim-number-input"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={numberInputValue(asNumberValue(entry.n))}
+                                    onChange={(event) => {
+                                        const parsed = parseNumberInput(event.target.value);
+                                        if (Number.isFinite(parsed)) {
+                                            updateImplicitSpecies(entry.id, { n: parsed });
+                                        }
+                                    }}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow
+                                label="Others (trapped species)"
+                                hint="Concentrations subtracted from n. Leave empty for a constant site density."
+                            >
+                                {immobileSpeciesOptions.length > 0 ? (
+                                    <SearchableMultiSelect
+                                        options={immobileSpeciesOptions}
+                                        selectedIds={(entry.others ?? []).map(String)}
+                                        onChange={(ids) => updateImplicitSpecies(entry.id, { others: ids.map(Number) })}
+                                        placeholder="Select trapped species…"
+                                        searchPlaceholder="Search species…"
+                                        emptyMessage="No immobile species"
+                                        maxHeight={180}
+                                    />
+                                ) : (
+                                    <span className="festim-hint">Add an immobile species to subtract occupied trap sites from n.</span>
+                                )}
+                            </NukeFormRow>
+                            {discontinuous &&
+                                speciesSubdomainEditor(
+                                    entry.name ?? `Implicit species ${entry.id}`,
+                                    entry.subdomains ?? [],
+                                    (ids) => updateImplicitSpecies(entry.id, { subdomains: ids }),
+                                    `implicit species ${entry.id}`
+                                )}
+                        </NukeSection>
+                    </div>
                 ))}
                 <div className="festim-inline-controls">
                     <Tooltip content="Add an implicit species with empty-site density n." position="bottom">
@@ -539,26 +541,29 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                     Arrhenius reaction linking them — kept as one convenience entry (one per volume for multi-material).
                 </p>
                 {traps.map((trap) => (
-                    <NukeSection key={trap.id} title={`Trap ${trap.id}`} icon="symbol-miscellaneous">
-                        <div className="festim-card-header">
-                            <span className="festim-card-title">{trap.name ?? `Trap ${trap.id}`}</span>
-                            <Tooltip content={`Remove trap ${trap.id}.`} position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary festim-icon-button"
-                                    aria-label={`Remove trap ${trap.id}`}
-                                    onClick={() => removeTrap(trap.id)}
-                                >
-                                    <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                </button>
-                            </Tooltip>
-                        </div>
-                        <p className="festim-hint">
-                            Mobile species {state.species.find((species) => species.id === trap.mobileSpeciesId)?.name ?? 'unset'} · k_0=
-                            {trap.k0} / E_k={trap.eK} / p_0={trap.p0} / E_p={trap.eP} · n={trap.n}
-                            {trap.volumeId !== undefined && ` · volume ${trap.volumeId}`}
-                        </p>
-                    </NukeSection>
+                    <div className="festim-path-anchor" key={trap.id} data-festim-path={`traps.${trap.id}`}>
+                        <NukeSection title={`Trap ${trap.id}`} icon="symbol-miscellaneous">
+                            <div className="festim-card-header">
+                                <span className="festim-card-title">{trap.name ?? `Trap ${trap.id}`}</span>
+                                <Tooltip content={`Remove trap ${trap.id}.`} position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-icon-button"
+                                        aria-label={`Remove trap ${trap.id}`}
+                                        onClick={() => removeTrap(trap.id)}
+                                    >
+                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                            <p className="festim-hint">
+                                Mobile species {state.species.find((species) => species.id === trap.mobileSpeciesId)?.name ?? 'unset'} ·
+                                k_0=
+                                {trap.k0} / E_k={trap.eK} / p_0={trap.p0} / E_p={trap.eP} · n={trap.n}
+                                {trap.volumeId !== undefined && ` · volume ${trap.volumeId}`}
+                            </p>
+                        </NukeSection>
+                    </div>
                 ))}
                 <NukeFormRow label="Mobile species" hint="Species that fills the traps.">
                     <NukeSelect
@@ -651,81 +656,64 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                             ? validateArgToSpecies(reaction.argToSpecies, speciesIdSet)
                             : [];
                     return (
-                        <NukeSection key={entry.id} title={`Reaction ${entry.id}`} icon="symbol-miscellaneous">
-                            <div className="festim-card-header">
-                                <span className="festim-card-title">{entry.kind}</span>
-                                <Tooltip content={`Remove reaction ${entry.id}.`} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary festim-icon-button"
-                                        aria-label={`Remove reaction ${entry.id}`}
-                                        onClick={() => removeReaction(entry.id)}
-                                    >
-                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            <NukeFormRow label="Class" hint="Reaction class.">
-                                <NukeSelect
-                                    ariaLabel={`Reaction class ${entry.id}`}
-                                    value={entry.kind}
-                                    options={REACTION_KINDS.map((option) => ({ value: option.value, label: option.label }))}
-                                    onChange={(value) => {
-                                        commit((next) => {
-                                            const found = next.reactions.find((candidate) => candidate.id === entry.id);
-                                            if (found !== undefined) {
-                                                found.kind = value as FestimReactionExt['kind'];
-                                                if (found.kind === 'decay' && found.halfLife === undefined) {
-                                                    found.halfLife = TRITIUM_HALF_LIFE_SECONDS;
-                                                }
-                                            }
-                                        });
-                                    }}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow label="Volume" hint="Volume this reaction acts in.">
-                                <NukeSelect
-                                    ariaLabel={`Volume for reaction ${entry.id}`}
-                                    value={reaction.volumeId !== undefined ? String(reaction.volumeId) : ''}
-                                    options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
-                                    onChange={(value) => updateReaction(entry.id, { volumeId: value === '' ? undefined : Number(value) })}
-                                />
-                            </NukeFormRow>
-                            <NukeFormRow
-                                label="Reactants"
-                                hint="Check each reactant species. Listing a species twice means stoichiometry 2 (duplicates squared)."
-                            >
-                                <div className="festim-check-list">
-                                    {state.species.map((species) => (
-                                        <NukeCheckbox
-                                            key={species.id}
-                                            ariaLabel={`Reactant ${species.name} for reaction ${entry.id}`}
-                                            checked={(reaction.reactantIds ?? []).includes(species.id)}
-                                            onChange={(checked) => {
-                                                const next = checked
-                                                    ? [...(reaction.reactantIds ?? []), species.id]
-                                                    : (reaction.reactantIds ?? []).filter((id) => id !== species.id);
-                                                updateReaction(entry.id, { reactantIds: next });
-                                            }}
+                        <div className="festim-path-anchor" key={entry.id} data-festim-path={`reactions.${entry.id}`}>
+                            <NukeSection title={`Reaction ${entry.id}`} icon="symbol-miscellaneous">
+                                <div className="festim-card-header">
+                                    <span className="festim-card-title">{entry.kind}</span>
+                                    <Tooltip content={`Remove reaction ${entry.id}.`} position="bottom">
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary festim-icon-button"
+                                            aria-label={`Remove reaction ${entry.id}`}
+                                            onClick={() => removeReaction(entry.id)}
                                         >
-                                            {species.name}
-                                        </NukeCheckbox>
-                                    ))}
+                                            <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        </button>
+                                    </Tooltip>
                                 </div>
-                            </NukeFormRow>
-                            {reaction.kind !== 'base' && (
-                                <NukeFormRow label="Products" hint="Product species. Empty means the reaction consumes without producing.">
+                                <NukeFormRow label="Class" hint="Reaction class.">
+                                    <NukeSelect
+                                        ariaLabel={`Reaction class ${entry.id}`}
+                                        value={entry.kind}
+                                        options={REACTION_KINDS.map((option) => ({ value: option.value, label: option.label }))}
+                                        onChange={(value) => {
+                                            commit((next) => {
+                                                const found = next.reactions.find((candidate) => candidate.id === entry.id);
+                                                if (found !== undefined) {
+                                                    found.kind = value as FestimReactionExt['kind'];
+                                                    if (found.kind === 'decay' && found.halfLife === undefined) {
+                                                        found.halfLife = TRITIUM_HALF_LIFE_SECONDS;
+                                                    }
+                                                }
+                                            });
+                                        }}
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow label="Volume" hint="Volume this reaction acts in.">
+                                    <NukeSelect
+                                        ariaLabel={`Volume for reaction ${entry.id}`}
+                                        value={reaction.volumeId !== undefined ? String(reaction.volumeId) : ''}
+                                        options={[{ value: '', label: 'Select volume...' }, ...volumeOptions]}
+                                        onChange={(value) =>
+                                            updateReaction(entry.id, { volumeId: value === '' ? undefined : Number(value) })
+                                        }
+                                    />
+                                </NukeFormRow>
+                                <NukeFormRow
+                                    label="Reactants"
+                                    hint="Check each reactant species. Listing a species twice means stoichiometry 2 (duplicates squared)."
+                                >
                                     <div className="festim-check-list">
                                         {state.species.map((species) => (
                                             <NukeCheckbox
                                                 key={species.id}
-                                                ariaLabel={`Product ${species.name} for reaction ${entry.id}`}
-                                                checked={(reaction.productIds ?? []).includes(species.id)}
+                                                ariaLabel={`Reactant ${species.name} for reaction ${entry.id}`}
+                                                checked={(reaction.reactantIds ?? []).includes(species.id)}
                                                 onChange={(checked) => {
                                                     const next = checked
-                                                        ? [...(reaction.productIds ?? []), species.id]
-                                                        : (reaction.productIds ?? []).filter((id) => id !== species.id);
-                                                    updateReaction(entry.id, { productIds: next });
+                                                        ? [...(reaction.reactantIds ?? []), species.id]
+                                                        : (reaction.reactantIds ?? []).filter((id) => id !== species.id);
+                                                    updateReaction(entry.id, { reactantIds: next });
                                                 }}
                                             >
                                                 {species.name}
@@ -733,164 +721,188 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                                         ))}
                                     </div>
                                 </NukeFormRow>
-                            )}
-                            {reaction.kind === 'arrhenius' && (
-                                <React.Fragment>
-                                    <NukeFormRow label="Forward k_0 (1/s)" hint="forward = k_0 exp(-E_k / k_B T).">
-                                        <input
-                                            aria-label={`Reaction ${entry.id} k0`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(reaction.k0)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateReaction(entry.id, { k0: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Forward E_k (eV)" hint="Forward activation energy.">
-                                        <input
-                                            aria-label={`Reaction ${entry.id} eK`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(reaction.eK)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateReaction(entry.id, { eK: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Backward p_0 (1/s)" hint="Required with a product; forbidden without one.">
-                                        <input
-                                            aria-label={`Reaction ${entry.id} p0`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(reaction.p0)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateReaction(entry.id, { p0: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    <NukeFormRow label="Backward E_p (eV)" hint="Backward activation energy.">
-                                        <input
-                                            aria-label={`Reaction ${entry.id} eP`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(reaction.eP)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateReaction(entry.id, { eP: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    {backwardError !== undefined && <p className="festim-error">{backwardError}</p>}
-                                </React.Fragment>
-                            )}
-                            {reaction.kind === 'generic' && (
-                                <React.Fragment>
+                                {reaction.kind !== 'base' && (
                                     <NukeFormRow
-                                        label="Forward rate"
-                                        hint="Mass-action forward rate (constant, expression string, or callable over x, t, T)."
+                                        label="Products"
+                                        hint="Product species. Empty means the reaction consumes without producing."
                                     >
-                                        <textarea
-                                            aria-label={`Reaction ${entry.id} forward rate`}
-                                            className="theia-input festim-mono-input"
-                                            rows={2}
-                                            value={rateText(reaction.forwardRate)}
-                                            onChange={(event) => updateReaction(entry.id, { forwardRate: event.target.value })}
-                                        />
+                                        <div className="festim-check-list">
+                                            {state.species.map((species) => (
+                                                <NukeCheckbox
+                                                    key={species.id}
+                                                    ariaLabel={`Product ${species.name} for reaction ${entry.id}`}
+                                                    checked={(reaction.productIds ?? []).includes(species.id)}
+                                                    onChange={(checked) => {
+                                                        const next = checked
+                                                            ? [...(reaction.productIds ?? []), species.id]
+                                                            : (reaction.productIds ?? []).filter((id) => id !== species.id);
+                                                        updateReaction(entry.id, { productIds: next });
+                                                    }}
+                                                >
+                                                    {species.name}
+                                                </NukeCheckbox>
+                                            ))}
+                                        </div>
                                     </NukeFormRow>
-                                    <NukeFormRow
-                                        label="Backward rate"
-                                        hint="Mass-action backward rate. Empty means the forward direction only."
-                                    >
-                                        <textarea
-                                            aria-label={`Reaction ${entry.id} backward rate`}
-                                            className="theia-input festim-mono-input"
-                                            rows={2}
-                                            value={rateText(reaction.backwardRate)}
-                                            onChange={(event) => updateReaction(entry.id, { backwardRate: event.target.value })}
-                                        />
-                                    </NukeFormRow>
-                                </React.Fragment>
-                            )}
-                            {reaction.kind === 'base' && (
-                                <NukeFormRow label="Net rate" hint="Net reaction rate R, emitted directly without mass action.">
-                                    <textarea
-                                        aria-label={`Reaction ${entry.id} net rate`}
-                                        className="theia-input festim-mono-input"
-                                        rows={2}
-                                        value={rateText(reaction.reactionRate)}
-                                        onChange={(event) => updateReaction(entry.id, { reactionRate: event.target.value })}
-                                    />
-                                </NukeFormRow>
-                            )}
-                            {(reaction.kind === 'generic' || reaction.kind === 'base') && (
-                                <React.Fragment>
-                                    <ArgToSpeciesEditor
-                                        speciesOptions={speciesOptions}
-                                        mapping={reaction.argToSpecies ?? {}}
-                                        onChange={(mapping) => updateReaction(entry.id, { argToSpecies: mapping })}
-                                    />
-                                    {mappingFindings.map((finding, index) => (
-                                        <p key={index} className={finding.severity === 'error' ? 'festim-error' : 'festim-warning'}>
-                                            {finding.message}
-                                        </p>
-                                    ))}
-                                </React.Fragment>
-                            )}
-                            {reaction.kind === 'decay' && (
-                                <React.Fragment>
-                                    <NukeFormRow
-                                        label="Half-life (s)"
-                                        hint="R = lambda c with lambda = ln(2) / half-life. Must be positive."
-                                    >
-                                        <input
-                                            aria-label={`Reaction ${entry.id} half-life`}
-                                            className="theia-input festim-number-input"
-                                            type="text"
-                                            inputMode="decimal"
-                                            value={numberInputValue(reaction.halfLife)}
-                                            onChange={(event) => {
-                                                const parsed = parseNumberInput(event.target.value);
-                                                if (Number.isFinite(parsed)) {
-                                                    updateReaction(entry.id, { halfLife: parsed });
-                                                }
-                                            }}
-                                        />
-                                    </NukeFormRow>
-                                    {reaction.halfLife !== undefined && reaction.halfLife <= 0 && (
-                                        <p className="festim-error">Half-life must be positive (0 &lt; half-life).</p>
-                                    )}
-                                    <Tooltip
-                                        content="Set the half-life to the tritium preset (3.888e8 s, about 12.3 years)."
-                                        position="bottom"
-                                    >
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary festim-action-button"
-                                            onClick={() => updateReaction(entry.id, { halfLife: TRITIUM_HALF_LIFE_SECONDS })}
+                                )}
+                                {reaction.kind === 'arrhenius' && (
+                                    <React.Fragment>
+                                        <NukeFormRow label="Forward k_0 (1/s)" hint="forward = k_0 exp(-E_k / k_B T).">
+                                            <input
+                                                aria-label={`Reaction ${entry.id} k0`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(reaction.k0)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateReaction(entry.id, { k0: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Forward E_k (eV)" hint="Forward activation energy.">
+                                            <input
+                                                aria-label={`Reaction ${entry.id} eK`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(reaction.eK)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateReaction(entry.id, { eK: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Backward p_0 (1/s)" hint="Required with a product; forbidden without one.">
+                                            <input
+                                                aria-label={`Reaction ${entry.id} p0`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(reaction.p0)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateReaction(entry.id, { p0: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow label="Backward E_p (eV)" hint="Backward activation energy.">
+                                            <input
+                                                aria-label={`Reaction ${entry.id} eP`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(reaction.eP)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateReaction(entry.id, { eP: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        {backwardError !== undefined && <p className="festim-error">{backwardError}</p>}
+                                    </React.Fragment>
+                                )}
+                                {reaction.kind === 'generic' && (
+                                    <React.Fragment>
+                                        <NukeFormRow
+                                            label="Forward rate"
+                                            hint="Mass-action forward rate (constant, expression string, or callable over x, t, T)."
                                         >
-                                            <i className="codicon codicon-flame" aria-hidden="true" />
-                                            <span className="festim-action-label">Use tritium preset (3.888e8 s)</span>
-                                        </button>
-                                    </Tooltip>
-                                </React.Fragment>
-                            )}
-                        </NukeSection>
+                                            <textarea
+                                                aria-label={`Reaction ${entry.id} forward rate`}
+                                                className="theia-input festim-mono-input"
+                                                rows={2}
+                                                value={rateText(reaction.forwardRate)}
+                                                onChange={(event) => updateReaction(entry.id, { forwardRate: event.target.value })}
+                                            />
+                                        </NukeFormRow>
+                                        <NukeFormRow
+                                            label="Backward rate"
+                                            hint="Mass-action backward rate. Empty means the forward direction only."
+                                        >
+                                            <textarea
+                                                aria-label={`Reaction ${entry.id} backward rate`}
+                                                className="theia-input festim-mono-input"
+                                                rows={2}
+                                                value={rateText(reaction.backwardRate)}
+                                                onChange={(event) => updateReaction(entry.id, { backwardRate: event.target.value })}
+                                            />
+                                        </NukeFormRow>
+                                    </React.Fragment>
+                                )}
+                                {reaction.kind === 'base' && (
+                                    <NukeFormRow label="Net rate" hint="Net reaction rate R, emitted directly without mass action.">
+                                        <textarea
+                                            aria-label={`Reaction ${entry.id} net rate`}
+                                            className="theia-input festim-mono-input"
+                                            rows={2}
+                                            value={rateText(reaction.reactionRate)}
+                                            onChange={(event) => updateReaction(entry.id, { reactionRate: event.target.value })}
+                                        />
+                                    </NukeFormRow>
+                                )}
+                                {(reaction.kind === 'generic' || reaction.kind === 'base') && (
+                                    <React.Fragment>
+                                        <ArgToSpeciesEditor
+                                            speciesOptions={speciesOptions}
+                                            mapping={reaction.argToSpecies ?? {}}
+                                            onChange={(mapping) => updateReaction(entry.id, { argToSpecies: mapping })}
+                                        />
+                                        {mappingFindings.map((finding, index) => (
+                                            <p key={index} className={finding.severity === 'error' ? 'festim-error' : 'festim-warning'}>
+                                                {finding.message}
+                                            </p>
+                                        ))}
+                                    </React.Fragment>
+                                )}
+                                {reaction.kind === 'decay' && (
+                                    <React.Fragment>
+                                        <NukeFormRow
+                                            label="Half-life (s)"
+                                            hint="R = lambda c with lambda = ln(2) / half-life. Must be positive."
+                                        >
+                                            <input
+                                                aria-label={`Reaction ${entry.id} half-life`}
+                                                className="theia-input festim-number-input"
+                                                type="text"
+                                                inputMode="decimal"
+                                                value={numberInputValue(reaction.halfLife)}
+                                                onChange={(event) => {
+                                                    const parsed = parseNumberInput(event.target.value);
+                                                    if (Number.isFinite(parsed)) {
+                                                        updateReaction(entry.id, { halfLife: parsed });
+                                                    }
+                                                }}
+                                            />
+                                        </NukeFormRow>
+                                        {reaction.halfLife !== undefined && reaction.halfLife <= 0 && (
+                                            <p className="festim-error">Half-life must be positive (0 &lt; half-life).</p>
+                                        )}
+                                        <Tooltip
+                                            content="Set the half-life to the tritium preset (3.888e8 s, about 12.3 years)."
+                                            position="bottom"
+                                        >
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary festim-action-button"
+                                                onClick={() => updateReaction(entry.id, { halfLife: TRITIUM_HALF_LIFE_SECONDS })}
+                                            >
+                                                <i className="codicon codicon-flame" aria-hidden="true" />
+                                                <span className="festim-action-label">Use tritium preset (3.888e8 s)</span>
+                                            </button>
+                                        </Tooltip>
+                                    </React.Fragment>
+                                )}
+                            </NukeSection>
+                        </div>
                     );
                 })}
                 <div className="festim-inline-controls">

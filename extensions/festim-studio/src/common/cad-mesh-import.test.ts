@@ -34,6 +34,7 @@ import { NUKE_MESH_HANDOFF_VERSION, type NukeCadMeshHandoff } from 'nuke-core/li
 import { buildFestimCadMeshProject } from './cad-mesh-import';
 import { validateFestimState } from './festim-state-schema';
 import { FUSION_LIBRARY } from './fusion-library';
+import { FestimPythonExporter } from '../browser/script-generator/python-exporter';
 
 const HANDOFF: NukeCadMeshHandoff = {
     version: NUKE_MESH_HANDOFF_VERSION,
@@ -53,6 +54,7 @@ describe('buildFestimCadMeshProject', () => {
     it('creates a 3D XDMF scaffold with tagged subdomains and region links', () => {
         const { state, warnings } = buildFestimCadMeshProject(HANDOFF);
         expect(warnings).toEqual([]);
+        expect(state.cadSource).toBe('/work/tokamak-blanket.nuke-cad');
         expect(state.metadata.name).toBe('tokamak-blanket');
         expect(state.mesh).toEqual([
             {
@@ -283,5 +285,22 @@ describe('buildFestimCadMeshProject', () => {
             surfaceRoles: { ghost: 'symmetry' }
         });
         expect(warnings.some((warning) => warning.includes("selector 'ghost'") && warning.includes('not attached'))).toBe(true);
+    });
+
+    it('keeps the CAD source hint out of codegen and omits it when the handoff has no source', () => {
+        const sourced = buildFestimCadMeshProject({
+            ...HANDOFF,
+            sourceDocument: '/work/source-hint-only.nuke-cad',
+            volumeTags: { tile: 1 },
+            facetTags: { front: 1 }
+        });
+        expect(sourced.state.cadSource).toBe('/work/source-hint-only.nuke-cad');
+
+        const output = new FestimPythonExporter().generate(sourced.state);
+        expect(output).not.toContain('/work/source-hint-only.nuke-cad');
+        expect(output.toLowerCase()).not.toContain('cadsource');
+
+        const unsourced = buildFestimCadMeshProject({ ...HANDOFF, sourceDocument: undefined });
+        expect(unsourced.state.cadSource).toBeUndefined();
     });
 });
