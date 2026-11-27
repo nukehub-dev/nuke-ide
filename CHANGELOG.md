@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the rename tooltip anchors to the pencil instead of the project name
 - festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
+- nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - openmc-studio: the environment installs the supported OpenMC 0.15.3–0.16 line and warns on newer builds
 
 ### Fixed

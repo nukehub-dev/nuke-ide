@@ -11,6 +11,7 @@ All files under `docs/`.
 ## Local Contracts
 
 - `docs/*.md` holds product-level docs; `extensions/*/docs/` is the **source of truth** for extension-specific docs (`README.md` landing page, `user/`, `dev/`).
+- The docs server filters nav/search by `applications/<app>/lib/extension-set.json`, written by `scripts/with-extension-set.js`; excluded extension docs are hidden from nav/search while their content routes stay served so product cross-links resolve. A missing manifest (plain source checkout) shows every docs folder.
 - Both locations are read directly in-IDE by the native docs widget (`extensions/nuke-docs`, opened via Help → Documentation). There is no docs build step and no external docs site.
 - Write standard Markdown; cross-link with relative paths. The widget strips YAML frontmatter and VitePress-style containers.
 - Link across docs boundaries with page-relative paths. From `docs/`, use `../extensions/<name>/docs/user/<page>.md`;

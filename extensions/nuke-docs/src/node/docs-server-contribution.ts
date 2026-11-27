@@ -3,6 +3,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as express from '@theia/core/shared/express';
 import * as fs from 'fs';
 import * as path from 'path';
+import { filterDocsPaths, readDocsExtensionSet } from './docs-nav';
 
 export interface DocsNavItem {
     title: string;
@@ -66,12 +67,19 @@ export class DocsServerContribution implements BackendApplicationContribution {
             }
         }
 
+        // The build writes the selected extension set beside the app bundle.
+        // Excluded extensions disappear from nav/search, but their content
+        // routes stay registered so product cross-links still resolve. A
+        // missing manifest (plain source checkout) shows every docs folder.
+        const included = readDocsExtensionSet(path.resolve(appProjectPath, 'lib', 'extension-set.json'));
+        const navPaths = filterDocsPaths(rawPaths, included);
+
         // Build search index at startup
-        this.searchIndex = this.buildSearchIndex(rawPaths);
+        this.searchIndex = this.buildSearchIndex(navPaths);
 
         app.get('/docs-api/nav', (_req, res) => {
             try {
-                res.json(this.buildNav(rawPaths));
+                res.json(this.buildNav(navPaths));
             } catch (e) {
                 res.status(500).json({ error: String(e) });
             }
