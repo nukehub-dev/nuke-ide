@@ -59,3 +59,22 @@ the shipped behavior rather than a second implementation.
 5. Run `npx vitest run extensions/nuke-ai/src/browser/eval` and then the full nuke-ai folder.
 
 A manual live-model run is allowed only outside CI and must not be added to the automated suite.
+
+## Live-model smoke
+
+`tests/ui/nuke-ai-live-model.spec.ts` is the opt-in provider check. It sends one real request,
+selects the configured model, allows the read-only `nuke_festim_summarizeCase` tool, and verifies
+that the result reaches the chat. It skips unless explicitly enabled:
+
+```bash
+NUKE_AI_LIVE_MODEL=1 npx playwright test tests/ui/nuke-ai-live-model.spec.ts --workers=1
+```
+
+The model label defaults to `DeepSeek`; override it with `NUKE_AI_LIVE_MODEL_NAME`. The provider
+and key are configured in AI Settings, never in the test. This spec is not part of `yarn test:ui`
+or CI and does not run without a provider.
+
+A current non-fatal Theia log can appear when a chat session uses a per-session model override:
+`Failed to generate chat session name ... No language model found for chat session naming`. The
+session still works; the live smoke ignores only that log and the expected teardown
+`transport close`.
