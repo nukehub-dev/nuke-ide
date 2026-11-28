@@ -40,9 +40,14 @@
 import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { Disposable, DisposableGroup } from '@theia/core/lib/common/disposable';
 import { Event } from '@theia/core/lib/common/event';
-import type { NukeCapabilityContext, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import type {
+    NukeCapabilityContext,
+    NukeCapabilityContextContribution,
+    NukeContextActiveDocument
+} from 'nuke-core/lib/common/nuke-capability-protocol';
 import { FestimActiveCase } from './festim-capabilities';
 import { FestimStateManager } from '../festim-state-manager';
+import { FestimUiContextService } from './festim-ui-context-service';
 
 /** Capability context slice owned by this extension. */
 export interface FestimCapabilityContext {
@@ -50,13 +55,18 @@ export interface FestimCapabilityContext {
     readonly activeFestimCase?: string;
 }
 
+/** Active FESTIM document kind used by the neutral context contract. */
+export const FESTIM_CONTEXT_DOCUMENT_KIND = 'nuke-festim';
+
 /**
- * Contribute the active FESTIM case path to the capability context.
+ * Contribute the active FESTIM case and bounded dashboard UI context.
  *
- * The {@link NukeCapabilityContext} protocol has no dedicated FESTIM field, so
- * `activeFestimCase` is published as an extension slice alongside the neutral
- * fields; the context service merges contributions by key and preserves
- * unknown keys for consumers that know this domain.
+ * `activeFestimCase` / `hasFestimCase` stay for existing capability
+ * preconditions and action scopes. The neutral UI fields add the active tab,
+ * focused state path, bounded selection, run state, and validation counts so
+ * chat can see where the user is without re-reading the case. `activeDocument`
+ * is published only for a saved project because the neutral shape requires a
+ * path; an unsaved project still reports `hasFestimCase: true`.
  */
 @injectable()
 export class FestimContextContribution implements NukeCapabilityContextContribution {
@@ -64,13 +74,16 @@ export class FestimContextContribution implements NukeCapabilityContextContribut
 
     constructor(
         @inject(FestimActiveCase) protected readonly activeCase: FestimActiveCase,
+        @inject(FestimUiContextService) protected readonly uiContext: FestimUiContextService,
         @inject(FestimStateManager) @optional() protected readonly stateManager?: FestimStateManager
     ) {
         this.onDidChangeContext = (listener, thisArgs, disposables) => {
             const subscriptions: Disposable[] = [];
             subscriptions.push(this.activeCase.onDidChange(() => listener(undefined), thisArgs));
+            subscriptions.push(this.uiContext.onDidChange(() => listener(undefined), thisArgs));
             if (this.stateManager !== undefined) {
                 subscriptions.push(this.stateManager.onProjectPathChange(() => listener(undefined), thisArgs));
+                subscriptions.push(this.stateManager.onDirtyChange(() => listener(undefined), thisArgs));
             }
             const combined: Disposable = {
                 dispose: () => {
@@ -89,9 +102,23 @@ export class FestimContextContribution implements NukeCapabilityContextContribut
     }
 
     getContext(): Partial<NukeCapabilityContext> & FestimCapabilityContext {
+        const projectPath = this.stateManager?.projectPath ?? this.activeCase.activeCasePath;
+        const hasProject = this.stateManager?.hasProject ?? projectPath !== undefined;
+        const activeDocument: NukeContextActiveDocument | undefined =
+            projectPath !== undefined
+                ? {
+                      kind: FESTIM_CONTEXT_DOCUMENT_KIND,
+                      path: projectPath,
+                      dirty: this.stateManager?.isDirty ?? false
+                  }
+                : undefined;
+        const snapshot = this.uiContext.getSnapshot();
         return {
-            activeFestimCase: this.stateManager?.projectPath ?? this.activeCase.activeCasePath,
-            hasFestimCase: this.stateManager?.hasProject ?? this.activeCase.activeCasePath !== undefined
+            activeExtension: 'festim-studio',
+            ...(projectPath !== undefined ? { activeFestimCase: projectPath } : {}),
+            hasFestimCase: hasProject,
+            ...(activeDocument !== undefined ? { activeDocument } : {}),
+            ...snapshot
         };
     }
 }

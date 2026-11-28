@@ -43,7 +43,8 @@ import { injectable, inject, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
-import { Tooltip, useTooltip, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { Tooltip, useTooltip, NukeSelect, NukeAskAiMenu } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { WidgetManager, ApplicationShell } from '@theia/core/lib/browser';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -59,6 +60,12 @@ import {
 } from '../../../common/openmc-studio-protocol';
 import { aggregateDerivedBins, formatDerivedExpression } from '../../../common/derived-tallies';
 import { OpenMCStateManager } from '../../openmc-state-manager';
+import { OpenMCUiContextService } from '../../capabilities/openmc-ui-context-service';
+import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
+import {
+    OPENMC_COMPARE_STATEPOINTS_PROMPT_ACTION,
+    OPENMC_EXPLAIN_COMPARISON_PROMPT_ACTION
+} from '../../capabilities/openmc-prompt-actions';
 import { buildFestimHandoffArgs, FESTIM_OPENMC_HANDOFF_COMMAND_ID, isFestimHandoffAvailable } from '../../contributions/festim-handoff';
 
 // Import Plotly component from nuke-visualizer
@@ -115,6 +122,17 @@ const KeffChartBar: React.FC<{
 /** Active tab in the simulation comparison widget. */
 type ComparisonTab = 'overview' | 'keff' | 'tallies' | 'derived' | 'statistics' | 'convergence' | 'burnup';
 
+/** User-facing labels published with the active comparison tab. */
+const COMPARISON_TAB_LABELS: Readonly<Record<ComparisonTab, string>> = Object.freeze({
+    overview: 'Overview',
+    keff: 'k-effective',
+    tallies: 'Tallies',
+    derived: 'Derived',
+    statistics: 'Statistics',
+    convergence: 'Convergence',
+    burnup: 'Burnup'
+});
+
 /**
  * Widget for comparing k-effective values and tally results across multiple
  * OpenMC statepoint files.
@@ -153,6 +171,12 @@ export class SimulationComparisonWidget extends ReactWidget {
     @inject(CommandRegistry)
     protected readonly commands!: CommandRegistry;
 
+    @inject(OpenMCUiContextService)
+    protected readonly uiContext!: OpenMCUiContextService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
+
     private statepoints: StatepointInfoExtended[] = [];
     private activeTab: ComparisonTab = 'overview';
     private selectedTallyId?: number;
@@ -181,7 +205,41 @@ export class SimulationComparisonWidget extends ReactWidget {
         this.title.closable = true;
         this.title.iconClass = 'codicon codicon-openmc-compare';
         this.toDispose.push(this.stateManager.onStateChange(() => this.update()));
+        this.toDispose.push(
+            this.aiAskService.onDidChangeAskAiActions(() => {
+                if (!this.isDisposed) {
+                    this.update();
+                }
+            })
+        );
+        void this.aiAskService.refreshAskAiActions();
+        this.publishUiContext();
         this.update();
+    }
+
+    /**
+     * Called when the widget becomes visible.
+     * Publishes the loaded statepoints and refreshes the prompt actions.
+     */
+    protected onAfterShow(msg: any): void {
+        super.onAfterShow(msg);
+        this.publishUiContext();
+        void this.aiAskService.refreshAskAiActions();
+    }
+
+    /** Publish the active tab and the loaded statepoint files (paths only, capped by the context service). */
+    protected publishUiContext(): void {
+        this.uiContext.setActiveTab('comparison', { id: this.activeTab, label: COMPARISON_TAB_LABELS[this.activeTab] });
+        const selection = this.statepoints.slice(0, 20).map((statepoint) => ({
+            kind: 'statepoint',
+            id: statepoint.localId,
+            label: statepoint.filePath,
+            metadata: {
+                loaded: statepoint.loaded === true,
+                ...(statepoint.kEff !== undefined ? { kEff: statepoint.kEff.value } : {})
+            }
+        }));
+        this.uiContext.setSelection('comparison', selection.length > 0 ? selection : undefined);
     }
 
     /**
@@ -260,9 +318,53 @@ export class SimulationComparisonWidget extends ReactWidget {
                             </button>
                         </Tooltip>
                     )}
+
+                    {this.askAiMenuActions().length > 0 && (
+                        <NukeAskAiMenu
+                            className="comparison-ask-ai-actions"
+                            actions={this.askAiMenuActions()}
+                            label="Ask AI about this comparison"
+                            showLabel={false}
+                            onExecute={(action) => void this.runAskAiAction(action)}
+                        />
+                    )}
                 </div>
             </div>
         );
+    }
+
+    /** Comparison prompt actions; both stay visible but disabled until two statepoints are loaded. */
+    private askAiMenuActions(): readonly NukeAskAiActionLike[] {
+        if (this.statepoints.length === 0) {
+            return [];
+        }
+        const actions = [OPENMC_COMPARE_STATEPOINTS_PROMPT_ACTION, OPENMC_EXPLAIN_COMPARISON_PROMPT_ACTION]
+            .map((actionId) => this.aiAskService.findAction(actionId))
+            .filter((action): action is NukeAskAiActionLike => action !== undefined);
+        const loaded = this.statepoints.filter((statepoint) => statepoint.loaded === true).length;
+        if (loaded >= 2) {
+            return actions;
+        }
+        return actions.map((action) => ({
+            ...action,
+            disabledReason: 'Load at least two statepoints before asking NukeAI to compare them.'
+        }));
+    }
+
+    /** Execute one resolved prompt action; comparison actions pass the loaded file paths. */
+    private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const files = this.statepoints
+            .filter((statepoint) => statepoint.loaded === true && !statepoint.error)
+            .map((statepoint) => statepoint.filePath);
+        const result =
+            action.id === OPENMC_COMPARE_STATEPOINTS_PROMPT_ACTION
+                ? await this.aiAskService.askStatepointComparison(files, 'compare')
+                : action.id === OPENMC_EXPLAIN_COMPARISON_PROMPT_ACTION
+                  ? await this.aiAskService.askStatepointComparison(files, 'explain')
+                  : await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the comparison action.', { timeout: 6000 });
+        }
     }
 
     /**
@@ -303,6 +405,7 @@ export class SimulationComparisonWidget extends ReactWidget {
                             aria-label={tab.label}
                             onClick={() => {
                                 this.activeTab = tab.id;
+                                this.publishUiContext();
                                 this.update();
                             }}
                         >
@@ -481,6 +584,7 @@ export class SimulationComparisonWidget extends ReactWidget {
                                         onClick={() => {
                                             this.activeTab = 'burnup';
                                             this.selectedDepletionFile = data.filePath;
+                                            this.publishUiContext();
                                             this.update();
                                         }}
                                     >
@@ -1946,6 +2050,7 @@ export class SimulationComparisonWidget extends ReactWidget {
         this.isLoading = true;
         if (this.statepoints.length === 0 && this.depletionResults.size === 0) {
             this.activeTab = 'burnup';
+            this.publishUiContext();
         }
         this.update();
 
@@ -2022,6 +2127,7 @@ export class SimulationComparisonWidget extends ReactWidget {
                 this.loadStatepointData(newStatepoint);
             }
 
+            this.publishUiContext();
             this.update();
         }
     }
@@ -2033,6 +2139,7 @@ export class SimulationComparisonWidget extends ReactWidget {
     private async loadStatepointData(statepoint: StatepointInfoExtended): Promise<void> {
         try {
             statepoint.loading = true;
+            this.publishUiContext();
             this.update();
 
             // Call the backend to read the actual statepoint file
@@ -2047,6 +2154,7 @@ export class SimulationComparisonWidget extends ReactWidget {
                 statepoint.error = result.error;
             }
 
+            this.publishUiContext();
             this.update();
 
             if (result.success) {
@@ -2062,6 +2170,7 @@ export class SimulationComparisonWidget extends ReactWidget {
             statepoint.loading = false;
             statepoint.loaded = false;
             statepoint.error = error instanceof Error ? error.message : 'Failed to load statepoint';
+            this.publishUiContext();
             this.update();
         }
     }
@@ -2146,6 +2255,7 @@ export class SimulationComparisonWidget extends ReactWidget {
      */
     private removeStatepoint(localId: string): void {
         this.statepoints = this.statepoints.filter((s) => s.localId !== localId);
+        this.publishUiContext();
         this.update();
     }
 
@@ -2159,6 +2269,7 @@ export class SimulationComparisonWidget extends ReactWidget {
         this.selectedDepletionFile = undefined;
         this.statisticalTests = undefined;
         this.convergenceAnalysis?.clear();
+        this.publishUiContext();
         this.update();
     }
 

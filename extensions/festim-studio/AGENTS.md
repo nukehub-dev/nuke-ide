@@ -52,7 +52,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   crosses the CAD thresholds adds one advisory low-quality warning without blocking the scaffold. Mesh → **From CAD** offers
   both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in
   `src/common/cad-component-3d-mesh.ts` (generated from `resources/cad-component-3d/`) and materializes it with `FileService`,
-  so it works before an environment is selected.
+  so it works before an environment is selected. The AI capability shares that materialization helper and validates volume,
+  facet, and manifest paths against the workspace.
 - The Results Run panel renders `festim.validation` / `festim.run` actions from nuke-core's neutral context-action registry;
   nuke-ai contributes Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run. Missing NukeAI commands hide the
   groups. The active case is published as `hasFestimCase` / `activeFestimCase` for action preconditions and `#nukeContext`.
@@ -253,16 +254,27 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   scoped slice via `setState()`, and registers scoped undo via `NukeUndoService`. The model never authors raw `model.py`/shell.
   Finding fixes use `suggestFindingFix`/`applyFindingFix` with the same scope/stale/undo path; `explainFinding`, `summarizeRun`,
   and `compareRuns` are read-only. Finding-fix previews and insights are MCP-read-only; apply is never MCP. See `docs/dev/ai-capabilities.md`.
-- Results AI review (`FestimAiReviewService`, `ai-review-panel.tsx`, `ai-insight-dialog.tsx`): validation rows and Review & Run
-  offer Explain/Fix with AI; the singleton `FestimChangeProposalService` feeds a shared change-review panel with confirmation-gated
-  Apply, non-writing Cancel, and in-session recent undo. Summarize/Compare use the read capabilities. Fix with AI goes through
-  nuke-core's neutral `NUKE_AI_FESTIM_PROMPT_COMMAND`; nuke-ai remains optional. See `docs/dev/ai-capabilities.md`.
+- Results AI review (`FestimAiReviewService`, `ai-review-panel.tsx`, `ai-insight-dialog.tsx`): a FESTIM adapter over
+  nuke-essentials `NukeChangeSetReview`; pending finding fixes keep confirmation-gated Apply, non-writing Cancel, and
+  in-session undo. Fix with AI prefers `NUKE_AI_PROMPT_COMMAND` with the deprecated FESTIM alias fallback. See `docs/dev/ai-capabilities.md`.
+- Prompt actions (`src/browser/capabilities/festim-prompt-actions.ts`) register the FESTIM fix/explain/run/create actions
+  with context and capability requirements and no command target; `FestimAiReviewService` resolves and executes only the
+  neutral chat command, and the dashboard renders shared `NukeAskAiButton`/`NukeAskAiMenu` controls. See `docs/dev/ai-capabilities.md`.
+- UI context (`FestimUiContextService`, `FestimContextContribution`) publishes `activeExtension`, `activeDocument`, tab,
+  path, bounded selection, run, and validation state. Unsaved projects omit `activeDocument` (the neutral shape needs a
+  path) while still reporting `hasFestimCase`. See `docs/dev/ai-capabilities.md`.
 - Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, monoblock
   permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`;
   the starters open validated and the 3D pair embeds its bundled XDMF mesh. The benchmark is a 20 s outgassing case with a
   committed inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge.
   The 3D cards write the bundled `src/common/cad-component-3d-mesh.ts` pair with `FileService`; the `widgets/new-project/`
-  picker adds a blank card, editable parameters, and the gallery.
+  picker adds a blank card, editable parameters, and the gallery. `src/common/new-project.ts` owns the pure
+  `buildNewProjectState`/`NewProjectRequest` builder shared by the picker and the AI capabilities.
+- Project creation/import capabilities (`src/browser/capabilities/festim-project-capabilities.ts`): `nuke.festim.createProject`
+  validates the `.nuke-festim` target, refuses a dirty project, materializes the bundled 3D mesh, saves through the backend,
+  and adopts only after `{ success: true }`; `nuke.festim.importCadMesh` (same id as the neutral command in a separate
+  registry) imports a handoff or manifest as a saved project or an unsaved scaffold. Both are confirmed writes, never
+  undoable or MCP. Shared path/materialization/adoption helpers live in `src/browser/festim-project-support.ts`.
 
 ## Work Guidance
 

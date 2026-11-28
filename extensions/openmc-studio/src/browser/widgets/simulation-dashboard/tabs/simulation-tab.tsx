@@ -28,10 +28,12 @@
 import * as React from '@theia/core/shared/react';
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandRegistry } from '@theia/core/lib/common/command';
+import { MessageService } from '@theia/core/lib/common/message-service';
 import { OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import { Tooltip, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCEigenvalueSettings, OpenMCFixedSourceSettings } from '../../../../common/openmc-state-schema';
+import type { ValidationIssue } from '../../../../common/openmc-studio-protocol';
 import { computeSetupChecklist, computeReadiness, ChecklistStatus } from '../../../../common/run-readiness';
 import { resolveDepletionSolver } from '../../../../common/depletion-solvers';
 import {
@@ -43,6 +45,10 @@ import {
 import { deriveTrackCaptureSettings, isParticleRestartFile, parseParticleRestartFileName } from '../../../../common/particle-restart';
 import type { SimulationDashboardWidget } from '../simulation-dashboard-widget';
 import { buildOpenMcNukeAiGroups } from '../nuke-ai-actions';
+import { OpenMCAiAskService } from '../../../capabilities/openmc-ask-ai-service';
+import { OpenMCAiReviewService } from '../../../capabilities/openmc-ai-review-service';
+import { OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION } from '../../../capabilities/openmc-prompt-actions';
+import { OpenMcAiReviewPanel } from './openmc-ai-review-panel';
 import { DashboardTabContribution } from './tab-registry';
 
 /**
@@ -60,6 +66,15 @@ export class SimulationTabContribution implements DashboardTabContribution {
 
     @inject(CommandRegistry)
     protected readonly commands!: CommandRegistry;
+
+    @inject(MessageService)
+    protected readonly messageService!: MessageService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
+
+    @inject(OpenMCAiReviewService)
+    protected readonly aiReviewService!: OpenMCAiReviewService;
 
     /** Setup checklist collapse override (undefined = auto: collapsed when ready). */
     private checklistCollapsed?: boolean;
@@ -378,17 +393,54 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 {host.validationIssues.length > 0 && (
                     <div className="validation-results">
                         <h4>Validation Results</h4>
-                        {host.validationIssues.map((issue, index) => (
-                            <div key={index} className={`validation-issue ${issue.severity}`}>
-                                <i
-                                    className={`codicon codicon-${issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'info'}`}
-                                ></i>
-                                <span className="issue-category">[{issue.category}]</span>
-                                <span className="issue-message">{issue.message}</span>
-                            </div>
-                        ))}
+                        {host.validationIssues.map((issue, index) => {
+                            const explainAction = this.aiAskService.findAction(OPENMC_EXPLAIN_FINDING_PROMPT_ACTION);
+                            const fixAction = this.aiAskService.findAction(OPENMC_FIX_FINDING_PROMPT_ACTION);
+                            const findingName = issue.code ?? issue.message;
+                            return (
+                                <div key={index} className={`validation-issue ${issue.severity}`}>
+                                    <i
+                                        className={`codicon codicon-${issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'info'}`}
+                                    ></i>
+                                    <span className="issue-category">[{issue.category}]</span>
+                                    <span className="issue-message">{issue.message}</span>
+                                    <div className="validation-issue-actions">
+                                        {explainAction !== undefined && (
+                                            <Tooltip content="Explain this finding with NukeAI. The request is read-only." position="left">
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary small validation-issue-explain"
+                                                    aria-label={`Explain finding: ${findingName}`}
+                                                    onClick={() => void this.runFindingAction(issue, 'explain')}
+                                                >
+                                                    Explain
+                                                </button>
+                                            </Tooltip>
+                                        )}
+                                        {fixAction !== undefined && (
+                                            <Tooltip
+                                                content="Open NukeAI to preview a scoped fix. Nothing is applied until you confirm in the review panel."
+                                                position="left"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary small validation-issue-ai"
+                                                    aria-label={`Fix with AI: ${findingName}`}
+                                                    onClick={() => void this.runFindingAction(issue, 'fix')}
+                                                >
+                                                    <i className="codicon codicon-hubot" aria-hidden="true" />
+                                                    Fix with AI
+                                                </button>
+                                            </Tooltip>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
+
+                <OpenMcAiReviewPanel service={this.aiReviewService} />
 
                 <div className="simulation-info">
                     <div className="info-header">
@@ -708,6 +760,18 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 </div>
             </div>
         );
+    }
+
+    /**
+     * Start a finding-specific NukeAI chat through the neutral prompt command.
+     * The button only renders when the resolver found the action, so this path
+     * never invents an AI control in a build without NukeAI.
+     */
+    private async runFindingAction(issue: ValidationIssue, mode: 'fix' | 'explain'): Promise<void> {
+        const result = mode === 'fix' ? await this.aiAskService.askFindingFix(issue) : await this.aiAskService.askFindingExplain(issue);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the finding action.', { timeout: 6000 });
+        }
     }
 
     /**

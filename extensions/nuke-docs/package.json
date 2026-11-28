@@ -14,6 +14,7 @@
   ],
   "dependencies": {
     "@theia/core": "1.76.0",
+    "nuke-core": "0.4.0",
     "nuke-essentials": "0.4.0",
     "markdown-it": "^15.0.3"
   },

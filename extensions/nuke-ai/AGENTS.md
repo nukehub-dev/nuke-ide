@@ -17,6 +17,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
 - `nuke-ai` is optional at build time. No other extension may depend on it, and required extensions must not import
   `@theia/ai-*`; `NUKE_EXCLUDE_EXTENSIONS=nuke-ai` must build an IDE without NukeAI and its tools (the Theia plugin host
   still bundles inert `@theia/ai-core`, `@theia/ai-core-ui`, and `@theia/ai-mcp`).
+- `src/browser/eval/` owns the no-model eval harness and static optionality scans. Production code must not import the
+  harness; CI never calls a model provider or network. See `docs/dev/evals.md` and `docs/dev/optionality-matrix.md`.
 - Hover/focus hints in the welcome and chat surfaces use the shared `nuke-essentials` `Tooltip`; native `title` attributes are not product tooltips.
 - `src/browser/welcome/nuke-ai-chat-frontend-module.ts` rebinds `ChatWelcomeMessageProvider` to
   `NukeChatWelcomeMessageProvider` (priority 101) and keeps `ChatSessionsWelcomeMessageProvider`; do not change the
@@ -35,8 +37,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
-  never in a per-consumer list. See `docs/dev/adding-a-capability.md` and
-  `docs/dev/domain-extension-integration.md`.
+  never in a per-consumer list. The rendered prompt stays within the 251-line budget with at least four lines of
+  headroom. See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
 - NukeAI's safe-edit section requires preview, a shown diff or plan, confirmation, and undo reporting for OpenMC
   settings/materials/tallies/CSG/DAGMC, FESTIM OpenMC handoff and finding fixes, and CAD feature/sketch/topology/import/assembly/drawing edits;
   script apply is panel-only. See `docs/user/safe-edits.md`.
@@ -52,9 +54,19 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   read-only finding and run insight; `nuke_festim_suggestFindingFix` previews a scoped fix and `nuke_festim_applyFindingFix`
   is the confirmed, undoable apply. **Import OpenMC Tallies** opens the FESTIM handoff command; `previewOpenMcHandoff` is MCP-read-only
   and `applyOpenMcHandoff` is a confirmed write that is never MCP. See `nuke-core/docs/dev/context-actions.md`.
-- `nuke-ai` registers `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) from
-  `src/common/nuke-ai-command-protocol.ts` for domain-authored per-row prompts. It applies the `hasFestimCase` preflight and
-  forwards to `NukeAiActionService.ask`; FESTIM executes the command id only and hides its action when the command is absent.
+- `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
+  `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
+  with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a
+  one-release alias that always applies the `hasFestimCase` preflight. Domains check `CommandRegistry.getCommand` and hide
+  their action when the command is absent.
+- Capability preconditions are read-only preflight only: the action service refuses a capability whose `risk` is not `read`
+  or whose `requiresConfirmation` is `true` before calling `invoke`, then warns without opening chat. Context preconditions
+  use presence/truthiness across the extended fields: booleans must be `true`, strings/arrays non-empty, `activeDocument`
+  needs a path, `activeTab` needs an id, and `validationSummary`/`runState` only need to be present.
+- `#nukeContext` renders the bounded active extension/document/tab/path/selection/run-state/validation summary plus the
+  legacy active paths and workspace roots. Absent fields render as `none`; out-of-workspace absolute paths are redacted,
+  values are sanitized and capped, and the whole block is capped at 8 KiB with a `[truncated]` marker. See
+  `docs/dev/context-and-resources.md`.
 - OpenMC material, tally, CSG, and DAGMC edits resolve ids with the read-only `nuke.openmc.summarizeMaterials`,
   `nuke.openmc.summarizeTallies`, and `nuke.openmc.summarizeGeometry` inventories first; material rows omit the nuclide
   list and geometry rows include DAGMC volume assignments.
@@ -95,13 +107,14 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   `docs/dev/cad-authoring-design.md` and `docs/dev/skills.md`.
 - `src/browser/agent/nuke-diagnostics-agent.ts` owns the read-only `Nuke Diagnostics` agent (`NUKE_DIAGNOSTICS_AGENT_ID`),
   bound as both `Agent` and `ChatAgent` with the `nuke-diagnostics-system` prompt set; it may only call the diagnostic
-  and read-only support tools (including statepoint comparison and tally-series analysis), never the preview or apply tools.
-  Series findings cover aggregate steps only; per-bin detail stays in the viewer. The capability bridge also rejects
-  any non-diagnostics capability when the request agent is Nuke Diagnostics, even if manually referenced. See
-  `docs/user/diagnostics.md`.
+  and read-only support tools (including statepoint comparison, tally-series analysis, finding explanation, and the
+  write-free OpenMC setup-plan preview), never an apply tool. Series findings cover aggregate steps only; per-bin detail
+  stays in the viewer. The capability bridge also rejects any non-diagnostics capability when the request agent is Nuke
+  Diagnostics, even if manually referenced. See `docs/user/diagnostics.md`.
 - `NukeAiActionService.ask(prompt, displayText, agentId = NUKE_CHAT_AGENT_ID, precondition?)` preflights the required
   CAD document, OpenMC project, active run, or statepoint before creating a session, then resolves the requested agent
   and falls back to `NukeAI`; the eight `nuke.ai.diagnose*` commands sit under the NukeAI `Diagnostics` sidebar subgroup.
+  `NukeAiActionPrecondition` aliases nuke-core's `NukePromptPrecondition`; prefer the neutral type in new code.
 - `src/browser/actions/` owns the read-only NukeAI commands, `NukeAiActionService`, and the NukeAI Nuke Tools
   section. Domain rows carry a `visible` predicate on the owning extension's command (CAD viewport, OpenMC dashboard,
   FESTIM dashboard, visualizer health check), so a build without that extension hides its rows; Ask, Attach, and the
@@ -147,8 +160,10 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
 - External MCP never exposes write/execute/destructive tools: only catalog entries flagged `mcpReadOnly` with
   `risk: 'read'` may register, and the raw handler and tool handler re-check it. The script ids
   (`inspectScriptSource`, `previewScriptChange`, `applyScriptChange`) are never allowlisted. The FESTIM OpenMC handoff
-  and finding-fix previews are the read-only previews on the allowlist; their applies are never MCP. Per-session tool
-  rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the contribution. See `docs/dev/mcp.md`.
+  and finding-fix previews, the OpenMC finding-fix and setup-plan previews, and docs search/read are the read-only
+  allowlist additions; their applies are never MCP. `MCP_MAX_TOOLS` is 30 and must stay at or above the allowlist
+  length. Per-session tool rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the
+  contribution. See `docs/dev/mcp.md`.
 - `src/node/skills/nuke-skill-service.ts` exposes the packaged skill root over RPC; `src/browser/skills/`,
   `src/browser/context/`, and `src/browser/resources/` own the Theia skill directory, `#nukeContext`, and read-only
   resources. See `docs/dev/skills.md` and `docs/dev/context-and-resources.md`.
@@ -190,6 +205,7 @@ npx vitest run extensions/nuke-ai/src/node/skills/nuke-skill-service.test.ts
 npx vitest run extensions/nuke-ai/src/browser/skills/nuke-skill-directory-contribution.test.ts
 npx vitest run extensions/nuke-ai/src/browser/skills/nuke-skill-root-cache.test.ts
 npx vitest run extensions/nuke-ai/src/browser/context/nuke-context-variable-contribution.test.ts
+npx vitest run extensions/nuke-ai/src/browser/eval
 npx vitest run extensions/nuke-ai/src/browser/resources/nuke-resource-service.test.ts
 npx vitest run extensions/nuke-ai/src/node/mcp/nuke-mcp-auth.test.ts
 npx vitest run extensions/nuke-ai/src/node/mcp/nuke-mcp-config-service.test.ts

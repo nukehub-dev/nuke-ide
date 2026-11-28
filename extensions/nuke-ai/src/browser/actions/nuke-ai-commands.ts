@@ -37,7 +37,11 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
-import { NUKE_AI_FESTIM_PROMPT_COMMAND, isNukeAiFestimPromptCommandArgs } from 'nuke-core/lib/common/nuke-ai-command-protocol';
+import {
+    NUKE_AI_FESTIM_PROMPT_COMMAND,
+    NUKE_AI_PROMPT_COMMAND,
+    isNukeAiPromptCommandArgs
+} from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NUKE_DIAGNOSTICS_AGENT_ID } from '../agent/nuke-diagnostics-agent';
 import { NukeAiActionPrecondition, NukeAiActionService } from './nuke-ai-action-service';
 
@@ -456,16 +460,31 @@ export class NukeAiCommandContribution implements CommandContribution {
         });
         commands.registerCommand(
             {
+                id: NUKE_AI_PROMPT_COMMAND,
+                label: 'NukeAI: Ask with a Domain Prompt',
+                category: 'NukeAI'
+            },
+            {
+                execute: (args?: unknown) => {
+                    if (!isNukeAiPromptCommandArgs(args)) {
+                        return this.actions.ask(NukeAiPrompts.ASK, 'Ask About Active Context');
+                    }
+                    return this.actions.ask(args.prompt, args.displayText, args.agentId, args.precondition);
+                }
+            }
+        );
+        commands.registerCommand(
+            {
                 id: NUKE_AI_FESTIM_PROMPT_COMMAND,
                 label: 'NukeAI: Review FESTIM Finding',
                 category: 'NukeAI'
             },
             {
                 execute: (args?: unknown) => {
-                    if (!isNukeAiFestimPromptCommandArgs(args)) {
+                    if (!isNukeAiPromptCommandArgs(args)) {
                         return this.actions.ask(NukeAiPrompts.VALIDATE_FESTIM, 'Review FESTIM Case', undefined, FESTIM_CONTEXT);
                     }
-                    return this.actions.ask(args.prompt, args.displayText, undefined, FESTIM_CONTEXT);
+                    return this.actions.ask(args.prompt, args.displayText, args.agentId, FESTIM_CONTEXT);
                 }
             }
         );

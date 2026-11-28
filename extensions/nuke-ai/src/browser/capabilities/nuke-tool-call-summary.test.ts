@@ -284,6 +284,7 @@ describe('toolLabel', () => {
         expect(toolLabel('nuke_cad_listDocumentTemplates')).toBe('CAD template list');
         expect(toolLabel('nuke_cad_prepareDocumentCreation')).toBe('CAD document creation preview');
         expect(toolLabel('nuke_cad_createDocumentFromTemplate')).toBe('CAD document created');
+        expect(toolLabel('nuke_cad_meshForFestim')).toBe('CAD mesh for FESTIM');
         expect(toolLabel('nuke_cad_exportDagmc')).toBe('DAGMC export');
         expect(toolLabel('nuke_openmc_summarizeProject')).toBe('OpenMC project');
         expect(toolLabel('nuke_openmc_summarizeMaterials')).toBe('OpenMC materials');
@@ -292,6 +293,11 @@ describe('toolLabel', () => {
         expect(toolLabel('nuke_openmc_validateProject')).toBe('OpenMC validation');
         expect(toolLabel('nuke_openmc_diagnoseProject')).toBe('OpenMC diagnosis');
         expect(toolLabel('nuke_openmc_diagnoseRun')).toBe('Run diagnosis');
+        expect(toolLabel('nuke_openmc_explainFinding')).toBe('OpenMC finding explanation');
+        expect(toolLabel('nuke_openmc_suggestFindingFix')).toBe('OpenMC finding-fix preview');
+        expect(toolLabel('nuke_openmc_applyFindingFix')).toBe('OpenMC finding fix applied');
+        expect(toolLabel('nuke_openmc_previewSetupPlan')).toBe('OpenMC setup plan preview');
+        expect(toolLabel('nuke_openmc_applySetupPlan')).toBe('OpenMC setup plan applied');
         expect(toolLabel('nuke_openmc_previewSettings')).toBe('Settings preview');
         expect(toolLabel('nuke_openmc_applySettings')).toBe('Settings applied');
         expect(toolLabel('nuke_openmc_previewMaterialChange')).toBe('Material preview');
@@ -313,6 +319,11 @@ describe('toolLabel', () => {
         expect(toolLabel('nuke_viz_analyzeTallySeries')).toBe('Tally series analysis');
         expect(toolLabel('nuke_viz_openStatepoint')).toBe('Open statepoint');
         expect(toolLabel('nuke_viz_captureView')).toBe('Viewport capture');
+        expect(toolLabel('nuke_festim_createProject')).toBe('FESTIM project created');
+        expect(toolLabel('nuke_festim_importCadMesh')).toBe('FESTIM CAD import');
+        expect(toolLabel('nuke_festim_summarizeCase')).toBe('FESTIM case summary');
+        expect(toolLabel('nuke_docs_search')).toBe('Docs search');
+        expect(toolLabel('nuke_docs_read')).toBe('Docs page');
     });
 
     it('humanizes unknown tool names and handles empty input', () => {

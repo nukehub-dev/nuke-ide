@@ -34,6 +34,11 @@
 | `nuke.openmc.applyGeometryChange`    | `write`   | `proposalId` from `previewGeometryChange`                                       | Applied diff, an `undoToken`, and a diagnosis follow-up.                                                                                  |
 | `nuke.openmc.previewDagmcChange`     | `read`    | `actions` (1-32 `assign` volume material or `setFlags`), optional `summary`     | Proposal id, summary, and labelled volume/flag diff plus a `changeSet` for `applyDagmcChange`.                                            |
 | `nuke.openmc.applyDagmcChange`       | `write`   | `proposalId` from `previewDagmcChange`                                          | Applied diff, an `undoToken`, and a diagnosis follow-up.                                                                                  |
+| `nuke.openmc.explainFinding`         | `read`    | `finding` or bare finding fields, optional `level` and `workingDirectory`       | Bounded cause/suggestion/scope/affected fields, or available codes when unmatched.                                                        |
+| `nuke.openmc.suggestFindingFix`      | `read`    | `finding`, optional `summary`, `level`, and source                              | Proposal id, scoped diff, scope, matched issue, and validation before/after.                                                              |
+| `nuke.openmc.applyFindingFix`        | `write`   | `proposalId` from `suggestFindingFix`                                           | Applied finding-fix diff and an `undoToken`; confirmed and never MCP.                                                                     |
+| `nuke.openmc.previewSetupPlan`       | `read`    | `title`/`summary` plus `settings`/`sources`/`materials`/`tallies` sections      | Plan id, merged step diffs, and one full-candidate validation result.                                                                     |
+| `nuke.openmc.applySetupPlan`         | `write`   | `planId` from `previewSetupPlan`                                                | Applied step ids, rollback state, and one plan-level `undoToken` on full success.                                                         |
 
 `importCad`, `runSimulation`, `createProject`, `exportPython`, and every apply capability require confirmation. Every capability is enabled regardless of whether a project is saved; handlers reject paths outside the workspace roots instead of hiding the action. The two diagnostics are read-only and never write files, change project state, or start/stop runs. Previews are read-only and never mutate project state; project creation and script export write files and are not undoable.
 
@@ -51,6 +56,33 @@ Use the summaries first and never invent ids.
 ## Change proposals
 
 `OpenMCChangeProposalService` (`src/browser/capabilities/openmc-change-proposal-service.ts`) is the shared in-memory store for previewed edits. Each proposal carries a domain `scope` (`settings`, `materials`, `tallies`, `project`, `geometry`, `dagmc`, or `sources`), a summary, the `NukeChange` diff, and scoped `before`/`after` snapshots. The store keeps at most twenty live proposals, expires them after ten minutes, prunes on every create, and deep-clones snapshots on create and on read, so later state edits and callers cannot mutate a stored preview. `get` and `has` drop expired entries, `remove` deletes one, and `scopeError` rejects a proposal from another domain with `Proposal <id> is for <scope>, not <scope>.` Apply capabilities check the scope before consuming a proposal. Materials, tallies, and project metadata previews reuse the same store by selecting their scope and storing only their own scoped snapshot.
+
+## Prompt actions and shared review
+
+`src/browser/capabilities/openmc-prompt-actions.ts` registers declarative OpenMC actions with nuke-core's neutral prompt-action registry. Each action states the preview, confirmation, apply, and read-only contract and carries no `capability` or `command` target, so it cannot invoke a write or run a shell command by itself. The actions are:
+
+| Action                           | Group   | Requires                                                         |
+| -------------------------------- | ------- | ---------------------------------------------------------------- |
+| `nuke.openmc.fixFinding`         | Fix     | `activeExtension`, `suggestFindingFix`, `diagnoseProject`        |
+| `nuke.openmc.explainFinding`     | Explain | `activeExtension`, `explainFinding`, `diagnoseProject`           |
+| `nuke.openmc.previewSetupPlan`   | Setup   | `activeExtension`, `previewSetupPlan`, `summarizeSettings`       |
+| `nuke.openmc.addTally`           | Create  | `activeExtension`, `previewTallyChange`, `summarizeTallies`      |
+| `nuke.openmc.addSource`          | Create  | `activeExtension`, `previewSourceChange`, `summarizeSources`     |
+| `nuke.openmc.addMaterial`        | Create  | `activeExtension`, `previewMaterialChange`, `summarizeMaterials` |
+| `nuke.openmc.createProject`      | Create  | `workspaceRoots`, `activeExtension`, `summarizeProject`          |
+| `nuke.openmc.importCad`          | Create  | `workspaceRoots`, `activeExtension`, `summarizeProject`          |
+| `nuke.openmc.runDiagnose`        | Run     | `activeExtension`, `diagnoseProject`, `diagnoseRun`              |
+| `nuke.openmc.summarizeSettings`  | Explain | `activeExtension`, `summarizeSettings`                           |
+| `nuke.openmc.compareStatepoints` | Run     | `nuke.viz.compareStatepoints`                                    |
+| `nuke.openmc.explainComparison`  | Explain | `nuke.viz.compareStatepoints`                                    |
+
+Every required capability is read-only. `OpenMCAiAskService` (`openmc-ask-ai-service.ts`) resolves the actions against the merged context, filters by required context and enabled capabilities, and executes only `NUKE_AI_PROMPT_COMMAND` with `{ prompt, displayText }`; it never calls an action's optional capability or command. Without that command the resolved list is empty and every shared Ask AI control hides. The service also starts bounded finding-specific fix/explain chats from the Simulation tab and CSG banner.
+
+The UI entry points are the dashboard header Ask AI menu and **Create with AI** button, the Simulation tab validation rows (**Explain**, **Fix with AI**), the CSG validation banner, the DAGMC editor header, the tally configurator header, and the comparison header. The Comparison widget publishes its active tab and up to twenty loaded statepoint paths as bounded selection entries, so the compare/explain prompts do not need the user to restate file names.
+
+`OpenMCAiReviewService` (`openmc-ai-review-service.ts`) adapts the existing proposal, plan, undo, and change-history services to the shared review panel in the Simulation tab. Pending proposals come from `OpenMCChangeProposalService.all()`, filtered to the active project when the preview recorded one; previewed setup plans come from `NukePlanService.list()` with domain `openmc`. `NukeChangeSetReview` renders proposals and `NukePlanReview` renders plans. Apply goes through `applyFindingFix` for finding-fix proposals, the scope apply capability for scoped changes, or `applySetupPlan` for plans, after the shared confirmation dialog and with the current merged context. Cancel removes a proposal or cancels a previewed plan and never writes. Undo redeems `NukeUndoService` tokens; recent changes show unavailable tokens. Proposal applies are recorded in `NukeChangeHistory` with domain `openmc`; plan applies are already recorded by `NukePlanService`, so the panel does not duplicate them. Chat result cards remain the fallback preview surface.
+
+Setup plans are the only grouped OpenMC flow. `previewSetupPlan` accepts one optional section each for `settings`, `sources`, `materials`, and `tallies`, previews every section through its normal read-only capability, merges the step diffs, and validates the full candidate once. Geometry, DAGMC, project metadata, creation, CAD import, runs, and export stay out. `applySetupPlan` re-checks plan drift and validation, delegates each step to its scope apply capability, and exposes one plan-level undo only when every step succeeds. A failed step rolls completed steps back in reverse; the result reports complete, partial, or failed rollback and never reports success for a partial plan.
 
 ## Safe settings edits
 

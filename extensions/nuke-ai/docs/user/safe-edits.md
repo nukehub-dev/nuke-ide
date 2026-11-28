@@ -5,7 +5,8 @@ dimensions or referenced document parameters, a small set of topology-impacting 
 STEP/IGES/BREP bodies, placement-only edits on an existing grounded assembly, existing drawing-sheet presentation
 settings, parameterized component-document creation, and, on Linux only, sandboxed Python model scripts without writing
 directly from the chat model. Every model edit goes through a preview or plan, an explicit apply step with confirmation,
-and an in-session undo; project creation and Python export are confirmed file writes and are not undoable.
+and an in-session undo; OpenMC/FESTIM project creation, CAD mesh export, and Python export are confirmed file writes
+and are not undoable.
 
 ## Supported settings
 
@@ -142,10 +143,10 @@ instead of widening the request.
 The preview accepts one to twenty `actions` (array scopes) or `changes` (settings), or an existing `proposalId` in the
 same scope. It runs `validateFestimState` over the full candidate, returns a `changeSet` with before/after fields, the
 matched validation issue when one exists, and before/after validation counts. It writes nothing and never authors raw
-`model.py` or shell commands. Review the diff; apply only the returned proposal id with `nuke_festim_applyFindingFix`
-after explicit confirmation. Apply rejects a stale snapshot, a missing/expired preview, or a proposal that did not come
-from `suggestFindingFix`. It writes only the finding's scoped slice and offers **Undo**; undo restores that slice only
-while it still matches the applied result.
+`model.py` or shell commands. Review the diff; the review's **Apply fix** confirmation applies only the returned proposal
+id through `nuke_festim_applyFindingFix`. Apply rejects a stale snapshot, a missing/expired preview, or a proposal that
+did not come from `suggestFindingFix`. It writes only the finding's scoped slice and offers **Undo**; undo restores
+that slice only while it still matches the applied result.
 
 `nuke_festim_summarizeRun` returns recorded run history, the latest CSV export summary, and a bounded log tail with
 triage findings. `nuke_festim_compareRuns` compares two recorded runs per export with deltas, relative change, missing
@@ -170,6 +171,22 @@ Creating a project from a template and exporting the project as Python write fil
 undoable. A created project path must be inside the workspace and must not already exist, and creation refuses a
 dirty open project. Export defaults to `model.py` beside the saved project; an explicit path stays inside the
 workspace and needs `overwrite` to replace an existing file.
+
+## FESTIM project creation and CAD import
+
+`nuke_festim_createProject` creates a blank or starter `.nuke-festim` project at a validated workspace path, writes
+the bundled 3D mesh first when the template needs one, saves through the backend, and adopts the project only after the
+save succeeds. It refuses a dirty active project and needs `replaceExisting` for a clean one. It is a confirmed write
+and is **not undoable**; a failed save removes only the files the invocation created.
+
+`nuke_festim_importCadMesh` builds a FESTIM scaffold from a CAD handoff payload or a `.festim-mesh.json` manifest. With
+a `projectPath` it saves and adopts the scaffold; without one it opens an unsaved scaffold that still needs **Save As**.
+Missing-material and boundary-condition findings are warnings, so review them before running. It is also a confirmed
+write and not undoable.
+
+Obtaining the mesh stays a separate step: run nuke-cad's **Mesh for FESTIM** command (or the confirmed
+`nuke_cad_meshForFestim` capability) first, then import the returned handoff. There is no atomic cross-extension
+create from CAD.
 
 ## Preview
 
@@ -196,6 +213,18 @@ diff, an **Undo** button, and no **Apply with NukeAI**.
 
 If the project changed between the preview and the apply, the apply is rejected with a message naming the changed
 setting, material, tally, source, or metadata field. Run a fresh preview instead of retrying the old proposal.
+
+The same proposal appears in the domain's review panel when the preview came from a domain action: **CAD Edit
+Review** for CAD edits, **AI review** for OpenMC previews and plans, and **NukeAI changes** for FESTIM finding fixes.
+The chat card and the panel share one proposal store, one **Apply** confirmation, and one undo token.
+
+## Grouped plans
+
+An OpenMC setup plan groups settings, sources, materials, and tallies into one review with one step per scope. The
+preview validates the full candidate once and shows every step, the merged before/after diff, and the validation
+counts. **Apply** confirms once, applies the steps in order, and rolls completed steps back when a later step fails.
+The result says whether rollback was complete or partial; a partial plan is never reported as success. One plan-level
+**Undo** is offered only after every step succeeds.
 
 ## Undo
 

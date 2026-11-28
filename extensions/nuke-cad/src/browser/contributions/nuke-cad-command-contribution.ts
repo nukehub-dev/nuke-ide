@@ -46,6 +46,8 @@ import * as path from 'path';
 import { NukeCadCommands } from '../commands';
 import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
 import { GeometryBuildResult, NukeCadBackendService } from '../../common/nuke-cad-protocol';
+import { FestimMeshExportService, type FestimMeshExportRequest, type FestimMeshExportResult } from '../mesh/festim-mesh-export-service';
+import { readCadMeshForFestimArgs } from '../mesh/festim-mesh-request';
 import { NukeCadStateManager, sandboxedGeometryResult } from '../state/nuke-cad-state-manager';
 import { CadDocumentStore } from '../document/cad-document-store';
 import { CadViewportWidget } from '../widgets/cad-viewport/cad-viewport-widget';
@@ -76,15 +78,22 @@ export interface CadSelectRegionsResult {
     error?: string;
 }
 
+/** Headless `nuke.cad.meshForFestim` arguments live in `../mesh/festim-mesh-request`. */
+export { readCadMeshForFestimArgs } from '../mesh/festim-mesh-request';
+export type { CadMeshForFestimArgs, CadMeshForFestimArgsReadResult } from '../mesh/festim-mesh-request';
+
 /** Compare a document URI and a path/URI candidate as resource identifiers. */
 function sameResource(left: string | undefined, right: URI): boolean {
     if (left === undefined) {
         return false;
     }
+    if (left === right.path.toString()) {
+        return true;
+    }
     try {
         return new URI(left).toString() === right.toString();
     } catch {
-        return left === right.path.toString();
+        return false;
     }
 }
 
@@ -118,6 +127,9 @@ export class NukeCadCommandContribution implements CommandContribution {
 
     @inject(CadDocumentStore)
     protected readonly documentStore: CadDocumentStore;
+
+    @inject(FestimMeshExportService)
+    protected readonly meshExportService: FestimMeshExportService;
 
     @inject(FileService)
     protected readonly fileService: FileService;
@@ -475,14 +487,22 @@ export class NukeCadCommandContribution implements CommandContribution {
 
         commands.registerCommand(NukeCadCommands.MESH_FOR_FESTIM, {
             isVisible: () => commands.getCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND) !== undefined,
-            execute: async () => {
-                let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
-                if (widget === undefined) {
-                    widget = await this.widgetManager.getOrCreateWidget<CadViewportWidget>(CadViewportWidget.ID);
-                    await this.shell.addWidget(widget, { area: 'main' });
+            execute: async (args?: unknown) => {
+                if (args === undefined) {
+                    let widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
+                    if (widget === undefined) {
+                        widget = await this.widgetManager.getOrCreateWidget<CadViewportWidget>(CadViewportWidget.ID);
+                        await this.shell.addWidget(widget, { area: 'main' });
+                    }
+                    await this.shell.activateWidget(widget.id);
+                    await widget.exportFestimMesh();
+                    return undefined;
                 }
-                await this.shell.activateWidget(widget.id);
-                await widget.exportFestimMesh();
+                const parsed = readCadMeshForFestimArgs(args);
+                if (!parsed.ok) {
+                    return { success: false, error: parsed.error } satisfies FestimMeshExportResult;
+                }
+                return this.exportFestimMeshHeadless(parsed.request);
             }
         });
 
@@ -550,6 +570,32 @@ export class NukeCadCommandContribution implements CommandContribution {
                 await widget.createW7xShapeStudy();
             }
         });
+    }
+
+    /**
+     * Run the saved-document mesh export without any dialog and return the
+     * handoff payload. An explicit URI is opened through the regular CAD open
+     * handler (visible viewport), never by loading a hidden model.
+     */
+    protected async exportFestimMeshHeadless(request: FestimMeshExportRequest): Promise<FestimMeshExportResult> {
+        if (request.uri !== undefined) {
+            const requested = requestedCadUri(request.uri);
+            const alreadyActive = sameResource(this.documentStore.uri, requested) || sameResource(this.stateManager.scriptPath, requested);
+            if (!alreadyActive) {
+                try {
+                    await this.openHandler.open(requested);
+                } catch (error) {
+                    return {
+                        success: false,
+                        error: `Could not open the CAD document: ${error instanceof Error ? error.message : String(error)}`
+                    };
+                }
+                if (!sameResource(this.documentStore.uri, requested) && !sameResource(this.stateManager.scriptPath, requested)) {
+                    return { success: false, error: 'Could not open the requested CAD document.' };
+                }
+            }
+        }
+        return this.meshExportService.export(request);
     }
 
     /**

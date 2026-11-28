@@ -51,6 +51,14 @@ The import uses the per-volume tally mean. Spatially resolved mesh fields are no
 
 Builds without FESTIM Studio hide the action instead of showing a dead row. See [OpenMC Handoff](../../../festim-studio/docs/user/openmc-handoff.md) for the full preview/apply flow and limitations.
 
+## Compare with NukeAI
+
+When NukeAI is installed, the header's **Ask AI about this comparison** menu offers **Compare
+statepoints** and **Explain the comparison**. Both are read-only and call the
+visualizer's statepoint comparison; they use the loaded statepoint paths already
+published in the OpenMC context. The menu stays disabled until at least two
+statepoints load, and it does not duplicate or replace the comparison tabs.
+
 ---
 
 ## k-Effective Comparison

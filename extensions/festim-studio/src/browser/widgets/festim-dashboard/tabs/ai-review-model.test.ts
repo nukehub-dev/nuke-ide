@@ -31,6 +31,7 @@ import { buildFindingFixPrompt, findingPromptExcerpt } from '../../../capabiliti
 import type { FestimChangeProposal } from '../../../capabilities/festim-change-proposal-service';
 import {
     buildChangeReviewRows,
+    buildFindingFixCard,
     buildFindingFixReview,
     buildInsightView,
     changeReviewFields,
@@ -135,6 +136,44 @@ describe('AI review model', () => {
         expect(review.rows).toHaveLength(1);
         expect(formatValidationTransition(review.validationBefore, review.validationAfter)).toBe('1 error → clean');
         expect(formatValidationTransition(undefined, undefined)).toBeUndefined();
+    });
+
+    it('maps a finding fix onto the shared change-set review model', () => {
+        const card = buildFindingFixCard(proposal);
+        expect(card.changeSet).toMatchObject({
+            id: 'p-1',
+            title: 'Fix missing-diffusion',
+            domain: 'FESTIM'
+        });
+        expect(card.changeSet.summary).toContain('1 scoped materials state entry');
+        expect(card.changeSet.summary).toContain('Matched the active validation result');
+        expect(card.changeSet.changes).toHaveLength(1);
+        expect(card.validationBefore).toEqual({ errors: 1, warnings: 0, valid: false });
+        expect(card.validationAfter).toEqual({ errors: 0, warnings: 0, valid: true });
+        expect(card.provenance).toEqual({
+            source: 'NukeAI finding-fix preview',
+            detail: 'Scoped to materials.',
+            matchedValidationIssue: true
+        });
+        expect(card.findings).toEqual([{ severity: 'info', message: 'materials.1', capability: 'nuke.festim.suggestFindingFix' }]);
+        expect(card.confirmation).toMatchObject({
+            title: 'Apply finding fix?',
+            summary: 'Fix missing-diffusion',
+            applyLabel: 'Apply fix'
+        });
+        expect(card.confirmation.details).toContain('materials slice');
+    });
+
+    it('keeps an unmatched preview honest in the shared review model', () => {
+        const unmatched: FestimChangeProposal = {
+            ...proposal,
+            finding: { category: 'materials', message: 'Missing D0', severity: 'warning' },
+            provenance: proposal.provenance !== undefined ? { ...proposal.provenance, matchedValidationIssue: false } : undefined
+        };
+        const card = buildFindingFixCard(unmatched);
+        expect(card.changeSet.summary).toContain('No exact active-case match');
+        expect(card.provenance.matchedValidationIssue).toBe(false);
+        expect(card.findings).toEqual([{ severity: 'warning', message: 'Missing D0', capability: 'nuke.festim.suggestFindingFix' }]);
     });
 
     it('formats values and prompts without dumping unbounded payloads', () => {

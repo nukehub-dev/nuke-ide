@@ -1,0 +1,113 @@
+/* ============================================================================
+   OpenMC Studio - Shared AI review panel
+   Scoped to the dashboard's review panel; the review surfaces own their own
+   card styling from nuke-essentials.
+   ============================================================================ */
+
+.simulation-dashboard .openmc-ai-review-panel {
+    margin-top: 12px;
+}
+
+.simulation-dashboard .openmc-ai-review-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.simulation-dashboard .openmc-ai-review-count {
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+}
+
+.simulation-dashboard .openmc-ai-review-hint {
+    margin: 6px 0 0;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.simulation-dashboard .openmc-ai-review-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.simulation-dashboard .openmc-ai-review-list .nuke-change-set-review,
+.simulation-dashboard .openmc-ai-review-list .nuke-plan-review {
+    margin: 0;
+}
+
+.simulation-dashboard .openmc-ai-review-error,
+.simulation-dashboard .openmc-ai-review-applied {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.simulation-dashboard .openmc-ai-review-error {
+    border-left: 3px solid var(--theia-inputValidation-errorBorder);
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-foreground);
+}
+
+.simulation-dashboard .openmc-ai-review-error .codicon {
+    color: var(--theia-inputValidation-errorBorder);
+}
+
+.simulation-dashboard .openmc-ai-review-applied {
+    border-left: 3px solid var(--theia-testing-iconPassed);
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+}
+
+.simulation-dashboard .openmc-ai-review-applied .codicon {
+    color: var(--theia-testing-iconPassed);
+}
+
+.simulation-dashboard .openmc-ai-recent-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.simulation-dashboard .openmc-ai-recent-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+}
+
+.simulation-dashboard .openmc-ai-recent-item.is-unavailable {
+    opacity: 0.75;
+}
+
+.simulation-dashboard .openmc-ai-recent-title {
+    flex: 1 1 220px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+}
+
+.simulation-dashboard .openmc-ai-recent-domain {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--theia-descriptionForeground);
+}
+
+.simulation-dashboard .openmc-ai-review-panel .nuke-section + .nuke-section {
+    margin-top: 12px;
+}

@@ -1,6 +1,6 @@
 ---
 name: openmc-studio
-description: Summarize, validate, create, edit settings/materials/tallies/CSG/DAGMC, export Python, import CAD, run, and poll an OpenMC Studio project. Use when a user asks about the active model, wants to change the model safely, import a DAGMC model, or needs a simulation run and its status.
+description: Summarize, validate, create, explain and fix findings, plan a grouped setup, edit settings/materials/tallies/CSG/DAGMC, export Python, import CAD, run, and poll an OpenMC Studio project. Use when a user asks about the active model, wants to change the model safely, import a DAGMC model, or needs a simulation run, its status, or a diagnosis.
 ---
 
 # OpenMC Studio
@@ -59,6 +59,16 @@ The edit flows take numeric ids. Resolve them with the read-only inventories fir
 - `nuke_openmc_summarizeGeometry` - counts plus up to 100 surfaces, 100 cells, 100 universes, 50 lattices, and 100 DAGMC
   volumes with material assignments; `issues` carries the first 20 CSG validation findings. Pass
   `{ "includeDagmc": false }` to omit the DAGMC list.
+
+## Context and prompt actions
+
+`#nukeContext` carries the active OpenMC project, tab and path, bounded selection, run state, validation counts, and saved-document state. Read it before asking for a path. OpenMC surfaces also expose declarative prompt actions such as **Fix a finding with AI**, **Explain a finding**, **Preview a setup plan**, and **Add a tally**; use one only when it is registered, and keep the capability preconditions read-only.
+
+## Explain findings and preview fixes
+
+1. **Explain** with `nuke_openmc_explainFinding` and `{ "level": "project" | "run", "finding": { "category", "code"?, "path"?, "message"?, "suggestion"? } }`. It re-reads diagnostics, matches by code, path, then exact message, and returns the cause, scope, affected count, available codes, and validation counts. It never changes state.
+2. **Preview** with `nuke_openmc_suggestFindingFix` and the same finding. It accepts deterministic schema edits for the matched category, validates the full candidate, and returns a `changeSet` with validation provenance and a `proposalId`. Run-log, depletion, environment, and `dagmc-missing` findings are refused; explain the manual step instead of widening the scope.
+3. **Apply** only the returned `proposalId` with `nuke_openmc_applyFindingFix` after explicit confirmation. It rejects stale and cross-scope proposals and returns an `undoToken`.
 
 ## Validate before running
 
@@ -188,6 +198,14 @@ Call `nuke_openmc_summarizeTallies` to resolve every `tallyId`.
 
 3. **Undo** from the apply `undoToken`. Undo restores only the changed fields and fails if they changed again.
 
+## Preview, apply, and undo a setup plan
+
+A setup plan groups settings, sources, materials, and tallies into one reviewed unit. Read the relevant inventories and `nuke_openmc_summarizeSettings` first; never invent an id or value.
+
+1. **Preview** with `nuke_openmc_previewSetupPlan` and optional `title`, `summary`, and `settings`, `sources`, `materials`, `tallies` sections. Each section uses the same `changes` or `actions` shape as its scoped preview. The plan validates the full candidate once and returns a `planId`, per-scope steps, and validation counts; it writes nothing.
+2. **Review** every step, the merged before/after diff, and the full-candidate validation. Geometry, DAGMC, project metadata, runs, creation, CAD import, and Python export are outside a setup plan and are refused.
+3. **Apply** only the `planId` with `nuke_openmc_applySetupPlan` after explicit confirmation. It re-checks drift and validation, delegates each scope to its existing apply capability, and returns one plan-level `undoToken` only on full success. Report partial state and rollback failures honestly; do not claim an atomic result when a step failed.
+
 ## Create a project
 
 Call `nuke_openmc_createProject` with `name`, a workspace `path` ending in `.nuke-openmc`, and optionally `templateId`
@@ -263,6 +281,10 @@ an execute-risk tool and asks for confirmation. Run it only with explicit user i
 Poll `nuke_openmc_getRunStatus` with the same `workingDirectory` and optional `logLines` (1-200, default 40). A
 result with `running: false` means no matching active run remains. When a run is active, report the process id,
 start time, log path, and the returned log tail.
+
+## Run insights
+
+Use `nuke_openmc_diagnoseProject` for read-only validation, environment, cross-section, and DAGMC findings with severity codes; use `nuke_openmc_diagnoseRun` to triage the active run log tail. `nuke_openmc_getRunStatus` reports whether a run is active and returns the log tail. Explain a finding with `nuke_openmc_explainFinding` and suggest a fix with `nuke_openmc_suggestFindingFix`; neither starts, cancels, or restarts a run. Findings are capped and marked when truncated.
 
 ## Failure recovery
 

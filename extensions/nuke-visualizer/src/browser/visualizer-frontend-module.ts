@@ -49,6 +49,7 @@ import { OpenMCBackendService, OPENMC_BACKEND_PATH } from '../common/openmc-prot
 import { WebSocketConnectionProvider } from '@theia/core/lib/browser';
 import { bindVisualizerPreferences } from './visualizer-preferences';
 import { OutputChannelManager } from '@theia/output/lib/browser/output-channel';
+import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import URI from '@theia/core/lib/common/uri';
 import { OpenMCService } from './plugins/openmc/openmc-service';
 import { OpenMCWidgetFactory } from './plugins/openmc/services/openmc-widget-factory';
@@ -114,9 +115,19 @@ import { DagmcOutlineWidget } from './dagmc-outline/dagmc-outline-widget';
 import { DagmcOutlineContribution } from './dagmc-outline/dagmc-outline-contribution';
 import { CsgOutlineWidget } from './csg-outline/csg-outline-widget';
 import { CsgOutlineContribution } from './csg-outline/csg-outline-contribution';
-import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import {
+    NukeCapabilityContribution,
+    NukeCapabilityContextContribution,
+    NukeCapabilityContextService,
+    NukeCapabilityRegistry
+} from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { VisualizerCapabilities, VisualizerContextContribution } from './capabilities/visualizer-capabilities';
 import { VisualizerDiagnosticsCapabilities } from './capabilities/visualizer-diagnostics-capabilities';
+import { VisualizerUiContextService } from './services/visualizer-ui-context-service';
+import { VisualizerPromptActions } from './ai/visualizer-prompt-actions';
+import { VisualizerRecipeExecutor } from './ai/visualizer-recipe-executor';
+import { VisualizerRecipeCommandContribution } from './ai/visualizer-recipe-commands';
 
 export default new ContainerModule((bind: interfaces.Bind) => {
     // Bind Plotly service
@@ -431,16 +442,64 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .inSingletonScope();
     bind(NukeCapabilityContribution).toService(VisualizerDiagnosticsCapabilities);
     bind(VisualizerContextContribution)
+        .toDynamicValue(({ container }) => {
+            const workspaceRoots = (): readonly string[] =>
+                container
+                    .get(WorkspaceService)
+                    .tryGetRoots()
+                    .map((root) => root.resource.path.toString())
+                    .filter((root) => root.length > 0);
+            return new VisualizerContextContribution(
+                container.get(OpenMCService),
+                container.get(ApplicationShell),
+                (widget): widget is DagmcViewerWidget => widget instanceof DagmcViewerWidget,
+                container.get(VisualizerUiContextService),
+                workspaceRoots
+            );
+        })
+        .inSingletonScope();
+    bind(NukeCapabilityContextContribution).toService(VisualizerContextContribution);
+
+    // Bounded visualizer view context (dataset/tab/path/selection/color-by/
+    // camera/probe/comparison). The service reads the active viewer surface on
+    // demand and never publishes matrices or raw arrays.
+    bind(VisualizerUiContextService)
+        .toDynamicValue(({ container }) => {
+            const workspace = container.get(WorkspaceService);
+            const openmc = container.get(OpenMCService);
+            return new VisualizerUiContextService(
+                container.get(ApplicationShell),
+                () =>
+                    workspace
+                        .tryGetRoots()
+                        .map((root) => root.resource.path.toString())
+                        .filter((root) => root.length > 0),
+                () => openmc.getCurrentStatepoint()?.file
+            );
+        })
+        .inSingletonScope();
+
+    // Declarative prompt actions (no nuke-ai import). An optional AI bridge
+    // resolves them through nuke-core; without it the shared menu hides.
+    bind(VisualizerPromptActions).toSelf().inSingletonScope();
+    bind(NukePromptActionContribution).toService(VisualizerPromptActions);
+
+    // Confirmed recipe execution against the active viewer. Read-only view
+    // steps apply through the existing viewer surface; open/compare/capture
+    // delegate to the existing capabilities/comparison workspace.
+    bind(VisualizerRecipeExecutor)
         .toDynamicValue(
             ({ container }) =>
-                new VisualizerContextContribution(
-                    container.get(OpenMCService),
+                new VisualizerRecipeExecutor(
                     container.get(ApplicationShell),
-                    (widget): widget is DagmcViewerWidget => widget instanceof DagmcViewerWidget
+                    container.get(NukeCapabilityRegistry),
+                    container.get(NukeCapabilityContextService),
+                    container.get(VisualizerComparisonContribution)
                 )
         )
         .inSingletonScope();
-    bind(NukeCapabilityContextContribution).toService(VisualizerContextContribution);
+    bind(VisualizerRecipeCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(VisualizerRecipeCommandContribution);
 
     // OpenMC plugin command contributions
     bind(OpenMCStatepointCommands).toSelf().inSingletonScope();

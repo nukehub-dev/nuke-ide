@@ -31,8 +31,14 @@ import { Emitter } from '@theia/core/lib/common/event';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { MaybePromise } from '@theia/core/lib/common/types';
 import type { WorkspaceService } from '@theia/workspace/lib/browser';
-import { NukeCapabilityContext, NukeCapabilityContextContribution } from '../../common/nuke-capability-protocol';
-import { NukeCapabilityContextServiceImpl } from './nuke-capability-context-service';
+import {
+    NUKE_CONTEXT_MAX_BYTES,
+    NUKE_CONTEXT_MAX_SELECTION,
+    NukeCapabilityContext,
+    NukeCapabilityContextContribution,
+    NukeContextSelection
+} from '../../common/nuke-capability-protocol';
+import { NukeCapabilityContextServiceImpl, enforceCapabilityContextBudget } from './nuke-capability-context-service';
 
 vi.mock('@theia/workspace/lib/browser', () => ({ WorkspaceService: class WorkspaceService {} }));
 
@@ -195,5 +201,224 @@ describe('NukeCapabilityContextService', () => {
         await flushMicrotasks();
 
         expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('merges the extended UI fields and freezes their nested boxes', async () => {
+        const contribution = createContribution(() => ({
+            activeExtension: 'festim-studio',
+            activeDocument: { kind: 'festim', path: '/workspace/case.nuke-festim', dirty: true },
+            activeTab: { id: 'results', label: 'Results' },
+            activePath: 'materials.1',
+            selection: [{ kind: 'material', id: 1, label: 'Steel', metadata: { temperature: 573 } }],
+            runState: 'failed',
+            validationSummary: { errors: 2, warnings: 1, valid: false }
+        }));
+        const { service } = createService([contribution]);
+
+        const context = await service.getContext();
+
+        expect(context.activeExtension).toBe('festim-studio');
+        expect(context.activeDocument).toEqual({ kind: 'festim', path: '/workspace/case.nuke-festim', dirty: true });
+        expect(context.activeTab).toEqual({ id: 'results', label: 'Results' });
+        expect(context.activePath).toBe('materials.1');
+        expect(context.selection).toEqual([{ kind: 'material', id: 1, label: 'Steel', metadata: { temperature: 573 } }]);
+        expect(context.runState).toBe('failed');
+        expect(context.validationSummary).toEqual({ errors: 2, warnings: 1, valid: false });
+        expect(Object.isFrozen(context.activeDocument)).toBe(true);
+        expect(Object.isFrozen(context.activeTab)).toBe(true);
+        expect(Object.isFrozen(context.selection)).toBe(true);
+        expect(Object.isFrozen(context.selection?.[0])).toBe(true);
+        expect(Object.isFrozen(context.selection?.[0].metadata)).toBe(true);
+        expect(Object.isFrozen(context.validationSummary)).toBe(true);
+    });
+
+    it('keeps last-contribution-wins for one key and leaves other keys untouched', async () => {
+        const first = createContribution(() => ({
+            activeExtension: 'nuke-cad',
+            activePath: 'features.1',
+            selection: [
+                { kind: 'solid', id: 1 },
+                { kind: 'solid', id: 2 }
+            ]
+        }));
+        const second = createContribution(() => ({
+            activePath: 'features.2',
+            selection: [{ kind: 'solid', id: 3 }]
+        }));
+        const { service } = createService([first, second]);
+
+        const context = await service.getContext();
+
+        expect(context.activeExtension).toBe('nuke-cad');
+        expect(context.activePath).toBe('features.2');
+        expect(context.selection).toEqual([{ kind: 'solid', id: 3 }]);
+    });
+
+    it('lets a later contribution explicitly clear a field', async () => {
+        const first = createContribution(() => ({ activeCadDocument: '/workspace/model.nuke-cad' }));
+        const second = createContribution(() => ({ activeCadDocument: undefined }));
+        const { service } = createService([first, second]);
+
+        const context = await service.getContext();
+
+        expect(context.activeCadDocument).toBeUndefined();
+    });
+
+    it('bounds selection entries, metadata keys, and metadata values', async () => {
+        const selection: NukeContextSelection[] = Array.from({ length: 25 }, (_, index) => ({
+            kind: 'material',
+            id: index + 1,
+            label: `Material ${index + 1}`
+        }));
+        selection[0] = {
+            ...selection[0],
+            metadata: Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`key-${index}`, 'v'.repeat(300)]))
+        };
+        selection.push({ kind: '', id: 99 });
+        selection.push({ kind: 'material', id: Number.NaN });
+        const contribution = createContribution(() => ({ selection }));
+        const { service } = createService([contribution]);
+
+        const context = await service.getContext();
+
+        expect(context.selection).toHaveLength(NUKE_CONTEXT_MAX_SELECTION);
+        expect(context.selection?.map((entry) => entry.id)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+        expect(Object.keys(context.selection?.[0].metadata ?? {})).toHaveLength(8);
+    });
+
+    it('bounds a single selection entry metadata bag', async () => {
+        const contribution = createContribution(() => ({
+            selection: [
+                {
+                    kind: 'material',
+                    id: 1,
+                    metadata: Object.fromEntries(
+                        Array.from({ length: 12 }, (_, index) => [`key-${index}-${'k'.repeat(80)}`, 'v'.repeat(300)])
+                    )
+                }
+            ]
+        }));
+        const { service } = createService([contribution]);
+
+        const context = await service.getContext();
+        const metadata = context.selection?.[0].metadata ?? {};
+
+        expect(Object.keys(metadata)).toHaveLength(8);
+        for (const [key, value] of Object.entries(metadata)) {
+            expect(key.length).toBeLessThanOrEqual(64);
+            expect(String(value).length).toBeLessThanOrEqual(128);
+        }
+    });
+
+    it('keeps the merged snapshot inside the byte budget by dropping selection metadata first', async () => {
+        const selection: NukeContextSelection[] = Array.from({ length: 20 }, (_, index) => ({
+            kind: 'material',
+            id: index,
+            label: 'x'.repeat(200),
+            metadata: Object.fromEntries(Array.from({ length: 8 }, (_, key) => [`key-${key}`, 'y'.repeat(128)]))
+        }));
+        const contribution = createContribution(() => ({
+            activeExtension: 'festim-studio',
+            activeDocument: { kind: 'festim', path: '/workspace/case.nuke-festim' },
+            activeTab: { id: 'results', label: 'Results' },
+            activePath: 'materials.1',
+            selection,
+            runState: 'running',
+            validationSummary: { errors: 0, warnings: 0, valid: true },
+            activeCadDocument: '/workspace/model.nuke-cad'
+        }));
+        const { service } = createService([contribution]);
+
+        const context = await service.getContext();
+
+        expect(new TextEncoder().encode(JSON.stringify(context)).length).toBeLessThanOrEqual(NUKE_CONTEXT_MAX_BYTES);
+        expect(context.activeCadDocument).toBe('/workspace/model.nuke-cad');
+        expect(context.activeDocument).toEqual({ kind: 'festim', path: '/workspace/case.nuke-festim' });
+        expect(context.selection?.every((entry) => entry.metadata === undefined)).toBe(true);
+    });
+
+    it('drops optional UI fields and legacy paths before capping workspace roots', async () => {
+        const roots = Array.from({ length: 16 }, (_, index) => `/workspace/${'r'.repeat(500)}/${index}`);
+        const selection: NukeContextSelection[] = Array.from({ length: 20 }, (_, index) => ({
+            kind: 'material',
+            id: index,
+            label: 'x'.repeat(200),
+            metadata: Object.fromEntries(Array.from({ length: 8 }, (_, key) => [`key-${key}`, 'y'.repeat(128)]))
+        }));
+        const bounded = enforceCapabilityContextBudget({
+            workspaceRoots: roots,
+            activeExtension: 'festim-studio',
+            activeDocument: { kind: 'festim', path: `/${'d'.repeat(500)}`, dirty: true },
+            activeTab: { id: 'results', label: 'L'.repeat(200) },
+            activePath: `/${'p'.repeat(500)}`,
+            selection,
+            runState: 'running',
+            validationSummary: { errors: 99, warnings: 99, valid: false },
+            activeCadDocument: `/${'c'.repeat(500)}`
+        });
+
+        expect(new TextEncoder().encode(JSON.stringify(bounded)).length).toBeLessThanOrEqual(NUKE_CONTEXT_MAX_BYTES);
+        expect(bounded.selection).toBeUndefined();
+        expect(bounded.activePath).toBeUndefined();
+        expect(bounded.activeDocument).toBeUndefined();
+        expect(bounded.activeExtension).toBeUndefined();
+        expect(bounded.activeCadDocument).toBeUndefined();
+        expect(bounded.workspaceRoots).toHaveLength(8);
+    });
+
+    it('never throws on circular or non-serializable contribution values', async () => {
+        const cycle: Record<string, unknown> = {};
+        cycle.self = cycle;
+        const contribution = createContribution(
+            () =>
+                ({
+                    activeCadDocument: '/workspace/model.nuke-cad',
+                    activeDocument: { kind: 'cad', path: '/workspace/model.nuke-cad', extra: cycle },
+                    selection: [{ kind: 'material', id: 1, metadata: { self: cycle } }],
+                    unknownKey: cycle
+                }) as unknown as Partial<NukeCapabilityContext>
+        );
+        const { service } = createService([contribution]);
+
+        const context = await service.getContext();
+
+        expect(context.activeCadDocument).toBe('/workspace/model.nuke-cad');
+        expect(context.activeDocument).toEqual({ kind: 'cad', path: '/workspace/model.nuke-cad' });
+        expect(context.selection?.[0].metadata).toBeUndefined();
+        expect((context as unknown as Record<string, unknown>).unknownKey).toBeUndefined();
+    });
+
+    it('skips a throwing contribution getter without losing the other fields', async () => {
+        const partial = { activeDataset: '/workspace/statepoint.100.h5' };
+        Object.defineProperty(partial, 'activeCadDocument', {
+            enumerable: true,
+            get: () => {
+                throw new Error('active document unavailable');
+            }
+        });
+        const contribution = createContribution(() => partial as Partial<NukeCapabilityContext>);
+        const { service, logger } = createService([contribution]);
+
+        const context = await service.getContext();
+
+        expect(context.activeCadDocument).toBeUndefined();
+        expect(context.activeDataset).toBe('/workspace/statepoint.100.h5');
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('stops notifying a disposed listener while keeping the other listeners', async () => {
+        const contribution = createContribution(() => ({}));
+        const { service } = createService([contribution]);
+        const disposed = vi.fn();
+        const active = vi.fn();
+        const subscription = service.onDidChangeContext(disposed);
+        service.onDidChangeContext(active);
+
+        subscription.dispose();
+        contribution.changed.fire();
+        await flushMicrotasks();
+
+        expect(disposed).not.toHaveBeenCalled();
+        expect(active).toHaveBeenCalledTimes(1);
     });
 });

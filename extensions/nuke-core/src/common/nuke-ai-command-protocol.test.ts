@@ -26,30 +26,93 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { NUKE_AI_FESTIM_PROMPT_COMMAND, NUKE_AI_PROMPT_MAX_LENGTH, isNukeAiFestimPromptCommandArgs } from './nuke-ai-command-protocol';
+import {
+    NUKE_AI_AGENT_ID_MAX_LENGTH,
+    NUKE_AI_DISPLAY_TEXT_MAX_LENGTH,
+    NUKE_AI_FESTIM_PROMPT_COMMAND,
+    NUKE_AI_PROMPT_COMMAND,
+    NUKE_AI_PROMPT_MAX_LENGTH,
+    isNukeAiFestimPromptCommandArgs,
+    isNukeAiPromptCommandArgs
+} from './nuke-ai-command-protocol';
 
 describe('nuke-ai command protocol', () => {
-    it('uses the stable neutral command id', () => {
+    it('uses stable generic and compatibility command ids', () => {
+        expect(NUKE_AI_PROMPT_COMMAND).toBe('nuke.ai.askWithPrompt');
         expect(NUKE_AI_FESTIM_PROMPT_COMMAND).toBe('nuke.ai.askFestimWithPrompt');
     });
 
     it('accepts a bounded prompt and display text', () => {
-        expect(isNukeAiFestimPromptCommandArgs({ prompt: 'Call nuke_festim_suggestFindingFix.', displayText: 'Fix finding' })).toBe(true);
+        expect(isNukeAiPromptCommandArgs({ prompt: 'Call nuke_festim_suggestFindingFix.', displayText: 'Fix finding' })).toBe(true);
         expect(
-            isNukeAiFestimPromptCommandArgs({
+            isNukeAiPromptCommandArgs({
                 prompt: 'x'.repeat(NUKE_AI_PROMPT_MAX_LENGTH),
-                displayText: 'Fix finding'
+                displayText: 'x'.repeat(NUKE_AI_DISPLAY_TEXT_MAX_LENGTH)
+            })
+        ).toBe(true);
+    });
+
+    it('accepts an optional agent and a read preflight', () => {
+        const args = {
+            prompt: 'Call nuke_cad_summarizeDocument.',
+            displayText: 'Explain selection',
+            agentId: 'nuke-ai',
+            precondition: { kind: 'context', field: 'activeCadDocument', message: 'Open a CAD document first.' }
+        };
+
+        expect(isNukeAiPromptCommandArgs(args)).toBe(true);
+        expect(
+            isNukeAiPromptCommandArgs({
+                prompt: 'Call nuke_openmc_getRunStatus.',
+                displayText: 'Explain run',
+                precondition: { kind: 'capability', capability: 'nuke.openmc.getRunStatus', message: 'Start a run first.' }
             })
         ).toBe(true);
     });
 
     it('rejects missing, empty, oversized, and non-object args', () => {
-        expect(isNukeAiFestimPromptCommandArgs(undefined)).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs({})).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs({ prompt: '   ', displayText: 'Fix finding' })).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs({ prompt: 'prompt', displayText: '   ' })).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs({ prompt: 'x'.repeat(NUKE_AI_PROMPT_MAX_LENGTH + 1), displayText: 'Fix' })).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs({ prompt: 'prompt', displayText: 'x'.repeat(201) })).toBe(false);
-        expect(isNukeAiFestimPromptCommandArgs('prompt')).toBe(false);
+        expect(isNukeAiPromptCommandArgs(undefined)).toBe(false);
+        expect(isNukeAiPromptCommandArgs({})).toBe(false);
+        expect(isNukeAiPromptCommandArgs({ prompt: '   ', displayText: 'Fix finding' })).toBe(false);
+        expect(isNukeAiPromptCommandArgs({ prompt: 'prompt', displayText: '   ' })).toBe(false);
+        expect(isNukeAiPromptCommandArgs({ prompt: 'x'.repeat(NUKE_AI_PROMPT_MAX_LENGTH + 1), displayText: 'Fix' })).toBe(false);
+        expect(isNukeAiPromptCommandArgs({ prompt: 'prompt', displayText: 'x'.repeat(NUKE_AI_DISPLAY_TEXT_MAX_LENGTH + 1) })).toBe(false);
+        expect(isNukeAiPromptCommandArgs('prompt')).toBe(false);
+    });
+
+    it('rejects an invalid agent id or precondition', () => {
+        expect(isNukeAiPromptCommandArgs({ prompt: 'prompt', displayText: 'Fix', agentId: '' })).toBe(false);
+        expect(
+            isNukeAiPromptCommandArgs({
+                prompt: 'prompt',
+                displayText: 'Fix',
+                agentId: 'x'.repeat(NUKE_AI_AGENT_ID_MAX_LENGTH + 1)
+            })
+        ).toBe(false);
+        expect(
+            isNukeAiPromptCommandArgs({
+                prompt: 'prompt',
+                displayText: 'Fix',
+                precondition: { kind: 'context', field: 'notAContextField', message: 'Missing.' }
+            })
+        ).toBe(false);
+        expect(
+            isNukeAiPromptCommandArgs({
+                prompt: 'prompt',
+                displayText: 'Fix',
+                precondition: { kind: 'capability', capability: 'not-a-capability', message: 'Missing.' }
+            })
+        ).toBe(false);
+        expect(isNukeAiPromptCommandArgs({ prompt: 'prompt', displayText: 'Fix', precondition: { kind: 'context' } })).toBe(false);
+    });
+
+    it('keeps the FESTIM validator as a compatibility alias', () => {
+        const args = { prompt: 'Call nuke_festim_explainFinding.', displayText: 'Explain finding' };
+
+        expect(isNukeAiFestimPromptCommandArgs(args)).toBe(true);
+        expect(
+            isNukeAiFestimPromptCommandArgs({ ...args, precondition: { kind: 'context', field: 'hasFestimCase', message: 'Open.' } })
+        ).toBe(true);
+        expect(isNukeAiFestimPromptCommandArgs({ prompt: '   ', displayText: 'Explain finding' })).toBe(false);
     });
 });

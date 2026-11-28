@@ -70,7 +70,7 @@ function createHarness(options: HarnessOptions = {}): {
     getEnabled: ReturnType<typeof vi.fn>;
     getCapability: ReturnType<typeof vi.fn>;
     messageService: { warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
-    logger: { error: ReturnType<typeof vi.fn> };
+    logger: { error: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> };
 } {
     let activeSession = options.activeSession;
     const createSession = vi.fn(() => {
@@ -100,7 +100,7 @@ function createHarness(options: HarnessOptions = {}): {
         return undefined;
     });
     const messageService = { warn: vi.fn(), error: vi.fn() };
-    const logger = { error: vi.fn() };
+    const logger = { error: vi.fn(), warn: vi.fn() };
     const capabilities = options.capabilities ?? [];
     const getContext = vi.fn(async () => options.context ?? { workspaceRoots: ['/workspace'] });
     const getEnabled = vi.fn((context: NukeCapabilityContext) =>
@@ -230,6 +230,95 @@ describe('NukeAiActionService', () => {
         expect(harness.messageService.warn).not.toHaveBeenCalled();
         expect(harness.createSession).toHaveBeenCalledTimes(1);
         expect(harness.sendRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('satisfies preconditions for the extended context fields', async () => {
+        const harness = createHarness({
+            context: {
+                workspaceRoots: ['/workspace'],
+                activeExtension: 'festim-studio',
+                activeDocument: { kind: 'festim', path: '/workspace/case.nuke-festim' },
+                activeTab: { id: 'results', label: 'Results' },
+                activePath: 'materials.1',
+                selection: [{ kind: 'material', id: 1 }],
+                runState: 'failed',
+                validationSummary: { errors: 1, warnings: 0 }
+            }
+        });
+        const fields = [
+            'workspaceRoots',
+            'activeExtension',
+            'activeDocument',
+            'activeTab',
+            'activePath',
+            'selection',
+            'runState',
+            'validationSummary'
+        ] as const;
+
+        for (const field of fields) {
+            await harness.service.ask(`Explain ${field}.`, 'Explain Context', undefined, {
+                kind: 'context',
+                field,
+                message: `Missing ${field}.`
+            });
+        }
+
+        expect(harness.messageService.warn).not.toHaveBeenCalled();
+        expect(harness.sendRequest).toHaveBeenCalledTimes(fields.length);
+    });
+
+    it('rejects empty selections and false booleans as unsatisfied context preconditions', async () => {
+        const harness = createHarness({
+            context: { workspaceRoots: ['/workspace'], hasFestimCase: false, selection: [] }
+        });
+
+        for (const field of ['selection', 'hasFestimCase'] as const) {
+            await harness.service.ask(`Explain ${field}.`, 'Explain Context', undefined, {
+                kind: 'context',
+                field,
+                message: `Missing ${field}.`
+            });
+        }
+
+        expect(harness.messageService.warn).toHaveBeenCalledWith('Missing selection.');
+        expect(harness.messageService.warn).toHaveBeenCalledWith('Missing hasFestimCase.');
+        expect(harness.createSession).not.toHaveBeenCalled();
+    });
+
+    it('never invokes a non-read capability during preflight', async () => {
+        const cases = [
+            { risk: 'write', requiresConfirmation: false },
+            { risk: 'execute', requiresConfirmation: false },
+            { risk: 'destructive', requiresConfirmation: false },
+            { risk: 'read', requiresConfirmation: true }
+        ] as const;
+        for (const entry of cases) {
+            const invoke = vi.fn(async () => ({ ok: true }));
+            const guarded = {
+                id: 'nuke.example.guarded',
+                title: 'Guarded',
+                description: 'A guarded capability.',
+                category: ['Example'],
+                inputSchema: { type: 'object', properties: {} },
+                risk: entry.risk,
+                requiresConfirmation: entry.requiresConfirmation,
+                invoke
+            } as unknown as NukeCapability;
+            const harness = createHarness({ capabilities: [guarded] });
+
+            await harness.service.ask('Explain the guarded state.', 'Explain Guarded', undefined, {
+                kind: 'capability',
+                capability: 'nuke.example.guarded',
+                message: 'The guarded capability is not ready.'
+            });
+
+            expect(invoke).not.toHaveBeenCalled();
+            expect(harness.messageService.warn).toHaveBeenCalledWith('The guarded capability is not ready.');
+            expect(harness.logger.warn).toHaveBeenCalledWith(expect.stringContaining('risk='));
+            expect(harness.createSession).not.toHaveBeenCalled();
+            expect(harness.sendRequest).not.toHaveBeenCalled();
+        }
     });
 
     it('warns without starting a chat when a capability reports no active run', async () => {

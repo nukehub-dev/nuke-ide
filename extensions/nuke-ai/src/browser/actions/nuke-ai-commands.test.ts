@@ -28,7 +28,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Command, CommandHandler, CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
-import { NUKE_AI_FESTIM_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
+import { NUKE_AI_FESTIM_PROMPT_COMMAND, NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NUKE_DIAGNOSTICS_AGENT_ID } from '../agent/nuke-diagnostics-agent';
 import type { NukeAiActionService } from './nuke-ai-action-service';
 import { NUKE_AI_ACTIONS, NukeAiCommandContribution, NukeAiCommands, NukeAiPrompts } from './nuke-ai-commands';
@@ -78,9 +78,10 @@ describe('NukeAI commands', () => {
         expect([...registry.handlers.keys()]).toEqual([
             ...NUKE_AI_ACTIONS.map((action) => action.command.id),
             NukeAiCommands.PREVIEW_SETTINGS.id,
+            NUKE_AI_PROMPT_COMMAND,
             NUKE_AI_FESTIM_PROMPT_COMMAND
         ]);
-        expect(registry.handlers.size).toBe(22);
+        expect(registry.handlers.size).toBe(23);
     });
 
     it('uses unique command ids and the NukeAI category', () => {
@@ -197,6 +198,51 @@ describe('NukeAI commands', () => {
             args.displayText,
             undefined,
             expect.objectContaining({ field: 'hasFestimCase' })
+        );
+    });
+
+    it('forwards a generic domain prompt with its agent and precondition', async () => {
+        const { registry, actions } = createHarness();
+        const args = {
+            prompt: 'Call nuke_cad_summarizeDocument and explain the selected solids.',
+            displayText: 'Explain CAD Selection',
+            agentId: 'nuke-diagnostics',
+            precondition: { kind: 'context', field: 'activeCadDocument', message: 'Open a CAD document first.' }
+        };
+
+        await registry.execute(NUKE_AI_PROMPT_COMMAND, args);
+
+        expect(actions.ask).toHaveBeenCalledWith(args.prompt, args.displayText, args.agentId, args.precondition);
+        expect(actions.attachContext).not.toHaveBeenCalled();
+    });
+
+    it('falls back to a read-only context review when the generic prompt is missing', async () => {
+        const { registry, actions } = createHarness();
+
+        await registry.execute(NUKE_AI_PROMPT_COMMAND);
+        await registry.execute(NUKE_AI_PROMPT_COMMAND, { prompt: '   ', displayText: 'Fix' });
+
+        expect(actions.ask).toHaveBeenNthCalledWith(1, NukeAiPrompts.ASK, 'Ask About Active Context');
+        expect(actions.ask).toHaveBeenNthCalledWith(2, NukeAiPrompts.ASK, 'Ask About Active Context');
+        expect(actions.ask).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the FESTIM command precondition forced even when the caller supplies one', async () => {
+        const { registry, actions } = createHarness();
+        const args = {
+            prompt: 'Call nuke_festim_explainFinding for the selected finding.',
+            displayText: 'Explain FESTIM Finding',
+            agentId: 'nuke-diagnostics',
+            precondition: { kind: 'context', field: 'activeCadDocument', message: 'A caller-supplied precondition.' }
+        };
+
+        await registry.execute(NUKE_AI_FESTIM_PROMPT_COMMAND, args);
+
+        expect(actions.ask).toHaveBeenCalledWith(
+            args.prompt,
+            args.displayText,
+            'nuke-diagnostics',
+            expect.objectContaining({ kind: 'context', field: 'hasFestimCase' })
         );
     });
 

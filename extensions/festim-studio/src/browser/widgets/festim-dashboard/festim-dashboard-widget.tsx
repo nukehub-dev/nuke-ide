@@ -42,7 +42,6 @@ import * as React from '@theia/core/shared/react';
 import * as path from 'path';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
-import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -55,7 +54,8 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, isNukeCadMeshHandoff, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiButton, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { FestimProjectFile, FestimState, FestimValidationResult, validateFestimState } from '../../../common/festim-state-schema';
 import type {
     OpenMcHandoffApplyRequest,
@@ -65,15 +65,16 @@ import type {
 } from '../../../common/festim-protocol';
 import { migrateProjectFile } from '../../../common/festim-state-migration';
 import {
-    CAD_3D_TEMPLATE_MESH_DIRECTORY,
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FestimProjectTemplateType,
     templateRequiresBundled3dMesh
 } from '../../../common/project-templates';
-import { CAD_COMPONENT_3D_MESH_FILES } from '../../../common/cad-component-3d-mesh';
 import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
+import { adoptUnsavedFestimProject, materializeBundledFestimMesh, rewriteBundledMeshPaths } from '../../festim-project-support';
 import { FestimActiveCase } from '../../capabilities/festim-capabilities';
 import { FestimAiReviewService } from '../../capabilities/festim-ai-review-service';
+import { FESTIM_CREATE_PROJECT_PROMPT_ACTION } from '../../capabilities/festim-prompt-actions';
+import { FestimUiContextService } from '../../capabilities/festim-ui-context-service';
 import { FestimStateManager } from '../../festim-state-manager';
 import { FestimEnvironmentService } from '../../festim-environment-service';
 import { FestimFrontendService } from '../../festim-frontend-service';
@@ -93,6 +94,7 @@ import { SettingsTab } from './tabs/settings-tab';
 import { ExportsTab } from './tabs/exports-tab';
 import { ResultsTab, ResultsTabHandle } from './tabs/results-tab';
 import { NewProjectDialog, NewProjectRequest, buildNewProjectState } from '../new-project/new-project-dialog';
+import { FESTIM_DASHBOARD_WIDGET_ID } from './dashboard-widget-id';
 import type { OpenMcHandoffCommandArgs } from '../../../common/openmc-handoff-command';
 import { OpenMcHandoffDialog, type OpenMcHandoffFileKind } from './tabs/openmc-handoff-dialog';
 import '../../icons/festim-icon-classes.css';
@@ -152,7 +154,7 @@ function nextDashboardDomIdPrefix(): string {
 
 @injectable()
 export class FestimDashboardWidget extends ReactWidget {
-    static readonly ID = 'festim-studio-dashboard';
+    static readonly ID = FESTIM_DASHBOARD_WIDGET_ID;
     static readonly LABEL = 'FESTIM Studio';
 
     @inject(MessageService)
@@ -172,6 +174,9 @@ export class FestimDashboardWidget extends ReactWidget {
 
     @inject(FestimAiReviewService)
     protected readonly aiReviewService: FestimAiReviewService;
+
+    @inject(FestimUiContextService)
+    protected readonly uiContext: FestimUiContextService;
 
     @inject(FestimFrontendService)
     protected readonly frontendService: FestimFrontendService;
@@ -214,6 +219,10 @@ export class FestimDashboardWidget extends ReactWidget {
     private editingProjectName = false;
     private projectNameDraft = '';
     private projectDescriptionDraft = '';
+    /** Resolved FESTIM prompt actions available in the current context. */
+    private askAiActions: readonly NukeAskAiActionLike[] = [];
+    /** Signature of the last resolved action list, used to skip redundant renders. */
+    private askAiActionsKey = '';
     /** Whether a FESTIM job is running; header actions sync to it. */
     private runActive = false;
     /** Whether Results owns an in-memory queue; keeps the tab mounted across switches. */
@@ -278,7 +287,55 @@ export class FestimDashboardWidget extends ReactWidget {
             })
         );
         this.updateTitle();
+        this.activateTab(this.activeTab);
+        this.toDispose.push(this.aiReviewService.onDidChangeAskAiActions(() => void this.refreshAskAiActions()));
+        void this.refreshAskAiActions();
         this.update();
+    }
+
+    /**
+     * Activate one dashboard tab and publish its label as the neutral active
+     * tab. Leaving Results clears the finding path/selection it published.
+     */
+    private activateTab(tabId: FestimDashboardTabId): void {
+        this.activeTab = tabId;
+        const tab = FESTIM_DASHBOARD_TABS.find((entry) => entry.id === tabId);
+        this.uiContext.setActiveTab({ id: tabId, ...(tab !== undefined ? { label: tab.label } : {}) });
+        if (tabId !== 'results') {
+            this.uiContext.setActivePath(undefined);
+            this.uiContext.setSelection(undefined);
+        }
+    }
+
+    /** Re-resolve the optional FESTIM prompt actions after a context change. */
+    private async refreshAskAiActions(): Promise<void> {
+        try {
+            const actions = await this.aiReviewService.getAskAiActions();
+            const key = actions.map((action) => `${action.id}:${action.title}`).join('\u0000');
+            if (key === this.askAiActionsKey) {
+                return;
+            }
+            this.askAiActionsKey = key;
+            this.askAiActions = actions;
+            if (!this.isDisposed) {
+                this.update();
+            }
+        } catch {
+            // NukeAI is optional; a failed resolve simply keeps the controls hidden.
+        }
+    }
+
+    /** Resolved create-with-AI action, when the command and capability are present. */
+    private createWithAiAction(): NukeAskAiActionLike | undefined {
+        return this.askAiActions.find((action) => action.id === FESTIM_CREATE_PROJECT_PROMPT_ACTION);
+    }
+
+    /** Execute one resolved prompt action; the neutral command opens the chat. */
+    private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiReviewService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
+        }
     }
 
     /** Mirror the project name and dirty state into the Theia tab title. */
@@ -386,6 +443,8 @@ export class FestimDashboardWidget extends ReactWidget {
         super.onAfterShow(msg);
         this.statusBarVisibilityHandle?.dispose();
         this.statusBarVisibilityHandle = this.statusBarVisibility.requestVisibility('festim-studio');
+        this.activateTab(this.activeTab);
+        void this.refreshAskAiActions();
     }
 
     /** Release the status-bar claim when the dashboard is hidden. */
@@ -420,7 +479,7 @@ export class FestimDashboardWidget extends ReactWidget {
      */
     public openOpenMcHandoffDialog(args: OpenMcHandoffCommandArgs = {}): void {
         this.openMcHandoffDialog = args;
-        this.activeTab = 'sources-ics';
+        this.activateTab('sources-ics');
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
     }
@@ -494,7 +553,7 @@ export class FestimDashboardWidget extends ReactWidget {
         if (!result.success) {
             return;
         }
-        this.activeTab = 'sources-ics';
+        this.activateTab('sources-ics');
         if (result.state !== undefined) {
             this.stateManager.setState(result.state);
             const patched = result.changedPaths.find((entry) => entry.endsWith('.patched.nuke-festim'));
@@ -515,7 +574,7 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Activate one dashboard tab. */
     public showTab(tabId: FestimDashboardTabId): void {
         this.pendingFindingFocus = undefined;
-        this.activeTab = tabId;
+        this.activateTab(tabId);
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
     }
@@ -586,7 +645,7 @@ export class FestimDashboardWidget extends ReactWidget {
      * @param target - Tab and optional `data-festim-path` anchor from the navigation model.
      */
     public focusFinding(target: FestimFindingTarget): void {
-        this.activeTab = target.tabId;
+        this.activateTab(target.tabId);
         this.pendingFindingFocus = target;
         this.update();
         window.requestAnimationFrame(() => this.applyPendingFindingFocus());
@@ -644,7 +703,7 @@ export class FestimDashboardWidget extends ReactWidget {
     private startCheckpointRestart(state: FestimState): void {
         this.activeCase.clear();
         this.stateManager.startProject(state);
-        this.activeTab = 'sources-ics';
+        this.activateTab('sources-ics');
         this.quickStartDismissed = false;
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
@@ -767,34 +826,19 @@ export class FestimDashboardWidget extends ReactWidget {
                 });
                 return;
             }
-            const meshDirectory = roots[0].resource.resolve(CAD_3D_TEMPLATE_MESH_DIRECTORY);
-            try {
-                await this.fileService.createFolder(meshDirectory);
-            } catch {
-                // The folder may already exist from a previous creation.
-            }
-            try {
-                for (const [name, payload] of Object.entries(CAD_COMPONENT_3D_MESH_FILES)) {
-                    const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
-                    await this.fileService.writeFile(meshDirectory.resolve(name), BinaryBuffer.wrap(bytes));
-                }
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                await this.messageService.error(`Could not materialize the 3D template mesh: ${message}`, { timeout: 6000 });
+            const materialized = await materializeBundledFestimMesh(this.fileService, roots[0].resource);
+            if (!materialized.ok) {
+                await this.messageService.error(materialized.message, { timeout: 6000 });
                 return;
             }
             state = buildNewProjectState(request);
-            const mesh = state.mesh[0];
-            if (mesh !== undefined) {
-                mesh.volumeFile = meshDirectory.resolve('volume.xdmf').path.toString();
-                mesh.facetFile = meshDirectory.resolve('facet.xdmf').path.toString();
-            }
+            rewriteBundledMeshPaths(state, materialized.mesh);
         } else {
             state = buildNewProjectState(request);
         }
         this.activeCase.clear();
         this.stateManager.startProject(state);
-        this.activeTab = request.templateId === 'blank' ? 'mesh' : 'results';
+        this.activateTab(request.templateId === 'blank' ? 'mesh' : 'results');
         this.showNewProjectDialog = false;
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
@@ -819,9 +863,8 @@ export class FestimDashboardWidget extends ReactWidget {
             }
         }
         const { state, warnings } = buildFestimCadMeshProject(handoff);
-        this.activeCase.clear();
-        this.stateManager.startProject(state);
-        this.activeTab = 'mesh';
+        adoptUnsavedFestimProject(this.stateManager, this.activeCase, state);
+        this.activateTab('mesh');
         this.showNewProjectDialog = false;
         this.quickStartDismissed = false;
         this.update();
@@ -1046,6 +1089,7 @@ export class FestimDashboardWidget extends ReactWidget {
         const validation = hasProject ? validateFestimState(state) : undefined;
         const tabBadges = badgeCounts(validation?.issues ?? []);
         const projectDirectory = this.stateManager.projectPath !== undefined ? path.dirname(this.stateManager.projectPath) : undefined;
+        const createWithAi = this.createWithAiAction();
 
         return (
             <div className="festim-widget festim-dashboard">
@@ -1212,6 +1256,17 @@ export class FestimDashboardWidget extends ReactWidget {
                                 <i className="codicon codicon-add" aria-hidden="true" />
                             </button>
                         </Tooltip>
+                        {createWithAi !== undefined && (
+                            <NukeAskAiButton
+                                action={createWithAi}
+                                label="Create with AI"
+                                variant="icon"
+                                tooltip="Describe a new FESTIM project and create it through NukeAI."
+                                className="festim-action-button"
+                                disabled={this.runActive}
+                                onExecute={(action) => void this.runAskAiAction(action)}
+                            />
+                        )}
                     </div>
                 </div>
                 {!hasProject ? (
@@ -1243,6 +1298,15 @@ export class FestimDashboardWidget extends ReactWidget {
                                         <span className="festim-action-label">Open project</span>
                                     </button>
                                 </Tooltip>
+                                {createWithAi !== undefined && (
+                                    <NukeAskAiButton
+                                        action={createWithAi}
+                                        label="Create with AI"
+                                        tooltip="Describe a blank, template, or 3D benchmark project and create it through NukeAI."
+                                        className="festim-action-button"
+                                        onExecute={(action) => void this.runAskAiAction(action)}
+                                    />
+                                )}
                             </div>
                         </NukeEmptyState>
                         <div className="festim-template-gallery" aria-label="Starter templates">
@@ -1377,6 +1441,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                         contextActions={this.contextActions}
                                         commands={this.commands}
                                         aiReviewService={this.aiReviewService}
+                                        uiContext={this.uiContext}
                                         onRunningChange={(running) => {
                                             this.runActive = running;
                                             this.update();

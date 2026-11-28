@@ -179,6 +179,12 @@ The editor header also carries a **NukeAI actions** menu (the bot-icon button):
 - **Diagnose Statepoint** — appears after a statepoint is loaded in the Visualizer; triages its metadata.
 - **Ask About Context** — open a focused NukeAI chat with the active DAGMC context attached.
 
+The header also carries an **Ask AI** menu with **Explain a finding** and
+**Fix a finding with AI**. Both use the selected volume from the editor context;
+select a volume first, and the menu items stay disabled with that reason until
+one is selected. A fix is only a preview until you confirm it in the Simulation
+tab's **AI review** panel.
+
 The menu is additive: the same actions stay in the NukeAI sidebar and Command
 Palette. Rows stay enabled, and the command's preflight warning explains a
 missing viewer or statepoint without opening a chat. On narrow editor panels the

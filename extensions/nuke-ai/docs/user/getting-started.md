@@ -62,6 +62,14 @@ Once a domain capability is available, open the AI chat and ask about the active
 
 Tool results include a short message, bounded structured JSON, and file or URI lines for artifacts. Large logs are truncated; inline base64 payloads are omitted.
 
+### Shared Ask AI, review, and docs help
+
+CAD, OpenMC Studio, and FESTIM Studio offer the same workflow: **Ask AI** or **Fix with AI** opens a focused chat, a read-only preview builds a diff or grouped plan, and a review panel or the chat result card shows the changed paths and validation. **Apply** asks for one confirmation. **Cancel** never writes. A successful apply offers session-scoped **Undo**, which is disabled once its token expires or the state changes again. OpenMC setup plans roll completed steps back when a later step fails and offer one plan-level undo only after full success. The visualizer and documentation widget contribute bounded context and prompt actions to the same chat.
+
+Some confirmed writes are not undoable because they create or export files: OpenMC and FESTIM project creation, Python export, and CAD **Mesh for FESTIM**. CAD → FESTIM stays two explicit steps (mesh, then import). See [AI Workflows](../../../docs/ai-workflows.md) for the shared contract and the per-domain entry points.
+
+NukeAI can also answer questions from the installed documentation. It searches and reads the same pages as the docs widget, cites the exact page and heading, and says when no page covers the question instead of inventing a label. The lookup is read-only. See [Documentation Help](../../../nuke-docs/docs/user/docs-help.md).
+
 When a tool can show a preview, the chat renders it next to the result with a caption, its limitations, and a marker
 when the image is approximate. Previews produced by tools, including the DAGMC viewport capture, are also recorded
 under the workspace at `.nuke-ide/ai/previews/` so the command-to-preview history can be reviewed. See
@@ -160,10 +168,11 @@ snapshot when you click a card. It is read-only: there is no delete or regenerat
 
 ## Domain skills
 
-NukeAI ships five skills that load only when a task needs them:
+NukeAI ships six skills that load only when a task needs them:
 
 - `/nuke-cad` — summarize, inspect, and export the active CAD document to DAGMC, create a document from a shipped template, preview/apply feature, sketch, topology, import, assembly-placement, or drawing-settings edits, and guide Linux sandboxed Python script review.
 - `/openmc-studio` — summarize, validate, create, edit settings/materials/tallies/CSG/DAGMC, export Python, import CAD, run, and poll an OpenMC project.
+- `/festim` — summarize, validate, create, and import a FESTIM case, preview/apply scoped edits and finding fixes, and read run summaries and comparisons.
 - `/nuke-visualizer` — summarize or open a statepoint and capture a DAGMC viewport.
 - `/nuke-workflow` — the end-to-end CAD → DAGMC → OpenMC → statepoint → capture handoff.
 - `/nuke-diagnostics` — triage the active CAD model, OpenMC project or run, and loaded statepoint read-only.
@@ -181,8 +190,8 @@ roots. Missing fields appear as `none`; if the context cannot be collected, the 
 
 The command **NukeAI: Enable MCP Endpoint** starts a token-protected MCP server on `127.0.0.1`, and
 **NukeAI: Disable MCP Endpoint** stops it and removes the token. The endpoint exposes a live, read-only catalog of
-CAD, OpenMC, and Visualizer tools plus context resources and workflow/diagnostics prompts. See
-[External MCP Clients](mcp-clients.md) for the client configuration and security notes.
+CAD, OpenMC, FESTIM, visualizer, and documentation tools plus context resources and workflow/diagnostics prompts. See
+[External MCP Clients](mcp-clients.md) for the client configuration, the read-only tool cap, and security notes.
 
 ## Troubleshooting
 

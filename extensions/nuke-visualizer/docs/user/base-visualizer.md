@@ -486,6 +486,9 @@ sidebar. Rows stay enabled: if no DAGMC viewer or statepoint is available, the
 command's existing preflight warning explains what to open first and no chat
 starts.
 
+For a reviewed sequence of color-by, camera, clip, probe, compare, or capture
+steps, see [AI Context and View Recipes](ai-and-recipes.md).
+
 ### Color by Material, Volume, and Group
 
 Converted `.h5m` files carry per-volume material names and group membership

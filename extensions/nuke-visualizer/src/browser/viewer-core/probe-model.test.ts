@@ -44,6 +44,7 @@ import {
     probeSamplesToCsv,
     resolveProbeTuple,
     sampleProbeValue,
+    summarizeProbeState,
     type ProbeArray,
     type ProbeHit,
     type ProbeLineResult,
@@ -450,6 +451,49 @@ describe('defaultProbeEndpoints', () => {
         expect(defaultProbeEndpoints({ min: [0, 0, 0], max: [1, Number.POSITIVE_INFINITY, 1] })).toEqual({
             start: [0, 0, 0],
             end: [1, 1, 1]
+        });
+    });
+});
+
+describe('summarizeProbeState', () => {
+    it('omits empty probe state', () => {
+        expect(summarizeProbeState([], undefined)).toBeUndefined();
+    });
+
+    it('summarizes the newest point and ignores non-finite values', () => {
+        const samples: ProbeSample[] = [
+            { position: [1, 2, 3], array: 'flux', value: 2.5 },
+            { position: [0, 0, 0], array: 'flux', value: Number.NaN }
+        ];
+
+        expect(summarizeProbeState(samples, undefined)).toEqual({
+            pointCount: 2,
+            lastPoint: { array: 'flux', value: 2.5 },
+            line: undefined
+        });
+        expect(summarizeProbeState([{ position: [0, 0, 0], value: Number.NaN }], undefined)).toEqual({
+            pointCount: 1,
+            lastPoint: undefined,
+            line: undefined
+        });
+    });
+
+    it('summarizes a line profile with valid-value statistics only', () => {
+        const line: ProbeLineResult = {
+            array: 'temperature',
+            association: 'point',
+            series: [
+                { distance: 0, position: [0, 0, 0], value: 3, valid: true },
+                { distance: 1, position: [1, 0, 0], value: Number.NaN, valid: false },
+                { distance: 2, position: [2, 0, 0], value: 1, valid: true },
+                { distance: 3, position: [3, 0, 0], value: -2, valid: true }
+            ]
+        };
+
+        expect(summarizeProbeState([], line)).toEqual({
+            pointCount: 0,
+            lastPoint: undefined,
+            line: { array: 'temperature', samples: 4, min: -2, max: 3 }
         });
     });
 });

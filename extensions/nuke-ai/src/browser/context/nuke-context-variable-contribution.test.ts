@@ -32,6 +32,7 @@ import { AIVariable, AIVariableContext, AIVariableService, ResolvedAIVariable } 
 import { NukeCapabilityContext, NukeCapabilityContextService } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
     CONTEXT_UNAVAILABLE,
+    NUKE_CONTEXT_FORMAT_MAX_BYTES,
     NUKE_CONTEXT_VARIABLE,
     NukeContextVariableContribution,
     formatNukeContext
@@ -121,10 +122,17 @@ describe('NukeContextVariableContribution', () => {
 
         expect(value).toBe(
             [
+                'Active extension: none',
+                'Active document: none',
+                'Active tab: none',
+                'Active path: none',
                 'Active CAD document: /workspace/model.nuke-cad',
                 'Active OpenMC project: /workspace/project.nuke-openmc',
                 'Active FESTIM case: none',
                 'Active dataset: /workspace/statepoint.100.h5',
+                'Run state: none',
+                'Validation: none',
+                'Selection: none',
                 'Workspace roots:',
                 '- /workspace',
                 '- /workspace/shared'
@@ -139,10 +147,17 @@ describe('NukeContextVariableContribution', () => {
 
         expect(value).toBe(
             [
+                'Active extension: none',
+                'Active document: none',
+                'Active tab: none',
+                'Active path: none',
                 'Active CAD document: none',
                 'Active OpenMC project: none',
                 'Active FESTIM case: none',
                 'Active dataset: none',
+                'Run state: none',
+                'Validation: none',
+                'Selection: none',
                 'Workspace roots:',
                 '- none'
             ].join('\n')
@@ -164,6 +179,71 @@ describe('NukeContextVariableContribution', () => {
         expect(value).toContain('Active dataset: none');
         expect(value).not.toContain('/tmp/outside.nuke-cad');
         expect(value).not.toContain('/var/data/statepoint.100.h5');
+    });
+
+    it('renders the active domain surface, document, tab, path, selection, run state, and validation', async () => {
+        const { contribution } = setup({
+            workspaceRoots: ['/workspace'],
+            activeExtension: 'festim-studio',
+            activeDocument: { kind: 'festim', path: '/workspace/case.nuke-festim', dirty: true },
+            activeTab: { id: 'results', label: 'Results' },
+            activePath: 'materials.1',
+            selection: [
+                { kind: 'material', id: 1, label: 'Steel', metadata: { temperature: 573, source: '/workspace/materials.json' } },
+                { kind: 'species', id: 'H', label: 'Hydrogen' }
+            ],
+            runState: 'failed',
+            validationSummary: { errors: 2, warnings: 1, valid: false }
+        });
+
+        const value = await resolveValue(contribution);
+
+        expect(value).toContain('Active extension: festim-studio');
+        expect(value).toContain('Active document: festim: /workspace/case.nuke-festim (unsaved)');
+        expect(value).toContain('Active tab: Results [results]');
+        expect(value).toContain('Active path: materials.1');
+        expect(value).toContain('Run state: failed');
+        expect(value).toContain('Validation: 2 errors, 1 warning, invalid');
+        expect(value).toContain('Selection: 2 entries');
+        expect(value).toContain('- material 1: Steel (source=/workspace/materials.json, temperature=573)');
+        expect(value).toContain('- species H: Hydrogen');
+    });
+
+    it('redacts an active document path outside the workspace', async () => {
+        const { contribution } = setup({
+            workspaceRoots: ['/workspace'],
+            activeDocument: { kind: 'cad', path: '/tmp/outside.nuke-cad' },
+            activePath: '/tmp/outside/features.1',
+            selection: [{ kind: 'solid', id: 1, metadata: { file: '/tmp/outside.step' } }]
+        });
+
+        const value = await resolveValue(contribution);
+
+        expect(value).toContain('Active document: cad: none');
+        expect(value).toContain('Active path: none');
+        expect(value).toContain('file=none');
+        expect(value).not.toContain('/tmp/outside');
+    });
+
+    it('keeps the rendered block bounded and marks truncation', () => {
+        const roots = ['/workspace', ...Array.from({ length: 20 }, (_, index) => `/workspace/${'r'.repeat(500)}/${index}`)];
+        const selection = Array.from({ length: 20 }, (_, index) => ({
+            kind: 'material',
+            id: index,
+            label: 'x'.repeat(200)
+        }));
+
+        const value = formatNukeContext({
+            workspaceRoots: roots,
+            activeCadDocument: '/workspace/model.nuke-cad',
+            selection,
+            runState: 'running',
+            validationSummary: { errors: 0, warnings: 1, valid: false }
+        });
+
+        expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(NUKE_CONTEXT_FORMAT_MAX_BYTES);
+        expect(value.endsWith('\n[truncated]')).toBe(true);
+        expect(value).toContain('Active CAD document: /workspace/model.nuke-cad');
     });
 
     it('returns context unavailable without throwing when the service fails', async () => {

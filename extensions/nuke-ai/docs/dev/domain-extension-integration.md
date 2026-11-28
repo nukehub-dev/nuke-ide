@@ -81,7 +81,14 @@ export class MyDomainContext implements NukeCapabilityContextContribution {
 }
 ```
 
-Only add a field to `NukeCapabilityContext` when it improves a preflight or the model's awareness. Update `formatNukeContext` and the context docs when you do. Prefer a read capability such as `getRunStatus` for run-only state over a new cached field. See [Context and Resources](context-and-resources.md).
+Only add a field to `NukeCapabilityContext` when it improves a preflight or the model's awareness. Update
+`formatNukeContext` and the context docs when you do. Prefer a read capability such as `getRunStatus` for run-only state
+over a new cached field. See [Context and Resources](context-and-resources.md).
+
+The neutral fields already cover a domain surface: `activeExtension`, `activeDocument` (`{ kind, path, dirty? }`),
+`activeTab`, `activePath` (a stable domain path such as `materials.1`), `selection` (bounded `{ kind, id, label?, metadata? }`
+entries), `runState`, and `validationSummary`. Use them before adding a domain-specific key. The context service copies only
+declared fields, bounds the snapshot, and keeps workspace roots authoritative.
 
 ## 3. Add AI exposure through the capability catalog
 
@@ -114,8 +121,8 @@ Rules:
 
 - `chat: true` — NukeAI may advertise and call it.
 - `diagnostics: true` — only for a strictly read-only tool the diagnostics agent may call.
-- `mcpReadOnly: true` + `mcpOrder` — only for `risk: 'read'` tools. Never expose writes, executes, destructive tools, or authoring previews through MCP. A read-only preview that writes nothing may be allowlisted only when it inspects workspace inputs and has a separate apply capability (the FESTIM OpenMC handoff and finding-fix previews are the current examples).
-- Keep `summary` to one concise line; the prompt has a hard line budget.
+- `mcpReadOnly: true` + `mcpOrder` — only for `risk: 'read'` tools. Never expose writes, executes, destructive tools, or authoring previews through MCP. A read-only preview that writes nothing may be allowlisted only when it inspects workspace inputs and has a separate apply capability (the FESTIM OpenMC handoff, the FESTIM/OpenMC finding-fix previews, and the OpenMC setup-plan preview are the current examples). The 30-tool cap must stay at or above the allowlist length.
+- Keep `summary` to one concise line; the prompt has a 251-line budget with at least four lines of headroom.
 - Never add a second hand-written prompt line or a private tool list.
 
 Add a domain skill under `extensions/nuke-ai/skills/<domain>/SKILL.md` when the model needs workflow guidance, id-resolution steps, or domain-specific safety rules. Add a card label in `extensions/nuke-ai/src/browser/capabilities/nuke-tool-call-summary.ts`.
@@ -138,11 +145,23 @@ If the extension owns a dashboard or toolbar:
 2. Publish command-backed descriptors from `nuke-ai` with the existing command ids.
 3. Render them in the domain widget through `NukeContextActionRegistry`.
 4. Use the shared `nuke-essentials` action menu and `Tooltip`.
-5. Add a `NukeAiActionPrecondition` when the action needs an active case or run, so a missing prerequisite warns without opening a chat.
+5. Add a `NukePromptPrecondition` (or the compatible `NukeAiActionPrecondition` alias) when the action needs an active case,
+   selection, or run, so a missing prerequisite warns without opening a chat. Capability preconditions must be `read` and
+   not `requiresConfirmation`; the AI bridge refuses anything else before invoking it.
 
 The domain widget must not import `nuke-ai`; it only reads the neutral registry.
 
-For a per-row prompt that needs item data (a finding, run, or selection), use the neutral prompt bridge in `nuke-core`'s `nuke-ai-command-protocol.ts`: check that `NUKE_AI_FESTIM_PROMPT_COMMAND` is registered, then execute it with `{ prompt, displayText }`. The domain owns the prompt text; nuke-ai owns the chat session and the FESTIM preflight. Deterministic read actions should call the domain capabilities directly instead of spending a model call.
+For an AI request that should be discoverable as a named action, register a declarative `NukePromptAction` through
+`nuke-core`'s prompt-action registry (`nuke.<domain>.<action>`, bounded prompt and display text, optional
+`requiredContext`/`requiredCapabilities`). The action carries no executable callback. A host resolves it and executes the
+generic `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) with `{ prompt, displayText, agentId?, precondition? }`; when
+nuke-ai is excluded the command is absent and the host hides the action. See
+[Prompt Actions](../../../nuke-core/docs/dev/prompt-actions.md).
+
+For a per-row prompt that needs item data (a finding, run, or selection), execute the same generic command after checking
+`CommandRegistry.getCommand`. The domain owns the prompt text; nuke-ai owns the chat session and the read-only preflight.
+`NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a one-release alias that forces the FESTIM case
+precondition. Deterministic read actions should call the domain capabilities directly instead of spending a model call.
 
 ## 6. Verification checklist
 
@@ -166,6 +185,7 @@ For a per-row prompt that needs item data (a finding, run, or selection), use th
 ## Related
 
 - [Capability Registry](../../../nuke-core/docs/dev/capability-registry.md)
+- [Prompt Actions](../../../nuke-core/docs/dev/prompt-actions.md)
 - [Adding a Capability](adding-a-capability.md)
 - [Context and Resources](context-and-resources.md)
 - [Agent and Tool Result Cards](agent-and-cards.md)

@@ -25,6 +25,36 @@
     margin: 8px 0 10px;
 }
 
+/* Shared Ask AI menu and ranked suggestions in the Results header. */
+.festim-dashboard .festim-ai-ask-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 8px 0 10px;
+}
+
+.festim-dashboard .festim-ai-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-ai-suggestions-label {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+}
+
+.festim-dashboard .festim-ai-suggestions .nuke-ask-ai-button {
+    padding: 2px 10px;
+    font-size: 11px;
+}
+
 .festim-run-review-finding-actions {
     display: flex;
     flex-wrap: wrap;
@@ -47,192 +77,6 @@
 .festim-dashboard .festim-ai-review-list {
     display: grid;
     gap: 10px;
-}
-
-.festim-dashboard .festim-ai-review-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--theia-panel-border);
-    border-radius: 6px;
-    background: var(--theia-editor-background);
-}
-
-.festim-dashboard .festim-ai-review-card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px 12px;
-}
-
-.festim-dashboard .festim-ai-review-card-head > div {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 8px;
-}
-
-.festim-dashboard .festim-ai-review-scope {
-    padding: 1px 7px;
-    border-radius: 10px;
-    background: var(--theia-list-hoverBackground);
-    color: var(--theia-foreground);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-}
-
-.festim-dashboard .festim-ai-review-provenance {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--theia-descriptionForeground);
-    font-size: 11px;
-}
-
-.festim-dashboard .festim-ai-review-finding {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px;
-    font-size: 12px;
-}
-
-.festim-dashboard .festim-ai-review-severity {
-    padding: 1px 6px;
-    border-radius: 10px;
-    background: var(--theia-list-hoverBackground);
-    color: var(--theia-descriptionForeground);
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-}
-
-.festim-dashboard .festim-ai-review-severity.severity-error {
-    background: var(--theia-inputValidation-errorBackground);
-    color: var(--festim-error-text);
-}
-
-.festim-dashboard .festim-ai-review-severity.severity-warning {
-    background: var(--theia-inputValidation-warningBackground);
-    color: var(--festim-warning-text);
-}
-
-.festim-dashboard .festim-ai-review-finding code,
-.festim-dashboard .festim-ai-change-row-head code {
-    color: var(--theia-descriptionForeground);
-    font-family: var(--theia-code-font-family, monospace);
-    font-size: 10px;
-}
-
-.festim-dashboard .festim-ai-review-validation {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    color: var(--theia-descriptionForeground);
-    font-size: 11px;
-}
-
-.festim-dashboard .festim-ai-review-transition {
-    color: var(--theia-foreground);
-    font-variant-numeric: tabular-nums;
-}
-
-.festim-dashboard .festim-ai-change-list {
-    display: grid;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.festim-dashboard .festim-ai-change-row {
-    padding: 6px 8px;
-    border-radius: 4px;
-    background: var(--theia-list-hoverBackground);
-}
-
-.festim-dashboard .festim-ai-change-row-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px;
-    font-size: 12px;
-}
-
-.festim-dashboard .festim-ai-change-kind {
-    padding: 0 5px;
-    border-radius: 3px;
-    background: var(--theia-list-hoverBackground);
-    color: var(--theia-foreground);
-    font-size: 9px;
-    font-weight: 700;
-    text-transform: uppercase;
-}
-
-.festim-dashboard .festim-ai-change-kind.kind-add {
-    background: var(--theia-inputValidation-successBackground);
-    color: var(--theia-foreground);
-}
-
-.festim-dashboard .festim-ai-change-kind.kind-remove {
-    background: var(--theia-inputValidation-errorBackground);
-    color: var(--festim-error-text);
-}
-
-.festim-dashboard .festim-ai-change-fields {
-    display: grid;
-    gap: 3px;
-    margin: 5px 0 0;
-}
-
-.festim-dashboard .festim-ai-change-fields > div {
-    display: grid;
-    grid-template-columns: minmax(110px, 0.35fr) minmax(0, 1fr);
-    gap: 8px;
-    align-items: baseline;
-    font-size: 11px;
-}
-
-.festim-dashboard .festim-ai-change-fields dt {
-    color: var(--theia-descriptionForeground);
-    font-family: var(--theia-code-font-family, monospace);
-    overflow-wrap: anywhere;
-}
-
-.festim-dashboard .festim-ai-change-fields dd {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 5px;
-    margin: 0;
-    min-width: 0;
-}
-
-.festim-dashboard .festim-ai-change-before {
-    color: var(--theia-descriptionForeground);
-    text-decoration: line-through;
-    overflow-wrap: anywhere;
-}
-
-.festim-dashboard .festim-ai-change-after {
-    color: var(--theia-foreground);
-    font-weight: 600;
-    overflow-wrap: anywhere;
-}
-
-.festim-dashboard .festim-ai-change-fields dd > .codicon {
-    color: var(--theia-descriptionForeground);
-    font-size: 11px;
-}
-
-.festim-dashboard .festim-ai-review-card-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
 }
 
 .festim-dashboard .festim-ai-recent-list {
@@ -264,23 +108,6 @@
     font-size: 12px;
 }
 
-.festim-dashboard .festim-ai-review-confirm-body p {
-    margin: 0 0 8px;
-}
-
-.festim-dashboard .festim-ai-review-confirm-footer,
-.festim-dashboard .festim-ai-insight-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-}
-
-.festim-dashboard .festim-ai-review-footer-spacer,
-.festim-dashboard .festim-ai-insight-footer-spacer {
-    flex: 1 1 auto;
-}
-
 /* Read-only explanation / run summary / comparison dialog. */
 .festim-dashboard .festim-ai-insight-body {
     display: flex;
@@ -300,6 +127,17 @@
     align-items: center;
     gap: 8px;
     color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-ai-insight-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-ai-insight-footer-spacer {
+    flex: 1 1 auto;
 }
 
 .festim-dashboard .festim-ai-insight-section h4 {
@@ -358,13 +196,8 @@
 }
 
 @container (max-width: 720px) {
-    .festim-dashboard .festim-ai-change-fields > div,
     .festim-dashboard .festim-ai-insight-rows > div {
         grid-template-columns: minmax(0, 1fr);
-    }
-
-    .festim-dashboard .festim-ai-review-card-actions {
-        justify-content: flex-start;
     }
 
     .festim-dashboard .festim-validation-actions {

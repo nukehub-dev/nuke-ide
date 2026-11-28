@@ -69,6 +69,29 @@ NukeAI is not installed in the build, those commands do not exist and the NukeAI
 disabled rows. A row is not disabled when its prerequisite is missing; the command's existing preflight explains what
 to load first.
 
+## Ask AI menus and review panels
+
+The shared **Ask AI** button and menu present the domain's prompt actions, grouped and ordered by the domain, with a
+reason when an action is temporarily unavailable. CAD, OpenMC Studio, and FESTIM Studio render the same controls;
+the visualizer and docs widget contribute prompt actions and rely on the chat surface for execution. A build without
+NukeAI renders nothing.
+
+A preview from chat or a domain action opens in that domain's review surface when one exists: **CAD Edit Review**
+for CAD edits, **AI review** for OpenMC previews and plans, and **NukeAI changes** for FESTIM finding fixes. Other
+previews stay in the chat result card, which shows the same grouped diff and apply action. **Apply** opens one
+confirmation; **Cancel** never writes; recent applies keep **Undo** until the token expires or the state changes. A
+grouped OpenMC setup plan applies its steps in order, rolls completed steps back when a later step fails, and offers one
+plan-level undo only on full success.
+
+Project creation, Python export, and CAD mesh export are confirmed writes but are not undoable. See
+[AI Workflows](../../../docs/ai-workflows.md) for the shared confirmation and undo rules.
+
+## Documentation help
+
+NukeAI can answer UI questions from the installed documentation and cite the page and heading it used. The lookup is
+read-only and never invents a button, menu, command, or setting. See
+[Documentation Help](../../../nuke-docs/docs/user/docs-help.md).
+
 ## Diagnostics
 
 The **Diagnostics** subsection under **NukeAI** opens the read-only **Nuke Diagnostics** agent with eight focused
@@ -131,7 +154,7 @@ undo token.
 
 The preview is read-only and available to external MCP. Apply is a confirmed write and is never exposed through MCP.
 The import is a snapshot, not a live link: a mesh-filtered tally keeps its per-volume mean, and a checkpoint
-temperature is planned only on the case mesh. See [OpenMC Handoff](../../festim-studio/docs/user/openmc-handoff.md).
+temperature is planned only on the case mesh. See [OpenMC Handoff](../../../festim-studio/docs/user/openmc-handoff.md).
 
 ## FESTIM finding fixes and run insights
 

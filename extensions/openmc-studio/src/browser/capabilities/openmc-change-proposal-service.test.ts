@@ -35,6 +35,7 @@ import {
     clone,
     OPENMC_CHANGE_PROPOSAL_LIMIT,
     OPENMC_CHANGE_PROPOSAL_TTL_MS,
+    OpenMCFindingFixProvenance,
     OpenMCChangeProposalInput,
     OpenMCChangeProposalService,
     OpenMCChangeScope,
@@ -80,6 +81,7 @@ describe('OpenMCChangeProposalService', () => {
 
         expect(proposal).toEqual({
             id: 'proposal-1',
+            kind: 'scoped-change',
             scope: 'settings',
             summary: 'Tune run',
             changes: input.changes,
@@ -154,6 +156,118 @@ describe('OpenMCChangeProposalService', () => {
         expect(reread.before).toMatchObject({ run: { particles: 1000 } });
         expect(reread.after).toMatchObject({ run: { particles: 2000 } });
         expect(reread.changes[0].after).toBe(2000);
+    });
+
+    it('stores a finding-fix kind, bounded finding snapshot, and provenance', () => {
+        const service = new TestProposalService();
+        const provenance: OpenMCFindingFixProvenance = {
+            source: 'validation',
+            projectPath: '/workspace/pincell.nuke-openmc',
+            scope: 'settings',
+            matchedIssue: {
+                code: 'ifp-inactive',
+                severity: 'warning',
+                category: 'settings',
+                message: 'IFP generations exceed inactive batches',
+                path: 'settings.kinetics.ifpNGenerations'
+            },
+            matchedBy: 'code',
+            validationBefore: { valid: false, errors: 0, warnings: 1, info: 0 },
+            validationAfter: { valid: true, errors: 0, warnings: 0, info: 0 }
+        };
+        const longMessage = 'x'.repeat(900);
+        const proposal = service.create({
+            ...buildInput('Fix IFP', 'settings'),
+            kind: 'finding-fix',
+            finding: {
+                code: 'ifp-inactive',
+                severity: 'warning',
+                category: 'settings',
+                message: longMessage,
+                suggestion: 'Reduce IFP generations.'
+            },
+            provenance
+        });
+
+        expect(proposal.kind).toBe('finding-fix');
+        expect(proposal.finding?.message.length).toBeLessThanOrEqual(500);
+        expect(proposal.finding?.message.endsWith('...')).toBe(true);
+        expect(proposal.provenance).toEqual(provenance);
+
+        (provenance.validationBefore as { warnings: number }).warnings = 99;
+        expect(service.get('proposal-1')?.provenance?.validationBefore.warnings).toBe(1);
+    });
+
+    it('clones finding snapshots and provenance on read', () => {
+        const service = new TestProposalService();
+        const finding = {
+            code: 'ifp-inactive',
+            category: 'settings',
+            message: 'IFP generations exceed inactive batches'
+        };
+        const provenance: OpenMCFindingFixProvenance = {
+            source: 'validation',
+            scope: 'settings',
+            validationBefore: { valid: false, errors: 0, warnings: 1, info: 0 },
+            validationAfter: { valid: true, errors: 0, warnings: 0, info: 0 }
+        };
+        service.create({ ...buildInput('Fix IFP'), kind: 'finding-fix', finding, provenance });
+
+        const stored = service.get('proposal-1')!;
+        (stored.finding as { message: string }).message = 'mutated';
+        (stored.provenance!.validationAfter as { valid: boolean }).valid = false;
+
+        const reread = service.get('proposal-1')!;
+        expect(reread.finding?.message).toBe('IFP generations exceed inactive batches');
+        expect(reread.provenance?.validationAfter.valid).toBe(true);
+    });
+
+    it('returns live proposals newest first', () => {
+        const service = new TestProposalService();
+        service.create(buildInput('First'));
+        service.create(buildInput('Second'));
+        service.create(buildInput('Third'));
+
+        expect(service.all().map((proposal) => proposal.summary)).toEqual(['Third', 'Second', 'First']);
+
+        service.clock.now += OPENMC_CHANGE_PROPOSAL_TTL_MS;
+        service.create(buildInput('Fourth'));
+        expect(service.all().map((proposal) => proposal.summary)).toEqual(['Fourth']);
+    });
+
+    it('fires onDidChange on create, remove, expiry, and capacity eviction', () => {
+        const service = new TestProposalService();
+        let changes = 0;
+        const listener = service.onDidChange(() => {
+            changes += 1;
+        });
+
+        service.create(buildInput('First'));
+        expect(changes).toBe(1);
+
+        service.remove('proposal-1');
+        expect(changes).toBe(2);
+        service.remove('proposal-1');
+        expect(changes).toBe(2);
+
+        service.create(buildInput('Second'));
+        expect(changes).toBe(3);
+        service.clock.now += OPENMC_CHANGE_PROPOSAL_TTL_MS;
+        expect(service.get('proposal-2')).toBeUndefined();
+        expect(changes).toBe(4);
+
+        service.create(buildInput('Third'));
+        expect(changes).toBe(5);
+        service.clock.now += OPENMC_CHANGE_PROPOSAL_TTL_MS;
+        service.create(buildInput('Fourth'));
+        expect(changes).toBe(7);
+
+        for (let index = 0; index < OPENMC_CHANGE_PROPOSAL_LIMIT; index++) {
+            service.create(buildInput(`Bulk ${index + 1}`));
+        }
+        expect(changes).toBe(7 + OPENMC_CHANGE_PROPOSAL_LIMIT);
+        listener.dispose();
+        service.dispose();
     });
 
     it('deep-clones detached values', () => {

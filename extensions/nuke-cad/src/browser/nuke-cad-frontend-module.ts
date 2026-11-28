@@ -34,9 +34,10 @@
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { WebSocketConnectionProvider } from '@theia/core/lib/browser/messaging';
 import { CommandContribution, MenuContribution } from '@theia/core/lib/common';
-import { OpenHandler, WidgetFactory } from '@theia/core/lib/browser';
+import { OpenHandler, WidgetFactory, ApplicationShell } from '@theia/core/lib/browser';
 import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 
 import { NukeCadBackendService, NukeCadBackendServicePath } from '../common/nuke-cad-protocol';
 import { NukeCadFrontendService } from './nuke-cad-frontend-service';
@@ -46,6 +47,10 @@ import { NukeCadCreationCapabilities } from './capabilities/nuke-cad-creation-ca
 import { NukeCadCreationProposalService } from './capabilities/nuke-cad-creation-proposals';
 import { NukeCadAuthoringContextContribution } from './capabilities/nuke-cad-authoring-context';
 import { NukeCadProposalService } from './capabilities/nuke-cad-proposal-service';
+import { NukeCadMeshCapabilities } from './capabilities/nuke-cad-mesh-capabilities';
+import { NukeCadPromptActions } from './capabilities/nuke-cad-prompt-actions';
+import { NukeCadAskAiService } from './capabilities/nuke-cad-ask-ai-service';
+import { NukeCadActiveWidgetProvider, NukeCadUiContextService } from './capabilities/nuke-cad-ui-context-service';
 import { NukeCadGhostPreviewService } from './preview/nuke-cad-ghost-preview-service';
 import { NukeCadSketchEditService } from './sketch/sketch-edit-service';
 import { CadReviewPanelWidget } from './widgets/review-panel/review-panel-widget';
@@ -53,6 +58,7 @@ import { bindNukeCadPreferences, NukeCadPreferences } from './nuke-cad-preferenc
 import { NukeCadStateManager } from './state/nuke-cad-state-manager';
 import { CadDocumentStore } from './document/cad-document-store';
 import { CadDocumentSaveService } from './document/cad-document-save-service';
+import { FestimMeshExportService } from './mesh/festim-mesh-export-service';
 import { NukeCadCommandContribution } from './contributions/nuke-cad-command-contribution';
 import { NukeCadToolsContribution } from './contributions/nuke-cad-tools-contribution';
 import { NukeCadMenuContribution } from './contributions/nuke-cad-menu-contribution';
@@ -71,6 +77,11 @@ export default new ContainerModule((bind) => {
     bind(NukeCadStateManager).toSelf().inSingletonScope();
     bind(CadDocumentStore).toSelf().inSingletonScope();
     bind(CadDocumentSaveService).toSelf().inSingletonScope();
+    bind(FestimMeshExportService).toSelf().inSingletonScope();
+    bind(NukeCadActiveWidgetProvider)
+        .toDynamicValue((ctx) => ctx.container.get(ApplicationShell) as unknown as NukeCadActiveWidgetProvider)
+        .inSingletonScope();
+    bind(NukeCadUiContextService).toSelf().inSingletonScope();
 
     bind(NukeCadFrontendService)
         .toDynamicValue((ctx) => {
@@ -83,6 +94,11 @@ export default new ContainerModule((bind) => {
 
     bind(NukeCadCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(NukeCadCapabilities);
+    bind(NukeCadMeshCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(NukeCadMeshCapabilities);
+    bind(NukeCadPromptActions).toSelf().inSingletonScope();
+    bind(NukePromptActionContribution).toService(NukeCadPromptActions);
+    bind(NukeCadAskAiService).toSelf().inSingletonScope();
     bind(NukeCadProposalService).toSelf().inSingletonScope();
     bind(NukeCadGhostPreviewService).toSelf().inSingletonScope();
     bind(NukeCadSketchEditService)

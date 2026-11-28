@@ -35,6 +35,7 @@ import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { FileDialogService, OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import URI from '@theia/core/lib/common/uri';
 import { OpenMCStateManager } from '../../openmc-state-manager';
+import { OpenMCUiContextService } from '../../capabilities/openmc-ui-context-service';
 import { NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-service';
 import { NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
@@ -81,6 +82,8 @@ import {
 import { CSGValidationBanner } from './csg-validation-banner';
 import { CSGFillTargetPicker } from './csg-fill-picker';
 import { HexLatticeRings, LatticeBrush, RectLatticeGrid } from './csg-lattice-editor';
+import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
+import { OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION } from '../../capabilities/openmc-prompt-actions';
 
 // 3D preview reuses the nuke-visualizer native geometry viewer through
 // OpenMCService.openGeometryViewer (no visualization infrastructure here).
@@ -90,6 +93,14 @@ import { OpenMCService } from 'nuke-visualizer/lib/browser/plugins/openmc/openmc
  * Active tab identifier for the CSG Builder widget.
  */
 export type CSGBuilderTab = 'surfaces' | 'cells' | 'universes' | 'lattices';
+
+/** User-facing labels published with the active CSG tab. */
+const CSG_TAB_LABELS: Readonly<Record<CSGBuilderTab, string>> = Object.freeze({
+    surfaces: 'Surfaces',
+    cells: 'Cells',
+    universes: 'Universes',
+    lattices: 'Lattices'
+});
 
 /**
  * Template definition for a creatable surface type.
@@ -272,6 +283,12 @@ export class CSGBuilderWidget extends ReactWidget {
     @inject(NukeCoreStatusBarVisibility)
     protected readonly statusBarVisibility!: NukeCoreStatusBarVisibilityService;
 
+    @inject(OpenMCUiContextService)
+    protected readonly uiContext!: OpenMCUiContextService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
+
     private activeTab: CSGBuilderTab = 'surfaces';
     private visibilityHandle?: { dispose: () => void };
 
@@ -331,6 +348,7 @@ export class CSGBuilderWidget extends ReactWidget {
 
         // Listen to state changes (both change events and reload events)
         this.stateManager.onStateChange(() => {
+            this.publishUiContext();
             this.update();
             this.autoSaveToCurrentPath();
         });
@@ -340,6 +358,16 @@ export class CSGBuilderWidget extends ReactWidget {
             this.cancelForm();
         });
 
+        this.toDispose.push(
+            this.aiAskService.onDidChangeAskAiActions(() => {
+                if (!this.isDisposed) {
+                    this.update();
+                }
+            })
+        );
+        void this.aiAskService.refreshAskAiActions();
+
+        this.publishUiContext();
         this.update();
     }
 
@@ -350,6 +378,33 @@ export class CSGBuilderWidget extends ReactWidget {
     protected onAfterShow(msg: any): void {
         super.onAfterShow(msg);
         this.visibilityHandle = this.statusBarVisibility.requestVisibility('openmc-studio');
+        this.publishUiContext();
+        void this.aiAskService.refreshAskAiActions();
+    }
+
+    /** Publish the active tab and the surface/cell/lattice currently being edited. */
+    protected publishUiContext(): void {
+        this.uiContext.setActiveTab('csg-builder', { id: this.activeTab, label: CSG_TAB_LABELS[this.activeTab] });
+        let activePath: string | undefined;
+        let selection: { kind: string; id: number; label?: string } | undefined;
+        if (this.editingSurface !== undefined && this.editingSurface.id > 0) {
+            const id = this.editingSurface.id;
+            const label = this.editingSurface.name?.trim() || `Surface #${id}`;
+            activePath = `openmc://surface/${id}`;
+            selection = { kind: 'surface', id, label };
+        } else if (this.editingCell !== undefined && this.editingCell.id > 0) {
+            const id = this.editingCell.id;
+            const label = this.editingCell.name?.trim() || `Cell #${id}`;
+            activePath = `openmc://cell/${id}`;
+            selection = { kind: 'cell', id, label };
+        } else if (this.latticeDraft !== undefined && this.latticeDraft.id > 0) {
+            const id = this.latticeDraft.id;
+            const label = this.latticeDraft.name?.trim() || `Lattice #${id}`;
+            activePath = `openmc://lattice/${id}`;
+            selection = { kind: 'lattice', id, label };
+        }
+        this.uiContext.setActivePath('csg-builder', activePath);
+        this.uiContext.setSelection('csg-builder', selection !== undefined ? [selection] : undefined);
     }
 
     /**
@@ -487,6 +542,7 @@ export class CSGBuilderWidget extends ReactWidget {
                             onClick={() => {
                                 this.activeTab = tab.id;
                                 this.cancelForm();
+                                this.publishUiContext();
                                 this.update();
                             }}
                         >
@@ -515,7 +571,24 @@ export class CSGBuilderWidget extends ReactWidget {
         if (summary.errors === 0 && summary.warnings === 0) {
             return null;
         }
-        return <CSGValidationBanner summary={summary} onIssueClick={(issue) => this.focusGeometryIssue(issue)} />;
+        const explainAvailable = this.aiAskService.findAction(OPENMC_EXPLAIN_FINDING_PROMPT_ACTION) !== undefined;
+        const fixAvailable = this.aiAskService.findAction(OPENMC_FIX_FINDING_PROMPT_ACTION) !== undefined;
+        return (
+            <CSGValidationBanner
+                summary={summary}
+                onIssueClick={(issue) => this.focusGeometryIssue(issue)}
+                {...(explainAvailable ? { onExplainIssue: (issue: ValidationIssue) => void this.runFindingAction(issue, 'explain') } : {})}
+                {...(fixAvailable ? { onFixIssue: (issue: ValidationIssue) => void this.runFindingAction(issue, 'fix') } : {})}
+            />
+        );
+    }
+
+    /** Open the neutral NukeAI finding chat for one geometry issue. */
+    private async runFindingAction(issue: ValidationIssue, mode: 'fix' | 'explain'): Promise<void> {
+        const result = mode === 'fix' ? await this.aiAskService.askFindingFix(issue) : await this.aiAskService.askFindingExplain(issue);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the geometry finding action.', { timeout: 6000 });
+        }
     }
 
     /**
@@ -526,6 +599,7 @@ export class CSGBuilderWidget extends ReactWidget {
     private focusGeometryIssue(issue: ValidationIssue): void {
         const tab = geometryIssueTab(issue) as CSGBuilderTab;
         this.activeTab = tab;
+        this.publishUiContext();
         const idMatch = issue.path?.match(/\.(\d+)$/) ?? issue.message.match(/#(\d+)/);
         const id = idMatch ? Number(idMatch[1]) : undefined;
         const state = this.stateManager.getState();
@@ -2114,6 +2188,7 @@ export class CSGBuilderWidget extends ReactWidget {
                 universes: fillUniverses(resizeHexLatticeUniverses([], 2, 1))
             };
         }
+        this.publishUiContext();
         this.update();
     }
 
@@ -2127,12 +2202,14 @@ export class CSGBuilderWidget extends ReactWidget {
         this.latticeLayer = 0;
         const state = this.stateManager.getState();
         this.latticeBrushUniverse = state.geometry.universes.find((universe) => universe.id !== 0)?.id ?? 0;
+        this.publishUiContext();
         this.update();
     }
 
     /** Close the lattice editor without saving. */
     private cancelLatticeEditor(): void {
         this.latticeDraft = undefined;
+        this.publishUiContext();
         this.update();
     }
 
@@ -2936,6 +3013,7 @@ export class CSGBuilderWidget extends ReactWidget {
         this.surfaceFormAlbedo = '';
         this.surfaceFormPeriodicId = '';
         this.showSurfaceEditor = true;
+        this.publishUiContext();
         this.update();
     }
 
@@ -2952,6 +3030,7 @@ export class CSGBuilderWidget extends ReactWidget {
         this.surfaceFormAlbedo = surface.albedo !== undefined ? String(surface.albedo) : isAlbedoBoundary(surface.boundary) ? '1' : '';
         this.surfaceFormPeriodicId = surface.periodicSurfaceId !== undefined ? String(surface.periodicSurfaceId) : '';
         this.showSurfaceEditor = true;
+        this.publishUiContext();
         this.update();
     }
 
@@ -3047,6 +3126,12 @@ export class CSGBuilderWidget extends ReactWidget {
             this.stateManager.setSurfacePeriodicPair(id, undefined);
         }
         this.stateManager.removeSurface(id);
+        if (this.editingSurface?.id === id) {
+            this.editingSurface = undefined;
+            this.creatingSurfaceType = undefined;
+            this.showSurfaceEditor = false;
+        }
+        this.publishUiContext();
         this.messageService.info(`Deleted surface #${id}`);
     }
 
@@ -3068,6 +3153,7 @@ export class CSGBuilderWidget extends ReactWidget {
         this.cellFormTranslation = ['', '', ''];
         this.cellFormDensity = '';
         this.regionBuilderTokens = [];
+        this.publishUiContext();
         this.update();
     }
 
@@ -3089,6 +3175,7 @@ export class CSGBuilderWidget extends ReactWidget {
         this.cellFormDensity = cell.density !== undefined ? String(cell.density) : '';
         // Parse existing region into tokens
         this.regionBuilderTokens = this.parseRegionToTokens(cell.regionString || '');
+        this.publishUiContext();
         this.update();
     }
 
@@ -3323,6 +3410,10 @@ export class CSGBuilderWidget extends ReactWidget {
      */
     private deleteCell(id: number): void {
         this.stateManager.removeCell(id);
+        if (this.editingCell?.id === id) {
+            this.editingCell = undefined;
+        }
+        this.publishUiContext();
         // Remove from universes
         const state = this.stateManager.getState();
         state.geometry.universes.forEach((universe) => {
@@ -3648,6 +3739,7 @@ export class CSGBuilderWidget extends ReactWidget {
         // Switch to appropriate tab
         if (surfaces.length > 0) {
             this.activeTab = 'surfaces';
+            this.publishUiContext();
         }
     }
 
@@ -4201,6 +4293,7 @@ export class CSGBuilderWidget extends ReactWidget {
         this.cellFormDensity = '';
         this.regionBuilderTokens = [];
 
+        this.publishUiContext();
         this.update();
     }
 }

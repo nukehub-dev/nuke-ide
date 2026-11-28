@@ -342,6 +342,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         chat: true
     },
     {
+        id: 'nuke.cad.meshForFestim',
+        toolName: 'nuke_cad_meshForFestim',
+        title: 'CAD mesh for FESTIM',
+        summary:
+            'Meshes the active saved CAD document or script model into a FEM volume/facet XDMF pair and writes a `.festim-mesh.json` handoff; confirmed write, not undoable, never imports FESTIM or uses MCP.',
+        domain: 'cad',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.openmc.summarizeProject',
         toolName: 'nuke_openmc_summarizeProject',
         title: 'OpenMC project summary',
@@ -635,6 +645,64 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.openmc.explainFinding',
+        toolName: 'nuke_openmc_explainFinding',
+        title: 'OpenMC finding explanation',
+        summary:
+            'Returns the matching project-validation or run-log finding with its cause, scope, affected count, available codes, and suggested fix; it re-reads diagnostics and never changes state.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 26,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.openmc.suggestFindingFix',
+        toolName: 'nuke_openmc_suggestFindingFix',
+        title: 'OpenMC finding-fix preview',
+        summary:
+            'Validates model-proposed schema edits for one OpenMC finding, scoped to its category, and returns a before/after changeSet with validation provenance; run-log, depletion, environment, and `dagmc-missing` findings are refused and it writes nothing.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 27
+    },
+    {
+        id: 'nuke.openmc.applyFindingFix',
+        toolName: 'nuke_openmc_applyFindingFix',
+        title: 'OpenMC finding-fix apply',
+        summary:
+            'Applies a previewed OpenMC finding fix by proposal id, rejects stale and cross-scope proposals, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'openmc',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.openmc.previewSetupPlan',
+        toolName: 'nuke_openmc_previewSetupPlan',
+        title: 'OpenMC setup plan preview',
+        summary:
+            'Plans settings, sources, materials, and tallies as one grouped changeSet, validates the full candidate once, and returns a plan id with per-scope steps; geometry, DAGMC, metadata, runs, creation, import, and export are refused and it writes nothing.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 28,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.openmc.applySetupPlan',
+        toolName: 'nuke_openmc_applySetupPlan',
+        title: 'OpenMC setup plan apply',
+        summary:
+            'Applies a previewed OpenMC setup plan by plan id after confirmation, re-checks drift and validation, delegates each scope to its apply capability, and returns one plan-level undo token only on full success; partial and rolled-back steps are reported.',
+        domain: 'openmc',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.viz.summarizeStatepoint',
         toolName: 'nuke_viz_summarizeStatepoint',
         title: 'Statepoint summary',
@@ -700,6 +768,26 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         risk: 'read',
         chat: false,
         diagnostics: true
+    },
+    {
+        id: 'nuke.festim.createProject',
+        toolName: 'nuke_festim_createProject',
+        title: 'FESTIM project creation',
+        summary:
+            'Creates a blank or template .nuke-festim project at a workspace path, materializes the bundled 3D mesh, saves it, and adopts it only after the save; confirmed write, not undoable.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.importCadMesh',
+        toolName: 'nuke_festim_importCadMesh',
+        title: 'FESTIM CAD mesh import',
+        summary:
+            'Builds a FESTIM scaffold from a CAD mesh handoff or .festim-mesh.json manifest, saved when projectPath is supplied and otherwise unsaved until Save As; confirmed write.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
     },
     {
         id: 'nuke.festim.summarizeCase',
@@ -960,6 +1048,32 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         domain: 'festim',
         risk: 'write',
         chat: true
+    },
+    {
+        id: 'nuke.docs.search',
+        toolName: 'nuke_docs_search',
+        title: 'Documentation search',
+        summary:
+            'Searches the in-IDE docs for the current build and returns ranked title, docs path, bounded snippet, and score; read-only and never opens a page.',
+        domain: 'docs',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 29,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.docs.read',
+        toolName: 'nuke_docs_read',
+        title: 'Documentation read',
+        summary:
+            'Reads one `.md` docs route with an optional section and returns headings and bounded content; rejects paths outside the docs roots and never writes or opens a page.',
+        domain: 'docs',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 30,
+        diagnostics: true
     }
 ] satisfies readonly NukeCapabilityCatalogEntry[];
 

@@ -38,6 +38,9 @@ const SKILL_NAMES = ['nuke-cad', 'openmc-studio', 'nuke-visualizer', 'nuke-workf
 
 const ALLOWED_CAPABILITY_IDS = new Set(NUKE_CAPABILITY_CATALOG.map((entry) => entry.id));
 
+/** Dotted command ids a skill may name without them being chat capabilities. */
+const ALLOWED_SKILL_COMMAND_IDS = new Set(['nuke.viz.applyRecipe']);
+
 const ALLOWED_TOOL_NAMES = NUKE_CAPABILITY_CATALOG.map((entry) => entry.toolName);
 
 function createLogger(): ILogger & { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> } {
@@ -144,7 +147,7 @@ describe('NukeAISkillServiceImpl', () => {
         const used = new Set(combined.match(/nuke\.[a-z]+\.[A-Za-z]+/g) ?? []);
 
         for (const id of used) {
-            expect(ALLOWED_CAPABILITY_IDS.has(id), `unexpected capability id ${id}`).toBe(true);
+            expect(ALLOWED_CAPABILITY_IDS.has(id) || ALLOWED_SKILL_COMMAND_IDS.has(id), `unexpected capability id ${id}`).toBe(true);
         }
         for (const toolName of ALLOWED_TOOL_NAMES) {
             expect(combined, `missing tool ${toolName}`).toContain(toolName);

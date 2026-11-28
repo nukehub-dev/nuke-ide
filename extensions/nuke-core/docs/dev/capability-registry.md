@@ -43,7 +43,7 @@ bind(MyCapabilityContribution).toSelf().inSingletonScope();
 bind(NukeCapabilityContribution).toService(MyCapabilityContribution);
 ```
 
-Every invocation returns a `NukeCapabilityResult` with `ok` plus optional `data`, `message`, `warnings`, `artifacts`, `preview`, `changeSet`, `undoToken`, `nextActions`, and `handle`. Use `artifacts` and `preview` for verifiable output, and mark previews that cannot fully represent the result with `truthful: false` and `limitations`.
+Every invocation returns a `NukeCapabilityResult` with `ok` plus optional `data`, `message`, `warnings`, `artifacts`, `preview`, `changeSet`, `undoToken`, `nextActions`, `plan`, and `handle`. Use `artifacts` and `preview` for verifiable output, and mark previews that cannot fully represent the result with `truthful: false` and `limitations`.
 
 ## Validation
 
@@ -133,6 +133,58 @@ return { ok: true, changeSet: appliedChangeSet, undoToken, message: 'Settings ap
 
 `undoable: true` on the capability marks that it can issue an `undoToken`; it does not create the handler. Consumers display the diff from `changeSet` and call `NukeUndoService.undo(token)` after explicit confirmation.
 
+## Plans
+
+A plan groups several scoped changes from one domain so a user can review and apply them once. The protocol lives in
+[`src/common/nuke-plan-protocol.ts`](https://github.com/nukehub-dev/nuke-ide/blob/main/extensions/nuke-core/src/common/nuke-plan-protocol.ts);
+the executor is `NukePlanService` in `src/browser/capabilities/nuke-plan-service.ts` and is bound as a frontend singleton.
+
+```typescript
+import { NukePlanService } from 'nuke-core/lib/browser/capabilities/nuke-plan-service';
+
+const preview = await planService.preview(
+  {
+    title: 'Tune the case',
+    summary: 'Lower the timestep and raise the particle count.',
+    steps: [
+      { id: 'settings', title: 'Solver settings', previewCapability: 'nuke.festim.previewSettingsChange', previewInput: {} },
+      { id: 'boundary', title: 'Boundary conditions', previewCapability: 'nuke.festim.previewBcChange', previewInput: {} }
+    ]
+  },
+  context
+);
+
+if (preview.ok) {
+  const applied = await planService.apply(preview.plan!.id, { confirmed: true, context });
+}
+```
+
+- A draft holds at most 8 steps with unique ids. Each step names a `read` preview capability; the executor rejects `write`,
+  `execute`, and `destructive` preview capabilities before invoking them.
+- All steps must belong to one capability domain (`nuke.<domain>`), including each resolved apply capability. Cross-domain work is
+  a sequence of plans with explicit handoff artifacts, not one plan.
+- Every preview result must carry a `changeSet` with a non-empty id. The step's explicit `applyCapability` wins; otherwise
+  `changeSet.applyCapability` is used and must resolve to a registered non-read capability.
+- `(previewCapability, proposalId)` and `(applyCapability, proposalId)` pairs are unique inside a plan.
+- Plans are deep-cloned in memory, expire after 10 minutes, and the store keeps at most 20 plans (the oldest is dropped). `get` and
+  `list` return copies; `list` is newest first. `cancel` only cancels a plan that has not been applied.
+- `apply` requires `confirmed: true` and a capability context that matches the preview snapshot: workspace roots and the active
+  CAD / FESTIM / OpenMC / dataset paths must be unchanged. A context mismatch, expiry, cancellation, or missing plan is a hard
+  failure and no capability is invoked.
+- Steps apply sequentially with `applyInput ?? { proposalId }`. The first failed step stops the plan; completed steps are rolled
+  back in reverse order through their `undoToken`s. `rollback` is `complete` only when every completed step was reversed,
+  `partial` when some completed step remains or lacked a token, and `failed` when every completed step had a token and every undo
+  failed. `ok` is never true for a partial plan.
+- On full success the executor registers one plan-level undo entry that redeems the step tokens in reverse order and succeeds only
+  when every step undo succeeds. A step without an undo token still applies but makes the plan `partial`; the result reports the
+  affected step and never exposes a plan undo token.
+- The executor does not reimplement domain proposal validation or stale checks; the domain apply capability remains the source of
+  truth. It does not persist plans or redeem step tokens itself.
+- `NukeChangeHistory` records applied changes in memory (max 20, newest first) with `token`, `title`, `domain`, `planId`, `stepId`,
+  and `at`. It never redeems tokens; `NukeUndoService` owns redemption.
+- `NukeCapabilityResult.plan` may carry a `NukePlanSummary` for plan-aware consumers. Single-change capabilities stay unchanged, and
+  there is no generic `nuke.plan.*` capability in this contract; consumers call the service directly.
+
 ## Registry behavior
 
 - `get(id)` returns one capability or `undefined`.
@@ -170,8 +222,15 @@ bind(MyContextContribution).toSelf().inSingletonScope();
 bind(NukeCapabilityContextContribution).toService(MyContextContribution);
 ```
 
-The context fields are `workspaceRoots`, `activeCadDocument`, `activeOpenmcProject`, `activeDataset`, `hasDagmcViewer`, and `signal`. `NukeCapabilityContextService.getContext()` awaits async contributions, merges their partials in contribution order, always adds the absolute workspace roots from `WorkspaceService`, and returns a frozen snapshot. A failing contribution is logged and skipped. `onDidChangeContext` fires when any contribution event or the workspace roots change, debounced by one microtask.
+The context fields are `workspaceRoots`, `activeCadDocument`, `activeOpenmcProject`, `activeFestimCase`, `hasFestimCase`, `activeDataset`, `hasDagmcViewer`, `activeExtension`, `activeDocument`, `activeTab`, `activePath`, `selection`, `runState`, `validationSummary`, and `signal`. `NukeCapabilityContextService.getContext()` awaits async contributions, merges their partials in contribution order, always adds the absolute workspace roots from `WorkspaceService`, and returns a frozen snapshot. A failing contribution is logged and skipped.
+
+- Only the declared fields are copied from a contribution. Unknown keys, class instances, and circular values are ignored, so a domain service or model never reaches a capability or a prompt.
+- A later contribution wins for a whole key, including an explicit `undefined` clear; there is no per-key ownership or deep merge. Workspace roots are authoritative: a contribution cannot replace them.
+- `selection` keeps at most 20 valid entries. Entity kinds and ids are required, labels are bounded, and each metadata bag keeps at most eight string/number/boolean entries with bounded keys and values.
+- The merged snapshot is bounded to 8 KiB. When it is oversized, the service drops selection metadata and labels, the active tab, the validation summary, the run state, selection entries, the active path, the active document, the active extension, then the legacy active paths. Only a pathological workspace-root list is capped last; roots stay in order and are never reordered. Nested boxes are frozen.
+- `onDidChangeContext` fires when any contribution event or the workspace roots change, debounced by one microtask. Disposing the service or a listener stops notifications.
 
 ## Related
 
+- [Prompt Actions](prompt-actions.md) — declarative AI prompt actions and the generic prompt command bridge.
 - [Integrating a New Domain Extension](../../../nuke-ai/docs/dev/domain-extension-integration.md) — the end-to-end AI exposure checklist for a new solver or domain extension.

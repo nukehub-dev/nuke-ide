@@ -171,6 +171,8 @@ it inline in that section) or **Unpin from toolbar** (return it to the menu).
 Pins persist in `nukeCad.ribbonPins`; a section renders at most eight inline
 buttons, defaults included.
 
+### Ask AI and context
+
 The floating **Search** launcher at the bottom-left also carries a compact
 **NukeAI actions** menu beside it (the bot-icon button). It lists **Ask About Context**, **Diagnose CAD
 Model**, **Explain Selection**, and **Check Active CAD Model**; the same rows
@@ -179,6 +181,15 @@ icon-only bot button with a tooltip and accessible name. Choose a row to run the
 existing read-only command; if its required CAD state is
 missing, the command's normal warning explains what to open first and no chat
 starts.
+
+The document toolbar's icon-only **Ask AI** button opens the neutral prompt
+actions for the active CAD surface: **Ask about this selection**, **Change this
+feature parameter**, **Create from template**, **Mesh this CAD for FESTIM**, and
+**Create a FESTIM case from this CAD**. The button appears only when NukeAI is
+installed; each action opens the chat with a prepared prompt and never applies
+an edit by itself. Meshing for FESTIM is the explicit first step and writes the
+FEM/XDMF pair plus the `.festim-mesh.json` handoff; importing that handoff into a
+FESTIM project remains a separate confirmed step in FESTIM Studio.
 
 You can also create a `.nuke-cad` file directly in the Explorer; double-clicking
 it opens it in the CAD viewport by default.

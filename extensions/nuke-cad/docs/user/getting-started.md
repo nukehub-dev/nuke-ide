@@ -242,6 +242,8 @@ When the geometry service runs a script build it writes several files beside
 
 **Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
 
+NukeAI's **Mesh this CAD for FESTIM** and **Create a FESTIM case from this CAD** actions run the same export as the explicit first step and stop at the handoff. Importing the handoff into a FESTIM project remains a separate confirmed step in FESTIM Studio; the two writes are never one atomic action. See [AI Workflows](../../../../docs/ai-workflows.md) for the shared review and confirmation rules.
+
 ![Mesh for FESTIM options dialog with document units, global and per-volume sizes, and the element-order picker](images/mesh-for-festim.png)
 
 The dialog fields are:

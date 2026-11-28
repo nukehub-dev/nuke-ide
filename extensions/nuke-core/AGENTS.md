@@ -27,7 +27,19 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.
-  See `docs/dev/capability-registry.md`.
+  `NukeCapabilityContext` carries legacy active paths plus bounded UI fields (`activeExtension`, `activeDocument`,
+  `activeTab`, `activePath`, `selection`, `runState`, `validationSummary`). The context service allowlists declared fields,
+  bounds selection (20) and metadata, merges last-wins per key, keeps workspace roots authoritative/frozen, and enforces an
+  8 KiB snapshot budget with a fixed drop order. See `docs/dev/capability-registry.md`.
+- `src/common/nuke-prompt-action-protocol.ts` + `src/browser/capabilities/nuke-prompt-action-registry.ts` own declarative AI
+  prompt actions: `nuke.<domain>.<action>` ids, bounded prompts/display text, context/capability preconditions, first-id-wins
+  order, `ready`/`onDidChange`. The registry carries no execution; an optional AI bridge resolves the prompt and runs the
+  generic command. See `docs/dev/prompt-actions.md`.
+- `src/common/nuke-ai-command-protocol.ts` owns the neutral domain → NukeAI prompt commands: generic
+  `nuke.ai.askWithPrompt` with `{ prompt, displayText, agentId?, precondition? }`, plus the deprecated
+  `nuke.ai.askFestimWithPrompt` alias that forces the FESTIM preflight for one release. Domains check
+  `CommandRegistry.getCommand` so nuke-ai stays optional; capability preconditions must be `read` and not
+  `requiresConfirmation`.
 - `src/browser/context-actions/` owns the neutral context-action registry (scopes, dedup, stable order, synchronous `when`, `onDidChange`);
   domain menus render command-backed rows without importing the contributor, and toolbar/header surfaces may map the same
   descriptors through nuke-essentials `NukeActionMenu`. See `docs/dev/context-actions.md`.
@@ -36,11 +48,13 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   Keep tag ids positive/unique/1-based and paths absolute; maps sorted by name; `exterior` is only a surface-less fallback;
   optional `warnings`, advisory `quality`/`qualityReportPath`, and `regionMaterials`/`surfaceRoles` (emitted tag name → CAD
   annotation). nuke-cad writes it, FESTIM receives it; neither imports the other.
-- `src/common/nuke-ai-command-protocol.ts` owns the neutral domain → NukeAI prompt command (`nuke.ai.askFestimWithPrompt`).
-  nuke-ai registers it with the FESTIM preflight; domains check `CommandRegistry.getCommand` and pass `{ prompt, displayText }` so nuke-ai stays optional.
 - Write capabilities preview edits as a `changeSet` and return an `undoToken` after apply; register the reverse handler with the
   singleton `NukeUndoService`. Undo is in-memory and session-scoped; nuke-ai's edit journal is an audit trail, not an undo
   source. See `docs/dev/capability-registry.md`.
+- `src/browser/capabilities/nuke-plan-service.ts` owns neutral multi-step plans: read-only previews, confirmed sequential applies,
+  best-effort reverse rollback, one plan-level undo, 8 steps, a 10-minute TTL, 20 stored plans, and a workspace/active-path
+  context check. `nuke-change-history.ts` keeps the bounded (20) applied-change list without redeeming tokens.
+  See `docs/dev/capability-registry.md`.
 
 ## Work Guidance
 

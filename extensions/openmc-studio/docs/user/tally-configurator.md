@@ -2,6 +2,12 @@
 
 The Tally Configurator is the dedicated widget for defining OpenMC tallies — what to score, where to score it, and for which nuclides. It supports both standard tallies and structured mesh tallies. XML import reconstructs every supported filter, structured cell-instance/mesh-material pair, score, trigger, and derivative, and reports anything it cannot map in the dashboard's import report.
 
+With NukeAI installed, the header's **Ask AI** menu adds or adjusts a tally
+through a preview. The selected tally is included in the request context;
+**Explain** and **Fix with AI** stay visible but disabled until a tally is
+selected. Previews are reviewed in the Simulation tab's **AI review** panel and
+nothing is written until you confirm **Apply**.
+
 ---
 
 ## Opening the Tally Configurator

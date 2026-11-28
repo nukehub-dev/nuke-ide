@@ -39,6 +39,7 @@
 
 import * as path from 'path';
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { Disposable, DisposableGroup } from '@theia/core/lib/common/disposable';
 import { Event } from '@theia/core/lib/common/event';
 import { URI } from '@theia/core/lib/common/uri';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -67,6 +68,7 @@ import {
     ValidationResult
 } from '../../common/openmc-studio-protocol';
 import { OpenMCStateManager } from '../openmc-state-manager';
+import { OpenMCActiveWidgetProvider, OpenMCUiContextService, openMCUiSurfaceForWidgetId } from './openmc-ui-context-service';
 import { OpenMCEnvironmentService, OpenMCEnvironmentStatus } from '../services/openmc-environment-service';
 import { OpenMCSimulationRunner } from '../widgets/simulation-dashboard/simulation-runner';
 import { OpenMCXMLGenerationService } from '../xml-generator/xml-generation-service';
@@ -166,6 +168,8 @@ export interface NukeDiagnosticIssue {
     readonly code: string;
     readonly category?: string;
     readonly message: string;
+    /** State path carried by the source validation issue, when one exists. */
+    readonly path?: string;
     readonly suggestion?: string;
 }
 
@@ -262,6 +266,7 @@ const DIAGNOSTIC_ISSUE_SCHEMA: NukeJsonSchemaProperty = {
         code: { type: 'string', description: 'Stable finding code.' },
         category: { type: 'string', description: 'Domain area for the finding.' },
         message: { type: 'string', description: 'Human-readable finding with the relevant log or validation snippet.' },
+        path: { type: 'string', description: 'State path from the source validation issue, when one exists.' },
         suggestion: { type: 'string', description: 'Safe next step for the user.' }
     },
     required: ['severity', 'code', 'message'],
@@ -504,7 +509,8 @@ function toDiagnosticIssue(issue: ValidationIssue): NukeDiagnosticIssue {
         severity: issue.severity,
         code: issue.code ?? `validation-${issue.category}`,
         category: issue.category,
-        message: issue.message
+        message: issue.message,
+        ...(issue.path !== undefined ? { path: issue.path } : {})
     };
     return issue.suggestion === undefined ? diagnostic : { ...diagnostic, suggestion: issue.suggestion };
 }
@@ -702,7 +708,7 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
                 additionalProperties: false
             },
             risk: 'read',
-            invoke: async (input) => this.getRunStatus(input)
+            invoke: async (input, context) => this.getRunStatus(input, context)
         });
 
         registry.register({
@@ -758,6 +764,7 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
             risk: 'write',
             annotations: deriveAnnotations('write'),
             requiresConfirmation: true,
+            undoable: true,
             when: () => true,
             invoke: async (input) => this.applySettings(input)
         });
@@ -983,11 +990,14 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
         };
     }
 
-    protected async getRunStatus(input: unknown): Promise<NukeCapabilityResult> {
+    protected async getRunStatus(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
         const record = readRecord(input);
         const requestedDirectory = readString(record, 'workingDirectory');
         const rawLogLines = readPositiveInteger(record.logLines);
         const logLines = rawLogLines === undefined ? 40 : Math.min(rawLogLines, 200);
+        if (requestedDirectory !== undefined && !isWorkspacePath(requestedDirectory, context.workspaceRoots)) {
+            return { ok: false, message: 'workingDirectory must be an absolute path inside the workspace.' };
+        }
 
         const active = await this.backendService.getActiveSimulations();
         const candidates = requestedDirectory ? active.filter((run) => run.workingDirectory === requestedDirectory) : active;
@@ -1010,7 +1020,7 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
         };
     }
 
-    protected async diagnoseProject(): Promise<NukeCapabilityResult> {
+    public async diagnoseProject(): Promise<NukeCapabilityResult> {
         const state = this.stateManager.getState();
         const projectPath = this.stateManager.projectPath;
 
@@ -1176,7 +1186,7 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
         };
     }
 
-    protected async diagnoseRun(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+    public async diagnoseRun(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
         const record = readRecord(input);
         const requestedDirectory = readString(record, 'workingDirectory');
         const logLines = readRunLogLines(record.logLines);
@@ -1281,7 +1291,7 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
      * Apply a live settings proposal after verifying the preview is not stale,
      * then register a session undo that restores only the changed paths.
      */
-    protected async applySettings(input: unknown): Promise<NukeCapabilityResult> {
+    public async applySettings(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };
@@ -1357,17 +1367,53 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
     }
 }
 
-/** Publish the active OpenMC project to the capability context. */
+/**
+ * Publish the active OpenMC project and the bounded UI context of the active
+ * OpenMC surface. The legacy `activeOpenmcProject` key is always present so
+ * existing capability preconditions keep working; the neutral UI fields are
+ * added only while an OpenMC widget is focused, which keeps CAD/FESTIM context
+ * intact when another domain is active.
+ */
 @injectable()
 export class OpenMCContextContribution implements NukeCapabilityContextContribution {
     readonly onDidChangeContext: Event<void>;
 
-    constructor(@inject(OpenMCStateManager) protected readonly stateManager: OpenMCStateManager) {
-        this.onDidChangeContext = (listener, thisArgs, disposables) =>
-            this.stateManager.onProjectPathChange(() => listener(undefined), thisArgs, disposables);
+    constructor(
+        @inject(OpenMCStateManager) protected readonly stateManager: OpenMCStateManager,
+        @inject(OpenMCUiContextService) protected readonly uiContext: OpenMCUiContextService,
+        @inject(OpenMCActiveWidgetProvider) protected readonly shell: OpenMCActiveWidgetProvider
+    ) {
+        this.onDidChangeContext = (listener, thisArgs, disposables) => {
+            const subscriptions: Disposable[] = [];
+            subscriptions.push(this.uiContext.onDidChange(() => listener(undefined), thisArgs));
+            subscriptions.push(this.shell.onDidChangeActiveWidget(() => listener(undefined), thisArgs));
+            const combined: Disposable = {
+                dispose: () => {
+                    for (const subscription of subscriptions) {
+                        subscription.dispose();
+                    }
+                }
+            };
+            if (DisposableGroup.canPush(disposables)) {
+                disposables.push(combined);
+            } else if (DisposableGroup.canAdd(disposables)) {
+                disposables.add(combined);
+            }
+            return combined;
+        };
     }
 
     getContext(): Partial<NukeCapabilityContext> {
-        return { activeOpenmcProject: this.stateManager.projectPath };
+        const projectPath = this.stateManager.projectPath;
+        const base: Partial<NukeCapabilityContext> = { activeOpenmcProject: projectPath };
+        const surface = openMCUiSurfaceForWidgetId(this.shell.activeWidget?.id);
+        if (surface === undefined) {
+            return base;
+        }
+        return {
+            ...base,
+            activeExtension: 'openmc-studio',
+            ...this.uiContext.getSnapshot(surface)
+        };
     }
 }

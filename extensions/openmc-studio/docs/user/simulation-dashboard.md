@@ -452,6 +452,26 @@ command's preflight warning names the prerequisite and no model request starts.
 If NukeAI is excluded from the build, the commands are absent and the groups
 disappear.
 
+The dashboard header adds an **Ask AI about this project** menu and a **Create with AI** button.
+The menu includes finding fixes, a multi-object **Preview a setup plan**, tally,
+source, and material creation, project creation, CAD import, readiness
+diagnosis, settings summaries, and statepoint comparison. Each validation row
+adds **Explain** (read-only) and **Fix with AI** (preview only). Previews open in
+the **AI review** panel below the validation list: **Apply** asks for
+confirmation, **Cancel** never writes, and recent applies keep an in-session
+**Undo** while the token is valid. Equivalent controls appear in the CSG
+validation banner, DAGMC editor, tally configurator, and Simulation Comparison.
+All of these controls disappear when NukeAI is not part of the build.
+
+A **Preview a setup plan** groups settings, sources, materials, and tallies into
+one review with one step per scope. The preview validates the full candidate
+once and lists every step, the merged before/after diff, and the validation
+counts. **Apply** confirms once, applies the steps in order, and rolls completed
+steps back if a later step fails; the result reports whether rollback was
+complete or partial. One plan-level **Undo** is offered only after every step
+succeeds. Geometry, DAGMC, metadata, project creation, CAD import, and runs stay
+outside a setup plan and use their own tools.
+
 If you reload the browser tab or window while a simulation is running, the dashboard automatically re-attaches to the in-flight backend run: **Stop** keeps working and live progress and the log resume where they left off.
 
 The **Run Summary** card mirrors the launch configuration: mode, particles, batches, OpenMP threads,

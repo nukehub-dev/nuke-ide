@@ -41,24 +41,12 @@ import { Tooltip, useDialogFocusTrap } from 'nuke-essentials/lib/theme/browser/c
 import {
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FestimProjectTemplateParameter,
-    FestimProjectTemplateType,
-    buildFestimProjectTemplate,
     previewFestimProjectTemplate
 } from '../../../common/project-templates';
-import { FestimState, createDefaultFestimState } from '../../../common/festim-state-schema';
-
-/** Template id accepted by the picker (`blank` creates the empty schema state). */
-export type FestimNewProjectTemplateId = FestimProjectTemplateType | 'blank';
-
-/** Values collected by the New Project dialog. */
-export interface NewProjectRequest {
-    /** Selected template id. */
-    templateId: FestimNewProjectTemplateId;
-    /** Project name typed by the user. */
-    name: string;
-    /** Numeric template parameters. */
-    parameters: Record<string, number>;
-}
+import { FestimNewProjectTemplateId, NewProjectRequest } from '../../../common/new-project';
+// Keep the picker's public exports compatible with existing dashboard imports.
+export { buildNewProjectState } from '../../../common/new-project';
+export type { FestimNewProjectTemplateId, NewProjectRequest } from '../../../common/new-project';
 
 /** Props for {@link NewProjectDialog}. */
 export interface NewProjectDialogProps {
@@ -106,14 +94,6 @@ function defaultParameters(template: TemplateCard): Record<string, number> {
 /** Human-readable default project name for a template. */
 function defaultProjectName(template: TemplateCard): string {
     return template.id === 'blank' ? 'Untitled FESTIM Project' : template.name;
-}
-
-/** Build the state for the picked template and stamp the typed project name. */
-export function buildNewProjectState(request: NewProjectRequest): FestimState {
-    const state =
-        request.templateId === 'blank' ? createDefaultFestimState() : buildFestimProjectTemplate(request.templateId, request.parameters);
-    state.metadata.name = request.name;
-    return state;
 }
 
 /** Render one numeric parameter field. */

@@ -48,6 +48,9 @@ import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { OpenMCStateManager } from '../../openmc-state-manager';
+import { OpenMCUiContextService } from '../../capabilities/openmc-ui-context-service';
+import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
+import { OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION } from '../../capabilities/openmc-prompt-actions';
 import { OpenMCStudioService } from '../../openmc-studio-service';
 import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-service';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
@@ -55,9 +58,11 @@ import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-act
 import {
     availableNukeActionDescriptors,
     NukeActionMenu,
+    NukeAskAiMenu,
     Tooltip,
     NukeSelect,
-    type NukeActionDescriptor
+    type NukeActionDescriptor,
+    type NukeAskAiActionLike
 } from 'nuke-essentials/lib/theme/browser/components';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { DAGMCInfo, DAGMCVolume } from '../../../common/openmc-state-schema';
@@ -131,6 +136,16 @@ interface DAGMCModelData {
 /** Active tab in the DAGMC editor. */
 type EditorTab = 'volumes' | 'materials' | 'groups' | 'properties' | 'faceting' | 'overrides';
 
+/** User-facing labels published with the active DAGMC editor tab. */
+const DAGMC_TAB_LABELS: Readonly<Record<EditorTab, string>> = Object.freeze({
+    volumes: 'Volumes',
+    materials: 'Materials',
+    groups: 'Groups',
+    overrides: 'Overrides',
+    properties: 'Properties',
+    faceting: 'Faceting'
+});
+
 /**
  * Visual editor for DAGMC faceted geometry files.
  *
@@ -191,6 +206,12 @@ export class DAGMCEditorWidget extends ReactWidget {
     @inject(NukeCoreStatusBarVisibility)
     protected readonly statusBarVisibility!: NukeCoreStatusBarVisibilityService;
 
+    @inject(OpenMCUiContextService)
+    protected readonly uiContext!: OpenMCUiContextService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
+
     private activeTab: EditorTab = 'volumes';
     private overrideOldMaterial = '';
     private overrideNewMaterial = '';
@@ -236,10 +257,13 @@ export class DAGMCEditorWidget extends ReactWidget {
         // Listen to state changes
         this.stateManager.onStateChange(() => {
             this.checkForDagmcFile();
+            this.publishUiContext();
             this.update();
         });
         this.stateManager.onStateReload(() => {
             this.checkForDagmcFile();
+            this.selectedVolumeId = undefined;
+            this.publishUiContext();
             this.update();
         });
         this.toDispose.push(
@@ -247,8 +271,17 @@ export class DAGMCEditorWidget extends ReactWidget {
                 this.update();
             })
         );
+        this.toDispose.push(
+            this.aiAskService.onDidChangeAskAiActions(() => {
+                if (!this.isDisposed) {
+                    this.update();
+                }
+            })
+        );
+        void this.aiAskService.refreshAskAiActions();
 
         this.checkForDagmcFile();
+        this.publishUiContext();
         this.update();
     }
 
@@ -259,6 +292,29 @@ export class DAGMCEditorWidget extends ReactWidget {
     protected onAfterShow(msg: any): void {
         super.onAfterShow(msg);
         this.visibilityHandle = this.statusBarVisibility.requestVisibility('openmc-studio');
+        this.publishUiContext();
+        void this.aiAskService.refreshAskAiActions();
+    }
+
+    /** Publish the active tab and the selected DAGMC volume. */
+    protected publishUiContext(): void {
+        this.uiContext.setActiveTab('dagmc-editor', { id: this.activeTab, label: DAGMC_TAB_LABELS[this.activeTab] });
+        const volumeId = this.selectedVolumeId;
+        if (volumeId === undefined) {
+            this.uiContext.setActivePath('dagmc-editor', undefined);
+            this.uiContext.setSelection('dagmc-editor', undefined);
+            return;
+        }
+        const material = this.modelData?.volumes.find((volume) => volume.id === volumeId)?.material?.trim();
+        this.uiContext.setActivePath('dagmc-editor', `openmc://dagmc/volume/${volumeId}`);
+        this.uiContext.setSelection('dagmc-editor', [
+            {
+                kind: 'dagmc-volume',
+                id: volumeId,
+                label: `Volume #${volumeId}`,
+                ...(material ? { metadata: { material } } : {})
+            }
+        ]);
     }
 
     /**
@@ -474,6 +530,29 @@ export class DAGMCEditorWidget extends ReactWidget {
     }
 
     /**
+     * Resolved OpenMC prompt actions for the selected volume. Both actions stay
+     * visible but disabled until a volume is selected, so the header never hides
+     * the AI entry point while the model is loaded.
+     */
+    private askAiMenuActions(): readonly NukeAskAiActionLike[] {
+        const actions = [OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION]
+            .map((actionId) => this.aiAskService.findAction(actionId))
+            .filter((action): action is NukeAskAiActionLike => action !== undefined);
+        if (this.selectedVolumeId !== undefined) {
+            return actions;
+        }
+        return actions.map((action) => ({ ...action, disabledReason: 'Select a DAGMC volume first.' }));
+    }
+
+    /** Execute one resolved prompt action; the neutral command opens the chat. */
+    private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
+        }
+    }
+
+    /**
      * Render the header with file info and action buttons.
      * @returns Header React node.
      */
@@ -512,6 +591,13 @@ export class DAGMCEditorWidget extends ReactWidget {
                 )}
 
                 <div className="header-actions">
+                    <NukeAskAiMenu
+                        className="dagmc-editor-ask-ai-actions"
+                        actions={this.askAiMenuActions()}
+                        onExecute={(action) => void this.runAskAiAction(action)}
+                        label={this.selectedVolumeId !== undefined ? 'Ask AI about this volume' : 'Ask AI: select a volume first'}
+                        showLabel={false}
+                    />
                     <NukeActionMenu
                         className="dagmc-editor-nuke-ai-actions"
                         actions={this.nukeAiActions()}
@@ -576,6 +662,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                             aria-label={tab.label}
                             onClick={() => {
                                 this.activeTab = tab.id;
+                                this.publishUiContext();
                                 this.update();
                             }}
                         >
@@ -787,6 +874,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                 className={`volume-card ${isSelected ? 'selected' : ''}`}
                 onClick={() => {
                     this.selectedVolumeId = volume.id;
+                    this.publishUiContext();
                     this.update();
                 }}
             >
@@ -819,6 +907,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                                     e.stopPropagation();
                                     this.selectedVolumeId = volume.id;
                                     this.editingMaterial = { volumeId: volume.id, newMaterial: volume.material || '' };
+                                    this.publishUiContext();
                                     this.update();
                                 }}
                             >
@@ -853,6 +942,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                         className="close-btn"
                         onClick={() => {
                             this.selectedVolumeId = undefined;
+                            this.publishUiContext();
                             this.update();
                         }}
                     >
@@ -989,6 +1079,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                     if (e.target === e.currentTarget) {
                         this.selectedVolumeId = undefined;
                         this.editingMaterial = null;
+                        this.publishUiContext();
                         this.update();
                     }
                 }}
@@ -1066,6 +1157,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                                                     onClick={() => {
                                                         this.selectedVolumeId = vid;
                                                         this.activeTab = 'volumes';
+                                                        this.publishUiContext();
                                                         this.update();
                                                     }}
                                                 >
@@ -1193,6 +1285,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                                                 onClick={() => {
                                                     this.selectedVolumeId = vid;
                                                     this.activeTab = 'volumes';
+                                                    this.publishUiContext();
                                                     this.update();
                                                 }}
                                             >
@@ -1611,6 +1704,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                                                 onClick={() => {
                                                     this.selectedVolumeId = vol.id;
                                                     this.activeTab = 'volumes';
+                                                    this.publishUiContext();
                                                     this.update();
                                                 }}
                                             >
@@ -2332,6 +2426,8 @@ export class DAGMCEditorWidget extends ReactWidget {
                         max: result.data.boundingBox.max as [number, number, number]
                     }
                 };
+                this.selectedVolumeId = undefined;
+                this.publishUiContext();
                 this.messageService.info(`Loaded ${result.data.volumeCount} volumes from ${result.data.fileName}`);
                 if (result.data.volumeCount === 0) {
                     this.messageService.warn(

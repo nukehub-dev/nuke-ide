@@ -28,7 +28,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ILogger } from '@theia/core/lib/common/logger';
 import type { NukeCapabilityDescriptor } from '../../common/nuke-capability-delegate';
-import { MCP_MAX_TOOLS } from '../../common/nuke-mcp-protocol';
+import { MCP_MAX_TOOLS, MCP_READ_ONLY_CAPABILITY_IDS } from '../../common/nuke-mcp-protocol';
 import { buildReadOnlyToolCatalog } from './nuke-mcp-catalog';
 
 function logger(): ILogger & { debug: ReturnType<typeof vi.fn> } {
@@ -154,6 +154,15 @@ describe('buildReadOnlyToolCatalog', () => {
 
         expect(result.tools).toHaveLength(MCP_MAX_TOOLS);
         expect(result.skipped).toHaveLength(8);
+    });
+
+    it('serves every shipped read-only allowlist entry within the cap', () => {
+        const descriptors = MCP_READ_ONLY_CAPABILITY_IDS.map((id) => descriptor(id));
+        const result = buildReadOnlyToolCatalog(descriptors, logger());
+
+        expect(result.tools).toHaveLength(MCP_READ_ONLY_CAPABILITY_IDS.length);
+        expect(result.skipped).toEqual([]);
+        expect(MCP_READ_ONLY_CAPABILITY_IDS.length).toBeLessThanOrEqual(MCP_MAX_TOOLS);
     });
 
     it('logs skipped IDs at debug level', () => {

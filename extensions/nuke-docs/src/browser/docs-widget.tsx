@@ -1,11 +1,11 @@
 import * as React from 'react';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { Message, codicon } from '@theia/core/lib/browser';
-import { Endpoint } from '@theia/core/lib/browser/endpoint';
 import MarkdownIt, { type MarkdownIt as MarkdownItType, type MarkdownItOptions, type Renderer, type Token } from 'markdown-it';
 import { SimpleLoadingSpinner, ErrorDisplay, LoadingAnimations } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
 import { DocsSidebar } from './docs-sidebar';
 import { DocsToc, TocItem } from './docs-toc';
+import { docsApiUrl } from './docs-api';
 import { isValidDocPath, resolveDocAsset, resolveDocPath, splitDocTarget } from './docs-links';
 
 export interface DocsNavItem {
@@ -171,13 +171,11 @@ export class DocsWidget extends ReactWidget {
     }
 
     protected getApiUrl(path: string): string {
-        return new Endpoint({ path }).getRestUrl().toString();
+        return docsApiUrl(path);
     }
 
     protected getApiUrlWithQuery(path: string, query: Record<string, string>): string {
-        const base = this.getApiUrl(path);
-        const params = new URLSearchParams(query);
-        return base + '?' + params.toString();
+        return docsApiUrl(path, query);
     }
 
     protected async loadNav(): Promise<void> {

@@ -37,6 +37,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { Event } from '@theia/core/lib/common/event';
+import { Disposable, DisposableGroup } from '@theia/core/lib/common/disposable';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import * as path from 'path';
@@ -48,12 +49,20 @@ import {
     NukeCapabilityContextContribution,
     NukeCapabilityRegistry,
     NukeCapabilityResult,
+    NukeContextActiveDocument,
     NukeJsonSchema
 } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { deriveAnnotations, isWithinWorkspace } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
 import { BuildDocumentRequest, GeometryBuildRequest, GeometryBuildResult, RegionManifestData } from '../../common/nuke-cad-protocol';
 import { NukeCadFrontendService } from '../nuke-cad-frontend-service';
 import { CadSelection, NukeCadStateManager, SolidSummary } from '../state/nuke-cad-state-manager';
+import {
+    NukeCadActiveWidgetProvider,
+    NukeCadUiActiveDocument,
+    NukeCadUiContextService,
+    cadRunStateForBuildStatus,
+    cadUiSurfaceForWidgetId
+} from './nuke-cad-ui-context-service';
 
 const SUMMARIZE_DOCUMENT_ID = 'nuke.cad.summarizeDocument';
 const INSPECT_SELECTION_ID = 'nuke.cad.inspectSelection';
@@ -677,17 +686,76 @@ export class NukeCadCapabilities implements NukeCapabilityContribution {
 /**
  * Contribute the active CAD source path to the capability context so consumers
  * can resolve documents without importing nuke-cad.
+ *
+ * The legacy `activeCadDocument` key is always present. The neutral UI fields
+ * are added only while a CAD widget is the active surface, so CAD never
+ * clobbers FESTIM/OpenMC/visualizer context when another domain is focused.
+ * A GUI document without a saved file has no path, so `activeDocument` is
+ * omitted for it; the UI context still reports its dirty flag and selection.
+ * The neutral context has no build-count field, so solid/face/region counts
+ * stay on {@link NukeCadUiContextService} and only the build lifecycle is
+ * published as `runState`.
  */
 @injectable()
 export class NukeCadContextContribution implements NukeCapabilityContextContribution {
-    /** Change notifications carry the model payload; capability context consumers ignore it. */
-    readonly onDidChangeContext = this.stateManager.onModelChange as unknown as Event<void>;
+    readonly onDidChangeContext: Event<void>;
 
-    constructor(@inject(NukeCadStateManager) protected readonly stateManager: NukeCadStateManager) {}
+    constructor(
+        @inject(NukeCadStateManager) protected readonly stateManager: NukeCadStateManager,
+        @inject(NukeCadUiContextService) protected readonly uiContext: NukeCadUiContextService,
+        @inject(NukeCadActiveWidgetProvider) protected readonly shell: NukeCadActiveWidgetProvider
+    ) {
+        this.onDidChangeContext = (listener, thisArgs, disposables) => {
+            const subscriptions: Disposable[] = [];
+            subscriptions.push(this.stateManager.onModelChange(() => listener(undefined), thisArgs));
+            subscriptions.push(this.uiContext.onDidChange(() => listener(undefined), thisArgs));
+            subscriptions.push(this.shell.onDidChangeActiveWidget(() => listener(undefined), thisArgs));
+            const combined: Disposable = {
+                dispose: () => {
+                    for (const subscription of subscriptions) {
+                        subscription.dispose();
+                    }
+                }
+            };
+            if (DisposableGroup.canPush(disposables)) {
+                disposables.push(combined);
+            } else if (DisposableGroup.canAdd(disposables)) {
+                disposables.add(combined);
+            }
+            return combined;
+        };
+    }
 
     getContext(): Partial<NukeCapabilityContext> {
-        return { activeCadDocument: this.stateManager.scriptPath };
+        const base: Partial<NukeCapabilityContext> = { activeCadDocument: this.stateManager.scriptPath };
+        if (cadUiSurfaceForWidgetId(this.shell.activeWidget?.id) === undefined) {
+            return base;
+        }
+        const snapshot = this.uiContext.getSnapshot();
+        const activeDocument = toNeutralActiveDocument(snapshot.activeDocument);
+        const runState = cadRunStateForBuildStatus(snapshot.buildStatus);
+        return {
+            ...base,
+            activeExtension: 'nuke-cad',
+            ...(activeDocument !== undefined ? { activeDocument } : {}),
+            ...(snapshot.activeTab !== undefined ? { activeTab: snapshot.activeTab } : {}),
+            ...(snapshot.activePath !== undefined ? { activePath: snapshot.activePath } : {}),
+            ...(snapshot.selection !== undefined ? { selection: snapshot.selection } : {}),
+            ...(runState !== undefined ? { runState } : {})
+        };
     }
+}
+
+/** The neutral active-document shape requires a path; an unsaved document has none. */
+function toNeutralActiveDocument(document: NukeCadUiActiveDocument | undefined): NukeContextActiveDocument | undefined {
+    if (document?.path === undefined) {
+        return undefined;
+    }
+    return {
+        kind: 'nuke-cad',
+        path: document.path,
+        ...(document.dirty !== undefined ? { dirty: document.dirty } : {})
+    };
 }
 
 function readRecord(value: unknown): Record<string, unknown> {

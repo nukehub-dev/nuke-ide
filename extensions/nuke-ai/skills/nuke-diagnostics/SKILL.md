@@ -1,6 +1,6 @@
 ---
 name: nuke-diagnostics
-description: Triage the active CAD model, OpenMC project or run, statepoints, and tally series with read-only diagnostic tools. Use when a model or simulation misbehaves and the user needs severity-ordered findings and safe next steps.
+description: Triage the active CAD model, OpenMC project or run, FESTIM case or run, statepoints, and tally series with read-only diagnostic tools. Use when a model or simulation misbehaves and the user needs severity-ordered findings and safe next steps.
 ---
 
 # Nuke Diagnostics
@@ -22,6 +22,14 @@ exposed as `nuke_cad_diagnoseModel`, and the other diagnostic ids follow the sam
 - `nuke_openmc_diagnoseRun` - triages one active OpenMC run. Reports the run state, working directory, log path,
   log tail, and severity-coded findings. Pass `{ "workingDirectory": "<absolute path>" }` to choose a run; omit
   it only when exactly one run is active.
+- `nuke_openmc_explainFinding` - returns the matching project-validation or run-log finding with its cause,
+  scope, affected count, available codes, and suggested fix. It never changes state.
+- `nuke_openmc_previewSetupPlan` - plans settings, sources, materials, and tallies as one grouped changeSet with
+  per-scope steps and full-candidate validation. It writes nothing and is only for review, never for apply.
+- `nuke_festim_validateCase` - validates the active FESTIM case and reports schema and semantic findings.
+- `nuke_festim_diagnoseRun` - triages the active FESTIM run log tail into read-only findings.
+- `nuke_festim_explainFinding` - returns the matching FESTIM validation or run-log finding with its cause.
+- `nuke_festim_summarizeRun` / `nuke_festim_compareRuns` - summarize or compare recorded runs without changing state.
 - `nuke_viz_diagnoseStatepoint` - triages the currently loaded statepoint. Reports batches, generations per
   batch, k-effective uncertainty, tally coverage, and severity-coded findings. It never loads a different file.
 - `nuke_viz_compareStatepoints` - compares two absolute workspace statepoints. Reports batches, generations per
@@ -33,8 +41,10 @@ exposed as `nuke_cad_diagnoseModel`, and the other diagnostic ids follow the sam
   worsening uncertainty, mesh tallies, and single-step series.
 
 Read-only support tools add context without changing state: `nuke_cad_summarizeDocument`,
-`nuke_cad_inspectSelection`, `nuke_openmc_summarizeProject`, `nuke_openmc_validateProject`,
-`nuke_openmc_getRunStatus`, and `nuke_viz_summarizeStatepoint`.
+`nuke_cad_inspectSelection`, `nuke_openmc_summarizeProject`, `nuke_openmc_summarizeSettings`,
+`nuke_openmc_summarizeSources`, `nuke_openmc_validateProject`, `nuke_openmc_getRunStatus`,
+`nuke_festim_summarizeCase`, `nuke_festim_getRunStatus`, `nuke_docs_search`, `nuke_docs_read`, and
+`nuke_viz_summarizeStatepoint`.
 
 ## Severity triage
 

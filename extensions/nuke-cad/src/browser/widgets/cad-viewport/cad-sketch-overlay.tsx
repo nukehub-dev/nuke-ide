@@ -39,6 +39,7 @@ import { type MessageService } from '@theia/core/lib/common/message-service';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import {
     NukeActionMenu,
+    NukeAskAiMenu,
     NukeCheckbox,
     NukeDialog,
     NukeFormRow,
@@ -49,6 +50,7 @@ import {
     NukeSelect,
     selectRibbonDensity,
     toNukeActionDescriptors,
+    type NukeAskAiActionLike,
     type NukeRibbonDensity,
     type NukeRibbonItem
 } from 'nuke-essentials/lib/theme/browser/components';
@@ -160,6 +162,10 @@ interface CadSketchOverlayProps {
     readonly getNukeAiActions: () => readonly NukeContextAction[];
     /** Route a selected context action to the Theia command registry. */
     readonly onExecuteContextAction: (commandId: string) => void;
+    /** Neutral CAD prompt actions resolved for the document toolbar. */
+    readonly askAiActions: readonly NukeAskAiActionLike[];
+    /** Open one prompt action through the neutral NukeAI command. */
+    readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
     readonly templates: ReadonlyArray<DocumentTemplate>;
     readonly onEnterSketch: (kind: DatumKind, offset: number) => void;
     /** Receives the full validated new-kind datum draft plus the picker offset. */
@@ -321,6 +327,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         onToggleRibbonPin,
         getNukeAiActions,
         onExecuteContextAction,
+        askAiActions,
+        onExecuteAskAi,
         onEnterSketch,
         onEnterSketchDraft,
         onExitSketch,
@@ -721,6 +729,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     onToggleRibbonPin={onToggleRibbonPin}
                     getNukeAiActions={getNukeAiActions}
                     onExecuteContextAction={onExecuteContextAction}
+                    askAiActions={askAiActions}
+                    onExecuteAskAi={onExecuteAskAi}
                     searchShortcutBlocked={
                         setupVisible ||
                         featureCreationType !== undefined ||
@@ -1459,6 +1469,10 @@ interface DocumentModeToolbarProps {
     readonly getNukeAiActions: () => readonly NukeContextAction[];
     /** Route a selected context action to the Theia command registry. */
     readonly onExecuteContextAction: (commandId: string) => void;
+    /** Neutral CAD prompt actions resolved for the document toolbar. */
+    readonly askAiActions: readonly NukeAskAiActionLike[];
+    /** Open one prompt action through the neutral NukeAI command. */
+    readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
     /**
      * True while a task panel/dialog/pick/measure session owns the keyboard:
      * the `/` search shortcut stays inert then. The `/` handler itself only
@@ -1755,6 +1769,14 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                             />
                         ))}
                     </NukeRibbon>
+                    <NukeAskAiMenu
+                        actions={props.askAiActions}
+                        label="Ask AI"
+                        iconClass="hubot"
+                        showLabel={false}
+                        onExecute={props.onExecuteAskAi}
+                        className="cad-document-toolbar-ask-ai"
+                    />
                 </div>
             </div>
             <CadCommandSearchLauncher actions={searchActions} blocked={props.searchShortcutBlocked}>

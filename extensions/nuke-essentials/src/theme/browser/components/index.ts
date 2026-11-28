@@ -54,6 +54,45 @@ export { NukeActionMenu } from './nuke-action-menu';
 export type { NukeActionDescriptor, NukeActionMenuProps } from './nuke-action-menu';
 export { availableNukeActionDescriptors, toNukeActionDescriptors } from './nuke-action-menu-model';
 export type { NukeCommandActionLike } from './nuke-action-menu-model';
+export { NukeAskAiButton, NukeAskAiMenu } from './nuke-ask-ai';
+export type { NukeAskAiActionLike, NukeAskAiButtonProps, NukeAskAiMenuProps } from './nuke-ask-ai';
+export {
+    NUKE_ASK_AI_DEFAULT_GROUP,
+    NUKE_ASK_AI_DEFAULT_ICON,
+    compareNukeAskAiActions,
+    groupNukeAskAiActions,
+    isNukeAskAiActionDisabled,
+    resolveNukeAskAiIconClass,
+    resolveNukeAskAiLabel
+} from './nuke-ask-ai-model';
+export type { NukeAskAiGroup } from './nuke-ask-ai-model';
+export { NukeChangeSetReview, NukePlanReview } from './nuke-plan-review';
+export type { NukeChangeSetReviewProps, NukePlanReviewProps } from './nuke-plan-review';
+export {
+    NUKE_REVIEW_VALUE_MAX,
+    flattenNukeReviewLeaves,
+    formatNukeReviewConfirmation,
+    formatNukeReviewValue,
+    groupNukeReviewChanges,
+    summarizeNukeReview,
+    validationTransition
+} from './nuke-plan-review-model';
+export type {
+    NukeReviewChangeKindLike,
+    NukeReviewChangeLike,
+    NukeReviewChangeSetLike,
+    NukeReviewChangeView,
+    NukeReviewConfirmationLike,
+    NukeReviewField,
+    NukeReviewFindingLike,
+    NukeReviewPathGroup,
+    NukeReviewPlanLike,
+    NukeReviewProvenanceLike,
+    NukeReviewStepLike,
+    NukeReviewSummary,
+    NukeReviewSummaryInput,
+    NukeReviewValidationLike
+} from './nuke-plan-review-model';
 export { NukeRibbon, NukeRibbonSection } from './nuke-ribbon';
 export type { NukeRibbonDensity, NukeRibbonItem, NukeRibbonProps, NukeRibbonSectionProps } from './nuke-ribbon';
 export {

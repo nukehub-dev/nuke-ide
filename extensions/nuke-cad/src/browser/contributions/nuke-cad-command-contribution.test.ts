@@ -55,10 +55,12 @@ vi.mock('../widgets/review-panel/review-panel-widget', () => ({ CadReviewPanelWi
 vi.mock('../widgets/drawing-sheet/drawing-sheet-widget', () => ({ DrawingSheetWidget: class DrawingSheetWidget {} }));
 vi.mock('../widgets/fem-panel/fem-panel-widget', () => ({ FemPanelWidget: class FemPanelWidget {} }));
 vi.mock('../widgets/foam-panel/foam-panel-widget', () => ({ FoamPanelWidget: class FoamPanelWidget {} }));
+vi.mock('../mesh/festim-mesh-export-service', () => ({ FestimMeshExportService: class FestimMeshExportService {} }));
 
 import { URI } from '@theia/core/lib/common/uri';
 import type { CommandRegistry } from '@theia/core/lib/common/command';
 import type { GeometryBuildResult, SandboxedScriptBuildRequest } from '../../common/nuke-cad-protocol';
+import type { FestimMeshExportRequest, FestimMeshExportResult } from '../mesh/festim-mesh-export-service';
 import type { WorkspaceService } from '@theia/workspace/lib/browser';
 import type { CadModel, NukeCadStateManager } from '../state/nuke-cad-state-manager';
 import { NukeCadCommands } from '../commands';
@@ -105,6 +107,11 @@ interface Harness {
         showBuildError: ReturnType<typeof vi.fn>;
         exportFestimMesh: ReturnType<typeof vi.fn>;
     };
+    meshExportService: {
+        export: ReturnType<typeof vi.fn>;
+        result: FestimMeshExportResult;
+    };
+    commands: { getCommand: ReturnType<typeof vi.fn>; executeCommand: ReturnType<typeof vi.fn> };
 }
 
 interface HarnessOptions {
@@ -158,6 +165,17 @@ function createHarness(options: HarnessOptions = {}): Harness {
     };
     const messageService = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const fileService = { createFolder: vi.fn(async () => undefined) };
+    const commands = { getCommand: vi.fn(), executeCommand: vi.fn() };
+    const meshExportResult: FestimMeshExportResult = {
+        success: true,
+        manifestPath: `${WORKSPACE}/component.festim-mesh.json`,
+        volumeFile: `${WORKSPACE}/component-volume.xdmf`,
+        facetFile: `${WORKSPACE}/component-facet.xdmf`
+    };
+    const meshExportService = {
+        result: meshExportResult,
+        export: vi.fn(async (_request: FestimMeshExportRequest) => meshExportResult)
+    };
     const documentStore: Harness['documentStore'] = {
         hasDocument: options.activeDocumentUri !== undefined,
         ...(options.activeDocumentUri !== undefined ? { uri: options.activeDocumentUri } : {})
@@ -180,6 +198,8 @@ function createHarness(options: HarnessOptions = {}): Harness {
         documentStore,
         openHandler,
         fileService,
+        meshExportService,
+        commands,
         fileDialogService: {},
         quickInput: {},
         workspaceService: {
@@ -202,7 +222,9 @@ function createHarness(options: HarnessOptions = {}): Harness {
         openHandler,
         documentStore,
         scriptBuilds,
-        viewport
+        viewport,
+        meshExportService: meshExportService as unknown as Harness['meshExportService'],
+        commands
     };
 }
 
@@ -218,15 +240,84 @@ async function selectRegions(harness: Harness, args: CadSelectRegionsArgs): Prom
     return (await handler!.execute(args)) as CadSelectRegionsResult;
 }
 
+async function meshForFestim(harness: Harness, args?: unknown): Promise<FestimMeshExportResult | undefined> {
+    const handler = harness.handlers.get(NukeCadCommands.MESH_FOR_FESTIM.id);
+    expect(handler).toBeDefined();
+    return (await (args === undefined ? handler!.execute() : handler!.execute(args))) as FestimMeshExportResult | undefined;
+}
+
 const ACTIVE_DOCUMENT = 'file:///workspace/project/component.nuke-cad';
 
 describe('NukeCadCommandContribution FESTIM handoff', () => {
     it('runs the FESTIM mesh export through the active viewport', async () => {
         const harness = createHarness();
 
-        await harness.handlers.get(NukeCadCommands.MESH_FOR_FESTIM.id)!.execute();
+        await meshForFestim(harness);
 
         expect(harness.viewport.exportFestimMesh).toHaveBeenCalledTimes(1);
+        expect(harness.meshExportService.export).not.toHaveBeenCalled();
+    });
+
+    it('returns the structured result for headless arguments and validates the options', async () => {
+        const harness = createHarness();
+
+        const result = await meshForFestim(harness, {
+            options: { meshSize: 0.2, meshMinSize: 0.1, meshMaxSize: 2, meshOrder: 2, regionMeshSizes: { tile: 0.15 } },
+            saveDirty: true
+        });
+
+        expect(result).toEqual(harness.meshExportService.result);
+        expect(harness.meshExportService.export).toHaveBeenCalledWith({
+            options: { meshSize: 0.2, meshMinSize: 0.1, meshMaxSize: 2, meshOrder: 2, regionMeshSizes: { tile: 0.15 } },
+            saveDirty: true
+        });
+        expect(harness.viewport.exportFestimMesh).not.toHaveBeenCalled();
+        // Headless export returns the payload; it never dispatches a FESTIM command.
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+    });
+
+    it('rejects malformed headless arguments without calling the service', async () => {
+        const harness = createHarness();
+        const cases: Array<{ args: unknown; error: string }> = [
+            { args: null, error: 'must be an object' },
+            { args: { unknown: true }, error: 'Unknown meshForFestim argument "unknown"' },
+            { args: { uri: '' }, error: 'uri must be a non-empty' },
+            { args: { saveDirty: 'yes' }, error: 'saveDirty must be a boolean' },
+            { args: { options: { meshSize: 0 } }, error: 'meshSize must be a finite number greater than 0' },
+            { args: { options: { meshOrder: 3 } }, error: 'meshOrder must be 1 or 2' },
+            { args: { options: { regionMeshSizes: [] } }, error: 'regionMeshSizes must be an object' },
+            { args: { options: { regionMeshSizes: { tile: -1 } } }, error: 'regionMeshSizes must map' }
+        ];
+
+        for (const testCase of cases) {
+            const result = await meshForFestim(harness, testCase.args);
+            expect(result?.success).toBe(false);
+            expect(result?.error).toContain(testCase.error);
+        }
+        expect(harness.meshExportService.export).not.toHaveBeenCalled();
+    });
+
+    it('opens an explicit non-active URI through the CAD open handler before exporting', async () => {
+        const harness = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad' });
+
+        const result = await meshForFestim(harness, { uri: '/workspace/project/component.nuke-cad' });
+
+        expect(result?.success).toBe(true);
+        expect(harness.openHandler.open).toHaveBeenCalledTimes(1);
+        expect((harness.openHandler.open.mock.calls[0][0] as URI).path.toString()).toBe('/workspace/project/component.nuke-cad');
+        expect(harness.meshExportService.export).toHaveBeenCalledWith({ uri: '/workspace/project/component.nuke-cad' });
+        expect(harness.viewport.exportFestimMesh).not.toHaveBeenCalled();
+    });
+
+    it('returns a clear error when an explicit URI cannot be opened', async () => {
+        const harness = createHarness({ activeDocumentUri: 'file:///workspace/project/old.nuke-cad' });
+        harness.openHandler.open.mockRejectedValueOnce(new Error('unsupported file'));
+
+        const result = await meshForFestim(harness, { uri: '/workspace/project/missing.nuke-cad' });
+
+        expect(result?.success).toBe(false);
+        expect(result?.error).toContain('Could not open the CAD document: unsupported file');
+        expect(harness.meshExportService.export).not.toHaveBeenCalled();
     });
 });
 

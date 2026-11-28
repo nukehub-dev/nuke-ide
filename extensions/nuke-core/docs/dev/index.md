@@ -16,6 +16,7 @@ Nuke Core is a Theia extension that provides Python environment discovery, packa
 | [`tools-sidebar.md`](tools-sidebar.md)                   | How to register commands in the Nuke Tools sidebar so they appear in the searchable, categorized left panel.                     |
 | [`capability-registry.md`](capability-registry.md)       | How to expose cross-extension capabilities and ambient context through the neutral nuke-core contract.                           |
 | [`context-actions.md`](context-actions.md)               | How to publish command-backed actions to domain menus through the neutral context-action registry.                               |
+| [`prompt-actions.md`](prompt-actions.md)                 | How to contribute declarative AI prompt actions and execute them through the optional generic prompt command bridge.             |
 
 ---
 

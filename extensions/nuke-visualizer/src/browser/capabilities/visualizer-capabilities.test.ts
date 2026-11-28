@@ -40,6 +40,7 @@ import type { OpenMCStatepointInfo, OpenMCTallyInfo } from '../../common/openmc-
 import type { OpenMCContribution } from '../plugins/openmc/openmc-contribution';
 import type { OpenMCService } from '../plugins/openmc/openmc-service';
 import { VisualizerCapabilities, VisualizerContextContribution } from './visualizer-capabilities';
+import { VisualizerUiContextService } from '../services/visualizer-ui-context-service';
 
 const context: NukeCapabilityContext = { workspaceRoots: ['/workspace'] };
 
@@ -123,6 +124,46 @@ function createDagmcWidget(
 
 function otherWidget(id: string): Widget {
     return { id } as Widget;
+}
+
+interface FakeVisualizerSurface {
+    readonly id: string;
+    readonly title: { readonly label: string };
+    readonly isDisposed: boolean;
+    readonly getViewerSettingsSnapshot: () => unknown;
+    readonly getViewerState: () => unknown;
+    readonly getProbeSummary: () => unknown;
+    readonly applyViewerSettings: () => void;
+}
+
+function viewerSurface(id = 'native-vtk-viewer-widget', colorBy = 'Cell: flux'): FakeVisualizerSurface {
+    return {
+        id,
+        title: { label: 'VTK Viewer' },
+        isDisposed: false,
+        getViewerSettingsSnapshot: () => ({
+            widgetId: id,
+            title: 'VTK Viewer',
+            hasDataset: true,
+            colorBy: {
+                value: colorBy,
+                options: [
+                    { value: 'Solid Color', label: 'Solid Color' },
+                    { value: 'Cell: flux', label: 'Cell: flux' }
+                ]
+            }
+        }),
+        getViewerState: () => ({
+            camera: {
+                position: [1, 2, 3],
+                target: [0, 0, 0],
+                up: [0, 1, 0],
+                orthographic: false
+            }
+        }),
+        getProbeSummary: () => ({ pointCount: 1, lastPoint: { array: 'flux', value: 2.5 } }),
+        applyViewerSettings: () => undefined
+    };
 }
 
 function capabilitiesById(capabilities: VisualizerCapabilities): Map<string, NukeCapability> {
@@ -520,5 +561,105 @@ describe('visualizer capabilities', () => {
         );
 
         expect(contribution.getContext()).toEqual({ activeDataset: undefined, hasDagmcViewer: true });
+    });
+
+    it('publishes gated visualizer context only while a visualizer surface is active', () => {
+        const surface = viewerSurface();
+        const info = statepoint();
+        const shell = createShell(surface as unknown as Widget, [surface as unknown as Widget]);
+        const uiContext = new VisualizerUiContextService(
+            shell,
+            () => ['/workspace'],
+            () => info.file
+        );
+        const contribution = new VisualizerContextContribution(
+            createStatepointService({ current: info }).service,
+            shell,
+            undefined,
+            uiContext,
+            () => ['/workspace']
+        );
+
+        const context = contribution.getContext();
+
+        expect(context.activeExtension).toBe('nuke-visualizer');
+        expect(context.activeDataset).toBe(info.file);
+        expect(context.activeDocument).toEqual({ kind: 'nuke-visualizer', path: info.file });
+        expect(context.activeTab).toEqual({ id: 'native-vtk-viewer-widget', label: 'VTK Viewer' });
+        expect(context.activePath).toBe('viz://viewer/native-vtk-viewer-widget');
+        expect(context.selection).toEqual([{ kind: 'field', id: 'flux', label: 'Cell: flux' }]);
+        expect(context.hasDagmcViewer).toBe(false);
+        uiContext.dispose();
+    });
+
+    it('does not publish visualizer UI keys when a non-visualizer widget is active', () => {
+        const shell = createShell(otherWidget('text-editor-1'), [otherWidget('text-editor-1')]);
+        const uiContext = new VisualizerUiContextService(
+            shell,
+            () => ['/workspace'],
+            () => '/workspace/statepoint.100.h5'
+        );
+        const contribution = new VisualizerContextContribution(
+            createStatepointService({ current: statepoint() }).service,
+            shell,
+            undefined,
+            uiContext,
+            () => ['/workspace']
+        );
+
+        const context = contribution.getContext();
+
+        expect(context.activeExtension).toBeUndefined();
+        expect(context.activeDocument).toBeUndefined();
+        expect(context.activeTab).toBeUndefined();
+        expect(context.activePath).toBeUndefined();
+        expect(context.selection).toBeUndefined();
+        expect(context.activeDataset).toBe('/workspace/statepoint.100.h5');
+        uiContext.dispose();
+    });
+
+    it('publishes a statepoint tally selection for the active statepoint viewer', () => {
+        const surface = {
+            id: 'openmc-statepoint-viewer-widget:statepoint.100.h5',
+            title: { label: 'OpenMC Statepoint Viewer' }
+        };
+        const shell = createShell(surface as unknown as Widget, [surface as unknown as Widget]);
+        const uiContext = new VisualizerUiContextService(shell);
+        uiContext.setSelection([
+            { kind: 'tally', id: 1, label: 'Tally 1 (flux)' },
+            { kind: 'score', id: 'flux' }
+        ]);
+        const contribution = new VisualizerContextContribution(createStatepointService().service, shell, undefined, uiContext);
+
+        const context = contribution.getContext();
+
+        expect(context.activeExtension).toBe('nuke-visualizer');
+        expect(context.activePath).toBe(`viz://statepoint/${encodeURIComponent('openmc-statepoint-viewer-widget:statepoint.100.h5')}`);
+        expect(context.selection).toEqual([
+            { kind: 'tally', id: 1, label: 'Tally 1 (flux)' },
+            { kind: 'score', id: 'flux' }
+        ]);
+        expect(context.activeDocument).toBeUndefined();
+        uiContext.dispose();
+    });
+
+    it('omits a dataset outside the workspace from the active document', () => {
+        const surface = viewerSurface();
+        const shell = createShell(surface as unknown as Widget, [surface as unknown as Widget]);
+        const uiContext = new VisualizerUiContextService(
+            shell,
+            () => ['/workspace'],
+            () => '/elsewhere/statepoint.100.h5'
+        );
+        const contribution = new VisualizerContextContribution(createStatepointService().service, shell, undefined, uiContext, () => [
+            '/workspace'
+        ]);
+
+        const context = contribution.getContext();
+
+        expect(context.activeExtension).toBe('nuke-visualizer');
+        expect(context.activeDataset).toBeUndefined();
+        expect(context.activeDocument).toBeUndefined();
+        uiContext.dispose();
     });
 });

@@ -64,7 +64,7 @@ bind(NukeCapabilityContribution).toService(ExampleCapabilityContribution);
   - `destructive` also adds a warning that data can be overwritten or deleted.
 - **Annotations** — omit them to derive MCP-style hints from `risk`. Explicit annotations win, but a contradiction with the risk is logged and the derived hints are not silently replaced.
 - **`when`** — return false when the action does not apply, for example when no CAD document or OpenMC project is active. A throwing predicate is treated as false.
-- **Context** — use `workspaceRoots`, `activeCadDocument`, `activeOpenmcProject`, `activeDataset`, `hasDagmcViewer`, and `signal`. Check `signal.aborted` or listen for its abort event when the work is long-running.
+- **Context** — use `workspaceRoots`, the legacy active paths, and the bounded UI fields (`activeExtension`, `activeDocument`, `activeTab`, `activePath`, `selection`, `runState`, `validationSummary`), plus `signal`. Check `signal.aborted` or listen for its abort event when the work is long-running.
 - **Results** — return the structured envelope. Use `message` for the human-readable summary, `data` for compact structured output, `artifacts` for files or URIs, `warnings` for caveats, `nextActions` for suggested follow-ups, and `handle` or `undoToken` when the caller needs to continue or reverse the action. Add `preview` to render truthful output in the chat; see [Previews and Trajectory](preview.md).
 - **Bounds** — keep `data` small. Strings over 8 KiB are truncated and payloads over 32 KiB are replaced with a marked summary before they reach the model.
 
@@ -81,18 +81,22 @@ tool list and prompt lines, the Nuke Diagnostics tool list, and the external MCP
 1. Add one catalog entry with:
    - `id` and `toolName` — the dotted registry id and its sanitized `nuke_*` name; `toToolName(id)` must equal `toolName`.
    - `title` and `summary` — the short label and one-line description rendered in the NukeAI prompt.
-   - `domain` — `cad`, `openmc`, or `visualizer`; `risk` — the capability's weakest accurate risk.
+   - `domain` — the owning domain such as `cad`, `openmc`, `visualizer`, `festim`, or `docs`; `risk` — the
+     capability's weakest accurate risk.
    - `chat: true` when NukeAI may advertise and call it, `false` for a diagnostics-only tool.
    - `diagnostics: true` only when the read-only Diagnostics agent may call it.
    - `mcpReadOnly: true` plus `mcpOrder` only when the entry is `risk: 'read'` and safe for external clients.
-2. Keep `summary` concise. The prompt renders one generated line per chat entry and must stay within its 255-line
-   budget; never add a second hand-written tool line.
+2. Keep `summary` concise. The prompt renders one generated line per chat entry and must stay within its 251-line
+   budget with at least four lines of headroom; never add a second hand-written tool line. The external MCP cap is 30
+   tools and must not be below the read-only allowlist length.
 3. A diagnostics-only tool also needs its triage line in `nuke-diagnostics-system-prompt.ts`. The catalog test
    checks that every `diagnostics: true` entry appears there by name, `~{toolName}`, and dotted id.
 4. The owning domain skill under `extensions/nuke-ai/skills/` when the workflow needs guidance, and the dev/user docs
    plus `CHANGELOG.md`.
-5. If the capability backs a contextual action, add a `NukeAiActionPrecondition` in `nuke-ai-commands.ts` so the action
-   warns without opening a chat when its CAD document, OpenMC project, active run, or statepoint is missing.
+5. If the capability backs a contextual action, add a `NukePromptPrecondition` (or the `NukeAiActionPrecondition` alias) in
+   `nuke-ai-commands.ts` so the action warns without opening a chat when its CAD document, OpenMC project, active run,
+   selection, or statepoint is missing. Preflight capabilities must be `read` and not `requiresConfirmation`; the action
+   service refuses anything else before invoking it.
 
 `nuke-capability-catalog.test.ts` fails on duplicate ids or tool names, a non-sanitized name, a chat or diagnostics
 entry missing from its prompt or list, a non-read MCP or diagnostics entry, and a prompt over budget. Removing one

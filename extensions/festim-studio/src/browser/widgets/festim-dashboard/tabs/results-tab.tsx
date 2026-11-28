@@ -62,7 +62,10 @@ import { URI } from '@theia/core/lib/common/uri';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import type { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
 import type { NukeCapabilityResult } from 'nuke-core/lib/common/nuke-capability-protocol';
+import type { NukeContextRunState } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
+    NukeAskAiButton,
+    NukeAskAiMenu,
     NukeCheckbox,
     NukeDialog,
     NukeEmptyState,
@@ -72,8 +75,16 @@ import {
     NukeSelect,
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimAiReviewService } from '../../../capabilities/festim-ai-review-service';
 import type { FestimReviewFinding } from '../../../capabilities/festim-ai-prompts';
+import {
+    FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
+    FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+    suggestFestimAskAiActions,
+    type FestimAskAiSuggestion
+} from '../../../capabilities/festim-prompt-actions';
+import type { FestimUiContextService } from '../../../capabilities/festim-ui-context-service';
 import type {
     FestimRunConfig,
     FestimRunHistoryEntry,
@@ -177,6 +188,8 @@ export interface ResultsTabProps {
     commands: CommandRegistry;
     /** Shared finding-fix proposals, apply, undo, and read-only AI insight. */
     aiReviewService: FestimAiReviewService;
+    /** Bounded active tab/path/selection/run/validation context for NukeAI. */
+    uiContext: FestimUiContextService;
     /** Open a written artifact; XDMF/VTKHDF/VTX route to the native VTK viewer. */
     onOpenArtifact?: (path: string) => void;
     /** Native picker for the restart checkpoint file. */
@@ -514,6 +527,8 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [sweepPlanName, setSweepPlanName] = React.useState('Scalar sweep');
     const [sweepError, setSweepError] = React.useState<string | undefined>(undefined);
     const [runPhase, setRunPhase] = React.useState<FestimRunPhase>('idle');
+    const [lastRunOutcome, setLastRunOutcome] = React.useState<NukeContextRunState | undefined>(undefined);
+    const [askAiActions, setAskAiActions] = React.useState<readonly NukeAskAiActionLike[]>([]);
     const [queue, setQueue] = React.useState<QueuedRun[]>([]);
     const [queuePlanName, setQueuePlanName] = React.useState('Run queue');
     const [queuePaused, setQueuePaused] = React.useState(false);
@@ -556,10 +571,27 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     }, [props.environmentService]);
 
     React.useEffect(() => {
+        let disposed = false;
+        const refresh = async (): Promise<void> => {
+            const actions = await props.aiReviewService.getAskAiActions();
+            if (!disposed) {
+                setAskAiActions(actions);
+            }
+        };
+        void refresh();
+        const subscription = props.aiReviewService.onDidChangeAskAiActions(() => void refresh());
+        return () => {
+            disposed = true;
+            subscription.dispose();
+        };
+    }, [props.aiReviewService]);
+
+    React.useEffect(() => {
         // Findings describe the snapshot they were computed from; clear them on edits.
         setValidation(undefined);
         setValidationError(undefined);
         setRunFailure(undefined);
+        setLastRunOutcome(undefined);
     }, [state]);
 
     /** Findings in the actionable order used by Next issue and the Fix buttons. */
@@ -576,6 +608,80 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         () => localValidationIssues.filter((issue) => issue.severity === 'error').length,
         [localValidationIssues]
     );
+    /** Counts published to the neutral capability context. */
+    const publishedValidationSummary = React.useMemo(() => {
+        if (validation !== undefined) {
+            return {
+                errors: validation.summary.errors,
+                warnings: validation.summary.warnings,
+                valid: validation.valid
+            };
+        }
+        const errors = localValidationIssues.filter((issue) => issue.severity === 'error').length;
+        const warnings = localValidationIssues.filter((issue) => issue.severity === 'warning').length;
+        return { errors, warnings, valid: errors === 0 };
+    }, [validation, localValidationIssues]);
+    /** Run lifecycle published to the neutral capability context. */
+    const publishedRunState: NukeContextRunState = isRunning ? 'running' : runFailure !== undefined ? 'failed' : (lastRunOutcome ?? 'idle');
+    const selectedFinding = activeFindingIndex !== undefined ? orderedValidationIssues[activeFindingIndex] : undefined;
+    const selectedFindingId = selectedFinding?.code ?? (activeFindingIndex !== undefined ? String(activeFindingIndex) : undefined);
+    const selectedFindingPath = selectedFinding?.path;
+    const selectedFindingLabel =
+        selectedFinding !== undefined
+            ? `${selectedFinding.severity}${selectedFinding.code !== undefined ? ` ${selectedFinding.code}` : ''}: ${selectedFinding.message}`
+            : undefined;
+    const selectedFindingSeverity = selectedFinding?.severity;
+    const selectedFindingCategory = selectedFinding?.category;
+    const suggestedActions: readonly FestimAskAiSuggestion[] = React.useMemo(
+        () =>
+            suggestFestimAskAiActions(askAiActions, {
+                errors: publishedValidationSummary.errors,
+                warnings: publishedValidationSummary.warnings,
+                runState: publishedRunState,
+                hasFestimCase: true
+            }),
+        [askAiActions, publishedValidationSummary.errors, publishedValidationSummary.warnings, publishedRunState]
+    );
+    /** Creation actions stay visible but disabled while a run owns the case. */
+    const askAiMenuActions: readonly NukeAskAiActionLike[] = React.useMemo(
+        () =>
+            isRunning
+                ? askAiActions.map((action) =>
+                      action.id === FESTIM_CREATE_PROJECT_PROMPT_ACTION || action.id === FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION
+                          ? { ...action, disabledReason: 'Stop the active run before creating a project.' }
+                          : action
+                  )
+                : askAiActions,
+        [askAiActions, isRunning]
+    );
+    React.useEffect(() => {
+        props.uiContext.setRunState(publishedRunState);
+    }, [props.uiContext, publishedRunState]);
+    React.useEffect(() => {
+        props.uiContext.setValidationSummary({
+            errors: publishedValidationSummary.errors,
+            warnings: publishedValidationSummary.warnings,
+            valid: publishedValidationSummary.valid
+        });
+    }, [props.uiContext, publishedValidationSummary.errors, publishedValidationSummary.warnings, publishedValidationSummary.valid]);
+    React.useEffect(() => {
+        props.uiContext.setActivePath(selectedFindingPath);
+        props.uiContext.setSelection(
+            selectedFindingId !== undefined
+                ? [
+                      {
+                          kind: 'finding',
+                          id: selectedFindingId,
+                          ...(selectedFindingLabel !== undefined ? { label: selectedFindingLabel } : {}),
+                          metadata: {
+                              severity: selectedFindingSeverity ?? 'info',
+                              category: selectedFindingCategory ?? 'unknown'
+                          }
+                      }
+                  ]
+                : undefined
+        );
+    }, [props.uiContext, selectedFindingId, selectedFindingPath, selectedFindingLabel, selectedFindingSeverity, selectedFindingCategory]);
     /** Trigger that opened Review & Run; focus returns there on a normal close. */
     const runReviewReturnFocusRef = React.useRef<HTMLElement | undefined>(undefined);
 
@@ -996,6 +1102,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setHighlightedErrorLine(undefined);
         setChartRows([]);
         setRunFailure(undefined);
+        setLastRunOutcome(undefined);
         setElapsedSeconds(0);
         window.requestAnimationFrame(() => consolePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
         runStartedAtRef.current = Math.max(Date.now(), runStartedAtRef.current + 1);
@@ -1019,6 +1126,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             if (!generated.success) {
                 const failure = generated.error ?? 'model.py generation failed.';
                 setRunFailure(failure);
+                setLastRunOutcome('failed');
                 appendLog(`\nRun failed: ${failure}\n`);
                 props.messageService.error(failure);
                 return { outcome: 'failed', error: failure };
@@ -1059,6 +1167,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             }
             if (result.success) {
                 setRunFailure(undefined);
+                setLastRunOutcome('succeeded');
                 appendLog('\nRun complete.\n');
                 // Record exactly one history entry per successful run, after the
                 // CSV summaries load. The run start plus the output-file set
@@ -1085,11 +1194,13 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 return { outcome: 'succeeded' };
             } else if (result.error === 'Job cancelled.') {
                 appendLog('\nRun cancelled.\n');
+                setLastRunOutcome('cancelled');
                 props.messageService.info('FESTIM run cancelled.', { timeout: 3000 });
                 return { outcome: 'cancelled', error: 'Job cancelled.' };
             } else {
                 const failure = extractRunFailure(result.stdout, result.stderr, result.error);
                 setRunFailure(failure);
+                setLastRunOutcome('failed');
                 appendLog(`\nRun failed: ${failure ?? 'unknown error'}\n`);
                 props.messageService.error(failure ?? 'FESTIM run failed.');
                 return { outcome: 'failed', error: failure };
@@ -1098,6 +1209,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             stopRunPolling();
             const message = error instanceof Error ? error.message : String(error);
             setRunFailure(message);
+            setLastRunOutcome('failed');
             appendLog(`\nError: ${message}\n`);
             props.messageService.error(message);
             return { outcome: 'failed', error: message };
@@ -1601,6 +1713,14 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         const result = await props.aiReviewService.askFindingFix(finding);
         if (!result.ok) {
             props.messageService.warn(result.message ?? 'NukeAI could not open the finding-fix chat.');
+        }
+    };
+
+    /** Execute one resolved read-only prompt action through the neutral chat bridge. */
+    const executeAskAi = async (action: NukeAskAiActionLike): Promise<void> => {
+        const result = await props.aiReviewService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            props.messageService.warn(result.message ?? 'NukeAI could not open the action.');
         }
     };
 
@@ -2190,6 +2310,29 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                                     ))}
                                 </div>
                             ))}
+                        </div>
+                    )}
+                    {askAiActions.length > 0 && (
+                        <div className="festim-ai-ask-row">
+                            <NukeAskAiMenu
+                                actions={askAiMenuActions}
+                                label="Ask AI about this case"
+                                onExecute={(action) => void executeAskAi(action)}
+                            />
+                            {suggestedActions.length > 0 && (
+                                <div className="festim-ai-suggestions" role="group" aria-label="Suggested AI actions">
+                                    <span className="festim-ai-suggestions-label">Suggested next</span>
+                                    {suggestedActions.map((suggestion) => (
+                                        <NukeAskAiButton
+                                            key={suggestion.action.id}
+                                            action={suggestion.action}
+                                            tooltip={suggestion.reason}
+                                            className="festim-ai-suggestion"
+                                            onExecute={(action) => void executeAskAi(action)}
+                                        />
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
                     {props.projectDirectory === undefined && (

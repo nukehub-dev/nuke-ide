@@ -36,6 +36,7 @@ import {
     isAllowedMcpCapability,
     isAllowedMcpResourceUri,
     isReadOnlyMcpCapability,
+    MCP_MAX_TOOLS,
     MCP_READ_ONLY_CAPABILITY_IDS,
     MCP_MAX_RESULT_BYTES,
     MCP_MAX_STRING_LENGTH,
@@ -112,11 +113,20 @@ describe('read-only capability filtering', () => {
             'nuke.festim.suggestFindingFix',
             'nuke.festim.explainFinding',
             'nuke.festim.summarizeRun',
-            'nuke.festim.compareRuns'
+            'nuke.festim.compareRuns',
+            'nuke.openmc.explainFinding',
+            'nuke.openmc.suggestFindingFix',
+            'nuke.openmc.previewSetupPlan',
+            'nuke.docs.search',
+            'nuke.docs.read'
         ]);
+        expect(MCP_READ_ONLY_CAPABILITY_IDS.length).toBeLessThanOrEqual(MCP_MAX_TOOLS);
         expect(isAllowedMcpCapability('nuke.cad.summarizeDocument')).toBe(true);
         expect(isAllowedMcpCapability('nuke.cad.exportDagmc')).toBe(false);
         expect(isAllowedMcpCapability('nuke.openmc.previewSettings')).toBe(false);
+        expect(isAllowedMcpCapability('nuke.openmc.applyFindingFix')).toBe(false);
+        expect(isAllowedMcpCapability('nuke.openmc.applySetupPlan')).toBe(false);
+        expect(isAllowedMcpCapability('nuke.cad.meshForFestim')).toBe(false);
     });
 
     it('rejects write, confirmation, and destructive descriptors', () => {

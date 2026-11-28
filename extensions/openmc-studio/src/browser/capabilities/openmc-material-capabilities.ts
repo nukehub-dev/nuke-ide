@@ -567,7 +567,7 @@ export class OpenMCMaterialCapabilities implements NukeCapabilityContribution {
      * Apply a live material proposal after verifying every change against the
      * current materials, then register a path-scoped undo.
      */
-    protected async applyMaterialChange(input: unknown): Promise<NukeCapabilityResult> {
+    public async applyMaterialChange(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };

@@ -557,7 +557,7 @@ export class OpenMCTallyCapabilities implements NukeCapabilityContribution {
      * state, then register a session undo that reverses only those tallies and
      * fields.
      */
-    protected async applyTallyChange(input: unknown): Promise<NukeCapabilityResult> {
+    public async applyTallyChange(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };

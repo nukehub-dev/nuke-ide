@@ -42,6 +42,7 @@
  */
 
 import type { Event } from '@theia/core/lib/common/event';
+import { DisposableCollection, DisposableGroup } from '@theia/core/lib/common/disposable';
 import URI from '@theia/core/lib/common/uri';
 import * as path from 'path';
 import {
@@ -58,6 +59,7 @@ import type { OpenMCContribution } from '../plugins/openmc/openmc-contribution';
 import type { OpenMCService } from '../plugins/openmc/openmc-service';
 import type { OpenMCStatepointInfo, OpenMCTallyInfo } from '../../common/openmc-protocol';
 import type { ScreenshotFormat, ScreenshotOptions, ScreenshotScale } from '../viewer-core/canvas-screenshot';
+import { VisualizerUiContextService } from '../services/visualizer-ui-context-service';
 import { capDiagnosticIssues, formatRelativeUncertainty } from './visualizer-diagnostics';
 import type { NukeDiagnosticIssue } from './visualizer-diagnostics';
 
@@ -421,13 +423,36 @@ export class VisualizerContextContribution implements NukeCapabilityContextContr
     constructor(
         protected readonly openmcService: OpenMCService,
         protected readonly shell?: ApplicationShell,
-        protected readonly isDagmcViewer: DagmcViewerMatcher = defaultDagmcViewerMatcher
+        protected readonly isDagmcViewer: DagmcViewerMatcher = defaultDagmcViewerMatcher,
+        protected readonly uiContext: VisualizerUiContextService = new VisualizerUiContextService(
+            shell,
+            () => [],
+            () => openmcService.getCurrentStatepoint()?.file
+        ),
+        protected readonly workspaceRoots: () => readonly string[] = () => []
     ) {}
 
     getContext(): Partial<NukeCapabilityContext> {
-        return {
-            activeDataset: this.openmcService.getCurrentStatepoint()?.file,
+        const ui = this.uiContext.getContext();
+        const base: Partial<NukeCapabilityContext> = {
+            activeDataset: ui.activeDataset,
             hasDagmcViewer: this.hasDagmcViewer()
+        };
+        // The new UI fields are published only while a visualizer surface is
+        // active so the contribution never overrides CAD/FESTIM/OpenMC keys.
+        if (ui.activeTab === undefined) {
+            return base;
+        }
+        const activeDocumentPath = this.boundWorkspacePath(ui.activeDataset);
+        return {
+            ...base,
+            activeExtension: 'nuke-visualizer',
+            activeTab: ui.activeTab,
+            ...(ui.activePath === undefined ? {} : { activePath: ui.activePath }),
+            ...(activeDocumentPath === undefined ? {} : { activeDocument: { kind: 'nuke-visualizer', path: activeDocumentPath } }),
+            ...(ui.selection === undefined || ui.selection.length === 0
+                ? {}
+                : { selection: ui.selection.map((entry) => ({ kind: entry.kind, id: entry.id, label: entry.label })) })
         };
     }
 
@@ -440,8 +465,40 @@ export class VisualizerContextContribution implements NukeCapabilityContextContr
         return this.isDagmcViewer(active) || this.shell.getWidgets('main').some((widget) => this.isDagmcViewer(widget));
     }
 
+    /** Keep the active document path inside the workspace when roots are available. */
+    protected boundWorkspacePath(filePath: string | undefined): string | undefined {
+        if (filePath === undefined || !path.isAbsolute(filePath)) {
+            return undefined;
+        }
+        let roots: readonly string[];
+        try {
+            roots = this.workspaceRoots();
+        } catch {
+            roots = [];
+        }
+        if (roots.length > 0 && !isWithinWorkspace(filePath, roots)) {
+            return undefined;
+        }
+        return filePath;
+    }
+
     get onDidChangeContext(): Event<void> {
-        return (listener, thisArgs, disposables) => this.openmcService.onStatepointLoaded(() => listener(undefined), thisArgs, disposables);
+        return (listener, thisArgs, disposables) => {
+            const subscription = new DisposableCollection();
+            subscription.push(this.openmcService.onStatepointLoaded(() => listener(undefined), thisArgs));
+            subscription.push(this.uiContext.onDidChange(() => listener(undefined), thisArgs));
+            if (this.shell && typeof this.shell.onDidChangeActiveWidget === 'function') {
+                subscription.push(this.shell.onDidChangeActiveWidget(() => listener(undefined), thisArgs));
+            }
+            if (disposables) {
+                if (DisposableGroup.canPush(disposables)) {
+                    disposables.push(subscription);
+                } else if (DisposableGroup.canAdd(disposables)) {
+                    disposables.add(subscription);
+                }
+            }
+            return subscription;
+        };
     }
 }
 

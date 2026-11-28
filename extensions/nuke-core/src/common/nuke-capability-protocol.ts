@@ -39,6 +39,7 @@
 
 import type { Event } from '@theia/core/lib/common/event';
 import type { MaybePromise } from '@theia/core/lib/common/types';
+import type { NukePlanSummary } from './nuke-plan-protocol';
 
 /** Risk classification for a capability. */
 export type NukeCapabilityRisk = 'read' | 'write' | 'execute' | 'destructive';
@@ -79,6 +80,61 @@ export interface NukeCapabilityExample {
     readonly input: unknown;
 }
 
+/** Maximum number of selection entries kept in one capability context snapshot. */
+export const NUKE_CONTEXT_MAX_SELECTION = 20;
+
+/** Maximum byte size of one merged capability context snapshot. */
+export const NUKE_CONTEXT_MAX_BYTES = 8 * 1024;
+
+/** Maximum length of one context string, such as a path or label. */
+export const NUKE_CONTEXT_MAX_STRING = 512;
+
+/** Maximum number of metadata entries on one selection entry. */
+export const NUKE_CONTEXT_MAX_METADATA = 8;
+
+/** Run lifecycle of the active domain surface. */
+export type NukeContextRunState = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+/** The active domain document and whether it has unsaved edits. */
+export interface NukeContextActiveDocument {
+    /** Domain document kind, for example `nuke-cad`, `nuke-festim`, or `nuke-openmc`. */
+    readonly kind: string;
+    /** Absolute path of the document. Callers keep it inside a workspace root when possible. */
+    readonly path: string;
+    /** True when the domain knows the document has unsaved edits. */
+    readonly dirty?: boolean;
+}
+
+/** The active tab or panel inside the active domain surface. */
+export interface NukeContextActiveTab {
+    /** Stable tab id, unique inside the domain surface. */
+    readonly id: string;
+    /** User-facing tab label. */
+    readonly label?: string;
+}
+
+/** One selected domain entity. Entries carry ids and labels, never full domain objects. */
+export interface NukeContextSelection {
+    /** Entity kind, for example `material`, `surface`, `cell`, `field`, or `solid`. */
+    readonly kind: string;
+    /** Stable domain id. */
+    readonly id: string | number;
+    /** Optional user-facing label. */
+    readonly label?: string;
+    /** Optional small scalar metadata bag; values are bounded strings, numbers, or booleans. */
+    readonly metadata?: Record<string, string | number | boolean>;
+}
+
+/** Validation counts for the active domain document. */
+export interface NukeContextValidationSummary {
+    /** Number of validation errors. */
+    readonly errors: number;
+    /** Number of validation warnings. */
+    readonly warnings: number;
+    /** Optional domain verdict; omitted when the domain only knows counts. */
+    readonly valid?: boolean;
+}
+
 /** Ambient state available to capability predicates and invocations. */
 export interface NukeCapabilityContext {
     readonly workspaceRoots: readonly string[];
@@ -91,6 +147,27 @@ export interface NukeCapabilityContext {
     readonly activeDataset?: string;
     /** True while at least one DAGMC viewer is open in the main area. */
     readonly hasDagmcViewer?: boolean;
+    /**
+     * Active domain extension, for example `festim-studio`, `openmc-studio`,
+     * `nuke-cad`, or `nuke-visualizer`. Optional; omitted when the active
+     * surface is not a domain surface.
+     */
+    readonly activeExtension?: string;
+    /** Active domain document. */
+    readonly activeDocument?: NukeContextActiveDocument;
+    /** Active tab or panel inside the domain surface. */
+    readonly activeTab?: NukeContextActiveTab;
+    /**
+     * Stable domain path for the focused item, such as a FESTIM settings path
+     * (`materials.1.D_0`) or a schema path. Never a CSS selector or DOM path.
+     */
+    readonly activePath?: string;
+    /** Bounded selection of domain entities; at most {@link NUKE_CONTEXT_MAX_SELECTION} entries. */
+    readonly selection?: readonly NukeContextSelection[];
+    /** Lifecycle of the active domain run, when one exists. */
+    readonly runState?: NukeContextRunState;
+    /** Validation counts for the active domain document. */
+    readonly validationSummary?: NukeContextValidationSummary;
     readonly signal?: AbortSignal;
 }
 
@@ -153,6 +230,8 @@ export interface NukeCapabilityResult {
     readonly changeSet?: NukeChangeSet;
     readonly undoToken?: string;
     readonly nextActions?: readonly NukeNextAction[];
+    /** Optional multi-step plan summary for plan-aware consumers. */
+    readonly plan?: NukePlanSummary;
     readonly handle?: string;
 }
 

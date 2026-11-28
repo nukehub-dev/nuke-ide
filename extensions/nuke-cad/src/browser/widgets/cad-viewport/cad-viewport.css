@@ -1877,6 +1877,11 @@
     min-width: 0;
 }
 
+/* The shared Ask AI menu stays a compact icon-only toolbar control. */
+.cad-document-toolbar-ask-ai {
+    flex: 0 0 auto;
+}
+
 /*
  * Command-search launcher: a floating pill over the bottom-left of the canvas,
  * outside the document toolbar so a dense ribbon can never slide a section

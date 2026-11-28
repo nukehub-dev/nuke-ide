@@ -35,11 +35,14 @@ import type {
     NukeCapabilityRegistry,
     NukeCapabilityResult
 } from 'nuke-core/lib/common/nuke-capability-protocol';
-import { NUKE_AI_FESTIM_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
+import { NUKE_AI_FESTIM_PROMPT_COMMAND, NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
+import type { NukePromptAction, NukePromptActionRegistry } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { compareNukePromptActions } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import type { NukeUndoEntry, NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { FestimAiReviewService } from './festim-ai-review-service';
 import { FestimAiChangeHistory } from './festim-ai-change-history';
 import { FestimChangeProposalService } from './festim-change-proposal-service';
+import { FESTIM_PROMPT_ACTIONS, FESTIM_MAKE_RUNNABLE_PROMPT_ACTION, FESTIM_CREATE_PROJECT_PROMPT_ACTION } from './festim-prompt-actions';
 import type { FestimStateManager } from '../festim-state-manager';
 
 class FakeUndoService implements NukeUndoService {
@@ -97,23 +100,47 @@ class FakeCapabilityRegistry implements NukeCapabilityRegistry {
 class FakeContextService implements NukeCapabilityContextService {
     readonly onDidChangeContext = Event.None;
 
+    constructor(private readonly context: NukeCapabilityContext = { workspaceRoots: ['/workspace'], hasFestimCase: true }) {}
+
     async getContext(): Promise<NukeCapabilityContext> {
-        return { workspaceRoots: ['/workspace'], hasFestimCase: true };
+        return this.context;
     }
 }
 
 class FakeCommandRegistry {
     readonly recorded: Array<{ commandId: string; args?: unknown }> = [];
-    registered = true;
+    genericRegistered = true;
+    aliasRegistered = true;
     readonly getCommand = vi.fn((commandId: string): Command | undefined => {
-        if (!this.registered || commandId !== NUKE_AI_FESTIM_PROMPT_COMMAND) {
-            return undefined;
+        if (commandId === NUKE_AI_PROMPT_COMMAND && this.genericRegistered) {
+            return { id: commandId, label: 'NukeAI: Ask with a Domain Prompt' };
         }
-        return { id: commandId, label: 'NukeAI: Review FESTIM Finding' };
+        if (commandId === NUKE_AI_FESTIM_PROMPT_COMMAND && this.aliasRegistered) {
+            return { id: commandId, label: 'NukeAI: Review FESTIM Finding' };
+        }
+        return undefined;
     });
     readonly executeCommand = vi.fn(async (commandId: string, args?: unknown): Promise<void> => {
         this.recorded.push({ commandId, args });
     });
+}
+
+class FakePromptActionRegistry implements NukePromptActionRegistry {
+    readonly actions = new Map<string, NukePromptAction>();
+    readonly ready = Promise.resolve();
+    readonly onDidChange = Event.None;
+
+    register(action: NukePromptAction): void {
+        this.actions.set(action.id, action);
+    }
+
+    get(id: string): NukePromptAction | undefined {
+        return this.actions.get(id);
+    }
+
+    getAll(): readonly NukePromptAction[] {
+        return [...this.actions.values()].sort(compareNukePromptActions);
+    }
 }
 
 function capability(id: string, invoke: (input: unknown, context: NukeCapabilityContext) => Promise<NukeCapabilityResult>): NukeCapability {
@@ -151,26 +178,35 @@ function findingFixProposal(proposals: FestimChangeProposalService): string {
 }
 
 describe('FestimAiReviewService', () => {
-    function harness(): {
+    function harness(options: { promptActions?: boolean; context?: NukeCapabilityContext } = {}): {
         service: FestimAiReviewService;
         proposals: FestimChangeProposalService;
         undo: FakeUndoService;
         registry: FakeCapabilityRegistry;
         commands: FakeCommandRegistry;
+        promptActions?: FakePromptActionRegistry;
     } {
         const proposals = new FestimChangeProposalService();
         const undo = new FakeUndoService();
         const registry = new FakeCapabilityRegistry();
         const commands = new FakeCommandRegistry();
+        const promptActions = options.promptActions === false ? undefined : new FakePromptActionRegistry();
+        if (promptActions !== undefined) {
+            for (const action of FESTIM_PROMPT_ACTIONS) {
+                promptActions.register(action);
+            }
+        }
         const service = new FestimAiReviewService(
             proposals,
             undo,
             registry,
-            new FakeContextService(),
+            new FakeContextService(options.context),
             commands as unknown as CommandRegistry,
-            new FestimAiChangeHistory()
+            new FestimAiChangeHistory(),
+            undefined,
+            promptActions
         );
-        return { service, proposals, undo, registry, commands };
+        return { service, proposals, undo, registry, commands, ...(promptActions !== undefined ? { promptActions } : {}) };
     }
 
     it('lists only finding-fix proposals and cancels without invoking a capability', () => {
@@ -207,17 +243,19 @@ describe('FestimAiReviewService', () => {
         expect(service.getPendingFindingFixes()).toEqual([]);
     });
 
-    it('forwards Fix with AI through the neutral command and hides it when NukeAI is absent', async () => {
+    it('prefers the generic prompt command, keeps the FESTIM alias as fallback, and hides without NukeAI', async () => {
         const { service, commands } = harness();
         const finding = { category: 'materials', code: 'missing-diffusion', path: 'materials.1' };
 
+        expect(service.getAskAiCommandId()).toBe(NUKE_AI_PROMPT_COMMAND);
         expect(service.canAskNukeAi()).toBe(true);
         expect(await service.askFindingFix(finding)).toEqual({ ok: true });
         expect(commands.executeCommand).toHaveBeenCalledWith(
-            NUKE_AI_FESTIM_PROMPT_COMMAND,
+            NUKE_AI_PROMPT_COMMAND,
             expect.objectContaining({
                 prompt: expect.stringContaining('nuke_festim_suggestFindingFix'),
-                displayText: expect.stringContaining('missing-diffusion')
+                displayText: expect.stringContaining('missing-diffusion'),
+                precondition: expect.objectContaining({ kind: 'context', field: 'hasFestimCase' })
             })
         );
         const args = commands.recorded[0].args as { prompt: string };
@@ -225,11 +263,79 @@ describe('FestimAiReviewService', () => {
         expect(args.prompt).toContain('explicitly confirm');
         expect(args.prompt).toContain('Never author raw model.py');
 
-        commands.registered = false;
+        commands.genericRegistered = false;
+        expect(service.getAskAiCommandId()).toBe(NUKE_AI_FESTIM_PROMPT_COMMAND);
+        expect(await service.askFindingFix(finding)).toEqual({ ok: true });
+        expect(commands.recorded[1].commandId).toBe(NUKE_AI_FESTIM_PROMPT_COMMAND);
+
+        commands.aliasRegistered = false;
         expect(service.canAskNukeAi()).toBe(false);
         const unavailable = await service.askFindingFix(finding);
         expect(unavailable.ok).toBe(false);
         expect(unavailable.message).toContain('NukeAI is not installed');
+        expect(await service.getAskAiActions()).toEqual([]);
+    });
+
+    it('resolves read prompt actions from context and read-capability availability', async () => {
+        const { service, registry, commands } = harness();
+        for (const id of [
+            'nuke.festim.suggestFindingFix',
+            'nuke.festim.explainFinding',
+            'nuke.festim.previewFestimChange',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns'
+        ]) {
+            registry.register(capability(id, async () => ({ ok: true })));
+        }
+        const actions = await service.getAskAiActions();
+        expect(actions.map((action) => action.id)).toEqual([
+            FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            'nuke.festim.explainFinding',
+            'nuke.festim.fixFinding',
+            'nuke.festim.makeRunnable',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns'
+        ]);
+        expect(actions.every((action) => action.displayText !== undefined)).toBe(true);
+
+        expect(await service.getAskAiSuggestions()).toEqual([
+            expect.objectContaining({ action: expect.objectContaining({ id: 'nuke.festim.fixFinding' }) })
+        ]);
+
+        const invoked = vi.fn();
+        registry.register(capability('nuke.festim.applyFindingFix', invoked));
+        const result = await service.executeAskAiAction(FESTIM_MAKE_RUNNABLE_PROMPT_ACTION);
+        expect(result).toEqual({ ok: true });
+        expect(invoked).not.toHaveBeenCalled();
+        expect(commands.recorded.at(-1)?.commandId).toBe(NUKE_AI_PROMPT_COMMAND);
+        expect((commands.recorded.at(-1)?.args as { prompt: string }).prompt).toContain('nuke_festim_previewFestimChange');
+    });
+
+    it('gates read actions on their capabilities and the CAD action on context', async () => {
+        const { service, registry } = harness();
+        expect((await service.getAskAiActions()).map((action) => action.id)).toEqual([FESTIM_CREATE_PROJECT_PROMPT_ACTION]);
+
+        registry.register(capability('nuke.festim.summarizeRun', async () => ({ ok: true })));
+        expect((await service.getAskAiActions()).map((action) => action.id)).toEqual([
+            FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            'nuke.festim.summarizeRun'
+        ]);
+
+        registry.register(capability('nuke.festim.importCadMesh', async () => ({ ok: true })));
+        const stillMissingContext = await service.getAskAiActions();
+        expect(stillMissingContext.map((action) => action.id)).toEqual([FESTIM_CREATE_PROJECT_PROMPT_ACTION, 'nuke.festim.summarizeRun']);
+        expect(stillMissingContext.map((action) => action.id)).not.toContain('nuke.festim.create3dFromCad');
+    });
+
+    it('resolves the CAD creation action when an active CAD document is present', async () => {
+        const { service } = harness({
+            context: {
+                workspaceRoots: ['/workspace'],
+                activeCadDocument: '/workspace/part.nuke-cad'
+            }
+        });
+        const actions = await service.getAskAiActions();
+        expect(actions.map((action) => action.id)).toEqual([FESTIM_CREATE_PROJECT_PROMPT_ACTION, 'nuke.festim.create3dFromCad']);
     });
 
     it('invokes the read capabilities with the mapped inputs', async () => {

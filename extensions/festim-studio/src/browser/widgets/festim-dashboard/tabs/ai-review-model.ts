@@ -37,8 +37,21 @@
  */
 
 import type { NukeCapabilityResult, NukeChange } from 'nuke-core/lib/common/nuke-capability-protocol';
+import {
+    NUKE_REVIEW_VALUE_MAX,
+    flattenNukeReviewLeaves,
+    formatNukeReviewValue,
+    groupNukeReviewChanges,
+    validationTransition,
+    type NukeReviewChangeSetLike,
+    type NukeReviewConfirmationLike,
+    type NukeReviewFindingLike,
+    type NukeReviewProvenanceLike,
+    type NukeReviewValidationLike
+} from 'nuke-essentials/lib/theme/browser/components/nuke-plan-review-model';
 import type {
     FestimChangeProposal,
+    FestimChangeScope,
     FestimFindingSnapshot,
     FestimValidationCounts
 } from '../../../capabilities/festim-change-proposal-service';
@@ -72,8 +85,8 @@ export interface FestimFindingFixReview {
     readonly rows: readonly FestimChangeReviewRow[];
 }
 
-/** Longest rendered value before truncation. */
-export const FESTIM_REVIEW_VALUE_MAX = 180;
+/** Longest rendered value before truncation; shared with the review surface. */
+export const FESTIM_REVIEW_VALUE_MAX = NUKE_REVIEW_VALUE_MAX;
 
 /** Kind of read-only insight shown in the Results dialog. */
 export type FestimAiInsightKind = 'explain' | 'run-summary' | 'run-comparison';
@@ -101,6 +114,16 @@ export interface FestimAiInsightView {
     readonly sections: readonly FestimAiInsightSection[];
 }
 
+/** Display model for one pending finding fix, mapped onto the shared review surface. */
+export interface FestimFindingFixCard {
+    readonly changeSet: NukeReviewChangeSetLike;
+    readonly validationBefore?: NukeReviewValidationLike;
+    readonly validationAfter?: NukeReviewValidationLike;
+    readonly provenance: NukeReviewProvenanceLike;
+    readonly findings: readonly NukeReviewFindingLike[];
+    readonly confirmation: NukeReviewConfirmationLike;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -113,82 +136,25 @@ function numberValue(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+/**
+ * Format one review value with the shared bounded formatter.
+ *
+ * @deprecated Import `formatNukeReviewValue` from nuke-essentials in new code.
+ */
+export const formatReviewValue = formatNukeReviewValue;
 
-/** Format one review value without dumping an unbounded JSON document. */
-export function formatReviewValue(value: unknown): string {
-    let rendered: string;
-    if (value === undefined) {
-        rendered = '—';
-    } else if (value === null) {
-        rendered = 'null';
-    } else if (typeof value === 'string') {
-        rendered = value;
-    } else if (typeof value === 'number' || typeof value === 'boolean') {
-        rendered = String(value);
-    } else {
-        try {
-            rendered = JSON.stringify(value);
-        } catch {
-            rendered = String(value);
-        }
-    }
-    return rendered.length > FESTIM_REVIEW_VALUE_MAX ? `${rendered.slice(0, FESTIM_REVIEW_VALUE_MAX - 1)}…` : rendered;
-}
+/**
+ * Flatten one object into dotted leaf keys with the shared helper.
+ *
+ * @deprecated Import `flattenNukeReviewLeaves` from nuke-essentials in new code.
+ */
+export const flattenReviewLeaves = flattenNukeReviewLeaves;
 
-/** Flatten one object into dotted leaf keys. Arrays stay one leaf. */
-export function flattenReviewLeaves(value: unknown, prefix = '', target: Map<string, unknown> = new Map()): Map<string, unknown> {
-    if (isPlainObject(value)) {
-        for (const [key, entry] of Object.entries(value)) {
-            const next = prefix.length > 0 ? `${prefix}.${key}` : key;
-            if (isPlainObject(entry)) {
-                flattenReviewLeaves(entry, next, target);
-            } else {
-                target.set(next, entry);
-            }
-        }
-    } else if (prefix.length > 0) {
-        target.set(prefix, value);
-    }
-    return target;
-}
-
-function sameValue(left: unknown, right: unknown): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
-}
-
-/** Build the field rows for one add/update/remove change. */
+/** Build the field rows for one add/update/remove change through the shared grouping helper. */
 export function changeReviewFields(change: NukeChange): FestimChangeReviewField[] {
-    const beforeValue = change.kind === 'add' ? undefined : change.before;
-    const afterValue = change.kind === 'remove' ? undefined : change.after;
-    if (!isPlainObject(beforeValue) && !isPlainObject(afterValue)) {
-        return [
-            {
-                key: 'value',
-                ...(beforeValue !== undefined ? { before: formatReviewValue(beforeValue) } : {}),
-                ...(afterValue !== undefined ? { after: formatReviewValue(afterValue) } : {})
-            }
-        ];
-    }
-    const before = change.kind === 'add' ? undefined : flattenReviewLeaves(change.before);
-    const after = change.kind === 'remove' ? undefined : flattenReviewLeaves(change.after);
-    const keys = new Set<string>([...(before?.keys() ?? []), ...(after?.keys() ?? [])]);
-    const fields: FestimChangeReviewField[] = [];
-    for (const key of keys) {
-        const beforeValue = before?.get(key);
-        const afterValue = after?.get(key);
-        if (change.kind === 'update' && sameValue(beforeValue, afterValue)) {
-            continue;
-        }
-        fields.push({
-            key,
-            ...(beforeValue !== undefined ? { before: formatReviewValue(beforeValue) } : {}),
-            ...(afterValue !== undefined ? { after: formatReviewValue(afterValue) } : {})
-        });
-    }
-    return fields;
+    const group = groupNukeReviewChanges([change])[0];
+    const view = group?.changes[0];
+    return view === undefined ? [] : view.fields.map((field) => ({ ...field }));
 }
 
 /** Build grouped change rows for one proposal. */
@@ -219,25 +185,75 @@ export function buildFindingFixReview(proposal: FestimChangeProposal): FestimFin
     };
 }
 
-/** Render compact validation counts ("2 errors → 0 errors"). */
+/** Map before/after validation counts onto the shared review shape. */
+export function toReviewValidation(counts: FestimValidationCounts | undefined): NukeReviewValidationLike | undefined {
+    return counts === undefined ? undefined : { errors: counts.errors, warnings: counts.warnings, valid: counts.valid };
+}
+
+const SCOPE_LABELS: Record<FestimChangeScope, string> = {
+    materials: 'materials',
+    species: 'species',
+    boundaryConditions: 'boundary conditions',
+    settings: 'solver settings',
+    mesh: 'mesh',
+    enclosures: 'enclosures'
+};
+
+/** Build the shared change-set review model for one finding-fix proposal. */
+export function buildFindingFixCard(proposal: FestimChangeProposal): FestimFindingFixCard {
+    const provenance = proposal.provenance;
+    const entryCount = proposal.changes.length;
+    const scopeLabel = SCOPE_LABELS[proposal.scope] ?? proposal.scope;
+    const matched = provenance?.matchedValidationIssue === true;
+    const changeSet: NukeReviewChangeSetLike = {
+        id: proposal.id,
+        title: proposal.summary,
+        summary: `${entryCount} scoped ${scopeLabel} state ${entryCount === 1 ? 'entry' : 'entries'} will change. ${
+            matched ? 'Matched the active validation result.' : 'No exact active-case match; review the values.'
+        }`,
+        domain: 'FESTIM',
+        changes: proposal.changes
+    };
+    const finding = proposal.finding;
+    const findings: readonly NukeReviewFindingLike[] =
+        finding === undefined
+            ? []
+            : [
+                  {
+                      severity: finding.severity ?? 'info',
+                      message: finding.message ?? finding.path ?? finding.category,
+                      capability: 'nuke.festim.suggestFindingFix'
+                  }
+              ];
+    return {
+        changeSet,
+        ...(provenance !== undefined
+            ? {
+                  validationBefore: toReviewValidation(provenance.validationBefore),
+                  validationAfter: toReviewValidation(provenance.validationAfter)
+              }
+            : {}),
+        provenance: {
+            source: 'NukeAI finding-fix preview',
+            detail: `Scoped to ${scopeLabel}.`,
+            ...(provenance !== undefined ? { matchedValidationIssue: provenance.matchedValidationIssue } : {})
+        },
+        findings,
+        confirmation: {
+            title: 'Apply finding fix?',
+            summary: proposal.summary,
+            applyLabel: 'Apply fix',
+            details: `Apply writes only the ${scopeLabel} slice and registers an in-session undo token.`
+        }
+    };
+}
+
+/** Render compact validation counts ("2 errors → 0 errors") through the shared helper. */
 export function formatValidationTransition(
     before: FestimValidationCounts | undefined,
     after: FestimValidationCounts | undefined
 ): string | undefined {
-    if (before === undefined || after === undefined) {
-        return undefined;
-    }
-    const format = (counts: FestimValidationCounts): string => {
-        const parts: string[] = [];
-        if (counts.errors > 0) {
-            parts.push(`${counts.errors} error${counts.errors === 1 ? '' : 's'}`);
-        }
-        if (counts.warnings > 0) {
-            parts.push(`${counts.warnings} warning${counts.warnings === 1 ? '' : 's'}`);
-        }
-        return parts.length > 0 ? parts.join(', ') : 'clean';
-    };
-    return `${format(before)} → ${format(after)}`;
+    return validationTransition(toReviewValidation(before), toReviewValidation(after));
 }
 
 /** Build label/value rows for the present fields in a record. */

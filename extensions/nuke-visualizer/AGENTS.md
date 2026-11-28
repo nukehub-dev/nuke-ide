@@ -47,6 +47,18 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   returned temp file; both require `vtk` in the active environment.
 - Visualizer AI capabilities live in `src/browser/capabilities/visualizer-capabilities.ts`; previews capture the
   real DAGMC viewport, never the window; see `docs/dev/ai-capabilities.md`.
+- Visualizer UI context lives in `src/browser/services/visualizer-ui-context-service.ts`: bounded dataset/tab/path, selection (20),
+  color-by field, camera pose, probe summary, and comparison pane count. Read it on demand; never add matrices, tally arrays, or file
+  contents. `VisualizerContextContribution` publishes `activeExtension`/`activeDocument`/`activeTab`/`activePath`/`selection` only while
+  a visualizer surface is active, so CAD/FESTIM/OpenMC keys are never clobbered.
+- View recipes live in `src/browser/ai/visualizer-recipes.ts` (pure validation/preview) and `visualizer-recipe-executor.ts` (apply).
+  `colorBy`/`camera`/`clip`/`probe`/`analyze` are read steps; `open`/`compare`/`capture` are confirmation-gated writes.
+  `nuke.viz.applyRecipe` previews first, confirms all writes in one dialog, and only then executes; missing viewers/APIs report unsupported.
+- View state is not a schema: recipes are UI action lists, not `NukeChangeSet`s, and a recipe never mutates a statepoint or starts a solver.
+  Keep clip positions as 0..1 fractions of dataset bounds and label programmatic probe points unsupported until a viewer API exists.
+- Visualizer prompt actions live in `src/browser/ai/visualizer-prompt-actions.ts` and register through nuke-core's neutral registry.
+  They are declarative only (no `capability`/`command`), never import nuke-ai, and the shared resolver hides them when the generic prompt
+  command is absent. A host toolbar entry is deferred; call `resolveVisualizerPromptActions` when wiring `NukeAskAiMenu`.
 - `nuke.viz.diagnoseStatepoint` triages loaded statepoint metadata only (k-effective uncertainty, batch counts, tally
   coverage); it never reads raw tally values or replaces the loaded file. See `docs/dev/ai-capabilities.md`.
 - DAGMC and tally context menus append `visualizer.dagmc` / `visualizer.tally` actions from nuke-core's neutral registry;

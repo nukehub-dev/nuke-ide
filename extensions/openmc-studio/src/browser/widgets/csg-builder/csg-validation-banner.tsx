@@ -26,7 +26,7 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
-import { NukeBadge } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeBadge, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 
 import type { GeometryIssueSummary } from '../../../common/geometry-editor';
 import type { ValidationIssue } from '../../../common/openmc-studio-protocol';
@@ -36,6 +36,10 @@ export interface CSGValidationBannerProps {
     summary: GeometryIssueSummary;
     /** Switch to the owning tab and focus the affected field. */
     onIssueClick: (issue: ValidationIssue) => void;
+    /** Optional read-only explanation through the neutral NukeAI prompt command. */
+    onExplainIssue?: (issue: ValidationIssue) => void;
+    /** Optional finding-fix preview through the neutral NukeAI prompt command. */
+    onFixIssue?: (issue: ValidationIssue) => void;
 }
 
 /**
@@ -43,7 +47,7 @@ export interface CSGValidationBannerProps {
  * without claiming the model is blocked. The list is grouped by tab and each
  * row is an actionable button that routes to the owning editor field.
  */
-export const CSGValidationBanner: React.FC<CSGValidationBannerProps> = ({ summary, onIssueClick }) => {
+export const CSGValidationBanner: React.FC<CSGValidationBannerProps> = ({ summary, onIssueClick, onExplainIssue, onFixIssue }) => {
     const hasErrors = summary.errors > 0;
     const [expanded, setExpanded] = React.useState(hasErrors);
 
@@ -103,27 +107,67 @@ export const CSGValidationBanner: React.FC<CSGValidationBannerProps> = ({ summar
                                 <NukeBadge className="csg-validation-group-count">{group.issues.length}</NukeBadge>
                             </div>
                             <ul className="csg-validation-issues">
-                                {group.issues.map((issue, index) => (
-                                    <li key={`${group.tab}-${index}-${issue.message}`}>
-                                        <button
-                                            type="button"
-                                            className={`csg-validation-issue ${issue.severity}`}
-                                            onClick={() => onIssueClick(issue)}
-                                        >
-                                            <i
-                                                className={`codicon codicon-${issue.severity === 'error' ? 'error' : 'warning'}`}
-                                                aria-hidden="true"
-                                            ></i>
-                                            <span className="csg-validation-issue-text">
-                                                <span className="csg-validation-issue-message">{issue.message}</span>
-                                                {issue.suggestion && (
-                                                    <span className="csg-validation-issue-suggestion">{issue.suggestion}</span>
+                                {group.issues.map((issue, index) => {
+                                    const findingName = issue.code ?? issue.message;
+                                    return (
+                                        <li key={`${group.tab}-${index}-${issue.message}`}>
+                                            <div className={`csg-validation-issue-row ${issue.severity}`}>
+                                                <button
+                                                    type="button"
+                                                    className={`csg-validation-issue ${issue.severity}`}
+                                                    onClick={() => onIssueClick(issue)}
+                                                >
+                                                    <i
+                                                        className={`codicon codicon-${issue.severity === 'error' ? 'error' : 'warning'}`}
+                                                        aria-hidden="true"
+                                                    ></i>
+                                                    <span className="csg-validation-issue-text">
+                                                        <span className="csg-validation-issue-message">{issue.message}</span>
+                                                        {issue.suggestion && (
+                                                            <span className="csg-validation-issue-suggestion">{issue.suggestion}</span>
+                                                        )}
+                                                    </span>
+                                                    <i className="codicon codicon-arrow-right" aria-hidden="true"></i>
+                                                </button>
+                                                {(onExplainIssue !== undefined || onFixIssue !== undefined) && (
+                                                    <div className="csg-validation-issue-actions">
+                                                        {onExplainIssue !== undefined && (
+                                                            <Tooltip
+                                                                content="Explain this geometry issue with NukeAI. The request is read-only."
+                                                                position="left"
+                                                            >
+                                                                <button
+                                                                    type="button"
+                                                                    className="theia-button secondary small csg-validation-issue-explain"
+                                                                    aria-label={`Explain finding: ${findingName}`}
+                                                                    onClick={() => onExplainIssue(issue)}
+                                                                >
+                                                                    Explain
+                                                                </button>
+                                                            </Tooltip>
+                                                        )}
+                                                        {onFixIssue !== undefined && (
+                                                            <Tooltip
+                                                                content="Open NukeAI to preview a scoped geometry fix. Nothing is applied until you confirm."
+                                                                position="left"
+                                                            >
+                                                                <button
+                                                                    type="button"
+                                                                    className="theia-button secondary small csg-validation-issue-ai"
+                                                                    aria-label={`Fix with AI: ${findingName}`}
+                                                                    onClick={() => onFixIssue(issue)}
+                                                                >
+                                                                    <i className="codicon codicon-hubot" aria-hidden="true" />
+                                                                    Fix with AI
+                                                                </button>
+                                                            </Tooltip>
+                                                        )}
+                                                    </div>
                                                 )}
-                                            </span>
-                                            <i className="codicon codicon-arrow-right" aria-hidden="true"></i>
-                                        </button>
-                                    </li>
-                                ))}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
                             </ul>
                         </div>
                     ))}

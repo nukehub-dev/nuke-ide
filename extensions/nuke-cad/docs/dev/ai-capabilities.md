@@ -22,10 +22,14 @@ script slices), and the document-creation contribution:
 - `NukeCadCreationCapabilities` registers the template list/prepare/create trio.
   Listing is read-only and ungated; prepare and create are default-off behind
   `nukeCad.aiAuthoringEnabled` and use their own one-shot proposal store.
-- `NukeCadContextContribution` publishes `activeCadDocument` from
-  `NukeCadStateManager.scriptPath` and forwards `onModelChange`.
-  `NukeCadAuthoringContextContribution` additionally refreshes the tool set when
-  either authoring switch changes.
+- `NukeCadMeshCapabilities` registers the confirmed CAD → FESTIM mesh write
+  (`nuke.cad.meshForFestim`) over `FestimMeshExportService`.
+- `NukeCadContextContribution` publishes the legacy `activeCadDocument` path and,
+  while a CAD widget is active, the neutral `activeExtension`, document, tab,
+  path, bounded selection, and build `runState`. `NukeCadAuthoringContextContribution`
+  additionally refreshes the tool set when either authoring switch changes.
+- `NukeCadPromptActions` registers the declarative CAD prompt actions and
+  `NukeCadAskAiService` resolves them for the shared Ask AI menu.
 - All are bound in `nuke-cad-frontend-module.ts`. The nuke-core frontend module
   owns the contribution providers, registry, and context service.
 
@@ -73,6 +77,7 @@ backup, then builds through the sandbox.
 | `nuke.cad.inspectScriptSource`        | `read`    | Yes, saved `.py`             | Bounded script text, hash, imports, and model assignment              |
 | `nuke.cad.previewScriptChange`        | `execute` | Yes, saved `.py`             | Sandbox-build a full script replacement and return a diff; no write   |
 | `nuke.cad.applyScriptChange`          | `execute` | Yes, saved `.py`             | Apply a panel-approved script, back up, and rebuild in the sandbox    |
+| `nuke.cad.meshForFestim`              | `write`   | Yes, saved                   | Mesh to FEM + XDMF and write the neutral FESTIM handoff; no import    |
 | `nuke.cad.exportDagmc`                | `execute` | No                           | Build a source file and export DAGMC + region manifest                |
 
 ### `nuke.cad.summarizeDocument`
@@ -184,6 +189,62 @@ Export is `execute` and sets `requiresConfirmation: true` because it runs the
 geometry pipeline and writes STEP, DAGMC, cache, and manifest files into the
 workspace. Confirmation protects against overwriting earlier exports and
 against expensive or failing builds triggered without an explicit user action.
+
+### CAD context and Ask AI
+
+`NukeCadUiContextService` owns the bounded CAD UI snapshot. It reads
+`CadDocumentStore` (GUI document URI, dirty flag, feature-tree selection) and
+`NukeCadStateManager` (script path, viewport selection, model result, solid
+summaries), derives the active tab from the focused CAD widget id, and caps
+selection at 20 entries with short labels and scalar metadata. It never carries
+BRep data, tessellation arrays, file contents, or CSS selectors. `activeDocument`
+uses the saved GUI path when one exists, the script path for a script model, and
+no path for an unsaved GUI document; script dirty state is omitted rather than
+invented. The snapshot also reports `buildStatus` (`idle`, `building`,
+`succeeded`, `failed`) and `counts` (`solids`, `faces`, `regions`).
+
+`NukeCadContextContribution` always publishes the legacy `activeCadDocument`
+path. While a CAD widget is the active surface it adds `activeExtension:
+'nuke-cad'`, `activeDocument`, `activeTab`, `activePath` (`cad://...`),
+`selection`, and maps the build status to `runState`. The neutral fields are
+omitted for every other domain, so CAD does not clobber FESTIM, OpenMC, or
+visualizer context. Solid and face ids come from the viewport/outline selection;
+body and feature ids come from the feature tree. Sketch and curve selections
+stay out of `selection` but may still supply `activePath`. The neutral context
+contract has no count field, so `counts` stays on `NukeCadUiContextService`; the
+contribution publishes only the build lifecycle as `runState`.
+
+`NukeCadPromptActions` registers five declarative actions:
+`nuke.cad.askSelection` (saved CAD path plus non-empty selection),
+`nuke.cad.changeFeature` (saved CAD path), `nuke.cad.createFromTemplate`
+(workspace), `nuke.cad.meshForFestim` (saved CAD path), and
+`nuke.cad.createFestimCase` (workspace plus saved CAD path). None carries
+a `capability` or `command` target. `NukeCadAskAiService` filters the registry to
+`nuke.cad.*`, checks the required context against the merged capability context,
+hides everything when `nuke.ai.askWithPrompt` is absent, and executes only that
+command with `{ prompt, displayText }`. The document toolbar renders the shared
+`NukeAskAiMenu`; it renders nothing without nuke-ai, and the lane adds no local
+chat launcher.
+
+### `nuke.cad.meshForFestim` write capability
+
+The capability accepts `{ uri?, options?, saveDirty? }` and delegates to
+`FestimMeshExportService`, the same implementation used by the dialog command.
+It returns `{ success, handoff?, manifestPath?, volumeFile?, facetFile?,
+warnings?, error? }` as data, adds file artifacts for the volume/facet XDMF and
+manifest, and suggests `nuke.festim.importCadMesh` as the next action without
+supplying its input. An explicit `uri` must already be the active document; the
+capability never opens or switches documents implicitly.
+
+The capability is a `write`, `requiresConfirmation: true`, `undoable: false`,
+and is not on the MCP read-only allowlist. A missing model, an unsaved GUI
+document, a dirty saved document without `saveDirty: true`, a backend failure,
+and a manifest write failure all return clear errors instead of a partial
+success. `saveDirty: true` saves through `CadDocumentSaveService` without opening
+a save dialog; mesh and manifest artifacts are recorded on the active model only
+after the manifest write succeeds. The capability never imports FESTIM or calls
+a FESTIM command. Creating a FESTIM case remains a separate confirmed step that
+receives the returned handoff or the manifest path.
 
 ## Feature authoring (gated)
 

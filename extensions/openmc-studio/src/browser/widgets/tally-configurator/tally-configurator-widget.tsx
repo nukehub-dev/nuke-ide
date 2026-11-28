@@ -28,12 +28,21 @@
 import * as React from 'react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser';
+import { MessageService } from '@theia/core/lib/common/message-service';
 import URI from '@theia/core/lib/common/uri';
 import { FileDialogService, OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import { OpenMCStateManager } from '../../openmc-state-manager';
+import { OpenMCUiContextService } from '../../capabilities/openmc-ui-context-service';
+import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
+import {
+    OPENMC_ADD_TALLY_PROMPT_ACTION,
+    OPENMC_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENMC_FIX_FINDING_PROMPT_ACTION
+} from '../../capabilities/openmc-prompt-actions';
 import { OpenMCStudioService } from '../../openmc-studio-service';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
-import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiMenu, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCTally, OpenMCMesh } from '../../../common/openmc-state-schema';
 import { OpenMCCompat } from '../../../common/openmc-studio-protocol';
 import { DAGMC_PACKAGES } from '../../../common/packages';
@@ -60,6 +69,13 @@ interface TallyConfiguratorState {
     editingMesh?: OpenMCMesh;
 }
 
+/** User-facing labels published with the active tally configurator tab. */
+const TALLY_TAB_LABELS: Readonly<Record<TallyConfiguratorState['activeTab'], string>> = Object.freeze({
+    tallies: 'Tallies',
+    meshes: 'Meshes',
+    derived: 'Derived'
+});
+
 /**
  * Widget for configuring OpenMC tallies and meshes.
  *
@@ -76,6 +92,9 @@ export class TallyConfiguratorWidget extends ReactWidget {
     static readonly ID = 'openmc-tally-configurator';
     static readonly LABEL = 'OpenMC Tally Configurator';
 
+    @inject(MessageService)
+    protected readonly messageService!: MessageService;
+
     @inject(OpenMCStateManager)
     protected readonly stateManager: OpenMCStateManager;
 
@@ -90,6 +109,12 @@ export class TallyConfiguratorWidget extends ReactWidget {
 
     @inject(FileDialogService)
     protected readonly fileDialogService: FileDialogService;
+
+    @inject(OpenMCUiContextService)
+    protected readonly uiContext!: OpenMCUiContextService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
 
     protected state: TallyConfiguratorState = {
         activeTab: 'tallies'
@@ -125,7 +150,12 @@ export class TallyConfiguratorWidget extends ReactWidget {
         this.title.closable = true;
         this.title.iconClass = 'codicon codicon-openmc-tally';
 
-        this.toDispose.push(this.stateManager.onStateChange(() => this.update()));
+        this.toDispose.push(
+            this.stateManager.onStateChange(() => {
+                this.publishUiContext();
+                this.update();
+            })
+        );
         this.toDispose.push({
             dispose: () => {
                 for (const timer of this.meshFileTimers.values()) {
@@ -134,6 +164,15 @@ export class TallyConfiguratorWidget extends ReactWidget {
                 this.meshFileTimers.clear();
             }
         });
+        this.publishUiContext();
+        this.toDispose.push(
+            this.aiAskService.onDidChangeAskAiActions(() => {
+                if (!this.isDisposed) {
+                    this.update();
+                }
+            })
+        );
+        void this.aiAskService.refreshAskAiActions();
         this.update();
     }
 
@@ -144,6 +183,8 @@ export class TallyConfiguratorWidget extends ReactWidget {
     protected onAfterShow(msg: any): void {
         super.onAfterShow(msg);
         this.visibilityHandle = this.statusBarVisibility.requestVisibility('openmc-studio');
+        this.publishUiContext();
+        void this.aiAskService.refreshAskAiActions();
     }
 
     /**
@@ -214,8 +255,38 @@ export class TallyConfiguratorWidget extends ReactWidget {
                         <span className="stat-label">Derived</span>
                     </div>
                 </div>
+                <div className="header-actions">
+                    <NukeAskAiMenu
+                        className="tally-configurator-ask-ai-actions"
+                        actions={this.askAiMenuActions()}
+                        onExecute={(action) => void this.runAskAiAction(action)}
+                        label={this.state.selectedTallyId !== undefined ? 'Ask AI about this tally' : 'Ask AI about tallies'}
+                        showLabel={false}
+                    />
+                </div>
             </div>
         );
+    }
+
+    /** Tally-scoped prompt actions; fix/explain need a selected tally. */
+    private askAiMenuActions(): readonly NukeAskAiActionLike[] {
+        const actions = [OPENMC_ADD_TALLY_PROMPT_ACTION, OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION]
+            .map((actionId) => this.aiAskService.findAction(actionId))
+            .filter((action): action is NukeAskAiActionLike => action !== undefined);
+        if (this.state.selectedTallyId !== undefined) {
+            return actions;
+        }
+        return actions.map((action) =>
+            action.id === OPENMC_ADD_TALLY_PROMPT_ACTION ? action : { ...action, disabledReason: 'Select a tally first.' }
+        );
+    }
+
+    /** Execute one resolved prompt action; the neutral command opens the chat. */
+    private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
+        }
     }
 
     /**
@@ -582,7 +653,30 @@ export class TallyConfiguratorWidget extends ReactWidget {
      */
     protected setState(newState: Partial<TallyConfiguratorState>): void {
         this.state = { ...this.state, ...newState };
+        this.publishUiContext();
         this.update();
+    }
+
+    /** Publish the active tab and the selected tally or mesh. */
+    protected publishUiContext(): void {
+        const tab = this.state.activeTab;
+        this.uiContext.setActiveTab('tally-configurator', { id: tab, label: TALLY_TAB_LABELS[tab] });
+        let activePath: string | undefined;
+        let selection: { kind: string; id: number; label?: string } | undefined;
+        const state = this.stateManager.getState();
+        if (tab === 'tallies' && this.state.selectedTallyId !== undefined) {
+            const id = this.state.selectedTallyId;
+            const label = state.tallies.find((tally) => tally.id === id)?.name?.trim() || `Tally #${id}`;
+            activePath = `openmc://tally/${id}`;
+            selection = { kind: 'tally', id, label };
+        } else if (tab === 'meshes' && this.state.selectedMeshId !== undefined) {
+            const id = this.state.selectedMeshId;
+            const label = state.meshes.find((mesh) => mesh.id === id)?.name?.trim() || `Mesh #${id}`;
+            activePath = `openmc://mesh/${id}`;
+            selection = { kind: 'mesh', id, label };
+        }
+        this.uiContext.setActivePath('tally-configurator', activePath);
+        this.uiContext.setSelection('tally-configurator', selection !== undefined ? [selection] : undefined);
     }
 
     /**

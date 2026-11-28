@@ -53,6 +53,7 @@ import URI from '@theia/core/lib/common/uri';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { NukeMenus } from 'nuke-core/lib/browser/nuke-core-menus';
 import { FestimBackendService as FestimBackendServiceToken, FESTIM_BACKEND_PATH, FestimBackendService } from '../common/festim-protocol';
 import { migrateProjectFile } from '../common/festim-state-migration';
@@ -64,7 +65,10 @@ import { FestimAiChangeHistory } from './capabilities/festim-ai-change-history';
 import { FestimAiReviewService } from './capabilities/festim-ai-review-service';
 import { FestimChangeProposalService } from './capabilities/festim-change-proposal-service';
 import { FestimContextContribution } from './capabilities/festim-context-contribution';
+import { FestimPromptActions } from './capabilities/festim-prompt-actions';
+import { FestimUiContextService } from './capabilities/festim-ui-context-service';
 import { FestimOpenMcHandoffCapabilities } from './capabilities/festim-openmc-handoff-capabilities';
+import { FestimProjectCapabilities } from './capabilities/festim-project-capabilities';
 import { FestimHandoffProposalService } from './capabilities/festim-handoff-proposal-service';
 import { FestimProjectCommands, FestimProjectCommandsHandler } from './commands/project-commands';
 import { FestimEnvironmentCommands, FestimEnvironmentCommandsHandler } from './commands/environment-commands';
@@ -433,10 +437,14 @@ export default new ContainerModule((bind) => {
     bind(FestimStateManager).toSelf().inSingletonScope();
     bind(FestimEnvironmentService).toSelf().inSingletonScope();
     bind(FestimActiveCase).toSelf().inSingletonScope();
+    bind(FestimUiContextService).toSelf().inSingletonScope();
 
     bind(FestimChangeProposalService).toSelf().inSingletonScope();
     bind(FestimAiChangeHistory).toSelf().inSingletonScope();
     bind(FestimAiReviewService).toSelf().inSingletonScope();
+
+    bind(FestimPromptActions).toSelf().inSingletonScope();
+    bind(NukePromptActionContribution).toService(FestimPromptActions);
 
     bind(FestimCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimCapabilities);
@@ -444,6 +452,9 @@ export default new ContainerModule((bind) => {
     bind(FestimHandoffProposalService).toSelf().inSingletonScope();
     bind(FestimOpenMcHandoffCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimOpenMcHandoffCapabilities);
+
+    bind(FestimProjectCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(FestimProjectCapabilities);
 
     bind(FestimContextContribution).toSelf().inSingletonScope();
     bind(NukeCapabilityContextContribution).toService(FestimContextContribution);

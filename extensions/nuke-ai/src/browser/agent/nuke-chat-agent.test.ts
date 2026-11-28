@@ -260,8 +260,8 @@ describe('NukeChatAgent', () => {
         const lines = promptTemplate().split('\n');
 
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools and
-        // again for the FESTIM finding-fix and run-insight tools.
-        expect(lines.length).toBeLessThanOrEqual(255);
+        // The catalog, finding/setup/docs guidance, and confirmation policy share
+        // one upper bound; new prompt text must remove equivalent lines.
+        expect(lines.length).toBeLessThanOrEqual(251);
     });
 });

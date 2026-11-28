@@ -144,6 +144,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_cad_listDocumentTemplates: 'CAD template list',
     nuke_cad_prepareDocumentCreation: 'CAD document creation preview',
     nuke_cad_createDocumentFromTemplate: 'CAD document created',
+    nuke_cad_meshForFestim: 'CAD mesh for FESTIM',
     nuke_cad_exportDagmc: 'DAGMC export',
     nuke_openmc_summarizeProject: 'OpenMC project',
     nuke_openmc_summarizeSettings: 'Settings summary',
@@ -156,6 +157,11 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_openmc_validateProject: 'OpenMC validation',
     nuke_openmc_diagnoseProject: 'OpenMC diagnosis',
     nuke_openmc_diagnoseRun: 'Run diagnosis',
+    nuke_openmc_explainFinding: 'OpenMC finding explanation',
+    nuke_openmc_suggestFindingFix: 'OpenMC finding-fix preview',
+    nuke_openmc_applyFindingFix: 'OpenMC finding fix applied',
+    nuke_openmc_previewSetupPlan: 'OpenMC setup plan preview',
+    nuke_openmc_applySetupPlan: 'OpenMC setup plan applied',
     nuke_openmc_previewProjectMetadata: 'Project metadata preview',
     nuke_openmc_applyProjectMetadata: 'Project metadata applied',
     nuke_openmc_previewSettings: 'Settings preview',
@@ -180,6 +186,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_viz_openStatepoint: 'Open statepoint',
     nuke_viz_captureView: 'Viewport capture',
     nuke_festim_summarizeCase: 'FESTIM case summary',
+    nuke_festim_createProject: 'FESTIM project created',
+    nuke_festim_importCadMesh: 'FESTIM CAD import',
     nuke_festim_validateCase: 'FESTIM case validation',
     nuke_festim_getRunStatus: 'FESTIM run status',
     nuke_festim_diagnoseRun: 'FESTIM run diagnosis',
@@ -203,7 +211,9 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_festim_previewMeshChange: 'FESTIM mesh preview',
     nuke_festim_applyMeshChange: 'FESTIM mesh applied',
     nuke_festim_previewEnclosureChange: 'FESTIM enclosure preview',
-    nuke_festim_applyEnclosureChange: 'FESTIM enclosure applied'
+    nuke_festim_applyEnclosureChange: 'FESTIM enclosure applied',
+    nuke_docs_search: 'Docs search',
+    nuke_docs_read: 'Docs page'
 };
 
 /**

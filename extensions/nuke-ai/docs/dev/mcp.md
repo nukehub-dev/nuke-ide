@@ -58,11 +58,22 @@ re-exports:
 | `nuke.viz.summarizeStatepoint`     | `nuke_viz_summarize_statepoint`       |
 | `nuke.viz.diagnoseStatepoint`      | `nuke_viz_diagnose_statepoint`        |
 | `nuke.viz.captureView`             | `nuke_viz_capture_view`               |
+| `nuke.openmc.summarizeSettings`    | `nuke_openmc_summarize_settings`      |
+| `nuke.openmc.summarizeSources`     | `nuke_openmc_summarize_sources`       |
+| `nuke.festim.summarizeCase`        | `nuke_festim_summarize_case`          |
+| `nuke.festim.validateCase`         | `nuke_festim_validate_case`           |
+| `nuke.festim.getRunStatus`         | `nuke_festim_get_run_status`          |
+| `nuke.festim.diagnoseRun`          | `nuke_festim_diagnose_run`            |
 | `nuke.festim.previewOpenMcHandoff` | `nuke_festim_preview_open_mc_handoff` |
 | `nuke.festim.suggestFindingFix`    | `nuke_festim_suggest_finding_fix`     |
 | `nuke.festim.explainFinding`       | `nuke_festim_explain_finding`         |
 | `nuke.festim.summarizeRun`         | `nuke_festim_summarize_run`           |
 | `nuke.festim.compareRuns`          | `nuke_festim_compare_runs`            |
+| `nuke.openmc.explainFinding`       | `nuke_openmc_explain_finding`         |
+| `nuke.openmc.suggestFindingFix`    | `nuke_openmc_suggest_finding_fix`     |
+| `nuke.openmc.previewSetupPlan`     | `nuke_openmc_preview_setup_plan`      |
+| `nuke.docs.search`                 | `nuke_docs_search`                    |
+| `nuke.docs.read`                   | `nuke_docs_read`                      |
 
 The catalog is rebuilt per session from `delegate.listCapabilities()`:
 
@@ -74,7 +85,8 @@ The catalog is rebuilt per session from `delegate.listCapabilities()`:
   `zod.fromJSONSchema`, canonical read-only annotations, a bounded description, and one worked example.
 - Tool results and resource reads are bounded to 1 MiB; inline data URIs are omitted from the MCP result projection.
 - Missing, disabled, unsafe, duplicate, or unconvertible descriptors are skipped at debug level. The catalog is capped
-  at 24 tools.
+  at 30 tools, matching the allowlist size; the eval and MCP catalog test assert that the allowlist never exceeds the
+  cap.
 - When the frontend is not connected the session opens with an empty tool list. A tool invocation that loses the
   frontend returns `isError: true` with `NukeIDE frontend is not connected.`; the endpoint never falls back to a stale
   static catalog.
@@ -86,11 +98,11 @@ Do not add `exportDagmc`, `runSimulation`, import, authoring apply, or any write
 tools stay in the in-process AI chat because MCP clients are external processes without NukeIDE's confirmation UI; a
 read-only catalog keeps the endpoint's blast radius to observation. Authoring preview capabilities stay out even though
 they are `read`: they return model diffs and store proposals in the IDE session, while the external surface promises
-observation only and has no apply flow. Two read-only previews are deliberate exceptions because they inspect the active
-case, write no files, and have a separate apply that stays chat-only: the FESTIM OpenMC handoff preview and the FESTIM
-finding-fix preview. In both cases the external surface cannot cross from preview to a write, and the corresponding
-`applyOpenMcHandoff`/`applyFindingFix` capabilities are never MCP. The material, tally, and geometry summaries expose the
-ids those edits need without crossing that boundary.
+observation only and has no apply flow. Read-only previews are deliberate exceptions when they inspect the active case,
+write no files, and have a separate apply that stays chat-only: the FESTIM OpenMC handoff preview, the FESTIM and OpenMC
+finding-fix previews, and the OpenMC setup-plan preview. The external surface cannot cross from preview to a write, and
+every corresponding apply capability is never MCP. The docs search/read pair is pure observation; the material, tally,
+and geometry summaries expose the ids those edits need without crossing that boundary.
 
 ## Resources
 

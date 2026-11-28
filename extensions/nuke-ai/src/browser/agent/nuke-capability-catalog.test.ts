@@ -264,12 +264,51 @@ describe('NukeCapabilityCatalog', () => {
         expect(isAllowedMcpCapability('nuke.festim.applyFindingFix')).toBe(false);
     });
 
+    it('allowlists the OpenMC finding and setup-plan previews, docs reads, and CAD mesh boundary', () => {
+        const explain = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.explainFinding');
+        const suggest = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.suggestFindingFix');
+        const applyFinding = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.applyFindingFix');
+        const previewSetup = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.previewSetupPlan');
+        const applySetup = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.applySetupPlan');
+        const mesh = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.cad.meshForFestim');
+        const docsSearch = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.docs.search');
+        const docsRead = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.docs.read');
+
+        expect(explain).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 26, diagnostics: true });
+        expect(suggest).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 27 });
+        expect(applyFinding).toMatchObject({ risk: 'write', chat: true });
+        expect(previewSetup).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 28, diagnostics: true });
+        expect(applySetup).toMatchObject({ risk: 'write', chat: true });
+        expect(mesh).toMatchObject({ risk: 'write', chat: true });
+        expect(docsSearch).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 29, diagnostics: true });
+        expect(docsRead).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 30, diagnostics: true });
+        for (const apply of [applyFinding, applySetup]) {
+            expect(apply?.mcpReadOnly).toBeUndefined();
+            expect(apply?.mcpOrder).toBeUndefined();
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain(apply?.id);
+            expect(isAllowedMcpCapability(apply!.id)).toBe(false);
+        }
+        expect(mesh?.mcpReadOnly).toBeUndefined();
+        expect(mesh?.mcpOrder).toBeUndefined();
+        expect(isAllowedMcpCapability('nuke.cad.meshForFestim')).toBe(false);
+        for (const id of [
+            'nuke.openmc.explainFinding',
+            'nuke.openmc.suggestFindingFix',
+            'nuke.openmc.previewSetupPlan',
+            'nuke.docs.search',
+            'nuke.docs.read'
+        ]) {
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain(id);
+            expect(isAllowedMcpCapability(id)).toBe(true);
+        }
+    });
+
     it('keeps the generated chat prompt within its line budget', () => {
         const lines = NUKE_SYSTEM_PROMPT.split('\n');
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        // Raised from 240 for the FESTIM OpenMC handoff preview/apply tools and
-        // again for the FESTIM finding-fix and run-insight tools.
-        expect(lines.length).toBeLessThanOrEqual(255);
+        // The catalog, finding/setup/docs guidance, and confirmation policy share
+        // one upper bound; new prompt text must remove equivalent lines.
+        expect(lines.length).toBeLessThanOrEqual(251);
         expect(NUKE_SYSTEM_PROMPT).toContain('{{nukeContext}}');
     });
 });

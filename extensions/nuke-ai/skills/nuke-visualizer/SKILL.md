@@ -1,6 +1,6 @@
 ---
 name: nuke-visualizer
-description: Summarize or open an OpenMC statepoint and capture a DAGMC viewport. Use when a user asks about simulation results, k-effective, tallies, or wants a truthful image of the current 3D view.
+description: Summarize or open an OpenMC statepoint, diagnose metadata, capture a DAGMC viewport, and apply a view recipe. Use when a user asks about simulation results, k-effective, tallies, color-by, a cutaway, a probe, or wants a truthful image of the current 3D view.
 ---
 
 # Nuke Visualizer
@@ -12,6 +12,20 @@ surface here; it does not edit tallies or simulation inputs.
 
 Capability ids are stable registry identifiers. Chat calls use sanitized tool names: `nuke.viz.summarizeStatepoint` is
 exposed as `nuke_viz_summarizeStatepoint`, and the other ids in this skill follow the same dots-to-underscores mapping.
+
+## Context and prompt actions
+
+`#nukeContext` carries the active visualizer dataset or statepoint, tab/path, bounded selection, color-by field, camera pose, probe summary, and comparison pane count while a visualizer surface is active. Use it before asking for a path; never read matrices, raw tally arrays, or file contents from it.
+
+The visualizer surfaces expose declarative prompt actions such as **Color by this field/tally**, **Show a cutaway on X**, **Probe this point/line**, **Compare these statepoints**, **Capture this view**, **Explain this statepoint/tally**, and **Analyze this tally series**. Use only a registered action and keep every action within the read/diagnostic boundary unless the user confirms a viewer or file change.
+
+## Apply a view recipe
+
+`nuke.viz.applyRecipe` is a Theia command, not a chat capability. A recipe is a JSON list of steps: `open`, `colorBy`, `camera`, `clip`, `probe`, `compare`, `capture`, and `analyze` (at most 24 steps). The command previews the step list and read/write risk before applying, then asks for one confirmation covering every write step. `colorBy`, `camera`, `clip`, `probe`, and `analyze` are read steps; `open`, `compare`, and `capture` change the workspace UI and are confirmation-gated.
+
+- Clip positions are 0..1 fractions of dataset bounds; camera presets are `iso`, `top`, `front`, and `right`.
+- `compare` needs 2 to 4 workspace statepoints; `capture` returns a truthful viewport image and never saves a file on its own.
+- Recipes never mutate a statepoint, start a solver, or bypass viewer limits. Missing viewers or APIs report unsupported instead of guessing.
 
 ## Summarize a statepoint
 

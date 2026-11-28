@@ -1,11 +1,12 @@
 import { injectable } from '@theia/core/shared/inversify';
 import { Command, CommandRegistry, MenuModelRegistry } from '@theia/core/lib/common';
 import { AbstractViewContribution, CommonMenus } from '@theia/core/lib/browser';
+import { DOCS_OPEN_COMMAND } from './docs-command-ids';
 import { DocsWidget } from './docs-widget';
 
 export namespace NukeDocsCommands {
     export const OPEN_DOCS: Command = {
-        id: 'nuke.docs.open',
+        id: DOCS_OPEN_COMMAND,
         label: 'Documentation'
     };
 }

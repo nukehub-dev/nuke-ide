@@ -65,17 +65,19 @@ import {
     type InspectImportSourceResult,
     type RegionManifestVolume
 } from '../../../common/nuke-cad-protocol';
-import { buildFestimMeshHandoff, festimLengthScale } from '../../../common/festim-mesh-handoff';
-import { assessFestimMeshQuality, type FestimMeshQualityAssessment } from '../../../common/festim-mesh-quality';
-import { NUKE_FESTIM_MESH_HANDOFF_COMMAND, NUKE_MESH_HANDOFF_SUFFIX, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
+import type { FestimMeshQualityAssessment } from '../../../common/festim-mesh-quality';
+import { NUKE_FESTIM_MESH_HANDOFF_COMMAND, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { NukeCadStateManager, CadModel, CadSelection, sandboxedGeometryResult } from '../../state/nuke-cad-state-manager';
+import { FestimMeshExportService, type FestimMeshExportOptions } from '../../mesh/festim-mesh-export-service';
 import { buildSolidSummaries } from '../outline-panel/solid-summaries';
 import { addSolidsToSelection, selectionSolidIds, toggleSolidSelection } from '../outline-panel/outline-interactions';
 import { NukeCadCommands } from '../../commands';
 import { LoadingAnimations } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
-import { NukeDialog, NukeLoadingOverlay } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeDialog, NukeLoadingOverlay, type NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { ViewBadge, ViewerNavBar, ViewCube } from 'nuke-essentials/lib/theme/browser/components';
 import type { ViewCubeHandle, ViewerNavAction } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeCadAskAiService } from '../../capabilities/nuke-cad-ask-ai-service';
+import { NukeCadUiContextService } from '../../capabilities/nuke-cad-ui-context-service';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { SketchModeController } from '../../sketch/sketch-mode-controller';
 import { SKETCH_TOOL_SHORTCUTS } from '../../sketch/sketch-session';
@@ -469,6 +471,9 @@ export class CadViewportWidget extends ReactWidget {
     @inject(CadDocumentSaveService)
     protected readonly documentSaveService: CadDocumentSaveService;
 
+    @inject(FestimMeshExportService)
+    protected readonly festimMeshExportService: FestimMeshExportService;
+
     @inject(NukeCadGhostPreviewService)
     protected readonly ghostPreviewService: NukeCadGhostPreviewService;
 
@@ -493,10 +498,20 @@ export class CadViewportWidget extends ReactWidget {
     @inject(NukeContextActionRegistry)
     protected readonly contextActions: NukeContextActionRegistry;
 
+    @inject(NukeCadUiContextService)
+    protected readonly uiContext: NukeCadUiContextService;
+
+    @inject(NukeCadAskAiService)
+    protected readonly askAiService: NukeCadAskAiService;
+
     private tessData?: TessData;
     private loading = false;
     private loadingMessage = 'Loading CAD model...';
     private buildError?: string;
+    /** Neutral prompt actions resolved for the document toolbar. */
+    private askAiActions: readonly NukeAskAiActionLike[] = [];
+    /** Drops late prompt-action resolutions after a newer context change. */
+    private askAiGeneration = 0;
     /** Non-fatal warnings from the last build (e.g. cross-body overlap). */
     private buildWarnings: string[] = [];
     /** Monotonically increasing token; stale tessellation loads are dropped. */
@@ -3054,6 +3069,8 @@ export class CadViewportWidget extends ReactWidget {
             })
         );
         this.toDispose.push(this.contextActions.onDidChange(() => this.update()));
+        this.toDispose.push(this.askAiService.onDidChange(() => void this.refreshAskAiActions()));
+        void this.refreshAskAiActions();
         // Display precision is a rendering-only preference: re-render the React
         // chrome (measure popover props) and let the mounted scene refresh its
         // overlay labels through `setMeasurementDecimals`. Ribbon labels/pins,
@@ -3530,83 +3547,44 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
         try {
             const doc = this.documentStore.document;
-            let sourcePath: string;
-            if (doc !== undefined) {
-                if (this.documentStore.dirty || this.documentStore.uri === undefined) {
-                    await this.saveDocument(false);
-                    if (this.documentStore.uri === undefined || generation !== this.festimMeshGeneration) {
-                        return;
-                    }
+            if (doc !== undefined && (this.documentStore.dirty || this.documentStore.uri === undefined)) {
+                await this.saveDocument(false);
+                if (this.documentStore.uri === undefined || generation !== this.festimMeshGeneration) {
+                    return;
                 }
-                sourcePath = new URI(this.documentStore.uri).path.toString();
-            } else if (this.stateManager.scriptPath !== undefined) {
-                sourcePath = this.stateManager.scriptPath;
-            } else {
-                this.messageService.warn('No CAD model is active.');
-                return;
             }
 
             this.setLoading(true, 'Meshing CAD for FESTIM (FEM + XDMF)...');
-            const lengthScale = doc !== undefined ? festimLengthScale(doc.units) : 0.01;
-            const meshOptions = {
-                ...(options.meshSize !== undefined ? { meshSize: options.meshSize } : {}),
-                ...(options.meshMinSize !== undefined ? { meshMinSize: options.meshMinSize } : {}),
-                ...(options.meshMaxSize !== undefined ? { meshMaxSize: options.meshMaxSize } : {}),
-                meshOrder: options.meshOrder,
-                ...(Object.keys(options.regionMeshSizes).length > 0 ? { regionMeshSizes: options.regionMeshSizes } : {})
-            };
-            const result =
-                doc !== undefined
-                    ? await this.backendService.buildDocument({
-                          scriptPath: sourcePath,
-                          tolerance: doc.displayTolerance,
-                          exportMesh: true,
-                          exportXdmf: true,
-                          includeExteriorSideset: true,
-                          lengthScale,
-                          ...meshOptions
-                      })
-                    : await this.backendService.buildGeometry({
-                          scriptPath: sourcePath,
-                          exportMesh: true,
-                          exportXdmf: true,
-                          exportDagmc: false,
-                          includeExteriorSideset: true,
-                          lengthScale,
-                          ...meshOptions
-                      });
+            const outcome = await this.festimMeshExportService.build({
+                options: options satisfies FestimMeshExportOptions,
+                saveDirty: true
+            });
             if (generation !== this.festimMeshGeneration) {
                 return;
             }
-            if (result.success !== true) {
-                this.showBuildError(result.error ?? 'The CAD build failed.');
+            if (!outcome.success) {
+                if (outcome.assessment?.empty === true) {
+                    this.festimMeshQualityDialog = {
+                        assessment: outcome.assessment,
+                        ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
+                        ...(outcome.warnings !== undefined && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {})
+                    };
+                    return;
+                }
+                this.showBuildError(outcome.error ?? 'The FEM mesh export did not produce an XDMF pair.');
                 return;
             }
-            if (result.meshSuccess === false) {
-                this.showBuildError(result.meshError ?? 'The FEM mesh export failed.');
-                return;
-            }
-            const assessment = assessFestimMeshQuality(result.meshReport);
-            if (assessment.empty) {
-                this.festimMeshQualityDialog = {
-                    assessment,
-                    ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
-                    ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {})
-                };
-                return;
-            }
-            const handoff = buildFestimMeshHandoff(sourcePath, result);
-            if (handoff.handoff === undefined) {
-                this.showBuildError(handoff.error ?? 'The FEM mesh export did not produce an XDMF pair.');
+            if (outcome.assessment === undefined || outcome.handoff === undefined || outcome.sourcePath === undefined) {
+                this.showBuildError('The FEM mesh export did not produce a complete handoff.');
                 return;
             }
             this.festimMeshQualityDialog = {
-                assessment,
+                assessment: outcome.assessment,
                 ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
-                ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-                handoff: handoff.handoff,
-                result,
-                sourcePath
+                ...(outcome.warnings !== undefined && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
+                handoff: outcome.handoff,
+                ...(outcome.buildResult !== undefined ? { result: outcome.buildResult } : {}),
+                sourcePath: outcome.sourcePath
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -3627,37 +3605,17 @@ export class CadViewportWidget extends ReactWidget {
      */
     protected readonly handleFestimMeshHandoff = async (): Promise<void> => {
         const dialog = this.festimMeshQualityDialog;
-        if (dialog?.handoff === undefined || dialog.result === undefined || dialog.sourcePath === undefined || this.festimMeshBusy) {
+        if (dialog?.handoff === undefined || dialog.sourcePath === undefined || this.festimMeshBusy) {
             return;
         }
         this.festimMeshBusy = true;
         this.update();
         try {
-            const result = dialog.result;
-            const model = this.stateManager.model;
-            if (model !== undefined) {
-                this.stateManager.setModel({
-                    ...model,
-                    result: {
-                        ...model.result,
-                        meshPath: result.meshPath,
-                        exodusPath: result.exodusPath,
-                        inpPath: result.inpPath,
-                        vtkPath: result.vtkPath,
-                        xdmfPath: result.xdmfPath,
-                        xdmfH5Path: result.xdmfH5Path,
-                        facetXdmfPath: result.facetXdmfPath,
-                        facetXdmfH5Path: result.facetXdmfH5Path,
-                        meshReportPath: result.meshReportPath,
-                        meshSuccess: result.meshSuccess,
-                        meshWarnings: result.meshWarnings,
-                        meshError: result.meshError,
-                        meshReport: result.meshReport
-                    }
-                });
+            const written = await this.festimMeshExportService.writeManifest(dialog.handoff, dialog.result);
+            if (!written.ok) {
+                this.messageService.error(written.error);
+                return;
             }
-            const manifestPath = dialog.handoff.volumeFile.replace(/\.(xdmf|xmf)$/i, '') + NUKE_MESH_HANDOFF_SUFFIX;
-            await this.fileService.write(new URI(manifestPath), JSON.stringify(dialog.handoff, null, 2));
             const volumeName = path.basename(dialog.handoff.volumeFile);
             this.festimMeshQualityDialog = undefined;
             this.messageService.info(`FEM mesh ready: ${volumeName}. Opening FESTIM Studio...`, { timeout: 4000 });
@@ -3665,13 +3623,10 @@ export class CadViewportWidget extends ReactWidget {
                 await this.commandRegistry.executeCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND, dialog.handoff);
             } catch {
                 this.messageService.info(
-                    `FESTIM Studio is not available; import ${path.basename(manifestPath)} from the FESTIM Mesh tab.`,
+                    `FESTIM Studio is not available; import ${path.basename(written.manifestPath)} from the FESTIM Mesh tab.`,
                     { timeout: 6000 }
                 );
             }
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            this.messageService.error(`Failed to hand the mesh to FESTIM: ${message}`);
         } finally {
             this.festimMeshBusy = false;
             this.update();
@@ -4179,9 +4134,39 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     }
 
+    /** Refresh the toolbar's neutral prompt actions without blocking rendering. */
+    private async refreshAskAiActions(): Promise<void> {
+        const generation = ++this.askAiGeneration;
+        const actions = await this.askAiService.getAskAiActions();
+        if (generation !== this.askAiGeneration) {
+            return;
+        }
+        const changed = JSON.stringify(actions) !== JSON.stringify(this.askAiActions);
+        this.askAiActions = actions;
+        if (changed) {
+            this.update();
+        }
+    }
+
+    /** Open one resolved prompt action through the neutral NukeAI command. */
+    private async executeAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.askAiService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            this.messageService.warn(result.message ?? `NukeAI could not open ${action.title}.`);
+        }
+    }
+
+    /** Publish the viewport build lifecycle to the bounded CAD UI context. */
+    private publishBuildStatus(): void {
+        const result = this.stateManager.model?.result;
+        const status = this.buildError !== undefined ? 'failed' : result === undefined ? 'idle' : result.success ? 'succeeded' : 'failed';
+        this.uiContext?.setBuildStatus(status);
+    }
+
     /** Show a loading indicator over the current geometry while a rebuild runs. */
     setLoading(loading: boolean, message = 'Rebuilding CAD geometry...'): void {
         if (loading) {
+            this.uiContext?.setBuildStatus('building');
             // Invalidate any in-flight tessellation load; a rebuild supersedes it.
             this.tessLoadToken++;
             this.tessLoadInFlight = false;
@@ -4193,6 +4178,9 @@ export class CadViewportWidget extends ReactWidget {
         // viewport stays in the loading state until the requested
         // tessellation is parsed and on screen.
         this.loading = loading || this.tessLoadInFlight;
+        if (!loading) {
+            this.publishBuildStatus();
+        }
         this.update();
     }
 
@@ -4201,6 +4189,7 @@ export class CadViewportWidget extends ReactWidget {
         this.tessLoadInFlight = false;
         this.loading = false;
         this.buildError = message;
+        this.uiContext?.setBuildStatus('failed');
         this.update();
     }
 
@@ -4577,6 +4566,8 @@ export class CadViewportWidget extends ReactWidget {
                         .filter((action) => this.commandRegistry.getCommand(action.commandId) !== undefined)
                 }
                 onExecuteContextAction={(commandId) => void this.commandService.executeCommand(commandId)}
+                askAiActions={this.askAiActions}
+                onExecuteAskAi={(action) => void this.executeAskAiAction(action)}
                 templatePickerOpen={this.templatePickerOpen}
                 sketchAutoDimension={this.preferences['nukeCad.sketchAutoDimension']}
                 ribbonLabels={this.preferences['nukeCad.ribbonLabels']}
@@ -4753,6 +4744,10 @@ interface CadViewportComponentProps {
     readonly getNukeAiActions: () => readonly NukeContextAction[];
     /** Execute one context action's Theia command. */
     readonly onExecuteContextAction: (commandId: string) => void;
+    /** Neutral CAD prompt actions resolved for the document toolbar. */
+    readonly askAiActions: readonly NukeAskAiActionLike[];
+    /** Open one prompt action through the neutral NukeAI command. */
+    readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
     readonly messageService: MessageService;
     readonly templatePickerOpen: boolean;
     readonly sketchAutoDimension: boolean;
@@ -5810,6 +5805,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             onToggleRibbonPin={props.onToggleRibbonPin}
             getNukeAiActions={props.getNukeAiActions}
             onExecuteContextAction={props.onExecuteContextAction}
+            askAiActions={props.askAiActions}
+            onExecuteAskAi={props.onExecuteAskAi}
             templates={props.templates}
             onEnterSketch={props.onEnterSketch}
             onEnterSketchDraft={props.onEnterSketchDraft}

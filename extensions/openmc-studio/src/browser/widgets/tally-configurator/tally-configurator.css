@@ -94,6 +94,12 @@
     gap: 24px;
 }
 
+.tally-configurator-container .tally-configurator-header .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .tally-configurator-container .tally-configurator-header .stat-item {
     display: flex;
     flex-direction: column;

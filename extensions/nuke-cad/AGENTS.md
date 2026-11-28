@@ -217,10 +217,25 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
   (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
   (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
-- **Mesh for FESTIM** (`nuke.cad.meshForFestim` → `exportFestimMesh`) opens a mesh-options dialog (target/min/max size,
-  element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF, reviews element/node/block/sideset
-  counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command. Quality is advisory
-  (`minDihedralDeg < 10` or `maxAspectRatio > 50` warns; only zero elements blocks). See `docs/dev/fem-mesh-foam.md`.
+- **Mesh for FESTIM** (`nuke.cad.meshForFestim`) shares `FestimMeshExportService` (`src/browser/mesh/`): the no-argument command opens
+  the options dialog (target/min/max size, element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF,
+  reviews element/node/block/sideset counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command.
+  With an argument object `{ uri?, options?, saveDirty? }` the same command runs headless, returns `{ success, handoff?, manifestPath?,
+volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invokes FESTIM. Headless export requires a saved document
+  (or explicit saved script), refuses dirty state unless `saveDirty: true` saves it first, and resolves an explicit `uri` through the
+  CAD open handler. Quality is advisory (`minDihedralDeg < 10` or `maxAspectRatio > 50` warns; only zero elements blocks). See
+  `docs/dev/fem-mesh-foam.md`.
+- CAD AI context (`src/browser/capabilities/nuke-cad-ui-context-service.ts`): `NukeCadUiContextService` publishes the active
+  document (saved GUI path or script model; unsaved GUI documents omit the path), active tab/path, bounded selection (20),
+  build status, and solid/face/region counts; `NukeCadContextContribution` adds `activeExtension: 'nuke-cad'` and the neutral
+  fields only while a CAD widget is focused, mapping build status to `runState`. See `docs/dev/ai-capabilities.md`.
+- CAD prompt actions (`src/browser/capabilities/nuke-cad-prompt-actions.ts`): `askSelection`, `changeFeature`, `createFromTemplate`,
+  `meshForFestim`, and `createFestimCase` carry context preconditions and no capability/command target; `NukeCadAskAiService`
+  resolves only `nuke.cad.*` actions and executes `nuke.ai.askWithPrompt` with `{ prompt, displayText }`. The document toolbar
+  renders the shared `NukeAskAiMenu` and hides without nuke-ai. See `docs/dev/ai-capabilities.md`.
+- `nuke.cad.meshForFestim` is also a confirmed write capability (`src/browser/capabilities/nuke-cad-mesh-capabilities.ts`,
+  not undoable, never MCP) over the same `FestimMeshExportService`: it returns the handoff, manifest, XDMF paths, and warnings and
+  points to `nuke.festim.importCadMesh` without importing FESTIM. The flow stays two explicit steps (mesh, then confirmed import).
 - Internal `nuke.cad.selectRegions` (`NukeCadCommands.SELECT_REGIONS`, hidden from menus/palette) accepts
   `{ selectors: string[]; uri?: string }`: opens a non-active URI through the CAD open handler, maps selectors through `selectorMap`
   (a manifest surface may resolve through the parent volume its selector names), unions/dedupes solids, calls `setSelection`, reveals

@@ -486,7 +486,7 @@ export class OpenMCGeometryCapabilities implements NukeCapabilityContribution {
      * Apply a live geometry proposal after verifying the current geometry is
      * still the snapshot the preview was built from, then register an undo.
      */
-    protected async applyGeometryChange(input: unknown): Promise<NukeCapabilityResult> {
+    public async applyGeometryChange(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };
