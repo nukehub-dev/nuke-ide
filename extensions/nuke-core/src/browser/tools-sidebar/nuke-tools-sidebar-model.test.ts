@@ -27,7 +27,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { NukeToolsItem } from '../../common/nuke-tools-protocol';
-import { sortItems, matchesQuery, groupItems } from './nuke-tools-sidebar-model';
+import { sortItems, matchesQuery, groupItems, searchItems } from './nuke-tools-sidebar-model';
 
 function item(overrides: Partial<NukeToolsItem> & { id: string; label: string; commandId: string }): NukeToolsItem {
     return {
@@ -94,6 +94,19 @@ describe('matchesQuery', () => {
     it('returns false for non-matches', () => {
         const i = item({ id: 'x', label: 'Health Check', commandId: 'cmd.x' });
         expect(matchesQuery(i, 'package')).toBe(false);
+    });
+});
+
+describe('searchItems', () => {
+    it('ranks exact and prefix labels above description matches and requires every search word', () => {
+        const items = [
+            item({ id: 'description', label: 'Run', commandId: 'a', description: 'Open a new project' }),
+            item({ id: 'prefix', label: 'Open Project...', commandId: 'b' }),
+            item({ id: 'exact', label: 'Open Project', commandId: 'c' }),
+            item({ id: 'miss', label: 'Open Geometry', commandId: 'd' })
+        ];
+        expect(searchItems(items, ' OPEN   project ').map(({ id }) => id)).toEqual(['exact', 'prefix', 'description']);
+        expect(searchItems(items, 'project open').map(({ id }) => id)).toEqual(['prefix', 'exact', 'description']);
     });
 });
 

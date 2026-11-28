@@ -46,12 +46,12 @@ import {
     Widget,
     WidgetOpenerOptions
 } from '@theia/core/lib/browser';
-import { CommandContribution, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
+import { CommandContribution, Event, MenuContribution, MenuModelRegistry } from '@theia/core/lib/common';
 import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import URI from '@theia/core/lib/common/uri';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { NukeToolsContribution, NukeToolsRegistry, NukeToolsWorkbench } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { NukeMenus } from 'nuke-core/lib/browser/nuke-core-menus';
@@ -173,9 +173,23 @@ export class FestimToolsContribution implements NukeToolsContribution {
     @inject(FestimStateManager)
     protected readonly stateManager: FestimStateManager;
 
+    getWorkbenchContext(widget: { id: string; label: string }): NukeToolsWorkbench | undefined {
+        if (widget.id !== FestimDashboardWidget.ID) {
+            return undefined;
+        }
+        const { hasProject } = this.stateManager;
+        return {
+            section: 'FESTIM Studio',
+            detail: hasProject ? widget.label : 'No project open',
+            commandIds: hasProject
+                ? [FestimRunCommands.VALIDATE_CASE.id, FestimViewCommands.OPEN_MODEL_PY.id]
+                : [FestimProjectCommands.OPEN_PROJECT.id, FestimProjectCommands.NEW_PROJECT.id]
+        };
+    }
+
     registerTools(registry: NukeToolsRegistry): void {
         const requiresProject = () => this.stateManager.hasProject;
-        const onDidChange = this.stateManager.onProjectPathChange;
+        const onDidChange = Event.any<unknown>(this.stateManager.onProjectPathChange, this.stateManager.onStateReload);
 
         registry.registerItem({
             id: 'festim.project.new',
@@ -204,6 +218,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'save',
             description: 'Save the active FESTIM project.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -215,6 +230,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'save-as',
             description: 'Save the active FESTIM project under a new path.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -262,6 +278,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'file-code',
             description: 'Generate a standalone model.py from the active state.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -273,6 +290,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'cloud-download',
             description: 'Preview OpenMC tally sources and a checkpoint temperature, then apply them to the active case.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -284,6 +302,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'check-all',
             description: 'Validate the active FESTIM case without starting the solver.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -295,6 +314,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'play',
             description: 'Run the active FESTIM case.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -306,6 +326,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'stop',
             description: 'Cancel the active FESTIM backend job.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -317,6 +338,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'play-circle',
             description: 'Open Results with an optional run or sweep plan; opening never starts the solver.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
@@ -337,6 +359,7 @@ export class FestimToolsContribution implements NukeToolsContribution {
             icon: 'code',
             description: 'Preview the generated model.py.',
             enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
             onDidChangeEnabled: onDidChange
         });
     }

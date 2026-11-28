@@ -173,3 +173,13 @@
         padding: 0 6px;
     }
 }
+
+.nuke-ask-ai-menu-trigger.nuke-ask-ai-menu-trigger-with-chevron {
+    width: auto;
+    padding-inline: 6px;
+}
+
+.nuke-ask-ai-menu-chevron {
+    flex-shrink: 0;
+    font-size: 12px;
+}

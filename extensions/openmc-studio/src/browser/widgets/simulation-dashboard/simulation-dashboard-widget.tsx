@@ -47,7 +47,7 @@ import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-s
 import { OpenMCSimulationRunner } from './simulation-runner';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { NukeAskAiButton, NukeAskAiMenu, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiMenu, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCSettings, OpenMCRunSettings } from '../../../common/openmc-state-schema';
 import { SimulationProgress, SimulationStatusEvent, ValidationIssue, XMLImportReport } from '../../../common/openmc-studio-protocol';
@@ -447,11 +447,6 @@ export class SimulationDashboardWidget extends ReactWidget {
         }
     }
 
-    /** Resolved create-with-AI action, when the command and capability are present. */
-    private createWithAiAction(): NukeAskAiActionLike | undefined {
-        return this.askAiActions.find((action) => action.id === OPENMC_CREATE_PROJECT_PROMPT_ACTION);
-    }
-
     /** Execute one resolved prompt action; the neutral command opens the chat. */
     private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
         const result = await this.aiAskService.executeAskAiAction(action.id);
@@ -562,7 +557,13 @@ export class SimulationDashboardWidget extends ReactWidget {
      * @returns Header React node.
      */
     private renderHeader(state: OpenMCState): React.ReactNode {
-        const createWithAi = this.createWithAiAction();
+        const askAiActions = this.isRunning
+            ? this.askAiActions.map((action) =>
+                  action.id === OPENMC_CREATE_PROJECT_PROMPT_ACTION
+                      ? { ...action, disabledReason: 'Stop the simulation before creating a project.' }
+                      : action
+              )
+            : this.askAiActions;
         return (
             <div className="dashboard-header">
                 <div className="project-info">
@@ -632,16 +633,6 @@ export class SimulationDashboardWidget extends ReactWidget {
                                 <i className="codicon codicon-new-file"></i>
                             </button>
                         </Tooltip>
-                        {createWithAi !== undefined && (
-                            <NukeAskAiButton
-                                action={createWithAi}
-                                label="Create with AI"
-                                variant="icon"
-                                tooltip="Describe a new OpenMC project and create it through NukeAI."
-                                disabled={this.isRunning}
-                                onExecute={(action) => void this.runAskAiAction(action)}
-                            />
-                        )}
                         <Tooltip content="Open Project" position="bottom">
                             <button className="theia-button secondary" aria-label="Open project" onClick={() => this.openProject()}>
                                 <i className="codicon codicon-folder-opened"></i>
@@ -661,14 +652,13 @@ export class SimulationDashboardWidget extends ReactWidget {
                             </button>
                         </Tooltip>
                     </div>
-                    {this.askAiActions.length > 0 && (
-                        <NukeAskAiMenu
-                            actions={this.askAiActions}
-                            label="Ask AI about this project"
-                            showLabel={false}
-                            onExecute={(action) => void this.runAskAiAction(action)}
-                        />
-                    )}
+                    <NukeAskAiMenu
+                        actions={askAiActions}
+                        label="Ask AI about this project"
+                        showLabel={false}
+                        showChevron
+                        onExecute={(action) => void this.runAskAiAction(action)}
+                    />
                 </div>
             </div>
         );

@@ -35,8 +35,9 @@
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandRegistry } from '@theia/core/lib/common/command';
-import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { NukeToolsContribution, NukeToolsRegistry, NukeToolsWorkbench } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
+import { NUKE_CAD_SURFACE_WIDGETS } from '../capabilities/nuke-cad-ui-context-service';
 import { NukeCadCommands } from '../commands';
 import { NukeCadStateManager } from '../state/nuke-cad-state-manager';
 
@@ -47,6 +48,20 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
 
     @inject(CommandRegistry)
     protected readonly commandRegistry: CommandRegistry;
+
+    getWorkbenchContext(widget: { id: string; label: string }): NukeToolsWorkbench | undefined {
+        if (!Object.values(NUKE_CAD_SURFACE_WIDGETS).some((ids) => ids.includes(widget.id))) {
+            return undefined;
+        }
+        const hasModel = this.stateManager.scriptPath !== undefined;
+        return {
+            section: 'CAD',
+            detail: hasModel ? widget.label : undefined,
+            commandIds: hasModel
+                ? [NukeCadCommands.OPEN_OUTLINE_PANEL.id, NukeCadCommands.OPEN_FEATURE_TREE.id]
+                : [NukeCadCommands.NEW_DOCUMENT.id, NukeCadCommands.OPEN_OUTLINE_PANEL.id]
+        };
+    }
 
     registerTools(registry: NukeToolsRegistry): void {
         const modelEnabled = () => this.stateManager.scriptPath !== undefined;

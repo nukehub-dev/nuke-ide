@@ -144,11 +144,14 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   `.tally-configurator-container` because that widget does not opt into `.openmc-widget`; keep that scope when reusing
   them. Dashboard tabs are `DashboardTabContribution`s; new scalar settings belong in the Advanced section
   (`advanced-section.tsx`). See `docs/dev/widget-patterns.md` and `docs/dev/adding-a-widget.md`.
-- Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`; generic codicons stay for
-  utility actions. Project identity uses the colored `openmc-brand-color` mark in the dashboard header and the theme-aware `openmc-brand-openmc` mask in Nuke Tools and dense chrome; DAGMC keeps the mesh icon because
-  upstream has no theme-safe standalone mark. Hover labels use the shared nuke-essentials `Tooltip`, never native
+- Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`. Nuke Tools uses the
+  official monochrome OpenMC mark at reduced opacity. See `docs/dev/widget-patterns.md`.
+- The Simulation Dashboard and DAGMC Editor each use one header NukeAI menu for their actions. See `docs/dev/ai-capabilities.md`.
+- Hover labels use the shared nuke-essentials `Tooltip`, never native
   `title` attributes. Widget roots set `container-type: inline-size`, narrow layouts use `@container` (tab labels collapse
   to icon-only, headers wrap, tables scroll), never viewport-only breakpoints.
+- `OpenMCToolsContribution` owns Nuke Tools shortcuts for the selected OpenMC surface and switches them when a model is loaded.
+  Saving and validation support unsaved models. See `../nuke-core/docs/dev/tools-sidebar.md`.
 - Tally model: extend `scores-catalog.ts` / `filters-catalog.ts`, not the components; per-tally `triggers` auto-emit run-level
   `<trigger><active>true</active>`; `derivative` perturbs a material only (top-level `<derivative>`, tally references by ID).
   See `docs/dev/xml-generation.md`.

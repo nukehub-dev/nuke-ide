@@ -115,6 +115,8 @@ export interface NukeAskAiMenuProps {
     readonly iconClass?: string;
     /** Show the visible label beside the icon; defaults to true. */
     readonly showLabel?: boolean;
+    /** Add a chevron to indicate the trigger opens a list of actions. */
+    readonly showChevron?: boolean;
     /** Host executor; when absent the menu renders nothing. */
     readonly onExecute?: (action: NukeAskAiActionLike) => void;
     /** Extra class on the root (spacing for the host toolbar). */
@@ -137,6 +139,7 @@ export const NukeAskAiMenu: React.FC<NukeAskAiMenuProps> = ({
     label = 'Ask AI',
     iconClass = 'hubot',
     showLabel = true,
+    showChevron = false,
     onExecute,
     className
 }) => {
@@ -256,7 +259,7 @@ export const NukeAskAiMenu: React.FC<NukeAskAiMenuProps> = ({
                 <button
                     ref={triggerRef}
                     type="button"
-                    className={`theia-button secondary nuke-ask-ai-menu-trigger${showLabel ? '' : ' nuke-ask-ai-menu-trigger-icon-only'}`}
+                    className={`theia-button secondary nuke-ask-ai-menu-trigger${showLabel ? '' : ' nuke-ask-ai-menu-trigger-icon-only'}${showChevron ? ' nuke-ask-ai-menu-trigger-with-chevron' : ''}`}
                     aria-label={label}
                     aria-haspopup="menu"
                     aria-expanded={state.open}
@@ -266,6 +269,7 @@ export const NukeAskAiMenu: React.FC<NukeAskAiMenuProps> = ({
                 >
                     <span className={`${resolveNukeAskAiIconClass(iconClass)} nuke-ask-ai-icon`} aria-hidden="true" />
                     {showLabel && <span className="nuke-ask-ai-menu-label">{label}</span>}
+                    {showChevron && <span className="codicon codicon-chevron-down nuke-ask-ai-menu-chevron" aria-hidden="true" />}
                 </button>
             </Tooltip>
             {state.open && (

@@ -1,6 +1,6 @@
 # Nuke Tools Sidebar
 
-The **Nuke Tools** sidebar is a left-panel view that aggregates every Nuke command into a single, searchable, categorized list. It complements the existing `Tools` menu in the menubar rather than replacing it.
+The **Nuke Tools** sidebar uses one contribution registry for the Launcher, Compact list, and global search. The sidebar header registers a view-scoped layout menu with Theia. Layout, pinned item identities, and Compact list expansion use browser-local storage.
 
 ## Registering tools
 
@@ -13,13 +13,14 @@ Extensions contribute items to the sidebar through the `NukeToolsContribution` p
 | Section              | `sectionOrder` |
 | -------------------- | -------------- |
 | NukeAI               | `0`            |
-| CAD Studio           | `a`            |
+| CAD                  | `a`            |
 | OpenMC Studio        | `b`            |
+| FESTIM Studio        | `c`            |
 | Visualizer           | `c`            |
 | Environment          | `d`            |
 | Health & Diagnostics | `e`            |
 
-New top-level sections should take the next free letter at the end, or renumber the table deliberately when the workflow changes. `categoryOrder` does the same for nested categories inside a section.
+Sections with the same hint sort by label. `categoryOrder` orders nested categories.
 
 ### Example
 
@@ -91,14 +92,21 @@ export class MyToolsContribution implements NukeToolsContribution {
       onDidChangeEnabled: this.onDidChangeEnabledEmitter.event
     });
 
-    this.stateManager.onDidChangeProject(() => this.onDidChangeEnabledEmitter.fire(undefined));
+    this.stateManager.onProjectPathChange(() => this.onDidChangeEnabledEmitter.fire(undefined));
   }
 }
 ```
 
-- `enabled` — optional predicate returning `boolean`. Missing means always enabled.
+- `enabled` — optional predicate returning `boolean`. The sidebar also checks enablement in the Theia command registry.
+- `disabledReason` — optional short prerequisite shown in search results, Launcher, and the row tooltip when the command is unavailable.
 - `onDidChangeEnabled` — optional `Event<unknown>` that tells the sidebar to re-evaluate `enabled`. Fire it whenever the predicate's result may have changed.
 - `visible` — optional predicate returning `boolean`. A false result omits the row from the sidebar and from search; use it when the owning extension is absent (for example, NukeAI hides CAD, OpenMC, FESTIM, and Visualizer actions in builds without those extensions). Use `enabled` instead when the row should stay discoverable but dimmed.
+
+## Active workbench shortcuts
+
+Implement `getWorkbenchContext(widget)` on the contribution to provide shortcuts for its selected main-area widget. The argument contains that widget's id and visible label. Return `undefined` for other widgets. A context names its top-level section, can show a short detail such as a project name, and lists existing command ids in the desired shortcut order. The launcher displays the first matching contribution and includes only registered, visible, enabled sidebar commands.
+
+The sidebar follows main-area tab changes and tab-title updates even while keyboard focus is in the sidebar. Use the registered items' `onDidChangeEnabled` events for state changes that affect their availability. The extension owns the shortcut choices and project prerequisites.
 
 ## Categories and ordering
 
@@ -120,15 +128,17 @@ Ordering hints are lexicographic strings. Omitting them falls back to alphabetic
 | `categoryOrder` | Containing (deepest) category relative to siblings | Keep a stable category order inside an extension (e.g. `Project` before `Geometry` before `Simulation`). |
 | `order`         | Item within the deepest category                   | Order individual commands logically inside a category.                                                   |
 
-Use distinct prefixes for sections so extension authors do not collide: nuke-core uses `'a'`–`'c'`, visualizer uses `'m'`, openmc-studio uses `'o'`. These are conventions, not enforced by the model.
+Keep each item id stable. Pins use the command id and item id together so different entries for the same command can be pinned independently.
 
 ## Icons
+
+Nuke Tools uses 16 px section icons. OpenMC and FESTIM use their official monochrome marks with reduced opacity in the sidebar. NukeAI uses the same outlined robot as its agent controls.
 
 Use Theia `codicon` names without the `codicon-` prefix. The sidebar widget expands them with the `codicon()` helper. Examples: `tools`, `play-circle`, `package`, `server-environment`, `graph`, `dashboard`.
 
 ## Searching
 
-The sidebar searches item labels, descriptions, keywords, and category paths. Queries are case-insensitive. Good keywords help users discover commands by related terms (e.g. `conda`, `pip`, `venv` for environment commands).
+Each word in the case-insensitive query must match the label, description, keywords, or category path. The flat result list ranks exact labels first, then label prefixes, then other label matches. Use keywords for related terms such as `conda`, `pip`, and `venv`.
 
 ## Source files
 

@@ -108,18 +108,20 @@ describe('NukeAskAiMenu', () => {
         expect(html).not.toContain('title=');
     });
 
-    it('uses the host icon and supports an icon-only trigger', () => {
+    it('uses the host icon and supports a compact trigger with a chevron', () => {
         const html = renderToStaticMarkup(
             <NukeAskAiMenu
                 actions={ACTIONS}
                 label="AI actions"
                 iconClass="codicon-git-compare"
                 showLabel={false}
+                showChevron
                 onExecute={() => undefined}
             />
         );
         expect(html).toContain('codicon-git-compare');
         expect(html).toContain('nuke-ask-ai-menu-trigger-icon-only');
+        expect(html).toContain('codicon-chevron-down');
         expect(html).toContain('aria-label="AI actions"');
         expect(html).not.toContain('nuke-ask-ai-menu-label');
     });

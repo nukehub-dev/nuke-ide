@@ -173,22 +173,17 @@ For large models, use **"View in 3D"** from a volume modal to load only the sele
 
 ## NukeAI Actions
 
-The editor header also carries a **NukeAI actions** menu (the bot-icon button):
+Open **NukeAI actions** from the robot and chevron in the editor header. The **DAGMC** group contains the viewer commands.
 
 - **Capture View** — capture the active DAGMC viewport and describe the preview.
 - **Diagnose Statepoint** — appears after a statepoint is loaded in the Visualizer; triages its metadata.
 - **Ask About Context** — open a focused NukeAI chat with the active DAGMC context attached.
 
-The header also carries an **Ask AI** menu with **Explain a finding** and
-**Fix a finding with AI**. Both use the selected volume from the editor context;
-select a volume first, and the menu items stay disabled with that reason until
-one is selected. A fix is only a preview until you confirm it in the Simulation
-tab's **AI review** panel.
+The same menu offers **Explain a finding** and **Fix a finding with AI**. Both require a selected volume and show that
+prerequisite when disabled. A fix opens a preview for confirmation in the Simulation tab's **AI review** panel.
 
-The menu is additive: the same actions stay in the NukeAI sidebar and Command
-Palette. Rows stay enabled, and the command's preflight warning explains a
-missing viewer or statepoint without opening a chat. On narrow editor panels the
-trigger collapses to its icon with the same accessible name.
+The viewer commands are also available in the NukeAI sidebar and Command Palette. When a viewer is missing, the command
+shows a warning before opening a chat.
 
 ---
 

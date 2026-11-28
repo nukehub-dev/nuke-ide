@@ -131,9 +131,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    justify-content: flex-end;
+    margin-inline-start: auto;
 }
 
-.dagmc-editor-header .header-actions > :not(.nuke-action-menu) button {
+.dagmc-editor-header .header-actions > :not(.nuke-ask-ai-menu) button {
     display: flex;
     align-items: center;
     gap: 6px;

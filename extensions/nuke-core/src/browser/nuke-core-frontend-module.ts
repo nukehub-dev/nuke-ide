@@ -54,6 +54,7 @@
 import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
 import { WebSocketConnectionProvider, bindViewContribution } from '@theia/core/lib/browser';
 import { WidgetFactory } from '@theia/core/lib/browser';
+import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { MenuContribution, CommandContribution } from '@theia/core/lib/common';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { bindContributionProvider } from '@theia/core/lib/common/contribution-provider';
@@ -175,6 +176,7 @@ export default new ContainerModule(
             .inSingletonScope();
         bindViewContribution(bind, NukeToolsSidebarContribution);
         bind(FrontendApplicationContribution).toService(NukeToolsSidebarContribution);
+        bind(TabBarToolbarContribution).toService(NukeToolsSidebarContribution);
 
         console.log('[NukeCore] Frontend module initialized');
     }

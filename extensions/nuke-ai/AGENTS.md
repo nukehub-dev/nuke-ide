@@ -118,7 +118,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   and falls back to `NukeAI`; the eight `nuke.ai.diagnose*` commands sit under the NukeAI `Diagnostics` sidebar subgroup.
   `NukeAiActionPrecondition` aliases nuke-core's `NukePromptPrecondition`; prefer the neutral type in new code.
 - `src/browser/actions/` owns the read-only NukeAI commands, `NukeAiActionService`, and the NukeAI Nuke Tools
-  section. Domain rows carry a `visible` predicate on the owning extension's command (CAD viewport, OpenMC dashboard,
+  section. The sidebar's NukeAI section and Ask About Active Context use the existing `hubot` glyph.
+  Domain rows carry a `visible` predicate on the owning extension's command (CAD viewport, OpenMC dashboard,
   FESTIM dashboard, visualizer health check), so a build without that extension hides its rows; Ask, Attach, and the
   MCP controls always remain. Actions send `#nukeContext` through `ChatService`, never import domain extensions, and report failures.
   `nuke-ai-context-actions.ts` publishes the same commands through nuke-core's neutral context-action registry for

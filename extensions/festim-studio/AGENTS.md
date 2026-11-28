@@ -60,10 +60,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Run commands (`commands/run-commands.ts`) write `model.py` and delegate Validate/Run/Stop to the dashboard widget;
   `contributions/festim-toolbar-contribution.ts` shows the same actions in the tab bar while the dashboard is active.
   The widget reveals Results and calls its `forwardRef` handle, so palette, toolbar, and in-tab controls share one path.
-- Domain identity uses the official FESTIM mark in `src/browser/icons/festim-icon-classes.css`: `festim-brand-color` is the
-  colored dashboard mark (teal/yellow light, white dark); `nuke-domain-icon-festim` is the monochrome mask for the Nuke
-  Tools dashboard row and widget chrome. Per-feature action glyphs stay codicons. Source: festim-dev/FESTIM docs favicon
-  (Apache-2.0).
+- Nuke Tools uses the official monochrome FESTIM mark at reduced opacity for the FESTIM section and Open Dashboard command.
+  See `docs/dev/architecture.md`.
 - New Project calls `FestimStateManager.startProject()` (clears the path), clears `FestimActiveCase`, and the tab content
   is keyed by `metadata.created` so a project switch resets tab-local state (Results log, artifacts, chart, validation)
   while a save/rename keeps the same identity. Results stays mounted while a run is active (`runActive`), so Stop and the
@@ -75,6 +73,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   before Run re-enables. Commands live in `commands/environment-commands.ts`
   (`nuke.festim.selectEnvironment` / `installPackages` / `checkEnvironment`) and are mirrored in the Results Environment
   card, the Tools menu, and Nuke Tools. Never fall back to a different interpreter.
+- `FestimToolsContribution` owns the selected dashboard's Nuke Tools shortcuts and follows case availability.
+  See `../nuke-core/docs/dev/tools-sidebar.md`.
 - RPC surface (`src/common/festim-protocol.ts`) is `FestimBackendService` (Symbol) at
   `FESTIM_BACKEND_PATH = '/services/festim-studio'` with `validate` (`ValidateRequest` /
   `ValidateResult`), `generateModelPy` (`GenerateModelPyRequest` / `GenerateModelPyResult`),

@@ -55,15 +55,7 @@ import { OpenMCStudioService } from '../../openmc-studio-service';
 import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-service';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import {
-    availableNukeActionDescriptors,
-    NukeActionMenu,
-    NukeAskAiMenu,
-    Tooltip,
-    NukeSelect,
-    type NukeActionDescriptor,
-    type NukeAskAiActionLike
-} from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiMenu, Tooltip, NukeSelect, type NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { DAGMCInfo, DAGMCVolume } from '../../../common/openmc-state-schema';
 import { OpenMCStudioBackendService, CADImportResult } from '../../../common/openmc-studio-protocol';
@@ -271,6 +263,7 @@ export class DAGMCEditorWidget extends ReactWidget {
                 this.update();
             })
         );
+        this.toDispose.push(this.contextActions.onDidChange(() => this.update()));
         this.toDispose.push(
             this.aiAskService.onDidChangeAskAiActions(() => {
                 if (!this.isDisposed) {
@@ -512,21 +505,18 @@ export class DAGMCEditorWidget extends ReactWidget {
     }
 
     /**
-     * Map the neutral `visualizer.dagmc` actions to the shared menu. The
-     * statepoint diagnosis row appears only after a statepoint has loaded;
-     * commands missing from the build (NukeAI excluded) are dropped.
+     * DAGMC editor and viewer commands listed together in the header menu.
      */
-    private nukeAiActions(): NukeActionDescriptor[] {
+    private nukeAiCommandActions(): NukeAskAiActionLike[] {
         const hasStatepoint = this.openmcService.getCurrentStatepoint() !== null;
-        const actions = this.contextActions
+        return this.contextActions
             .getActions('visualizer.dagmc')
-            .filter((action) => hasStatepoint || action.commandId !== 'nuke.ai.diagnoseStatepoint');
-        return availableNukeActionDescriptors(actions, (commandId) => this.commandRegistry.getCommand(commandId) !== undefined);
-    }
-
-    /** Run the selected NukeAI command; its preflight owns missing prerequisites. */
-    private executeNukeAiAction(action: NukeActionDescriptor): void {
-        void this.commandRegistry.executeCommand(action.id);
+            .filter(
+                ({ commandId }) =>
+                    (hasStatepoint || commandId !== 'nuke.ai.diagnoseStatepoint') &&
+                    this.commandRegistry.getCommand(commandId) !== undefined
+            )
+            .map(({ commandId, label, description }, order) => ({ id: commandId, title: label, description, group: 'DAGMC', order }));
     }
 
     /**
@@ -544,8 +534,12 @@ export class DAGMCEditorWidget extends ReactWidget {
         return actions.map((action) => ({ ...action, disabledReason: 'Select a DAGMC volume first.' }));
     }
 
-    /** Execute one resolved prompt action; the neutral command opens the chat. */
+    /** Dispatch volume prompts through the prompt service and viewer commands through Theia. */
     private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        if (action.id !== OPENMC_EXPLAIN_FINDING_PROMPT_ACTION && action.id !== OPENMC_FIX_FINDING_PROMPT_ACTION) {
+            await this.commandRegistry.executeCommand(action.id);
+            return;
+        }
         const result = await this.aiAskService.executeAskAiAction(action.id);
         if (!result.ok) {
             await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
@@ -591,21 +585,6 @@ export class DAGMCEditorWidget extends ReactWidget {
                 )}
 
                 <div className="header-actions">
-                    <NukeAskAiMenu
-                        className="dagmc-editor-ask-ai-actions"
-                        actions={this.askAiMenuActions()}
-                        onExecute={(action) => void this.runAskAiAction(action)}
-                        label={this.selectedVolumeId !== undefined ? 'Ask AI about this volume' : 'Ask AI: select a volume first'}
-                        showLabel={false}
-                    />
-                    <NukeActionMenu
-                        className="dagmc-editor-nuke-ai-actions"
-                        actions={this.nukeAiActions()}
-                        onExecute={(action) => this.executeNukeAiAction(action)}
-                        label="NukeAI actions"
-                        iconClass="codicon-hubot"
-                        showLabel={false}
-                    />
                     {this.modelData && (
                         <>
                             <Tooltip content="Save as new file" position="bottom">
@@ -634,6 +613,13 @@ export class DAGMCEditorWidget extends ReactWidget {
                             Import CAD
                         </button>
                     </Tooltip>
+                    <NukeAskAiMenu
+                        actions={[...this.nukeAiCommandActions(), ...this.askAiMenuActions()]}
+                        onExecute={(action) => void this.runAskAiAction(action)}
+                        label="NukeAI actions"
+                        showLabel={false}
+                        showChevron
+                    />
                 </div>
             </div>
         );

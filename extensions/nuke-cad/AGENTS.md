@@ -270,6 +270,8 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
 - New source files carry the BSD-2-Clause header.
 - BOM panel empty state is one card; rows use the shared `Tooltip` and support Enter/Space selection. It is bound through
   `CadBomPanelWidget` + `nuke.cad.openBomPanel` (right area), the CAD Studio menu, and the Nuke Tools sidebar.
+- `NukeCadToolsContribution` owns shortcuts for the selected CAD surface in the Nuke Tools Launcher.
+  See `../nuke-core/docs/dev/tools-sidebar.md`.
 - Geometry scripts must define a top-level `model` variable holding a
   build123d Part/Compound, CadQuery Workplane (when installed), or OCP TopoDS_Shape.
 - Heavy Python imports must be guarded so modules stay importable in the

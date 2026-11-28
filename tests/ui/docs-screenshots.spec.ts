@@ -210,17 +210,6 @@ async function capture(page: Page, id: string, target?: Locator, options?: Captu
     console.log(`docs screenshot ${id} -> ${entry.file} (${size} bytes)`);
 }
 
-/** Expand a Nuke Tools category once and verify the rendered state. */
-async function expandCategory(sidebar: Locator, label: string): Promise<void> {
-    const header = sidebar.locator('.nuke-tools-category-header', { hasText: new RegExp(`^${label}$`) });
-    await expect(header, `Nuke Tools category '${label}' is missing`).toHaveCount(1);
-    const category = header.locator('xpath=..');
-    if ((await category.getAttribute('aria-expanded')) !== 'true') {
-        await header.click();
-    }
-    await expect(category).toHaveAttribute('aria-expanded', 'true');
-}
-
 /** Open a committed OpenMC project fixture and one of its widgets. */
 async function openFixtureWidget(page: Page, fixture: string, command: string, widget: string): Promise<Locator> {
     await closeAllEditors(page);
@@ -276,29 +265,44 @@ test.describe('docs screenshots', () => {
         const sidebar = page.locator('#nuke-tools-sidebar');
         await expect(sidebar).toBeVisible();
 
-        await expandCategory(sidebar, 'OpenMC Studio');
-        await expandCategory(sidebar, 'Project');
-        await expandCategory(sidebar, 'Geometry');
-        await expandCategory(sidebar, 'Simulation');
+        await sidebar.getByRole('button', { name: 'OpenMC Studio', exact: true }).click();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'New Project' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'CSG Builder' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Simulation Dashboard' })).toBeVisible();
+        await sidebar.getByRole('button', { name: 'All tools', exact: true }).click();
 
         const dashboard = await createTemplateProject(page, /^Pin Cell/);
         await expectNonEmptyContent(dashboard, 100);
+        const workbench = sidebar.getByRole('region', { name: 'Active workbench' });
+        await expect(workbench.getByRole('button', { name: 'Validate Model', exact: true })).toBeVisible();
+        const panel = sidebar.locator('xpath=ancestor::*[./div[contains(@class, "theia-sidepanel-toolbar")]][1]');
+        await expect(panel.getByRole('button', { name: 'Sidebar layout, Launcher' })).toBeVisible();
+        const handle = page.locator('#theia-left-right-split-panel > .lm-SplitPanel-handle').first();
+        const handleBox = await handle.boundingBox();
+        const panelBox = await panel.boundingBox();
+        if (handleBox && panelBox && panelBox.width < 332) {
+            const x = handleBox.x + handleBox.width / 2;
+            const y = handleBox.y + handleBox.height / 2;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + 344 - panelBox.width, y, { steps: 6 });
+            await page.mouse.up();
+        }
+        await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBeGreaterThan(255);
+        await page.mouse.move(1, 1);
 
         await capture(page, 'workbench');
-        await capture(page, 'tools-sidebar', sidebar);
+        await capture(page, 'tools-sidebar', panel);
 
-        await expandCategory(sidebar, 'NukeAI');
-        await expandCategory(sidebar, 'Diagnostics');
+        await sidebar.getByRole('button', { name: 'NukeAI', exact: true }).click();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Check Active CAD Model' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Validate OpenMC Project' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Validate FESTIM Case' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Diagnose FESTIM Case' })).toBeVisible();
         await expect(sidebar.locator('.nuke-tools-item-label', { hasText: 'Attach Active Context' })).toBeVisible();
+        await page.mouse.move(1, 1);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        await capture(page, 'nuke-ai-actions', sidebar);
+        await capture(page, 'nuke-ai-actions', panel);
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });
 
@@ -419,6 +423,13 @@ test.describe('docs screenshots', () => {
         await capture(page, 'openmc-shutdown-dose', shutdown, {
             mask: [shutdown.locator('.shutdown-dose-output-path')]
         });
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    });
+
+    test('DAGMC Editor fixture', async ({ page }) => {
+        const errors = collectErrors(page);
+        await openWorkbench(page);
+        await warmQuickOpen(page);
 
         const dagmc = await openFixtureWidget(page, 'dagmc-fuel-pin.nuke-openmc', 'Open DAGMC Editor', '.dagmc-editor');
         await expect(dagmc.locator('.volume-card')).toHaveCount(4, { timeout: 60_000 });

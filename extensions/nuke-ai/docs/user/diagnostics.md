@@ -6,7 +6,7 @@ tool evidence, and closes with a short list of safe next steps. It never repairs
 
 ## Open the diagnostics actions
 
-Open the **Nuke Tools** view, expand the **NukeAI** section, and use the **Diagnostics** subsection. Every action is
+Open **NukeAI** in the **Nuke Tools** sidebar and use the **Diagnostics** group. Every action is
 also available in the Command Palette under the `NukeAI:` prefix.
 
 | Action                     | Agent            | Tool                                                          |

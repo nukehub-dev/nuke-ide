@@ -81,11 +81,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - festim-studio: Validate, Run, and Stop stay in the Results Run panel; the header keeps Save, Open, and New
 - festim-studio: the project rename pencil and 2px active-tab marker match OpenMC Studio
-- festim-studio: the dashboard keeps the colored official FESTIM mark while the Nuke Tools dashboard row uses a monochrome mark
+- festim-studio: the dashboard uses the official colored FESTIM mark
 - festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
+- nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
+- nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the NukeAI robot
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
+- openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
 - openmc-studio: the rename tooltip anchors to the pencil instead of the project name
 - openmc-studio: the environment installs the supported OpenMC 0.15.3–0.16 line and warns on newer builds
 

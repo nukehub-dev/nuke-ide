@@ -452,9 +452,9 @@ command's preflight warning names the prerequisite and no model request starts.
 If NukeAI is excluded from the build, the commands are absent and the groups
 disappear.
 
-The dashboard header adds an **Ask AI about this project** menu and a **Create with AI** button.
-The menu includes finding fixes, a multi-object **Preview a setup plan**, tally,
-source, and material creation, project creation, CAD import, readiness
+Open **Ask AI about this project** from the robot and chevron in the dashboard header.
+The menu includes **Create a project with AI**, finding fixes, a multi-object **Preview a setup plan**, tally,
+source, and material creation, CAD import, readiness
 diagnosis, settings summaries, and statepoint comparison. Each validation row
 adds **Explain** (read-only) and **Fix with AI** (preview only). Previews open in
 the **AI review** panel below the validation list: **Apply** asks for
@@ -462,6 +462,7 @@ confirmation, **Cancel** never writes, and recent applies keep an in-session
 **Undo** while the token is valid. Equivalent controls appear in the CSG
 validation banner, DAGMC editor, tally configurator, and Simulation Comparison.
 All of these controls disappear when NukeAI is not part of the build.
+Project creation is disabled while a simulation is running.
 
 ![OpenMC Studio dashboard header with the Ask AI about this project menu open and grouped prompt actions](images/ai-menu.png)
 

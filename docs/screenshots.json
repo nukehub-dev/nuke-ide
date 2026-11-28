@@ -12,13 +12,13 @@
       "id": "tools-sidebar",
       "file": "extensions/nuke-core/docs/user/images/tools-sidebar.png",
       "title": "Nuke Tools sidebar",
-      "description": "Expanded OpenMC Studio categories in the searchable Nuke Tools sidebar."
+      "description": "Nuke Tools Launcher with active OpenMC Studio shortcuts, pinned commands, and category tiles."
     },
     {
       "id": "nuke-ai-actions",
       "file": "extensions/nuke-ai/docs/user/images/nuke-ai-actions.png",
       "title": "NukeAI actions in the Nuke Tools sidebar",
-      "description": "Expanded NukeAI and Diagnostics sections with the CAD, OpenMC, FESTIM, and statepoint actions."
+      "description": "NukeAI commands in the Launcher with the Diagnostics group."
     },
     {
       "id": "openmc-dashboard",
