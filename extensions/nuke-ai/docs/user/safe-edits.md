@@ -160,8 +160,9 @@ uniform-per-volume FESTIM sources and can plan a same-mesh checkpoint temperatur
 findings, and `model.py` patch without writing. Apply only the returned proposal id with
 `nuke_festim_applyOpenMcHandoff` after explicit confirmation; it writes `model.py` and a patched `.nuke-festim`
 copy, adopts the returned case state, and offers **Undo**. The preview is read-only and available through MCP; apply
-is never exposed through MCP. A mesh-filtered tally keeps its per-volume mean, and a checkpoint temperature is
-planned only on the case mesh.
+is never exposed through MCP. Uniform per-volume means are the default; a single unstructured mesh-filter tally on a
+Cartesian `MeshFromXDMF` case can use Spatial (same mesh) with an explicit source rate, scale, and unit, and falls
+back to uniform on a structured or mismatched mesh. A checkpoint temperature is planned only on the case mesh.
 
 ## Project creation and Python export
 
