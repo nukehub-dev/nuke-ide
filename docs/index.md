@@ -9,6 +9,7 @@ NukeIDE is an open-source Integrated Development Environment (IDE) for nuclear s
 | Guide                                 | What it covers                                                    |
 | ------------------------------------- | ----------------------------------------------------------------- |
 | [Getting Started](getting-started.md) | Clone, install, and launch the browser or desktop app             |
+| [AI Workflows](ai-workflows.md)       | Ask AI, previews, grouped review, confirmation, undo, and limits  |
 | [Installation](installation.md)       | Prerequisites, Python environments, Docker, and production builds |
 | [Extensions](extensions.md)           | What ships in the IDE and how to add an extension                 |
 | [Architecture](architecture.md)       | Repository layout, Theia integration, and Python backends         |

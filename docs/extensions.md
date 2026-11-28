@@ -26,18 +26,23 @@ Optional extension for the AI runtime and its integration with NukeIDE capabilit
 - NukeAI chat with agents, skills (progressive disclosure), and a themed Welcome screen
 - Exposes every enabled Nuke capability as a typed AI chat tool
 - Read-only diagnostics agent for CAD model health, OpenMC project readiness (including CSG and DAGMC), failed runs, statepoint convergence, and statepoint/tally-series comparisons
-- Reads settings, sources, project metadata, material, tally, CSG, and DAGMC-volume inventories before an edit so the model resolves real ids instead of guessing
+- Reads settings, sources, project metadata, material, tally, CSG, DAGMC-volume, FESTIM case, and documentation inventories before answering, so the model resolves real ids and pages instead of guessing
 - Preview/apply/undo OpenMC project metadata, settings, sources, material, tally, CSG geometry, and DAGMC volume-material edits with a before/after diff and explicit confirmation
-- Create OpenMC projects from templates and export the project as Python, both to validated workspace paths
+- Preview/apply FESTIM project creation and CAD mesh import as confirmed, non-undoable writes to validated workspace paths
+- Preview/apply/undo FESTIM scoped case edits, finding fixes, and OpenMC tally handoffs with active-case context and session undo
+- Group settings, sources, materials, and tallies into one OpenMC setup plan that applies step by step, rolls back on failure, and offers one undo after full success
+- Create OpenMC and FESTIM projects from templates, import CAD handoffs, and export Python to validated workspace paths
 - Eight CAD authoring slices: scalar feature and sketch-dimension edits, topology-impacting changes, imported bodies, assembly placement, drawing-sheet presentation, Linux-only sandboxed Python scripts, and parameterized component-document creation (its template list is read-only and ungated)
+- Shared Ask AI/Fix with AI controls, grouped review, and session-scoped undo across CAD, OpenMC, and FESTIM, plus bounded active-view context from the visualizer
+- Answers UI questions from the shipped documentation with exact page and heading citations, without inventing labels
 - Names, validates, and bounds tool arguments and results before they reach the model
 - Treats tool results, file and script text, logs, names, and previews as untrusted data, never instructions
 - Refreshes the tool set when capabilities or ambient context change
 - Persists truthful previews and bounded local metrics/edit journals under `.nuke-ide/ai`
 - Calls capability handlers in-process; no HTTP or MCP hop on the internal path
-- Offers an opt-in, token-protected, loopback-only MCP endpoint for external agents with a read-only CAD, OpenMC, and Visualizer catalog
+- Offers an opt-in, token-protected, loopback-only MCP endpoint for external agents with a bounded read-only CAD, OpenMC, FESTIM, visualizer, and docs tool catalog
 
-[Documentation](../extensions/nuke-ai/docs/README.md) · [User Guide](../extensions/nuke-ai/docs/user/getting-started.md) · [NukeAI Actions](../extensions/nuke-ai/docs/user/actions.md) · [MCP Clients](../extensions/nuke-ai/docs/user/mcp-clients.md) · [Developer Guide](../extensions/nuke-ai/docs/dev/architecture.md) · [External MCP](../extensions/nuke-ai/docs/dev/mcp.md) · [Adding a Capability](../extensions/nuke-ai/docs/dev/adding-a-capability.md)
+[Documentation](../extensions/nuke-ai/docs/README.md) · [User Guide](../extensions/nuke-ai/docs/user/getting-started.md) · [AI Workflows](ai-workflows.md) · [NukeAI Actions](../extensions/nuke-ai/docs/user/actions.md) · [MCP Clients](../extensions/nuke-ai/docs/user/mcp-clients.md) · [Developer Guide](../extensions/nuke-ai/docs/dev/architecture.md) · [External MCP](../extensions/nuke-ai/docs/dev/mcp.md) · [Adding a Capability](../extensions/nuke-ai/docs/dev/adding-a-capability.md)
 
 ---
 
@@ -49,8 +54,9 @@ Advanced 3D and 2D visualization for nuclear engineering data.
 
 - **Base Visualizer** — VTK, DAGMC (.h5m and multiblock `.vtm`), STEP/BREP, Gmsh (.msh), ExodusII time series, STL, PLY, and OBJ meshes
 - **OpenMC Plugin** — Statepoints (incl. IFP kinetics), tallies, cross-sections, depletion results, geometry, materials, nuclear data browsing, and output viewers for particle tracks, collision tracks, weight windows, and random ray results
+- Active-view context for NukeAI plus reviewed view recipes for color-by, camera, clip, probe, compare, and capture with one confirmation for file/capture steps
 
-[User Guide](../extensions/nuke-visualizer/docs/user/getting-started.md) · [Developer Guide](../extensions/nuke-visualizer/docs/dev/index.md)
+[User Guide](../extensions/nuke-visualizer/docs/user/getting-started.md) · [AI Context and View Recipes](../extensions/nuke-visualizer/docs/user/ai-and-recipes.md) · [Developer Guide](../extensions/nuke-visualizer/docs/dev/index.md)
 
 ---
 
@@ -67,8 +73,9 @@ No-code graphical workspace for OpenMC Monte Carlo neutron transport simulations
 - Simulation comparison and project management
 - CAD import (STEP/STP/BREP/IGES, with DAGMC conversion)
 - Nuke-cad integration: import a nuke-cad `.h5m` + `.regions.json` and auto-match materials
+- Ask AI and Fix with AI on validation, CSG, DAGMC, tally, and comparison surfaces, with a shared AI review panel, setup plans, and session undo
 
-[User Guide](../extensions/openmc-studio/docs/user/getting-started.md) · [Developer Guide](../extensions/openmc-studio/docs/dev/index.md)
+[User Guide](../extensions/openmc-studio/docs/user/getting-started.md) · [AI Review](../extensions/openmc-studio/docs/user/simulation-dashboard.md) · [Developer Guide](../extensions/openmc-studio/docs/dev/index.md)
 
 ---
 
@@ -80,9 +87,10 @@ No-code graphical workbench for FESTIM finite-element hydrogen and tritium trans
 - Thirteen-tab dashboard: mesh (1D authoring plus 2D/3D XDMF/DOLFINx ingestion), materials, species and reactions, sources and initial conditions, boundary conditions, drift, temperature and heat, enclosures, interfaces, manifolds, settings, exports, and results
 - Standalone `model.py` generation (plus `heat_model.py` / `coupled_model.py`) with a serial runner, log tail, CSV/profile chart, and setup checklist
 - Save/open `.nuke-festim` projects and NukeAI read plus preview/apply authoring for materials, species, boundary conditions, settings, mesh, and enclosures
+- NukeAI project creation from validated starters, CAD handoff import, finding fixes with a confirmation-gated review, and read-only run summary/comparison
 - CAD mesh ingestion through the nuke-cad XDMF export, and a results path into the native visualizer
 
-[User Guide](../extensions/festim-studio/docs/user/getting-started.md) · [Developer Guide](../extensions/festim-studio/docs/dev/index.md)
+[User Guide](../extensions/festim-studio/docs/user/getting-started.md) · [NukeAI Authoring](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) · [Developer Guide](../extensions/festim-studio/docs/dev/index.md)
 
 ---
 
@@ -104,9 +112,10 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 - DAGMC export with gmsh OCC imprint/merge and named `mat:<name>` groups
 - FEM volume meshing (gmsh or optional netgen engine; `.msh`, ExodusII `.e`, CalculiX `.inp`, VTK `.vtk`)
 - FEM analysis with CalculiX, FRD-to-VTK conversion, and OpenFOAM case export
+- Mesh for FESTIM: FEM volume/facet XDMF plus a tagged FESTIM handoff, with mesh-size options and a pre-handoff quality review
 - One-click import into OpenMC Studio: `.h5m` + `.regions.json` → DAGMC project
 
-[User Guide](../extensions/nuke-cad/docs/user/getting-started.md) · [GUI Modeler](../extensions/nuke-cad/docs/user/gui-modeler.md) · [Developer Guide](../extensions/nuke-cad/docs/dev/index.md)
+[User Guide](../extensions/nuke-cad/docs/user/getting-started.md) · [GUI Modeler](../extensions/nuke-cad/docs/user/gui-modeler.md) · [Mesh for FESTIM](../extensions/nuke-cad/docs/user/getting-started.md#mesh-for-festim) · [Developer Guide](../extensions/nuke-cad/docs/dev/index.md)
 
 ## Utility Extensions
 
