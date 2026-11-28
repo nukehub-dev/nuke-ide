@@ -107,8 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: UFL and Python expression fields span the form width, grow with their content, and show a valid example when empty
 - festim-studio: MPI runs fold per-rank derived CSV rows into one canonical profile even when the writer emits a single header
 - festim-studio: heat and coupled model generation no longer sends PETSc options to the heat problem
+- festim-studio: the run log header shows the active run phase and names the generated script without an absolute path
+- festim-studio: the one-run comparison card keeps spacing below the recorded-run row
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
+- nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON

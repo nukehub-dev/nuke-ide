@@ -94,6 +94,16 @@ export interface ParseRunProgressOptions {
 }
 
 /** Maximum log tail scanned for progress, so a very large log stays cheap. */
+/** Display a generated script by file name; the project owns the absolute path. */
+export function generatedModelLogName(modelPyPath: string | undefined): string {
+    const trimmed = modelPyPath?.trim();
+    if (trimmed === undefined || trimmed.length === 0) {
+        return 'model.py';
+    }
+    const name = trimmed.replace(/\\/g, '/').split('/').pop();
+    return name !== undefined && name.length > 0 ? name : 'model.py';
+}
+
 export const RUN_PROGRESS_SCAN_LIMIT = 20000;
 
 /** Numeric token that refuses to consume a malformed exponent prefix. */

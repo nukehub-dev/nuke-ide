@@ -30,9 +30,20 @@ import {
     RUN_PROGRESS_SCAN_LIMIT,
     bestRunProgressFraction,
     findFirstErrorLineIndex,
+    generatedModelLogName,
     isRunLogErrorLine,
     parseRunProgress
 } from './run-progress';
+
+describe('generatedModelLogName', () => {
+    it('shows only the generated script name', () => {
+        expect(generatedModelLogName('/tmp/opencode/nukeide-demo/model.py')).toBe('model.py');
+        expect(generatedModelLogName('C:\\workspace\\model.py')).toBe('model.py');
+        expect(generatedModelLogName('model.py')).toBe('model.py');
+        expect(generatedModelLogName(undefined)).toBe('model.py');
+        expect(generatedModelLogName('  ')).toBe('model.py');
+    });
+});
 
 describe('parseRunProgress step and time', () => {
     it('parses step and simulated time lines', () => {

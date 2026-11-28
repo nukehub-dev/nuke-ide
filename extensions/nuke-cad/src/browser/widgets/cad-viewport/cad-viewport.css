@@ -2439,7 +2439,8 @@
     gap: 8px;
 }
 
-.nuke-form-row-control input.cad-mesh-for-festim-input {
+.cad-mesh-for-festim-dialog input.cad-mesh-for-festim-input {
+    box-sizing: border-box;
     width: 100%;
     padding: 4px 6px;
     border: 1px solid var(--theia-input-border);
@@ -2448,7 +2449,7 @@
     color: var(--theia-input-foreground);
 }
 
-.nuke-form-row-control input.cad-mesh-for-festim-input:focus {
+.cad-mesh-for-festim-dialog input.cad-mesh-for-festim-input:focus {
     outline: 1px solid var(--theia-focusBorder);
 }
 

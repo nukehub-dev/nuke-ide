@@ -143,7 +143,13 @@ import { FestimAiReviewPanel } from './ai-review-panel';
 import { FestimAiInsightDialog } from './ai-insight-dialog';
 import type { FestimAiInsightKind } from './ai-review-model';
 import './ai-review.css';
-import { findFirstErrorLineIndex, isRunLogErrorLine, parseRunProgress, type FestimRunProgress } from './run-progress';
+import {
+    findFirstErrorLineIndex,
+    generatedModelLogName,
+    isRunLogErrorLine,
+    parseRunProgress,
+    type FestimRunProgress
+} from './run-progress';
 import {
     FESTIM_MAX_QUEUED_RUNS,
     cancelQueuedRun,
@@ -1147,7 +1153,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 props.messageService.error(failure);
                 return { outcome: 'failed', error: failure };
             }
-            appendLog(generated.modelPyPath !== undefined ? `Generated ${generated.modelPyPath}\n` : 'Generated model.py\n');
+            appendLog(`Generated ${generatedModelLogName(generated.modelPyPath)}\n`);
             if (generated.warnings !== undefined && generated.warnings.length > 0) {
                 appendLog(`Warnings: ${generated.warnings.join('; ')}\n`);
             }
@@ -2863,6 +2869,12 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     <div className="console-header">
                         <h4>
                             <i className="codicon codicon-terminal" aria-hidden="true" /> Run log
+                            {isRunning && (
+                                <span className={`festim-console-phase phase-${runPhase}`} role="status">
+                                    <i className="codicon codicon-sync codicon-spin" aria-hidden="true" />
+                                    {formatRunPhase(runPhase, isValidating)}
+                                </span>
+                            )}
                         </h4>
                         <div className="console-actions">
                             <input

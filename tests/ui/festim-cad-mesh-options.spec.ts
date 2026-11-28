@@ -97,6 +97,30 @@ test.describe('FESTIM mesh options and quality review', () => {
         await expect(options.getByRole('combobox', { name: 'Element order' })).toBeVisible();
         await expect(options.getByLabel('Mesh size for first_wall_tile')).toHaveValue('');
 
+        // Both the global sizes and the per-volume refinement input carry the
+        // active theme, rather than the browser's default input chrome.
+        const themedInputs = await page.evaluate(() => {
+            const style = (label: string): Record<string, string> | undefined => {
+                const input = document.querySelector<HTMLInputElement>(`.cad-mesh-for-festim-dialog input[aria-label="${label}"]`);
+                if (input === null) {
+                    return undefined;
+                }
+                const computed = getComputedStyle(input);
+                return {
+                    background: computed.backgroundColor,
+                    color: computed.color,
+                    border: computed.borderTopColor,
+                    radius: computed.borderTopLeftRadius
+                };
+            };
+            return {
+                target: style('Target size'),
+                refinement: style('Mesh size for first_wall_tile')
+            };
+        });
+        expect(themedInputs.target).toBeDefined();
+        expect(themedInputs.refinement).toEqual(themedInputs.target);
+
         // The range check keeps target inside min/max before any build runs.
         await options.getByLabel('Target size', { exact: true }).fill('6');
         await options.getByLabel('Maximum size', { exact: true }).fill('4');

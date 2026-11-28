@@ -956,6 +956,24 @@
     color: var(--theia-focusBorder);
 }
 
+.festim-dashboard .festim-console-phase {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 999px;
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+}
+
+.festim-dashboard .festim-console-phase .codicon {
+    font-size: 11px;
+    color: var(--theia-focusBorder);
+}
+
 .festim-dashboard .console-actions {
     display: flex;
     gap: 4px;
@@ -2384,7 +2402,7 @@
 .festim-dashboard .festim-run-comparison-empty {
     width: 100%;
     max-width: none;
-    margin: 0;
+    margin: 10px 0 0;
     padding: 10px 12px;
     gap: 4px;
 }
