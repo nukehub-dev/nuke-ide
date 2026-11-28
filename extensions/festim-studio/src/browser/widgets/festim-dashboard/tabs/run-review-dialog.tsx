@@ -447,7 +447,7 @@ export function RunReviewDialog(props: RunReviewDialogProps): React.ReactElement
                                             onClick={props.onRunSerially}
                                             disabled={busy}
                                         >
-                                            <i className="codicon codicon-debug-run" aria-hidden="true" />
+                                            <i className="codicon codicon-debug-start" aria-hidden="true" />
                                             Run serially
                                         </button>
                                     </div>

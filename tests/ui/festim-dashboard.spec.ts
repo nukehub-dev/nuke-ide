@@ -93,6 +93,7 @@ test.describe('festim dashboard', () => {
         const tabCount = await tabs.count();
         expect(tabCount).toBeGreaterThanOrEqual(12);
         await expect(tabs.filter({ hasText: 'Mesh' })).toBeVisible();
+        await expect(tabs.filter({ hasText: 'Mesh' }).locator('i.codicon-festim-mesh')).toBeVisible();
         await expect(tabs.filter({ hasText: 'Results' })).toBeVisible();
 
         // Tabs wrap instead of clipping or introducing an x-scrollbar.

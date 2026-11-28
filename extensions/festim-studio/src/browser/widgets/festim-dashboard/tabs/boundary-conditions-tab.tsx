@@ -180,7 +180,7 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
     return (
         <div className="festim-tab-pane">
             <FestimGuide
-                icon="symbol-miscellaneous"
+                icon="festim-bc"
                 title="How to set boundary conditions"
                 steps={[
                     'Add a condition on each surface that is not a natural no-flux boundary.',
@@ -198,7 +198,7 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
                 </p>
                 {state.boundaryConditions.length === 0 && (
                     <NukeEmptyState
-                        icon="symbol-miscellaneous"
+                        icon="festim-bc"
                         title="No boundary condition"
                         message="Add one of the eight boundary-condition classes. Untagged boundaries are no-flux (zero flux)."
                         hint="Fixed concentration sets c; fixed temperature sets T; particle and heat fluxes set -D grad(c).n and -lambda grad(T).n."
@@ -213,7 +213,7 @@ export function BoundaryConditionsTab(props: BoundaryConditionsTabProps): React.
                     const symmetry = isSymmetrySurfaceRole(selectedRole);
                     return (
                         <div className="festim-path-anchor" key={entry.id} data-festim-path={`boundaryConditions.${entry.id}`}>
-                            <NukeSection title={`BC ${entry.id}`} icon="symbol-miscellaneous">
+                            <NukeSection title={`BC ${entry.id}`} icon="festim-bc">
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">{entry.kind}</span>
                                     <Tooltip content={`Remove boundary condition ${entry.id}.`} position="bottom">

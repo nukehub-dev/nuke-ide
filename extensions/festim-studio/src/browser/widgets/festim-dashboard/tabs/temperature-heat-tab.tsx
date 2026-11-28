@@ -236,7 +236,7 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
         <div className="festim-tab-pane">
             {/* Guide banner (OpenMC Tally Configuration pattern): pick one temperature route. */}
             <div className="festim-info-banner">
-                <i className="codicon codicon-thermometer" aria-hidden="true" />
+                <i className="codicon codicon-festim-temperature" aria-hidden="true" />
                 <div>
                     <strong>Temperature & heat</strong>
                     <p>
@@ -433,7 +433,7 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                 </p>
                 {heatProblem !== undefined && (
                     <NukeEmptyState
-                        icon="thermometer"
+                        icon="festim-heat"
                         title="Steady handoff ready"
                         message="The heat solution hands off to the hydrogen temperature on the same mesh when the heat problem is enabled."
                         hint="Non-matching meshes require the coupled transient path below (nmm_interpolate)."

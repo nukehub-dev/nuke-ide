@@ -164,7 +164,7 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
     return (
         <div className="festim-tab-pane">
             <FestimGuide
-                icon="source"
+                icon="festim-source"
                 title="How to add sources and initial conditions"
                 steps={[
                     'Add a particle source for volumetric implantation or generation, or a heat source for thermal loading.',
@@ -192,7 +192,7 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
             <NukePanel title="Particle sources">
                 {state.sources.filter((entry) => entry.kind === 'particle').length === 0 && (
                     <NukeEmptyState
-                        icon="source"
+                        icon="festim-source"
                         title="No particle source"
                         message="Add a constant, implantation, expression, or species-dependent source (particles/m^3/s)."
                     />
@@ -203,7 +203,7 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                         const valueKind = particleValueKindOf(source);
                         return (
                             <div className="festim-path-anchor" key={source.id} data-festim-path={`sources.${source.id}`}>
-                                <NukeSection title={`Source ${source.id}`} icon="source">
+                                <NukeSection title={`Source ${source.id}`} icon="festim-source">
                                     <div className="festim-card-header">
                                         <span className="festim-card-title">Particle source</span>
                                         <Tooltip content={`Remove source ${source.id}.`} position="bottom">
@@ -417,7 +417,7 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
             <NukePanel title="Heat sources">
                 {state.sources.filter((entry) => entry.kind === 'heat').length === 0 && (
                     <NukeEmptyState
-                        icon="flame"
+                        icon="festim-heat"
                         title="No heat source"
                         message="Add a volumetric heat source (W/m^3). Temperature-dependent values are rejected."
                     />
@@ -433,7 +433,7 @@ export function SourcesIcsTab(props: SourcesIcsTabProps): React.ReactElement {
                                 : undefined;
                         return (
                             <div className="festim-path-anchor" key={source.id} data-festim-path={`sources.${source.id}`}>
-                                <NukeSection title={`Heat source ${source.id}`} icon="flame">
+                                <NukeSection title={`Heat source ${source.id}`} icon="festim-heat">
                                     <div className="festim-card-header">
                                         <span className="festim-card-title">Heat source</span>
                                         <Tooltip content={`Remove heat source ${source.id}.`} position="bottom">

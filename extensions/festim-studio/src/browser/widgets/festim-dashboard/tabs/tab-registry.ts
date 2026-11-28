@@ -105,7 +105,7 @@ export class FestimDashboardTabRegistry {
 
 /** Static tab metadata for the dashboard (source of truth for order, labels, icons). */
 export const FESTIM_DASHBOARD_TABS = [
-    { id: 'mesh', label: 'Mesh', icon: 'grid', order: 0 },
+    { id: 'mesh', label: 'Mesh', icon: 'festim-mesh', order: 0 },
     { id: 'materials', label: 'Materials', icon: 'festim-material', order: 1 },
     { id: 'species-reactions', label: 'Species & Reactions', icon: 'festim-species', order: 2 },
     { id: 'sources-ics', label: 'Sources & ICs', icon: 'festim-source', order: 3 },

@@ -156,7 +156,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
         <div className="festim-tab-pane">
             <ProblemFamilyNotice state={state} onChange={props.onChange} />
             <FestimGuide
-                icon="symbol-structure"
+                icon="festim-manifold"
                 title="How to add manifolds"
                 steps={[
                     'Add a codim-1 manifold volume for tangential transport on an interface or grain boundary.',
@@ -234,7 +234,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                 </div>
                 {manifolds.length === 0 && (
                     <NukeEmptyState
-                        icon="symbol-structure"
+                        icon="festim-manifold"
                         title="No manifold"
                         message="Add a codim-1 manifold volume to carry tangential transport, then optionally a codim-2 boundary."
                         hint="Manifolds live in the facet tag namespace and need facet-unique ids."
@@ -250,7 +250,7 @@ export function ManifoldsTab(props: ManifoldsTabProps): React.ReactElement {
                     const placement = readPlacement(entry);
                     return (
                         <div className="festim-path-anchor" key={entry.id} data-festim-path={`subdomains.${entry.id}`}>
-                            <NukeSection title={`Manifold ${entry.id}`} icon="symbol-structure">
+                            <NukeSection title={`Manifold ${entry.id}`} icon="festim-manifold">
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">
                                         {entry.kind === 'volume' ? 'VolumeSubdomain' : 'SurfaceSubdomain'} {entry.id}

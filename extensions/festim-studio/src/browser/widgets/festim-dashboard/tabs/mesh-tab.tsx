@@ -733,7 +733,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
     return (
         <div className="festim-tab-pane">
             <FestimGuide
-                icon="grid"
+                icon="festim-mesh"
                 title="How to build the mesh and subdomains"
                 steps={[
                     'Pick Mesh1D for an in-IDE 1D case, or ingest an XDMF pair from nuke-cad for 2D/3D.',
@@ -747,7 +747,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
             </FestimGuide>
             <NukePanel title="Mesh">
                 <div className="festim-path-anchor" data-festim-path={mesh.id !== undefined ? `mesh.${mesh.id}` : 'mesh'}>
-                    <NukeSection title="Mesh source" icon="grid">
+                    <NukeSection title="Mesh source" icon="festim-mesh">
                         <NukeFormRow label="Mesh source" hint="1D vertices, XDMF files, or an external DOLFINx mesh object.">
                             <Tooltip
                                 content="2D/3D meshes arrive as XDMF files or as a DOLFINx mesh built outside the schema."
@@ -820,7 +820,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                 </NukeSection>
 
                 <div className="festim-path-anchor" data-festim-path="mesh.coordinateSystem">
-                    <NukeSection title="Coordinate system" icon="grid">
+                    <NukeSection title="Coordinate system" icon="festim-mesh">
                         <NukeFormRow label="Coordinate system" hint={coordinateSystemHint(mesh.coordinateSystem)}>
                             <Tooltip
                                 content="Spherical is 1D-only; cylindrical is 1D/2D-only. Derived exports integrate with the coordinate-system weight."
@@ -846,7 +846,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                 {meshKind === 'mesh1d' && (
                     <React.Fragment>
                         <div className="festim-path-anchor" data-festim-path="mesh.vertices">
-                            <NukeSection title="Vertices" icon="list">
+                            <NukeSection title="Vertices" icon="festim-mesh">
                                 <p className="festim-hint">
                                     Positions are stored in metres and shown in {unitLabel('length', state.displayUnits)}.
                                 </p>
@@ -965,7 +965,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                         </NukeSection>
 
                         <div className="festim-path-anchor" data-festim-path="mesh.blocks">
-                            <NukeSection title="Disconnected blocks" icon="list">
+                            <NukeSection title="Disconnected blocks" icon="festim-mesh">
                                 {blocksError !== undefined && <p className="festim-error">{blocksError}</p>}
                                 <p className="festim-hint">{DISCONNECTED_BLOCK_GAP_HINT}</p>
                                 {blocks.map((block, blockIndex) => {

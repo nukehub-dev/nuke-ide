@@ -324,7 +324,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
     return (
         <div className="festim-tab-pane">
             <FestimGuide
-                icon="symbol-miscellaneous"
+                icon="festim-species"
                 title="How to build species, traps, and reactions"
                 steps={[
                     'Add one mobile species for each diffusing isotope or atom.',
@@ -339,7 +339,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
             <NukePanel title="Species">
                 {state.species.length === 0 ? (
                     <NukeEmptyState
-                        icon="symbol-miscellaneous"
+                        icon="festim-species"
                         title="No species"
                         message="Add mobile species that diffuse or immobile species that evolve only via reactions."
                         hint="A mobile species diffuses with the material D. An immobile species has no diffusion; reactions and sources drive it."
@@ -449,14 +449,14 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                 </p>
                 {implicitSpecies.length === 0 && (
                     <NukeEmptyState
-                        icon="symbol-miscellaneous"
+                        icon="festim-trap"
                         title="No implicit species"
                         message="Add the implicit species for the empty trap sites."
                     />
                 )}
                 {implicitSpecies.map((entry) => (
                     <div className="festim-path-anchor" key={entry.id} data-festim-path={`implicitSpecies.${entry.id}`}>
-                        <NukeSection title={`Implicit species ${entry.id}`} icon="symbol-miscellaneous">
+                        <NukeSection title={`Implicit species ${entry.id}`} icon="festim-trap">
                             <div className="festim-card-header">
                                 <span className="festim-card-title">{entry.name ?? `Implicit ${entry.id}`}</span>
                                 <Tooltip content={`Remove implicit species ${entry.id}.`} position="bottom">
@@ -542,7 +542,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                 </p>
                 {traps.map((trap) => (
                     <div className="festim-path-anchor" key={trap.id} data-festim-path={`traps.${trap.id}`}>
-                        <NukeSection title={`Trap ${trap.id}`} icon="symbol-miscellaneous">
+                        <NukeSection title={`Trap ${trap.id}`} icon="festim-trap">
                             <div className="festim-card-header">
                                 <span className="festim-card-title">{trap.name ?? `Trap ${trap.id}`}</span>
                                 <Tooltip content={`Remove trap ${trap.id}.`} position="bottom">
@@ -642,7 +642,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
             <NukePanel title="Reactions">
                 {state.reactions.length === 0 && (
                     <NukeEmptyState
-                        icon="symbol-miscellaneous"
+                        icon="festim-reaction"
                         title="No reaction"
                         message="Add an Arrhenius, generic, base, or decay reaction. Reactions expand internally to particle sources."
                         hint="Duplicate reactants mean stoichiometry: listing a species twice squares its rate (for example 2H)."
@@ -657,7 +657,7 @@ export function SpeciesReactionsTab(props: SpeciesReactionsTabProps): React.Reac
                             : [];
                     return (
                         <div className="festim-path-anchor" key={entry.id} data-festim-path={`reactions.${entry.id}`}>
-                            <NukeSection title={`Reaction ${entry.id}`} icon="symbol-miscellaneous">
+                            <NukeSection title={`Reaction ${entry.id}`} icon="festim-reaction">
                                 <div className="festim-card-header">
                                     <span className="festim-card-title">{entry.kind}</span>
                                     <Tooltip content={`Remove reaction ${entry.id}.`} position="bottom">
