@@ -82,8 +82,11 @@ function fakeService(
     const service = {
         onDidChange: Event.None,
         getPendingFindingFixes: () => pending,
+        getPendingScopedChanges: () => [],
         getRecentChanges: () => recent.map((change) => ({ ...change, undoAvailable: false })),
+        applyProposal: apply,
         applyFindingFix: apply,
+        applyScopedChange: apply,
         cancelProposal: cancel,
         undo
     } as unknown as FestimAiReviewService;
@@ -104,7 +107,7 @@ describe('FestimAiReviewPanel', () => {
         const { service, apply, cancel } = fakeService([PENDING]);
         const html = renderToStaticMarkup(<FestimAiReviewPanel service={service} />);
         expect(html).toContain('NukeAI changes');
-        expect(html).toContain('Finding fixes ready to review');
+        expect(html).toContain('Changes ready to review');
         expect(html).toContain('Fix missing-diffusion');
         expect(html).toContain('nuke-change-set-review');
         expect(html).toContain('materials.1');

@@ -54,6 +54,7 @@ export const FESTIM_CREATE_PROJECT_PROMPT_ACTION = 'nuke.festim.createProject';
 export const FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION = 'nuke.festim.create3dFromCad';
 export const FESTIM_SUMMARIZE_RUN_PROMPT_ACTION = 'nuke.festim.summarizeRun';
 export const FESTIM_COMPARE_RUNS_PROMPT_ACTION = 'nuke.festim.compareRuns';
+export const FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION = 'nuke.festim.previewRunPlan';
 
 /** Longest case or focus path copied into a prompt. */
 const MAX_PROMPT_PATH = 512;
@@ -172,19 +173,20 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
     {
         id: FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
         title: 'Create a 3D case from CAD',
-        description: 'Mesh the active CAD document for FESTIM, then import its handoff as a tagged 3D project.',
+        description: 'Mesh a saved CAD document and create its tagged 3D FESTIM project through one confirmed capability.',
         icon: 'hubot',
         group: 'Create',
         order: 20,
-        requiredContext: ['workspaceRoots', 'activeCadDocument'],
+        requiredContext: ['workspaceRoots'],
         prompt: () =>
             promptLines([
                 'Help me create a 3D FESTIM case from the active CAD document.',
-                'This is two explicit steps, not one atomic cross-extension action.',
-                "Step 1: run nuke-cad's Mesh for FESTIM command `nuke.cad.meshForFestim` on the active CAD document. It writes the FEM volume/facet XDMF pair and a .festim-mesh.json handoff next to the workspace CAD source. Confirm the CAD document is saved first.",
-                'Step 2: call nuke_festim_importCadMesh with that handoff or manifest and an optional .nuke-festim project path. Review the returned scaffold warnings, then assign materials and boundary conditions.',
-                'Tell me when you need me to run the CAD command myself; do not claim the two steps are atomic, never rewrite the CAD document, and never run a shell mesher.',
-                'Both writes need my explicit confirmation. If either step fails, report which step failed and leave the other surface untouched.',
+                "Prefer the single confirmed capability nuke_festim_createProjectFromCad. It has two internal steps: it runs nuke-cad's Mesh for FESTIM on the saved CAD document, then builds, saves, and adopts the tagged FESTIM scaffold.",
+                'If no saved CAD document is active, ask me for its .nuke-cad path or to save and focus it in nuke-cad before calling the capability.',
+                'Ask me for the target .nuke-festim path, the project name, and any mesh options (sizes, element order, per-volume refinement) before calling it. The CAD document must be saved; pass saveDirty: true only when I explicitly agree to save a dirty saved CAD document. Never open a save dialog.',
+                'Do not claim the two internal steps are atomic. If the mesh step fails, no FESTIM project is created. If the mesh and handoff succeed but the project save fails, report the written mesh and handoff paths and say plainly that no project was adopted and the previous project is unchanged.',
+                'If CAD meshing is unavailable in this build, fall back to two explicit steps: run nuke.cad.meshForFestim on the saved CAD document, then call nuke_festim_importCadMesh with the returned handoff or manifest path.',
+                'Review the returned scaffold warnings, then assign materials and boundary conditions. Never rewrite the CAD document, run a shell mesher, or author raw model.py.',
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Create a 3D FESTIM case from CAD'
@@ -226,6 +228,29 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Compare FESTIM runs'
+    },
+    {
+        id: FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION,
+        title: 'Preview a run or sweep plan',
+        description:
+            'Plan a local run or bounded scalar sweep and show the environment, guards, and artifact directory before anything starts.',
+        icon: 'hubot',
+        group: 'Run',
+        order: 30,
+        requiredContext: ['hasFestimCase'],
+        requiredCapabilities: ['nuke.festim.previewRunPlan'],
+        prompt: (context) =>
+            promptLines([
+                'Help me preview a FESTIM run or sweep plan before anything starts.',
+                caseHint(context),
+                'Ask me for the process count (1-128), optional MPI hosts, and whether to save the case first. For a sweep, ask for one supported path (finalTime, atol, rtol, temperature, or bcValue), one to eight distinct values, optional labels, and the target id for a bcValue sweep.',
+                'Call nuke_festim_previewRunPlan with those choices and no raw model.py, shell, or mpirun arguments.',
+                'Report the returned changeSet, environment readiness, blockers, warnings, sweep labels, and artifact directory. Do not claim the plan ran or creates files during preview.',
+                'Do not start anything until I explicitly confirm. After I confirm, call nuke_festim_applyRunPlan with the same plan; it re-checks the environment and guards and queues through Results.',
+                'Say plainly that the run is visible and cancellable in Results, is never undoable, and that a refusal leaves nothing queued.',
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Preview a FESTIM run plan'
     }
 ];
 

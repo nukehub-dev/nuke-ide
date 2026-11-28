@@ -320,8 +320,13 @@ describe('toolLabel', () => {
         expect(toolLabel('nuke_viz_openStatepoint')).toBe('Open statepoint');
         expect(toolLabel('nuke_viz_captureView')).toBe('Viewport capture');
         expect(toolLabel('nuke_festim_createProject')).toBe('FESTIM project created');
+        expect(toolLabel('nuke_festim_createProjectFromCad')).toBe('FESTIM project from CAD');
         expect(toolLabel('nuke_festim_importCadMesh')).toBe('FESTIM CAD import');
         expect(toolLabel('nuke_festim_summarizeCase')).toBe('FESTIM case summary');
+        expect(toolLabel('nuke_festim_previewScopedChange')).toBe('FESTIM scoped-change preview');
+        expect(toolLabel('nuke_festim_applyScopedChange')).toBe('FESTIM scoped change applied');
+        expect(toolLabel('nuke_festim_previewRunPlan')).toBe('FESTIM run plan preview');
+        expect(toolLabel('nuke_festim_applyRunPlan')).toBe('FESTIM run plan started');
         expect(toolLabel('nuke_docs_search')).toBe('Docs search');
         expect(toolLabel('nuke_docs_read')).toBe('Docs page');
     });

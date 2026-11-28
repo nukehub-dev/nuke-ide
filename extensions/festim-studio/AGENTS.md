@@ -121,6 +121,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   tail for step/time/dt/Newton/residual/elapsed/ETA, queues up to eight sequential local runs, and plans bounded scalar
   sweeps with per-run folders. Queue state is in-memory; Results stays mounted while rows exist, and no new solver RPC
   or remote execution is introduced. See `docs/dev/state-model.md`.
+- Run plans (`capabilities/festim-run-plan.ts`, `festim-run-plan-capabilities.ts`): `nuke.festim.previewRunPlan` is a
+  read-only case/environment/guard/sweep preview with a `changeSet` but no writes. `nuke.festim.applyRunPlan` is a
+  confirmed execute, never MCP or undoable, that re-checks and enqueues through Results so the run is visible and
+  cancellable there; `nuke.festim.runPlan` only opens Results with the plan. See `docs/dev/ai-capabilities.md`.
 - Solver settings (`src/common/festim-state-schema.ts`): additive fields keep the frozen version. `petscOptions` keeps the
   curated slice and refuses SNES keys. `FESTIM_PETSC_PRESETS` (`default`, `3d-amg`, `coupled-fieldsplit`) writes
   `petscOptions` from the Settings pick; `festimPetscPresetOptions`/`matchFestimPetscPreset` keep custom JSON intact, and both
@@ -248,18 +252,24 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `isclose` with the single-bare-claims-all fallback, `regionLinks` sorted-selector audit with CAD role display, disconnected `Mesh1D`
   blocks with gap-coupling pointer); `coordinate_system` and mesh dimension on every mesh kind. Panel-width container queries collapse
   tab and action labels to icon-only (tooltips keep labels).
-- Scoped AI authoring (`nuke.festim.preview*Change`/`apply*Change` plus the generic `previewFestimChange`/`applyFestimChange`)
-  stores `FestimChangeProposalService` proposals (materials, species, boundaryConditions, settings, mesh, enclosures),
-  validates with `validateFestimState` over the candidate, rejects stale snapshots and cross-domain proposals, applies only the
-  scoped slice via `setState()`, and registers scoped undo via `NukeUndoService`. The model never authors raw `model.py`/shell.
-  Finding fixes use `suggestFindingFix`/`applyFindingFix` with the same scope/stale/undo path; `explainFinding`, `summarizeRun`,
-  and `compareRuns` are read-only. Finding-fix previews and insights are MCP-read-only; apply is never MCP. See `docs/dev/ai-capabilities.md`.
+- Scoped AI authoring (`nuke.festim.preview*Change`/`apply*Change` plus the generic `previewFestimChange`/`applyFestimChange`
+  and `previewScopedChange`/`applyScopedChange` pairs) stores `FestimChangeProposalService` proposals for the original six scopes
+  (materials, species, boundaryConditions, settings, mesh, enclosures) and the adapter-owned scopes (sources, initialConditions,
+  temperature, heatProblem, coupledProblem, driftTerms, interfaces, manifolds, exports). `festim-scope-adapters.ts` owns one
+  read/write/build adapter per added scope; previews validate with `validateFestimState` over the candidate, reject stale
+  snapshots and cross-domain proposals, applies write only the scoped slice via `setState()`, and register scoped undo via
+  `NukeUndoService`. The legacy generic pair refuses the added scopes, and manifolds never create subdomains. The model never
+  authors raw `model.py`/shell. Finding fixes use `suggestFindingFix`/`applyFindingFix` with the same scope/stale/undo path;
+  `explainFinding`, `summarizeRun`, and `compareRuns` are read-only. Finding-fix previews and insights are MCP-read-only;
+  apply is never MCP. See `docs/dev/ai-capabilities.md`.
 - Results AI review (`FestimAiReviewService`, `ai-review-panel.tsx`, `ai-insight-dialog.tsx`): a FESTIM adapter over
-  nuke-essentials `NukeChangeSetReview`; pending finding fixes keep confirmation-gated Apply, non-writing Cancel, and
-  in-session undo. Fix with AI prefers `NUKE_AI_PROMPT_COMMAND` with the deprecated FESTIM alias fallback. See `docs/dev/ai-capabilities.md`.
+  nuke-essentials `NukeChangeSetReview`; pending finding fixes and generic scoped-change previews keep confirmation-gated Apply,
+  non-writing Cancel, and in-session undo. Apply routes by proposal kind. Fix with AI prefers `NUKE_AI_PROMPT_COMMAND` with the
+  deprecated FESTIM alias fallback. See `docs/dev/ai-capabilities.md`.
 - Prompt actions (`src/browser/capabilities/festim-prompt-actions.ts`) register the FESTIM fix/explain/run/create actions
-  with context and capability requirements and no command target; `FestimAiReviewService` resolves and executes only the
-  neutral chat command, and the dashboard renders shared `NukeAskAiButton`/`NukeAskAiMenu` controls. See `docs/dev/ai-capabilities.md`.
+  (including **Preview a run or sweep plan**) with context and capability requirements and no command target;
+  `FestimAiReviewService` resolves and executes only the neutral chat command, and the dashboard renders shared
+  `NukeAskAiButton`/`NukeAskAiMenu` controls. See `docs/dev/ai-capabilities.md`.
 - UI context (`FestimUiContextService`, `FestimContextContribution`) publishes `activeExtension`, `activeDocument`, tab,
   path, bounded selection, run, and validation state. Unsaved projects omit `activeDocument` (the neutral shape needs a
   path) while still reporting `hasFestimCase`. See `docs/dev/ai-capabilities.md`.
@@ -275,6 +285,9 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   and adopts only after `{ success: true }`; `nuke.festim.importCadMesh` (same id as the neutral command in a separate
   registry) imports a handoff or manifest as a saved project or an unsaved scaffold. Both are confirmed writes, never
   undoable or MCP. Shared path/materialization/adoption helpers live in `src/browser/festim-project-support.ts`.
+- `nuke.festim.createProjectFromCad` (confirmed write) calls `nuke.cad.meshForFestim` by command id, then builds/saves/adopts
+  the scaffold. Mesh failure creates nothing; a save failure after the mesh reports the written handoff and keeps the previous
+  project. It refuses a dirty project and a dirty focused CAD document unless `saveDirty`; never atomic, undoable, or MCP.
 
 ## Work Guidance
 

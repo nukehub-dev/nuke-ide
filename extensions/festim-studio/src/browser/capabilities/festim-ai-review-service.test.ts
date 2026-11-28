@@ -42,7 +42,12 @@ import type { NukeUndoEntry, NukeUndoService } from 'nuke-core/lib/browser/capab
 import { FestimAiReviewService } from './festim-ai-review-service';
 import { FestimAiChangeHistory } from './festim-ai-change-history';
 import { FestimChangeProposalService } from './festim-change-proposal-service';
-import { FESTIM_PROMPT_ACTIONS, FESTIM_MAKE_RUNNABLE_PROMPT_ACTION, FESTIM_CREATE_PROJECT_PROMPT_ACTION } from './festim-prompt-actions';
+import {
+    FESTIM_PROMPT_ACTIONS,
+    FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,
+    FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
+    FESTIM_CREATE_PROJECT_PROMPT_ACTION
+} from './festim-prompt-actions';
 import type { FestimStateManager } from '../festim-state-manager';
 
 class FakeUndoService implements NukeUndoService {
@@ -290,6 +295,7 @@ describe('FestimAiReviewService', () => {
         const actions = await service.getAskAiActions();
         expect(actions.map((action) => action.id)).toEqual([
             FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
             'nuke.festim.explainFinding',
             'nuke.festim.fixFinding',
             'nuke.festim.makeRunnable',
@@ -311,20 +317,27 @@ describe('FestimAiReviewService', () => {
         expect((commands.recorded.at(-1)?.args as { prompt: string }).prompt).toContain('nuke_festim_previewFestimChange');
     });
 
-    it('gates read actions on their capabilities and the CAD action on context', async () => {
+    it('gates read actions on their capabilities without hiding the workspace-scoped create actions', async () => {
         const { service, registry } = harness();
-        expect((await service.getAskAiActions()).map((action) => action.id)).toEqual([FESTIM_CREATE_PROJECT_PROMPT_ACTION]);
+        expect((await service.getAskAiActions()).map((action) => action.id)).toEqual([
+            FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION
+        ]);
 
         registry.register(capability('nuke.festim.summarizeRun', async () => ({ ok: true })));
         expect((await service.getAskAiActions()).map((action) => action.id)).toEqual([
             FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
             'nuke.festim.summarizeRun'
         ]);
 
         registry.register(capability('nuke.festim.importCadMesh', async () => ({ ok: true })));
-        const stillMissingContext = await service.getAskAiActions();
-        expect(stillMissingContext.map((action) => action.id)).toEqual([FESTIM_CREATE_PROJECT_PROMPT_ACTION, 'nuke.festim.summarizeRun']);
-        expect(stillMissingContext.map((action) => action.id)).not.toContain('nuke.festim.create3dFromCad');
+        const actions = await service.getAskAiActions();
+        expect(actions.map((action) => action.id)).toEqual([
+            FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+            FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
+            'nuke.festim.summarizeRun'
+        ]);
     });
 
     it('resolves the CAD creation action when an active CAD document is present', async () => {
@@ -354,6 +367,40 @@ describe('FestimAiReviewService', () => {
         expect(summary).toHaveBeenCalledWith({ runId: 2 }, expect.anything());
         await service.compareRuns({ baselineRunId: 1, candidateRunId: 2 });
         expect(compare).toHaveBeenCalledWith({ baselineRunId: 1, candidateRunId: 2 }, expect.anything());
+    });
+
+    it('lists pending scoped-change proposals and applies them through the generic capability', async () => {
+        const { service, proposals, registry } = harness();
+        const scoped = proposals.create({
+            scope: 'sources',
+            summary: 'Update source value',
+            changes: [{ path: 'sources.1', label: 'Update source implant', kind: 'update', before: { value: 1 }, after: { value: 2 } }],
+            before: [{ id: 1, kind: 'particle', value: 1 }],
+            after: [{ id: 1, kind: 'particle', value: 2 }]
+        });
+        const legacy = proposals.create({
+            scope: 'settings',
+            summary: 'Legacy settings',
+            changes: [{ path: 'settings.atol', label: 'atol', kind: 'update', before: 1, after: 2 }],
+            before: { atol: 1 },
+            after: { atol: 2 }
+        });
+        const fixId = findingFixProposal(proposals);
+        expect(service.getPendingFindingFixes().map((proposal) => proposal.id)).toEqual([fixId]);
+        expect(service.getPendingScopedChanges().map((proposal) => proposal.id)).toEqual([scoped.id]);
+        expect(service.getPendingScopedChanges().map((proposal) => proposal.id)).not.toContain(legacy.id);
+
+        const apply = vi.fn(async (input: unknown): Promise<NukeCapabilityResult> => {
+            expect(input).toEqual({ proposalId: scoped.id });
+            return { ok: true, undoToken: 'undo-scoped' };
+        });
+        registry.register(capability('nuke.festim.applyScopedChange', apply));
+        const result = await service.applyProposal(service.getPendingScopedChanges()[0]);
+        expect(result.ok).toBe(true);
+        expect(apply).toHaveBeenCalledTimes(1);
+        expect(service.getRecentChanges()).toEqual([
+            expect.objectContaining({ token: 'undo-scoped', title: 'Update source value', proposalId: scoped.id })
+        ]);
     });
 
     it('applies through the capability, records the undo token, and undoes it', async () => {

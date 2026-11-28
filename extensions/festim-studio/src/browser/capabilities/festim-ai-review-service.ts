@@ -70,7 +70,7 @@ import {
 import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { FestimStateManager } from '../festim-state-manager';
 import type { FestimChangeProposal } from './festim-change-proposal-service';
-import { FestimChangeProposalService } from './festim-change-proposal-service';
+import { FestimChangeProposalService, isFestimScopedChangeScope } from './festim-change-proposal-service';
 import type { FestimReviewFinding } from './festim-ai-prompts';
 import { FestimAiChangeHistory, type FestimAppliedAiChangeInput, type FestimRecentAiChange } from './festim-ai-change-history';
 import { suggestFestimAskAiActions, type FestimAskAiSuggestion, type FestimAskAiSuggestionInput } from './festim-prompt-actions';
@@ -150,6 +150,11 @@ export class FestimAiReviewService implements Disposable {
             }
             return proposal.provenance.casePath === activeCase;
         });
+    }
+
+    /** Pending generic scoped-change proposals for the adapter-owned scopes. */
+    getPendingScopedChanges(): readonly FestimChangeProposal[] {
+        return this.proposals.all().filter((proposal) => proposal.kind === 'scoped-change' && isFestimScopedChangeScope(proposal.scope));
     }
 
     /** Applied finding fixes from this session, newest first. */
@@ -363,6 +368,28 @@ export class FestimAiReviewService implements Disposable {
             this.recordAppliedChange({ token: result.undoToken, title: proposal.summary, proposalId: proposal.id });
         }
         return result;
+    }
+
+    /**
+     * Apply a pending generic scoped-change preview through the matching
+     * capability. The caller is responsible for showing an explicit
+     * confirmation first.
+     */
+    async applyScopedChange(proposalId: string): Promise<NukeCapabilityResult> {
+        const proposal = this.proposals.get(proposalId);
+        if (!proposal || proposal.kind !== 'scoped-change' || !isFestimScopedChangeScope(proposal.scope)) {
+            return { ok: false, message: 'This scoped-change preview is missing or has expired. Preview the change again.' };
+        }
+        const result = await this.invokeCapability('nuke.festim.applyScopedChange', { proposalId });
+        if (result.ok && result.undoToken !== undefined) {
+            this.recordAppliedChange({ token: result.undoToken, title: proposal.summary, proposalId: proposal.id });
+        }
+        return result;
+    }
+
+    /** Apply a pending proposal through the capability that owns its kind. */
+    applyProposal(proposal: FestimChangeProposal): Promise<NukeCapabilityResult> {
+        return proposal.kind === 'finding-fix' ? this.applyFindingFix(proposal.id) : this.applyScopedChange(proposal.id);
     }
 
     /** Redeem an undo token from the in-session list. */

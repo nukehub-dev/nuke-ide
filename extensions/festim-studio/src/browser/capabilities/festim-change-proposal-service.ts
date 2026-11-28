@@ -29,12 +29,13 @@
  * FESTIM Change Proposal Service
  *
  * In-memory store for previewed FESTIM model edits. Every proposal is scoped
- * to one domain (materials, species, boundary conditions, settings, mesh, or
- * enclosures) and pins the scoped snapshots the preview was built from, so
- * apply capabilities can reject stale or cross-domain proposals. Snapshots
- * are deep-cloned on create and on read, proposals expire after ten minutes,
- * and the store keeps at most twenty, so a long agent conversation cannot
- * accumulate stale state.
+ * to one domain (materials, species, boundary conditions, settings, mesh,
+ * enclosures, sources, initial conditions, temperature, heat/coupled problems,
+ * drift terms, interfaces, manifolds, or exports) and pins the scoped
+ * snapshots the preview was built from, so apply capabilities can reject
+ * stale or cross-domain proposals. Snapshots are deep-cloned on create and on
+ * read, proposals expire after ten minutes, and the store keeps at most
+ * twenty, so a long agent conversation cannot accumulate stale state.
  *
  * @module festim-studio/browser/capabilities
  */
@@ -50,7 +51,40 @@ export const FESTIM_CHANGE_PROPOSAL_LIMIT = 20;
 export const FESTIM_CHANGE_PROPOSAL_TTL_MS = 10 * 60 * 1000;
 
 /** Domain that owns a previewed change. */
-export type FestimChangeScope = 'materials' | 'species' | 'boundaryConditions' | 'settings' | 'mesh' | 'enclosures';
+export type FestimChangeScope =
+    | 'materials'
+    | 'species'
+    | 'boundaryConditions'
+    | 'settings'
+    | 'mesh'
+    | 'enclosures'
+    | 'sources'
+    | 'initialConditions'
+    | 'temperature'
+    | 'heatProblem'
+    | 'coupledProblem'
+    | 'driftTerms'
+    | 'interfaces'
+    | 'manifolds'
+    | 'exports';
+
+/** Authoring scopes added after the original six, served by the generic scoped-change pair. */
+export const FESTIM_SCOPED_CHANGE_SCOPES: readonly FestimChangeScope[] = [
+    'sources',
+    'initialConditions',
+    'temperature',
+    'heatProblem',
+    'coupledProblem',
+    'driftTerms',
+    'interfaces',
+    'manifolds',
+    'exports'
+];
+
+/** Whether a scope is served by the generic scoped-change preview/apply pair. */
+export function isFestimScopedChangeScope(scope: unknown): scope is FestimChangeScope {
+    return typeof scope === 'string' && (FESTIM_SCOPED_CHANGE_SCOPES as readonly string[]).includes(scope);
+}
 
 /** Origin of a stored proposal: a scoped edit or a validation-finding fix. */
 export type FestimChangeProposalKind = 'scoped-change' | 'finding-fix';
@@ -122,8 +156,27 @@ const SCOPE_LABELS: Record<FestimChangeScope, string> = {
     boundaryConditions: 'boundary conditions',
     settings: 'settings',
     mesh: 'mesh',
-    enclosures: 'enclosures'
+    enclosures: 'enclosures',
+    sources: 'sources',
+    initialConditions: 'initial conditions',
+    temperature: 'temperature',
+    heatProblem: 'the heat problem',
+    coupledProblem: 'the coupled problem',
+    driftTerms: 'drift terms',
+    interfaces: 'interfaces',
+    manifolds: 'manifolds',
+    exports: 'exports'
 };
+
+/**
+ * Human-readable label for one authoring scope.
+ *
+ * @param scope - Authoring scope.
+ * @returns The label used in messages and review cards.
+ */
+export function festimScopeLabel(scope: FestimChangeScope): string {
+    return SCOPE_LABELS[scope];
+}
 
 /**
  * Deep-clone a JSON-compatible value so stored snapshots stay detached.

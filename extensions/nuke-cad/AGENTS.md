@@ -235,7 +235,8 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   renders the shared `NukeAskAiMenu` and hides without nuke-ai. See `docs/dev/ai-capabilities.md`.
 - `nuke.cad.meshForFestim` is also a confirmed write capability (`src/browser/capabilities/nuke-cad-mesh-capabilities.ts`,
   not undoable, never MCP) over the same `FestimMeshExportService`: it returns the handoff, manifest, XDMF paths, and warnings and
-  points to `nuke.festim.importCadMesh` without importing FESTIM. The flow stays two explicit steps (mesh, then confirmed import).
+  points to `nuke.festim.importCadMesh` without importing FESTIM. The flow stays two explicit steps (mesh, then confirmed import);
+  FESTIM's `nuke.festim.createProjectFromCad` may call the headless command and then save the scaffold, reporting both steps separately.
 - Internal `nuke.cad.selectRegions` (`NukeCadCommands.SELECT_REGIONS`, hidden from menus/palette) accepts
   `{ selectors: string[]; uri?: string }`: opens a non-active URI through the CAD open handler, maps selectors through `selectorMap`
   (a manifest surface may resolve through the parent volume its selector names), unions/dedupes solids, calls `setSelection`, reveals

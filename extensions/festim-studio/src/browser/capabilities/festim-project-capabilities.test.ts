@@ -38,8 +38,9 @@ vi.mock('@theia/core/lib/common/message-service', () => ({ MessageService: class
 vi.mock('@theia/workspace/lib/browser/workspace-service', () => ({ WorkspaceService: class {} }));
 
 import { URI } from '@theia/core/lib/common/uri';
+import type { CommandRegistry } from '@theia/core/lib/common/command';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
+import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
 import type {
     NukeCapability,
     NukeCapabilityContext,
@@ -52,7 +53,12 @@ import type { SaveProjectRequest } from '../../common/festim-protocol';
 import type { FestimFrontendService } from '../festim-frontend-service';
 import type { FestimStateManager } from '../festim-state-manager';
 import { FestimActiveCase } from './festim-capabilities';
-import { CREATE_FESTIM_PROJECT, FestimProjectCapabilities, IMPORT_FESTIM_CAD_MESH } from './festim-project-capabilities';
+import {
+    CREATE_FESTIM_PROJECT,
+    CREATE_FESTIM_PROJECT_FROM_CAD,
+    FestimProjectCapabilities,
+    IMPORT_FESTIM_CAD_MESH
+} from './festim-project-capabilities';
 
 const WORKSPACE = '/workspace';
 const context: NukeCapabilityContext = { workspaceRoots: [WORKSPACE] };
@@ -127,6 +133,34 @@ class FakeFileService {
     }
 }
 
+class FakeCommandRegistry {
+    readonly handlers = new Map<string, (args?: unknown) => unknown>();
+
+    readonly executeCommand = vi.fn(async (commandId: string, args?: unknown): Promise<unknown> => {
+        const handler = this.handlers.get(commandId);
+        if (handler === undefined) {
+            throw new Error(`Command not found: ${commandId}`);
+        }
+        return handler(args);
+    });
+
+    readonly getCommand = vi.fn((commandId: string): { id: string } | undefined =>
+        this.handlers.has(commandId) ? { id: commandId } : undefined
+    );
+
+    register(commandId: string, handler: (args?: unknown) => unknown): void {
+        this.handlers.set(commandId, handler);
+    }
+
+    registerResult(commandId: string, result: unknown): void {
+        this.register(commandId, () => result);
+    }
+
+    asRegistry(): CommandRegistry {
+        return this as unknown as CommandRegistry;
+    }
+}
+
 class FakeStateManager {
     state: FestimState = createDefaultFestimState();
     hasProject = false;
@@ -169,16 +203,18 @@ class FakeStateManager {
 interface Harness {
     stateManager: FakeStateManager;
     fileService: FakeFileService;
+    commands: FakeCommandRegistry;
     frontendService: { saveProject: ReturnType<typeof vi.fn>; result: { success: boolean; error?: string } };
     activeCase: FestimActiveCase;
     widget: { showTab: ReturnType<typeof vi.fn> };
     capabilities: Map<string, NukeCapability>;
-    invoke(id: string, input: unknown, roots?: readonly string[]): Promise<NukeCapabilityResult>;
+    invoke(id: string, input: unknown, extraContext?: Partial<NukeCapabilityContext>): Promise<NukeCapabilityResult>;
 }
 
 function createHarness(): Harness {
     const stateManager = new FakeStateManager();
     const fileService = new FakeFileService();
+    const commands = new FakeCommandRegistry();
     const saveResult: { success: boolean; error?: string } = { success: true };
     const frontendService = {
         get result(): { success: boolean; error?: string } {
@@ -197,6 +233,7 @@ function createHarness(): Harness {
         frontendService as unknown as FestimFrontendService,
         fileService.asService(),
         activeCase,
+        commands.asRegistry(),
         { getOrCreateWidget: vi.fn(async () => widget) } as never,
         { addWidget: vi.fn(), activateWidget: vi.fn() } as never
     );
@@ -207,16 +244,17 @@ function createHarness(): Harness {
     return {
         stateManager,
         fileService,
+        commands,
         frontendService,
         activeCase,
         widget,
         capabilities: registered,
-        invoke: (id, input, roots = [WORKSPACE]) => {
+        invoke: (id, input, extraContext = {}) => {
             const capability = registered.get(id);
             if (!capability) {
                 throw new Error(`Missing capability ${id}`);
             }
-            return capability.invoke(input, { ...context, workspaceRoots: roots });
+            return capability.invoke(input, { ...context, ...extraContext });
         }
     };
 }
@@ -244,6 +282,30 @@ function sampleHandoff(overrides: Partial<Record<string, unknown>> = {}): Record
 function registerHandoffFiles(harness: Harness, handoff: Record<string, unknown>): void {
     harness.fileService.files.set(String(handoff.volumeFile), '<xdmf/>');
     harness.fileService.files.set(String(handoff.facetFile), '<xdmf/>');
+}
+
+const READY_CAD_SOURCE = `${WORKSPACE}/component.nuke-cad`;
+
+/** Register a saved CAD source, its mesh files, and a successful mesh result. */
+function readyCadHarness(overrides: Record<string, unknown> = {}): { harness: Harness; handoff: Record<string, unknown> } {
+    const harness = createHarness();
+    harness.fileService.files.set(READY_CAD_SOURCE, '{"bodies":[]}');
+    const handoff = sampleHandoff({ sourceDocument: READY_CAD_SOURCE, ...overrides });
+    registerHandoffFiles(harness, handoff);
+    harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+        success: true,
+        handoff,
+        manifestPath: `${WORKSPACE}/mesh/component.festim-mesh.json`,
+        volumeFile: handoff.volumeFile,
+        facetFile: handoff.facetFile,
+        warnings: ['Named surface "front" is advisory.']
+    });
+    return { harness, handoff };
+}
+
+/** Context with the saved CAD document focused in nuke-cad. */
+function focusedCadContext(dirty = false): Partial<NukeCapabilityContext> {
+    return { activeDocument: { kind: 'nuke-cad', path: READY_CAD_SOURCE, dirty } };
 }
 
 describe('FESTIM project creation capability', () => {
@@ -603,5 +665,385 @@ describe('FESTIM CAD mesh import capability', () => {
         expect(harness.stateManager.projectPath).toBe(`${WORKSPACE}/active.nuke-festim`);
         expect(harness.stateManager.isDirty).toBe(false);
         expect(harness.stateManager.startProject).not.toHaveBeenCalled();
+    });
+});
+
+describe('FESTIM create project from CAD capability', () => {
+    const id = CREATE_FESTIM_PROJECT_FROM_CAD;
+
+    it('declares a confirmed, non-undoable write with no MCP hint', () => {
+        const harness = createHarness();
+        const capability = harness.capabilities.get(id)!;
+
+        expect(validateCapability(capability)).toEqual([]);
+        expect(capability.title).toBe('Create FESTIM project from CAD');
+        expect(capability.risk).toBe('write');
+        expect(capability.annotations).toEqual({
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+            openWorldHint: false
+        });
+        expect(capability.requiresConfirmation).toBe(true);
+        expect(capability.undoable).toBe(false);
+        expect(capability.inputSchema.required).toEqual(['projectPath']);
+        expect(capability.outputSchema?.required).toEqual(['projectPath', 'saved']);
+        expect((capability as unknown as { mcpReadOnly?: boolean }).mcpReadOnly).toBeUndefined();
+    });
+
+    it('meshes the explicit CAD URI with options, then builds, saves, and adopts the project', async () => {
+        const { harness, handoff } = readyCadHarness();
+        const meshWarnings = ['Named surface "front" is advisory.'];
+
+        const result = await harness.invoke(
+            id,
+            {
+                projectPath: 'cases/armour.nuke-festim',
+                cadUri: 'component.nuke-cad',
+                name: '  Armour tile  ',
+                meshOptions: { meshSize: 0.004, meshOrder: 2 },
+                saveDirty: true
+            },
+            focusedCadContext()
+        );
+
+        expect(harness.commands.getCommand).toHaveBeenCalledWith(NUKE_CAD_MESH_FOR_FESTIM_COMMAND);
+        expect(harness.commands.executeCommand).toHaveBeenCalledWith(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            uri: READY_CAD_SOURCE,
+            options: { meshSize: 0.004, meshOrder: 2 },
+            saveDirty: true
+        });
+        expect(result.ok).toBe(true);
+        const data = result.data as {
+            projectPath: string;
+            saved: boolean;
+            mesh: {
+                handoff: Record<string, unknown>;
+                manifestPath: string;
+                volumeFile: string;
+                facetFile: string;
+                warnings: string[];
+            };
+            counts: { materials: number; species: number; mesh: number; boundaryConditions: number };
+            validation: { valid: boolean; errors: number };
+            cadSource: string;
+        };
+        expect(data.projectPath).toBe(`${WORKSPACE}/cases/armour.nuke-festim`);
+        expect(data.saved).toBe(true);
+        expect(data.mesh.handoff).toMatchObject({ volumeFile: `${WORKSPACE}/mesh/volume.xdmf` });
+        expect(data.mesh.manifestPath).toBe(`${WORKSPACE}/mesh/component.festim-mesh.json`);
+        expect(data.mesh.volumeFile).toBe(`${WORKSPACE}/mesh/volume.xdmf`);
+        expect(data.mesh.facetFile).toBe(`${WORKSPACE}/mesh/facet.xdmf`);
+        expect(data.mesh.warnings).toEqual(expect.arrayContaining([...meshWarnings, ...(handoff.warnings as string[])]));
+        expect(data.counts).toMatchObject({ materials: 2, species: 1, mesh: 1, boundaryConditions: 0 });
+        expect(data.validation.valid).toBe(false);
+        expect(data.validation.errors).toBeGreaterThan(0);
+        expect(data.cadSource).toBe(READY_CAD_SOURCE);
+        expect(result.warnings ?? []).toEqual(expect.arrayContaining([...(handoff.warnings as string[]), ...meshWarnings]));
+
+        expect(harness.frontendService.saveProject).toHaveBeenCalledTimes(1);
+        const request = harness.frontendService.saveProject.mock.calls[0][0] as SaveProjectRequest;
+        expect(request.projectPath).toBe(`${WORKSPACE}/cases/armour.nuke-festim`);
+        expect(request.state.metadata.name).toBe('Armour tile');
+        expect(request.state.cadSource).toBe(READY_CAD_SOURCE);
+        expect(request.state.mesh[0]).toMatchObject({
+            kind: 'xdmf',
+            name: 'Armour tile',
+            volumeFile: `${WORKSPACE}/mesh/volume.xdmf`,
+            facetFile: `${WORKSPACE}/mesh/facet.xdmf`
+        });
+        expect(harness.stateManager.projectPath).toBe(`${WORKSPACE}/cases/armour.nuke-festim`);
+        expect(harness.stateManager.isDirty).toBe(false);
+        expect(harness.activeCase.activeCasePath).toBe(`${WORKSPACE}/cases/armour.nuke-festim`);
+        expect(harness.widget.showTab).toHaveBeenCalledWith('mesh');
+        expect(result.nextActions?.map((action) => action.capability)).toEqual(['nuke.festim.validateCase', 'nuke.festim.summarizeCase']);
+    });
+
+    it('defaults to the focused CAD document and names the project from its stem', async () => {
+        const { harness } = readyCadHarness();
+
+        const result = await harness.invoke(id, { projectPath: 'component.nuke-festim' }, focusedCadContext());
+
+        expect(result.ok).toBe(true);
+        expect(harness.commands.executeCommand).toHaveBeenCalledWith(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            uri: READY_CAD_SOURCE,
+            saveDirty: false
+        });
+        const request = harness.frontendService.saveProject.mock.calls[0][0] as SaveProjectRequest;
+        expect(request.state.metadata.name).toBe('component');
+        expect(harness.stateManager.projectPath).toBe(`${WORKSPACE}/component.nuke-festim`);
+    });
+
+    it('falls back to the legacy active CAD script path', async () => {
+        const harness = createHarness();
+        const scriptPath = `${WORKSPACE}/part.py`;
+        harness.fileService.files.set(scriptPath, 'model = None');
+        const handoff = sampleHandoff({ sourceDocument: scriptPath });
+        registerHandoffFiles(harness, handoff);
+        harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, { success: true, handoff });
+
+        const result = await harness.invoke(id, { projectPath: 'part.nuke-festim' }, { activeCadDocument: scriptPath });
+
+        expect(result.ok).toBe(true);
+        expect(harness.commands.executeCommand).toHaveBeenCalledWith(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            uri: scriptPath,
+            saveDirty: false
+        });
+        const request = harness.frontendService.saveProject.mock.calls[0][0] as SaveProjectRequest;
+        expect(request.state.metadata.name).toBe('part');
+        expect(request.state.cadSource).toBe(scriptPath);
+    });
+
+    it('returns a manual fallback without saving when the CAD command is absent', async () => {
+        const harness = createHarness();
+        harness.fileService.files.set(READY_CAD_SOURCE, '{}');
+
+        const result = await harness.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('CAD meshing is unavailable');
+        expect(result.message).toContain('Mesh tab');
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+        expect(harness.stateManager.hasProject).toBe(false);
+    });
+
+    it('refuses when no saved CAD document is active', async () => {
+        const harness = createHarness();
+        harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, { success: true });
+
+        const result = await harness.invoke(id, { projectPath: 'cad.nuke-festim' });
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('No saved CAD document is active');
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('validates an explicit CAD path before meshing', async () => {
+        const harness = createHarness();
+        harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, { success: true });
+
+        const missing = await harness.invoke(id, { projectPath: 'cad.nuke-festim', cadUri: 'missing.nuke-cad' });
+        expect(missing.ok).toBe(false);
+        expect(missing.message).toContain('CAD document path does not exist');
+
+        const outside = await harness.invoke(id, { projectPath: 'cad.nuke-festim', cadUri: '/elsewhere/part.nuke-cad' });
+        expect(outside.ok).toBe(false);
+        expect(outside.message).toContain('inside the workspace');
+
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('refuses a dirty focused CAD document unless saveDirty is true', async () => {
+        const { harness } = readyCadHarness();
+
+        const refused = await harness.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext(true));
+        expect(refused.ok).toBe(false);
+        expect(refused.message).toContain('has unsaved changes');
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+
+        const saved = await harness.invoke(id, { projectPath: 'cad.nuke-festim', saveDirty: true }, focusedCadContext(true));
+        expect(saved.ok).toBe(true);
+        expect(harness.commands.executeCommand).toHaveBeenCalledWith(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            uri: READY_CAD_SOURCE,
+            saveDirty: true
+        });
+    });
+
+    it('refuses a different CAD document while the focused one is dirty', async () => {
+        const { harness } = readyCadHarness();
+        const otherPath = `${WORKSPACE}/other.nuke-cad`;
+        harness.fileService.files.set(otherPath, '{}');
+
+        const result = await harness.invoke(
+            id,
+            { projectPath: 'cad.nuke-festim', cadUri: otherPath, saveDirty: true },
+            focusedCadContext(true)
+        );
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('before meshing a different CAD document');
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('reports the CAD command dirty refusal without creating a project', async () => {
+        const harness = createHarness();
+        harness.fileService.files.set(READY_CAD_SOURCE, '{}');
+        harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            success: false,
+            error: 'The CAD document has unsaved changes. Save it first, or pass saveDirty: true to save before meshing.'
+        });
+
+        const result = await harness.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('The CAD mesh step failed');
+        expect(result.message).toContain('unsaved changes');
+        expect(result.message).toContain('No FESTIM project was created or adopted');
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+        expect(harness.stateManager.hasProject).toBe(false);
+    });
+
+    it('reports any written mesh paths when the CAD step fails', async () => {
+        const harness = createHarness();
+        harness.fileService.files.set(READY_CAD_SOURCE, '{}');
+        harness.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            success: false,
+            error: 'Failed to write the FESTIM mesh manifest: disk full',
+            volumeFile: `${WORKSPACE}/mesh/volume.xdmf`,
+            facetFile: `${WORKSPACE}/mesh/facet.xdmf`,
+            warnings: ['The mesh was built before the manifest write failed.']
+        });
+
+        const result = await harness.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('manifest: disk full');
+        expect(result.message).toContain(`${WORKSPACE}/mesh/volume.xdmf`);
+        expect(result.message).toContain('No FESTIM project was created or adopted');
+        expect(result.warnings).toEqual(['The mesh was built before the manifest write failed.']);
+        expect(result.data).toEqual({
+            projectPath: `${WORKSPACE}/cad.nuke-festim`,
+            saved: false,
+            mesh: {
+                volumeFile: `${WORKSPACE}/mesh/volume.xdmf`,
+                facetFile: `${WORKSPACE}/mesh/facet.xdmf`,
+                warnings: ['The mesh was built before the manifest write failed.'],
+                error: 'Failed to write the FESTIM mesh manifest: disk full'
+            }
+        });
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+        expect(harness.stateManager.projectPath).toBeUndefined();
+    });
+
+    it('reports a thrown CAD command without creating a project', async () => {
+        const harness = createHarness();
+        harness.fileService.files.set(READY_CAD_SOURCE, '{}');
+        harness.commands.register(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, () => {
+            throw new Error('CAD backend unavailable');
+        });
+
+        const result = await harness.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('CAD backend unavailable');
+        expect(result.message).toContain('No FESTIM project was created or adopted');
+        expect(result.data).toMatchObject({
+            projectPath: `${WORKSPACE}/cad.nuke-festim`,
+            saved: false,
+            mesh: { error: 'CAD backend unavailable' }
+        });
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('refuses an incomplete handoff or a mesh pair outside the workspace', async () => {
+        const incomplete = createHarness();
+        incomplete.fileService.files.set(READY_CAD_SOURCE, '{}');
+        incomplete.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+            success: true,
+            handoff: { version: 1 },
+            volumeFile: `${WORKSPACE}/mesh/volume.xdmf`,
+            facetFile: `${WORKSPACE}/mesh/facet.xdmf`
+        });
+
+        const incompleteResult = await incomplete.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+        expect(incompleteResult.ok).toBe(false);
+        expect(incompleteResult.message).toContain('did not return a complete handoff payload');
+        expect(incomplete.frontendService.saveProject).not.toHaveBeenCalled();
+
+        const missingFiles = createHarness();
+        missingFiles.fileService.files.set(READY_CAD_SOURCE, '{}');
+        const handoff = sampleHandoff({ sourceDocument: READY_CAD_SOURCE });
+        missingFiles.commands.registerResult(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, { success: true, handoff });
+
+        const missingResult = await missingFiles.invoke(id, { projectPath: 'cad.nuke-festim' }, focusedCadContext());
+        expect(missingResult.ok).toBe(false);
+        expect(missingResult.message).toContain('handoff.volumeFile does not exist');
+        expect(missingFiles.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('reports partial state when the project save fails after a successful mesh', async () => {
+        const { harness } = readyCadHarness();
+        const previousPath = `${WORKSPACE}/previous.nuke-festim`;
+        harness.stateManager.projectPath = previousPath;
+        harness.stateManager.hasProject = true;
+        harness.activeCase.setActiveCasePath(previousPath);
+        const before = harness.stateManager.getState();
+        harness.frontendService.result = { success: false, error: 'permission denied' };
+
+        const result = await harness.invoke(id, { projectPath: 'cases/cad.nuke-festim', replaceExisting: true }, focusedCadContext());
+
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain('CAD mesh and handoff were written');
+        expect(result.message).toContain('not saved or adopted: permission denied');
+        expect(result.message).toContain('previous FESTIM project is unchanged');
+        const data = result.data as {
+            saved: boolean;
+            mesh: { handoff: Record<string, unknown>; volumeFile: string; facetFile: string };
+            counts: { mesh: number };
+            validation: { valid: boolean };
+        };
+        expect(data.saved).toBe(false);
+        expect(data.mesh.handoff).toBeDefined();
+        expect(data.mesh.volumeFile).toBe(`${WORKSPACE}/mesh/volume.xdmf`);
+        expect(data.mesh.facetFile).toBe(`${WORKSPACE}/mesh/facet.xdmf`);
+        expect(data.counts.mesh).toBe(1);
+        expect(data.validation.valid).toBe(false);
+        expect(result.warnings ?? []).toContain('The CAD mesh and handoff remain on disk; no FESTIM project was adopted.');
+        expect(harness.stateManager.getState()).toEqual(before);
+        expect(harness.stateManager.projectPath).toBe(previousPath);
+        expect(harness.stateManager.isDirty).toBe(false);
+        expect(harness.activeCase.activeCasePath).toBe(previousPath);
+        expect(harness.stateManager.startProject).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid target paths and input shapes before meshing', async () => {
+        const harness = createHarness();
+        harness.fileService.files.set(`${WORKSPACE}/taken.nuke-festim`, '{}');
+        const cases: Array<{ input: Record<string, unknown>; message: string }> = [
+            { input: { projectPath: '../outside.nuke-festim' }, message: 'inside the workspace' },
+            { input: { projectPath: 'case.json' }, message: 'must end with .nuke-festim' },
+            { input: { projectPath: 'bad\u0001case.nuke-festim' }, message: 'control characters' },
+            { input: { projectPath: 'taken.nuke-festim' }, message: 'already exists' },
+            { input: { projectPath: 'cad.nuke-festim', name: '   ' }, message: 'Project name must not be blank.' },
+            { input: { projectPath: 'cad.nuke-festim', cadUri: '   ' }, message: 'cadUri must be a non-empty CAD document path.' },
+            { input: { projectPath: 'cad.nuke-festim', meshOptions: 'small' }, message: 'meshOptions must be an object.' },
+            { input: { projectPath: 'cad.nuke-festim', saveDirty: 'yes' }, message: 'saveDirty must be a boolean.' }
+        ];
+
+        for (const testCase of cases) {
+            const result = await harness.invoke(id, testCase.input);
+            expect(result.ok).toBe(false);
+            expect(result.message).toContain(testCase.message);
+        }
+        expect(harness.commands.executeCommand).not.toHaveBeenCalled();
+        expect(harness.frontendService.saveProject).not.toHaveBeenCalled();
+    });
+
+    it('refuses a dirty FESTIM project and requires replaceExisting for a clean one', async () => {
+        const dirty = readyCadHarness().harness;
+        dirty.stateManager.hasProject = true;
+        dirty.stateManager.isDirty = true;
+
+        const refused = await dirty.invoke(id, { projectPath: 'new.nuke-festim', replaceExisting: true }, focusedCadContext());
+        expect(refused).toEqual({ ok: false, message: 'Save or discard the current FESTIM project first.' });
+        expect(dirty.commands.executeCommand).not.toHaveBeenCalled();
+
+        const clean = readyCadHarness().harness;
+        clean.stateManager.hasProject = true;
+        clean.stateManager.isDirty = false;
+
+        const needsReplace = await clean.invoke(id, { projectPath: 'new.nuke-festim' }, focusedCadContext());
+        expect(needsReplace.ok).toBe(false);
+        expect(needsReplace.message).toContain('replaceExisting');
+        expect(clean.commands.executeCommand).not.toHaveBeenCalled();
+
+        const replaced = await clean.invoke(id, { projectPath: 'new.nuke-festim', replaceExisting: true }, focusedCadContext());
+        expect(replaced.ok).toBe(true);
+        expect(clean.stateManager.projectPath).toBe(`${WORKSPACE}/new.nuke-festim`);
     });
 });

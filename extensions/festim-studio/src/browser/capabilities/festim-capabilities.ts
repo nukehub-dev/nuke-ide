@@ -69,13 +69,21 @@ import {
     validateFestimState,
     volumeSubdomainIds
 } from '../../common/festim-state-schema';
-import { FestimChangeProposalService, clone as cloneProposalValue, scopeError } from './festim-change-proposal-service';
+import {
+    FESTIM_SCOPED_CHANGE_SCOPES,
+    FestimChangeProposalService,
+    clone as cloneProposalValue,
+    festimScopeLabel,
+    isFestimScopedChangeScope,
+    scopeError
+} from './festim-change-proposal-service';
 import type {
     FestimChangeProposal,
     FestimChangeScope,
     FestimFindingFixProvenance,
     FestimFindingSnapshot
 } from './festim-change-proposal-service';
+import { buildFestimScopePreview, festimScopeAdapter, writeFestimScopeSlice } from './festim-scope-adapters';
 import { FestimAiChangeHistory } from './festim-ai-change-history';
 import { buildFestimExportSummary, FestimExportSummaryRow, FestimSummaryCsvSource } from '../widgets/festim-dashboard/tabs/results-summary';
 import {
@@ -93,6 +101,8 @@ const GET_RUN_STATUS = 'nuke.festim.getRunStatus';
 const DIAGNOSE_RUN = 'nuke.festim.diagnoseRun';
 const PREVIEW_FESTIM = 'nuke.festim.previewFestimChange';
 const APPLY_FESTIM = 'nuke.festim.applyFestimChange';
+const PREVIEW_SCOPED_CHANGE = 'nuke.festim.previewScopedChange';
+const APPLY_SCOPED_CHANGE = 'nuke.festim.applyScopedChange';
 const PREVIEW_MATERIAL = 'nuke.festim.previewMaterialChange';
 const APPLY_MATERIAL = 'nuke.festim.applyMaterialChange';
 const PREVIEW_SPECIES = 'nuke.festim.previewSpeciesChange';
@@ -120,6 +130,7 @@ const BC_PREVIEW_MISSING = 'This boundary conditions preview is missing or has e
 const SETTINGS_PREVIEW_MISSING = 'This settings preview is missing or has expired. Preview again.';
 const MESH_PREVIEW_MISSING = 'This mesh preview is missing or has expired. Preview again.';
 const ENCLOSURE_PREVIEW_MISSING = 'This enclosure preview is missing or has expired. Preview again.';
+const SCOPED_CHANGE_PREVIEW_MISSING = 'This scoped-change preview is missing or has expired. Preview again.';
 const FESTIM_UNDO_STALE = 'FESTIM case changed since the edit; the change can no longer be undone.';
 const FINDING_FIX_PREVIEW_MISSING = 'This finding-fix preview is missing or has expired. Preview the fix again.';
 const MAX_AUTHORING_ACTIONS = 20;
@@ -306,6 +317,59 @@ const FESTIM_APPLY_INPUT_SCHEMA: NukeJsonSchema = {
     additionalProperties: false
 };
 
+const SCOPED_CHANGE_PREVIEW_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        scope: {
+            type: 'string',
+            enum: [...FESTIM_SCOPED_CHANGE_SCOPES],
+            description:
+                'Authoring scope: sources, initialConditions, temperature, heatProblem, coupledProblem, driftTerms, interfaces, manifolds, or exports.'
+        },
+        actions: {
+            type: 'array',
+            description: 'One to twenty update/add/remove actions for the scope collection.',
+            minItems: 1,
+            maxItems: MAX_AUTHORING_ACTIONS,
+            items: {
+                type: 'object',
+                properties: {
+                    action: { type: 'string', enum: ['update', 'add', 'remove'] },
+                    sourceId: { type: 'integer', description: 'Existing source id (sources).' },
+                    initialConditionId: { type: 'integer', description: 'Existing initial-condition id (initialConditions).' },
+                    temperatureId: { type: 'integer', description: 'Existing temperature id (temperature).' },
+                    heatProblemId: { type: 'integer', description: 'Existing heat-problem id (heatProblem).' },
+                    coupledProblemId: { type: 'integer', description: 'Existing coupled-problem id (coupledProblem).' },
+                    driftTermId: { type: 'integer', description: 'Existing drift-term id (driftTerms).' },
+                    interfaceId: { type: 'integer', description: 'Existing interface id (interfaces).' },
+                    manifoldId: { type: 'integer', description: 'Existing dim-set subdomain id (manifolds).' },
+                    exportId: { type: 'integer', description: 'Existing export id (exports).' },
+                    updates: { type: 'object', description: 'Editable fields to change.' },
+                    source: { type: 'object', description: 'New source for an add action.' },
+                    initialCondition: { type: 'object', description: 'New initial condition for an add action.' },
+                    temperature: { type: 'object', description: 'New temperature definition for an add action.' },
+                    heatProblem: { type: 'object', description: 'New heat problem for an add action.' },
+                    coupledProblem: { type: 'object', description: 'New coupled problem for an add action.' },
+                    driftTerm: { type: 'object', description: 'New drift term for an add action.' },
+                    interface: { type: 'object', description: 'New interface for an add action.' },
+                    export: { type: 'object', description: 'New export for an add action.' }
+                },
+                additionalProperties: true
+            }
+        },
+        changes: {
+            type: 'array',
+            description: 'Settings path/value edits; scoped-change scopes take actions instead, so this field is rejected when set.',
+            maxItems: MAX_AUTHORING_ACTIONS,
+            items: GENERIC_CHANGE_ITEMS_SCHEMA
+        },
+        summary: { type: 'string', description: 'Optional short description of the whole change.' },
+        casePath: { type: 'string', description: 'Absolute .nuke-festim path. Defaults to the loaded case.' }
+    },
+    required: ['scope'],
+    additionalProperties: false
+};
+
 const FINDING_INPUT_SCHEMA: NukeJsonSchemaProperty = {
     type: 'object',
     properties: {
@@ -315,7 +379,7 @@ const FINDING_INPUT_SCHEMA: NukeJsonSchemaProperty = {
         category: {
             type: 'string',
             description:
-                'Finding category. Finding fixes are scoped to materials, species, boundaryConditions, settings, mesh, or enclosures.'
+                'Finding category. Finding fixes are scoped to materials, species, boundaryConditions, settings, mesh, enclosures, sources, initialConditions, temperature, heatProblem, coupledProblem, driftTerms, interfaces, or exports.'
         },
         suggestion: { type: 'string', description: 'Suggested fix from the finding, when the read tool returned one.' },
         severity: { type: 'string', enum: ['error', 'warning', 'info'], description: 'Finding severity.' }
@@ -463,7 +527,15 @@ const FINDING_SCOPE_BY_CATEGORY: Readonly<Partial<Record<FestimValidationIssue['
     boundaryConditions: 'boundaryConditions',
     settings: 'settings',
     mesh: 'mesh',
-    enclosures: 'enclosures'
+    enclosures: 'enclosures',
+    sources: 'sources',
+    initialConditions: 'initialConditions',
+    temperature: 'temperature',
+    heatProblem: 'heatProblem',
+    coupledProblem: 'coupledProblem',
+    driftTerms: 'driftTerms',
+    interfaces: 'interfaces',
+    exports: 'exports'
 };
 
 /** State collection that owns each authoring scope. */
@@ -473,7 +545,16 @@ const SCOPE_COLLECTION: Readonly<Record<FestimChangeScope, string>> = {
     boundaryConditions: 'boundaryConditions',
     settings: 'settings',
     mesh: 'mesh',
-    enclosures: 'enclosures'
+    enclosures: 'enclosures',
+    sources: 'sources',
+    initialConditions: 'initialConditions',
+    temperature: 'temperature',
+    heatProblem: 'heatProblem',
+    coupledProblem: 'coupledProblem',
+    driftTerms: 'driftTerms',
+    interfaces: 'interfaces',
+    manifolds: 'subdomains',
+    exports: 'exports'
 };
 
 /** Resolve the only authoring scope a finding category may fix, or `undefined` when it is not authorable. */
@@ -695,6 +776,10 @@ function nextId(entries: ReadonlyArray<{ id: number }>): number {
 
 /** Read the scoped slice for a proposal scope. */
 function readScopeSlice(state: FestimState, scope: FestimChangeScope): unknown {
+    const adapter = festimScopeAdapter(scope);
+    if (adapter !== undefined) {
+        return adapter.read(state);
+    }
     switch (scope) {
         case 'materials':
             return state.materials;
@@ -708,11 +793,17 @@ function readScopeSlice(state: FestimState, scope: FestimChangeScope): unknown {
             return state.mesh;
         case 'enclosures':
             return state.enclosures;
+        default:
+            return undefined;
     }
 }
 
 /** Write a scoped slice into a state copy. */
 function writeScopeSlice(state: FestimState, scope: FestimChangeScope, value: unknown): void {
+    if (festimScopeAdapter(scope) !== undefined) {
+        writeFestimScopeSlice(state, scope, value);
+        return;
+    }
     switch (scope) {
         case 'materials':
             state.materials = deepClone(value) as FestimState['materials'];
@@ -731,6 +822,8 @@ function writeScopeSlice(state: FestimState, scope: FestimChangeScope, value: un
             break;
         case 'enclosures':
             state.enclosures = deepClone(value) as FestimState['enclosures'];
+            break;
+        default:
             break;
     }
 }
@@ -1587,7 +1680,7 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             id: SUGGEST_FINDING_FIX,
             title: 'Preview FESTIM finding fix',
             description:
-                'Validate model-proposed schema edits for one validation finding, scoped to the finding category (materials, species, boundary conditions, settings, mesh, or enclosures), return a before/after changeSet, and store an in-memory proposal without changing state. Never authors raw model.py or shell commands.',
+                'Validate model-proposed schema edits for one validation finding, scoped to the finding category (materials, species, boundary conditions, settings, mesh, enclosures, sources, initial conditions, temperature, heat/coupled problems, drift terms, interfaces, or exports), return a before/after changeSet, and store an in-memory proposal without changing state. Never authors raw model.py or shell commands.',
             category: ['FESTIM', 'Project'],
             inputSchema: SUGGEST_FINDING_FIX_INPUT_SCHEMA,
             risk: 'read',
@@ -1609,6 +1702,34 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             undoable: true,
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.applyFindingFix(input, context)
+        });
+
+        registry.register({
+            id: PREVIEW_SCOPED_CHANGE,
+            title: 'Preview FESTIM scoped change',
+            description:
+                'Validate proposed source, initial-condition, temperature, heat/coupled-problem, drift, interface, manifold, or export edits, return a before/after diff, and store an in-memory proposal without changing state. Never authors raw model.py or shell commands.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: SCOPED_CHANGE_PREVIEW_INPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.previewGenericScopedChange(input, context)
+        });
+
+        registry.register({
+            id: APPLY_SCOPED_CHANGE,
+            title: 'Apply FESTIM scoped change',
+            description:
+                'Apply a previously previewed source, initial-condition, temperature, heat/coupled-problem, drift, interface, manifold, or export change by proposal id, reject stale or cross-domain previews, and register a scoped in-memory undo. Requires explicit confirmation.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: FESTIM_APPLY_INPUT_SCHEMA,
+            risk: 'write',
+            annotations: deriveAnnotations('write'),
+            requiresConfirmation: true,
+            undoable: true,
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.applyGenericScopedChange(input, context)
         });
     }
 
@@ -2220,7 +2341,7 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             if (scope === undefined) {
                 return {
                     ok: false,
-                    message: `Finding category '${finding.category}' is not AI-authorable. Fixes are scoped to materials, species, boundaryConditions, settings, mesh, or enclosures.`
+                    message: `Finding category '${finding.category}' is not AI-authorable. Fixes are scoped to materials, species, boundaryConditions, settings, mesh, enclosures, sources, initialConditions, temperature, heatProblem, coupledProblem, driftTerms, interfaces, or exports.`
                 };
             }
             if (finding.path !== undefined && finding.path.split('.')[0] !== SCOPE_COLLECTION[scope]) {
@@ -2534,6 +2655,189 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         return this.applyScopedChange(input, context, 'enclosures', ENCLOSURE_PREVIEW_MISSING);
     }
 
+    /**
+     * Preview a source, initial-condition, temperature, heat/coupled-problem,
+     * drift, interface, manifold, or export edit. The adapter registry builds
+     * the slice; validation runs over the full candidate and the proposal is
+     * stored without writing the case.
+     */
+    protected async previewGenericScopedChange(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const rawError = rawFileError(record);
+            if (rawError) {
+                return { ok: false, message: rawError };
+            }
+            const casePath = readNonEmptyString(record['casePath']);
+            const pathError = validateCasePath('casePath', casePath, context);
+            if (pathError) {
+                return { ok: false, message: pathError };
+            }
+            if (this.stateManager === undefined) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const active = this.resolveActivePath(casePath);
+            if (!active) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            if (casePath !== undefined && this.stateManager.projectPath !== undefined && casePath !== this.stateManager.projectPath) {
+                return {
+                    ok: false,
+                    message: 'casePath is not the loaded case; open the file to inspect it.',
+                    data: { activeCase: this.stateManager.projectPath }
+                };
+            }
+            const rawScope = readString(record, 'scope');
+            if (!isFestimScopedChangeScope(rawScope)) {
+                return {
+                    ok: false,
+                    message: `Provide a scoped-change scope: ${FESTIM_SCOPED_CHANGE_SCOPES.join(', ')}.`
+                };
+            }
+            if (record['changes'] !== undefined) {
+                return { ok: false, message: 'Scoped-change scopes take actions, not settings changes.' };
+            }
+            if (record['actions'] === undefined) {
+                return {
+                    ok: false,
+                    message: `Provide 1 to ${MAX_AUTHORING_ACTIONS} ${rawScope} actions for the preview.`
+                };
+            }
+            const state = this.stateManager.getState();
+            let built: { before: unknown; after: unknown; changes: NukeChange[] };
+            try {
+                built = this.buildScopedPreview(state, rawScope, record);
+            } catch (error) {
+                return { ok: false, message: errorMessage(error) };
+            }
+            if (built.changes.length === 0) {
+                return { ok: false, message: 'The requested edits would not change the case. Preview a different edit.' };
+            }
+            const candidate = deepClone(state);
+            writeScopeSlice(candidate, rawScope, built.after);
+            const validation = validateFestimState(candidate);
+            if (!validation.valid) {
+                const firstError = validation.issues.find((issue) => issue.severity === 'error');
+                return {
+                    ok: false,
+                    message: firstError
+                        ? `Validation failed: ${firstError.message}${firstError.suggestion ? ` ${firstError.suggestion}` : ''}`
+                        : 'Validation failed.'
+                };
+            }
+            const summaryInput = readString(record, 'summary')?.trim();
+            const summary =
+                summaryInput && summaryInput.length > 0
+                    ? summaryInput
+                    : `Apply ${built.changes.length} FESTIM ${festimScopeLabel(rawScope)} change${built.changes.length === 1 ? '' : 's'}.`;
+            const proposal = this.proposals.create({
+                scope: rawScope,
+                summary,
+                changes: built.changes,
+                before: built.before,
+                after: built.after
+            });
+            const warnings = this.scopeWarnings(validation, rawScope);
+            return {
+                ok: true,
+                message: `Previewed a ${festimScopeLabel(rawScope)} change: ${built.changes.length} change(s).`,
+                data: { proposalId: proposal.id, scope: rawScope, summary, changes: proposal.changes },
+                ...(warnings.length > 0 ? { warnings } : {}),
+                changeSet: {
+                    id: proposal.id,
+                    title: 'FESTIM scoped change',
+                    summary,
+                    changes: proposal.changes,
+                    applyCapability: APPLY_SCOPED_CHANGE
+                },
+                nextActions: [
+                    { capability: APPLY_SCOPED_CHANGE, reason: 'Apply the previewed change after explicit confirmation.' },
+                    { capability: VALIDATE_CASE, reason: 'Check the case after applying the change.' }
+                ]
+            };
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /**
+     * Apply a generic scoped-change proposal. Accepts only `scoped-change`
+     * proposals for the adapter-owned scopes, re-checks the stale snapshot and
+     * the full candidate, writes only the slice, and registers scoped undo.
+     */
+    protected async applyGenericScopedChange(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            const casePath = readNonEmptyString(record['casePath']);
+            const pathError = validateCasePath('casePath', casePath, context);
+            if (pathError) {
+                return { ok: false, message: pathError };
+            }
+            if (context.workspaceRoots.length === 0) {
+                return { ok: false, message: 'No workspace is open.' };
+            }
+            if (this.stateManager === undefined) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const active = this.resolveActivePath(casePath);
+            if (!active) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            if (casePath !== undefined && this.stateManager.projectPath !== undefined && casePath !== this.stateManager.projectPath) {
+                return { ok: false, message: 'casePath is not the loaded case; open the file to inspect it.' };
+            }
+            const proposalId = readString(record, 'proposalId')?.trim();
+            if (!proposalId) {
+                return { ok: false, message: 'proposalId is required.' };
+            }
+            const proposal = this.proposals.get(proposalId);
+            if (!proposal) {
+                return { ok: false, message: SCOPED_CHANGE_PREVIEW_MISSING };
+            }
+            if (proposal.kind !== 'scoped-change') {
+                return {
+                    ok: false,
+                    message: 'This proposal is not a scoped-change preview. Preview it with nuke.festim.previewScopedChange first.'
+                };
+            }
+            if (!isFestimScopedChangeScope(proposal.scope)) {
+                return {
+                    ok: false,
+                    message: `This preview is for ${festimScopeLabel(proposal.scope)}, not a scoped-change scope.`
+                };
+            }
+            if (proposal.changes.length === 0) {
+                return { ok: false, message: 'This preview has no changes. Preview again.' };
+            }
+            const result = this.commitScopedProposal(proposal, 'FESTIM scoped change');
+            if (!result.ok) {
+                return result;
+            }
+            const warnings = this.scopeWarnings(validateFestimState(this.stateManager.getState()), proposal.scope);
+            return warnings.length > 0 ? { ...result, warnings } : result;
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /** Candidate warnings that belong to one authoring scope. */
+    protected scopeWarnings(result: FestimValidationResult, scope: FestimChangeScope): string[] {
+        const collection = SCOPE_COLLECTION[scope];
+        return result.issues
+            .filter((issue) => issue.severity === 'warning')
+            .filter((issue) => {
+                if (issue.category === scope) {
+                    return true;
+                }
+                if (issue.path !== undefined && issue.path.split('.')[0] === collection) {
+                    return true;
+                }
+                return scope === 'driftTerms' && issue.code === 'missing-outflow';
+            })
+            .map((issue) => issue.message)
+            .slice(0, 10);
+    }
+
     protected async previewScopedChange(
         input: unknown,
         context: NukeCapabilityContext,
@@ -2614,8 +2918,17 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         scope: FestimChangeScope,
         record: Record<string, unknown>
     ): { before: unknown; after: unknown; changes: NukeChange[] } {
+        const adapter = festimScopeAdapter(scope);
+        if (adapter !== undefined) {
+            const before = deepClone(adapter.read(state));
+            const built = buildFestimScopePreview(state, scope, record);
+            return { before, after: built.after, changes: built.changes };
+        }
         const before = deepClone(readScopeSlice(state, scope));
-        const built = scope === 'settings' ? this.buildSettingsPreview(state, record) : this.buildArrayPreview(state, scope, record);
+        const built =
+            scope === 'settings'
+                ? this.buildSettingsPreview(state, record)
+                : this.buildArrayPreview(state, scope as FestimArrayScope, record);
         return { before, after: built.after, changes: built.changes };
     }
 
@@ -2652,6 +2965,12 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             const proposal = this.proposals.get(proposalId);
             if (!proposal) {
                 return { ok: false, message: missingMessage };
+            }
+            if (expectedScope === undefined && isFestimScopedChangeScope(proposal.scope)) {
+                return {
+                    ok: false,
+                    message: `This preview is for ${festimScopeLabel(proposal.scope)}; apply it with ${APPLY_SCOPED_CHANGE}.`
+                };
             }
             if (expectedScope !== undefined) {
                 const wrongScope = scopeError(proposal, expectedScope);
@@ -2732,6 +3051,24 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                 return 'Mesh changed since the preview. Preview again.';
             case 'enclosures':
                 return 'Enclosures changed since the preview. Preview again.';
+            case 'sources':
+                return 'Sources changed since the preview. Preview again.';
+            case 'initialConditions':
+                return 'Initial conditions changed since the preview. Preview again.';
+            case 'temperature':
+                return 'Temperature changed since the preview. Preview again.';
+            case 'heatProblem':
+                return 'The heat problem changed since the preview. Preview again.';
+            case 'coupledProblem':
+                return 'The coupled problem changed since the preview. Preview again.';
+            case 'driftTerms':
+                return 'Drift terms changed since the preview. Preview again.';
+            case 'interfaces':
+                return 'Interfaces changed since the preview. Preview again.';
+            case 'manifolds':
+                return 'Manifolds or their species restrictions changed since the preview. Preview again.';
+            case 'exports':
+                return 'Exports changed since the preview. Preview again.';
         }
     }
 

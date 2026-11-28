@@ -463,6 +463,10 @@ confirmation, **Cancel** never writes, and recent applies keep an in-session
 validation banner, DAGMC editor, tally configurator, and Simulation Comparison.
 All of these controls disappear when NukeAI is not part of the build.
 
+![OpenMC Studio dashboard header with the Ask AI about this project menu open and grouped prompt actions](images/ai-menu.png)
+
+_The dashboard header's **Ask AI about this project** menu groups the prompts available for the project; the menu scrolls for the remaining groups, and choosing an entry opens a prepared chat request without changing the project._
+
 A **Preview a setup plan** groups settings, sources, materials, and tallies into
 one review with one step per scope. The preview validates the full candidate
 once and lists every step, the merged before/after diff, and the validation

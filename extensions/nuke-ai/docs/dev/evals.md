@@ -45,9 +45,9 @@ the shipped behavior rather than a second implementation.
 - Keep static scans on `src/` only. Generated `lib/`, fixture names, and preview paths such as
   `.nuke-ai-preview-*` are not imports.
 - A later catalog or skill change updates the heading snapshot intentionally. The 251-line prompt
-  budget is an upper bound and the eval requires at least four lines of headroom; new prompt text
-  must remove equivalent lines. The external MCP cap is 30 tools and must stay at or above the
-  read-only allowlist length.
+  budget is an upper bound and the eval requires at least four lines of headroom; the rendered prompt
+  is 245 lines (six lines of headroom), so new prompt text must remove equivalent lines. The external
+  MCP cap is 30 tools and must stay at or above the read-only allowlist length.
 
 ## Adding a case
 

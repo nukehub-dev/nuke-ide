@@ -91,7 +91,7 @@ export function FestimAiReviewPanel(props: FestimAiReviewPanelProps): React.Reac
     }, [props.service]);
     void revision;
 
-    const pending = props.service.getPendingFindingFixes();
+    const pending = [...props.service.getPendingFindingFixes(), ...props.service.getPendingScopedChanges()];
     const recent = props.service.getRecentChanges();
     if (pending.length === 0 && recent.length === 0) {
         return null;
@@ -102,9 +102,9 @@ export function FestimAiReviewPanel(props: FestimAiReviewPanelProps): React.Reac
         setError(undefined);
         setApplied(undefined);
         try {
-            const result = await props.service.applyFindingFix(proposal.id);
+            const result = await props.service.applyProposal(proposal);
             if (!result.ok) {
-                setError({ proposalId: proposal.id, message: result.message ?? 'The finding fix could not be applied.' });
+                setError({ proposalId: proposal.id, message: result.message ?? 'The change could not be applied.' });
             } else {
                 setApplied(`Applied: ${proposal.summary}`);
             }
@@ -137,16 +137,16 @@ export function FestimAiReviewPanel(props: FestimAiReviewPanelProps): React.Reac
 
     return (
         <NukePanel title="NukeAI changes" className="festim-ai-review-panel">
-            <NukeSection title="Finding fixes ready to review" icon="hubot">
+            <NukeSection title="Changes ready to review" icon="hubot">
                 <p className="festim-hint">
-                    A NukeAI finding-fix preview appears here. The diff is scoped to the finding category and is stored in the same proposal
+                    A NukeAI change preview appears here. The diff is scoped to its authoring domain and is stored in the same proposal
                     service as the chat card; nothing is written until you confirm Apply.
                 </p>
                 {error !== undefined && error.proposalId === undefined && (
                     <div className="festim-info-banner festim-ai-review-error" role="alert">
                         <i className="codicon codicon-error" aria-hidden="true" />
                         <div>
-                            <strong>Could not update the finding fix</strong>
+                            <strong>Could not apply the change</strong>
                             <p>{error.message}</p>
                         </div>
                     </div>
@@ -161,7 +161,7 @@ export function FestimAiReviewPanel(props: FestimAiReviewPanelProps): React.Reac
                     </div>
                 )}
                 {pending.length === 0 ? (
-                    <p className="festim-hint">No finding-fix preview is waiting. Use Fix with AI on a finding to create one.</p>
+                    <p className="festim-hint">No change preview is waiting. Use Fix with AI on a finding to create one.</p>
                 ) : (
                     <div className="festim-ai-review-list" role="list">
                         {pending.map((proposal) => (
@@ -187,7 +187,7 @@ export function FestimAiReviewPanel(props: FestimAiReviewPanelProps): React.Reac
                                 <Tooltip
                                     content={
                                         change.undoAvailable
-                                            ? 'Undo this applied finding fix in the current IDE session.'
+                                            ? 'Undo this applied change in the current IDE session.'
                                             : 'This change can no longer be undone; the token expired or was already used.'
                                     }
                                     position="left"

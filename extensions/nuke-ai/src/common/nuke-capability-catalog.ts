@@ -790,6 +790,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         chat: true
     },
     {
+        id: 'nuke.festim.createProjectFromCad',
+        toolName: 'nuke_festim_createProjectFromCad',
+        title: 'FESTIM project from CAD',
+        summary:
+            'Meshes a saved CAD document and builds, saves, and adopts a tagged .nuke-festim scaffold in two internal steps; confirmed write, reports partial state, not undoable, and never MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.festim.summarizeCase',
         toolName: 'nuke_festim_summarizeCase',
         title: 'FESTIM case summary',
@@ -1047,6 +1057,46 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Applies a previewed OpenMC handoff by proposal id: writes model.py and a patched .nuke-festim copy, adopts the returned case state, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
         domain: 'festim',
         risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewScopedChange',
+        toolName: 'nuke_festim_previewScopedChange',
+        title: 'FESTIM scoped-change preview',
+        summary:
+            'Validates one scope of sources, initial conditions, temperature, heat/coupled problems, drift, interfaces, manifolds, or exports and returns a before/after changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyScopedChange',
+        toolName: 'nuke_festim_applyScopedChange',
+        title: 'FESTIM scoped change applied',
+        summary:
+            'Applies a previewed scoped change by proposal id, rejects stale or cross-domain proposals, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewRunPlan',
+        toolName: 'nuke_festim_previewRunPlan',
+        title: 'FESTIM run-plan preview',
+        summary:
+            'Plans one local run or a bounded scalar sweep with processes, hosts, save behavior, environment, guards, and artifacts, returning a changeSet without writing or starting a solver.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyRunPlan',
+        toolName: 'nuke_festim_applyRunPlan',
+        title: 'FESTIM run-plan apply',
+        summary:
+            'Re-checks a previewed run or sweep plan and starts it through the existing Results queue after confirmation, where it stays visible and cancellable; confirmed execute, not undoable, never MCP, and refuses when the environment or guards fail.',
+        domain: 'festim',
+        risk: 'execute',
         chat: true
     },
     {

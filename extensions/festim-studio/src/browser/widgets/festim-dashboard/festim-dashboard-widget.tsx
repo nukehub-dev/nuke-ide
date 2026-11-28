@@ -73,6 +73,7 @@ import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
 import { adoptUnsavedFestimProject, materializeBundledFestimMesh, rewriteBundledMeshPaths } from '../../festim-project-support';
 import { FestimActiveCase } from '../../capabilities/festim-capabilities';
 import { FestimAiReviewService } from '../../capabilities/festim-ai-review-service';
+import type { FestimRunPlanDisplay, FestimRunPlanExecution, FestimRunPlanExecutionResult } from '../../capabilities/festim-run-plan';
 import { FESTIM_CREATE_PROJECT_PROMPT_ACTION } from '../../capabilities/festim-prompt-actions';
 import { FestimUiContextService } from '../../capabilities/festim-ui-context-service';
 import { FestimStateManager } from '../../festim-state-manager';
@@ -731,6 +732,41 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Validate the active case from the tab-bar toolbar. */
     public validateModel(): Promise<void> {
         return this.invokeResultsAction('validate');
+    }
+
+    /** Reveal Results with a plan's run configuration and optional sweep; never starts it. */
+    public async showRunPlan(plan: FestimRunPlanDisplay): Promise<void> {
+        if (this.activeTab !== 'results') {
+            this.showTab('results');
+        }
+        if (this.resultsRef.current == null) {
+            await this.waitForResultsHandle();
+        }
+        const handle = this.resultsRef.current;
+        if (handle == null) {
+            await this.messageService.warn('Open the FESTIM dashboard before opening a run plan.', { timeout: 4000 });
+            return;
+        }
+        handle.showRunPlan(plan);
+    }
+
+    /**
+     * Apply a reviewed run or sweep plan through the Results queue. The
+     * capability owns confirmation and re-checks; this method only reveals
+     * Results and forwards the plan to the existing run path.
+     */
+    public async applyRunPlan(plan: FestimRunPlanExecution): Promise<FestimRunPlanExecutionResult> {
+        if (this.activeTab !== 'results') {
+            this.showTab('results');
+        }
+        if (this.resultsRef.current == null) {
+            await this.waitForResultsHandle();
+        }
+        const handle = this.resultsRef.current;
+        if (handle == null) {
+            return { started: false, message: 'The Results tab is not available; nothing was started.' };
+        }
+        return handle.applyRunPlan(plan);
     }
 
     /**

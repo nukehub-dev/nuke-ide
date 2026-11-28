@@ -86,12 +86,16 @@ async function openWorkbench(page: Page): Promise<void> {
 /** Select the CAD interpreter; skip the capture when it is unavailable. */
 async function selectCadEnvironment(page: Page): Promise<void> {
     const name = process.env.NUKE_FESTIM_CAD_ENV ?? 'nuke';
-    const status = page.locator('[id="status-bar-nuke-core.environment"]');
-    await expect(status).toBeVisible({ timeout: 30_000 });
-    if (((await status.textContent()) ?? '').includes(name)) {
-        return;
-    }
-    await status.click();
+    // The status-bar entry only exists while a surface claims it, so use the
+    // environment command's own picker instead of depending on the dashboard.
+    await page.locator('#theia-app-shell').click({ position: { x: 10, y: 10 } });
+    await page.keyboard.press('Control+Shift+P');
+    const paletteInput = page.locator('.quick-input-widget input');
+    await expect(paletteInput).toBeVisible();
+    await paletteInput.fill('>Nuke: Switch Environment');
+    const commandRow = page.locator('.quick-input-widget .monaco-list-row', { hasText: 'Nuke: Switch Environment' }).first();
+    await expect(commandRow).toBeVisible();
+    await commandRow.click();
     const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
     try {
         await expect(row).toBeVisible({ timeout: 180_000 });
@@ -100,7 +104,7 @@ async function selectCadEnvironment(page: Page): Promise<void> {
         return;
     }
     await row.click();
-    await expect(status).toContainText(name, { timeout: 60_000 });
+    await expect(page.locator('.quick-input-widget')).toBeHidden({ timeout: 60_000 });
 }
 
 /**
@@ -337,10 +341,44 @@ test.describe('docs screenshots', () => {
         await expect(dialog.getByLabel('U-235 enrichment')).toBeVisible();
         await capture(page, 'openmc-templates', dialog);
 
-        await page.keyboard.press('Escape');
+        await dialog.getByRole('button', { name: 'Close' }).click();
         await expect(dialog).toBeHidden();
 
         const pinDashboard = await createTemplateProject(page, /^Pin Cell/);
+
+        // The dashboard header Ask AI menu inherits the compact header-button
+        // styles; assert every row keeps its full description height.
+        if (wantsCapture('openmc-ai-menu')) {
+            // Keep machine-specific environment details out of the image while
+            // keeping the Simulation tab and the header menu anchored.
+            await pinDashboard.locator('.simulation-actions').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+            await expect(pinDashboard.locator('.openmc-environment-detail')).not.toBeInViewport();
+            const askTrigger = pinDashboard.getByRole('button', { name: 'Ask AI about this project' });
+            await expect(askTrigger).toBeVisible({ timeout: 60_000 });
+            await askTrigger.click();
+            const askMenu = pinDashboard.locator('.nuke-ask-ai-menu-popup');
+            await expect(askMenu).toBeVisible();
+            await expect(askTrigger).toHaveAttribute('aria-expanded', 'true');
+            const askRows = askMenu.locator('.nuke-ask-ai-menu-item');
+            await expect(askRows.first()).toBeVisible();
+            const collapsedRows = await askRows.evaluateAll(
+                (items) => items.filter((item) => item.scrollHeight > item.clientHeight + 1).length
+            );
+            expect(collapsedRows, 'Ask AI menu rows must not collapse').toBe(0);
+            const menuBox = await askMenu.boundingBox();
+            const dashboardBox = await pinDashboard.boundingBox();
+            expect(menuBox, 'the Ask AI menu must have a box').toBeTruthy();
+            expect(dashboardBox, 'the dashboard must have a box').toBeTruthy();
+            expect(menuBox!.x).toBeGreaterThanOrEqual(dashboardBox!.x);
+            expect(menuBox!.y).toBeGreaterThanOrEqual(dashboardBox!.y);
+            expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(dashboardBox!.x + dashboardBox!.width);
+            expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(dashboardBox!.y + dashboardBox!.height);
+            await page.mouse.move(10, 10);
+            await capture(page, 'openmc-ai-menu', pinDashboard);
+            await page.keyboard.press('Escape');
+            await expect(askMenu).toBeHidden();
+        }
+
         await pinDashboard.getByRole('button', { name: 'Materials' }).click();
         const water = pinDashboard.locator('.material-card').filter({ hasText: 'Light water' });
         await expect(water).toBeVisible({ timeout: 30_000 });
@@ -491,6 +529,37 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
+    // The document toolbar's Ask AI menu lists the prompt actions for the open
+    // pincell document. Keep the capture on the stable built model.
+    if (wantsCapture('cad-ai-menu')) {
+        await page.mouse.move(10, 10);
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        const askTrigger = viewport.locator('.cad-document-toolbar-ask-ai').getByRole('button', { name: 'Ask AI', exact: true });
+        await expect(askTrigger).toBeVisible({ timeout: 30_000 });
+        await askTrigger.click();
+        const askMenu = page.locator('.nuke-ask-ai-menu-popup');
+        await expect(askMenu).toBeVisible();
+        for (const label of [
+            'Create from template',
+            'Mesh this CAD for FESTIM',
+            'Create a FESTIM case from this CAD',
+            'Change this feature parameter'
+        ]) {
+            await expect(askMenu.getByRole('menuitem', { name: new RegExp(label) })).toBeVisible();
+        }
+        const menuBox = await askMenu.boundingBox();
+        const viewportBox = await viewport.boundingBox();
+        expect(menuBox, 'the Ask AI menu must have a box').toBeTruthy();
+        expect(viewportBox, 'the CAD viewport must have a box').toBeTruthy();
+        expect(menuBox!.x).toBeGreaterThanOrEqual(viewportBox!.x);
+        expect(menuBox!.y).toBeGreaterThanOrEqual(viewportBox!.y);
+        expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(viewportBox!.x + viewportBox!.width);
+        expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(viewportBox!.y + viewportBox!.height);
+        await capture(page, 'cad-ai-menu', viewport);
+        await page.keyboard.press('Escape');
+        await expect(askMenu).toBeHidden();
+    }
+
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
@@ -606,6 +675,35 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
             element.scrollTop = 0;
         });
         await capture(page, 'festim-results', dashboard);
+
+        // The Ask AI menu lives in the Results Run panel. Scroll its row to the
+        // top of the content so the open menu stays inside the dashboard.
+        if (wantsCapture('festim-ai-menu')) {
+            const askRow = dashboard.locator('.festim-ai-ask-row');
+            await expect(askRow).toBeVisible({ timeout: 60_000 });
+            await askRow.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+            await page.mouse.move(10, 10);
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            const askTrigger = askRow.locator('.nuke-ask-ai-menu-trigger');
+            await expect(askTrigger).toHaveAttribute('aria-expanded', 'false');
+            await askTrigger.click();
+            const askMenu = page.locator('.nuke-ask-ai-menu-popup');
+            await expect(askMenu).toBeVisible();
+            await expect(askTrigger).toHaveAttribute('aria-expanded', 'true');
+            await expect(askMenu.getByRole('menuitem', { name: /Create a project with AI/ })).toBeVisible();
+            await expect(askMenu.getByRole('menuitem', { name: /Make this case runnable/ })).toBeVisible();
+            const menuBox = await askMenu.boundingBox();
+            const contentBox = await dashboard.locator('.festim-content').boundingBox();
+            expect(menuBox, 'the Ask AI menu must have a box').toBeTruthy();
+            expect(contentBox, 'the Results content must have a box').toBeTruthy();
+            expect(menuBox!.x).toBeGreaterThanOrEqual(contentBox!.x);
+            expect(menuBox!.y).toBeGreaterThanOrEqual(contentBox!.y);
+            expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(contentBox!.x + contentBox!.width);
+            expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(contentBox!.y + contentBox!.height);
+            await capture(page, 'festim-ai-menu', dashboard);
+            await page.keyboard.press('Escape');
+            await expect(askMenu).toBeHidden();
+        }
 
         // Review & Run opens the preflight sheet with every section. Select the
         // FESTIM interpreter so the capture shows the ready state when the

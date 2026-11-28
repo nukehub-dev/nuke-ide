@@ -30,12 +30,17 @@
 // *****************************************************************************
 
 /**
- * FESTIM project creation and CAD mesh import capabilities.
+ * FESTIM project creation, CAD mesh import, and CAD-to-project capabilities.
  *
- * Both handlers are confirmation-gated writes. Paths, templates, and the
+ * All handlers are confirmation-gated writes. Paths, templates, and the
  * active-project guard are checked before any write; a saved project is
  * adopted only after the backend confirms the save, and an unsaved CAD
  * scaffold uses the dashboard's new-project path instead of claiming a save.
+ *
+ * `nuke.festim.createProjectFromCad` crosses into nuke-cad through the
+ * `nuke.cad.meshForFestim` command id only. The mesh and the FESTIM save stay
+ * two explicit steps: a mesh failure creates nothing, and a save failure after
+ * a successful mesh reports the written handoff instead of claiming atomicity.
  *
  * @module festim-studio/browser/capabilities
  */
@@ -43,8 +48,9 @@
 import * as path from 'path';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
+import { CommandRegistry } from '@theia/core/lib/common/command';
 import type { NukeCadMeshHandoff } from 'nuke-core/lib/common';
-import { isNukeCadMeshHandoff } from 'nuke-core/lib/common';
+import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, isNukeCadMeshHandoff } from 'nuke-core/lib/common';
 import type {
     NukeCapabilityContext,
     NukeCapabilityContribution,
@@ -95,6 +101,15 @@ export const CREATE_FESTIM_PROJECT = 'nuke.festim.createProject';
  * for chat and for nuke-cad's command-bus handoff.
  */
 export const IMPORT_FESTIM_CAD_MESH = 'nuke.festim.importCadMesh';
+
+/**
+ * Confirmed write that meshes the active CAD document and creates the FESTIM
+ * project in one capability.
+ *
+ * Internally this is the nuke-cad mesh step followed by the scaffold save; it
+ * invokes `nuke.cad.meshForFestim` by command id and never imports nuke-cad.
+ */
+export const CREATE_FESTIM_PROJECT_FROM_CAD = 'nuke.festim.createProjectFromCad';
 
 const VALIDATE_CASE = 'nuke.festim.validateCase';
 const SUMMARIZE_CASE = 'nuke.festim.summarizeCase';
@@ -200,10 +215,91 @@ const IMPORT_CAD_MESH_OUTPUT_SCHEMA: NukeJsonSchema = {
     required: ['saved', 'meshFiles', 'counts', 'validation']
 };
 
+const CREATE_PROJECT_FROM_CAD_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        projectPath: {
+            type: 'string',
+            description: 'Target .nuke-festim path; absolute or relative to the first workspace root.'
+        },
+        name: { type: 'string', description: 'Project name stored in the project metadata. Defaults to the CAD document stem.' },
+        cadUri: { type: 'string', description: 'Saved CAD document path. Defaults to the active CAD document.' },
+        meshOptions: {
+            type: 'object',
+            description:
+                'Mesh density, order, and refinement options passed to nuke.cad.meshForFestim (meshSize, meshMinSize, meshMaxSize, meshOrder, regionMeshSizes).',
+            additionalProperties: true
+        },
+        replaceExisting: {
+            type: 'boolean',
+            description: 'Allow replacing a clean active project. A dirty project is always refused.'
+        },
+        saveDirty: {
+            type: 'boolean',
+            description: 'Save a dirty saved CAD document before meshing. Defaults to false; no save dialog is opened.'
+        }
+    },
+    required: ['projectPath'],
+    additionalProperties: false
+};
+
+const CREATE_PROJECT_FROM_CAD_OUTPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        projectPath: { type: 'string', description: 'Target .nuke-festim path.' },
+        saved: { type: 'boolean', description: 'Whether the project was saved and adopted.' },
+        mesh: {
+            type: 'object',
+            description: 'CAD mesh step result. Paths are reported even when the later save fails.',
+            properties: {
+                handoff: { type: 'object', description: 'NukeCadMeshHandoff returned by nuke.cad.meshForFestim.' },
+                manifestPath: { type: 'string' },
+                volumeFile: { type: 'string' },
+                facetFile: { type: 'string' },
+                warnings: { type: 'array', items: { type: 'string' } },
+                error: { type: 'string', description: 'Mesh step failure detail when success is false.' }
+            }
+        },
+        counts: { type: 'object', description: 'Case input counts after the scaffold is built.' },
+        validation: {
+            type: 'object',
+            properties: {
+                valid: { type: 'boolean' },
+                errors: { type: 'integer' },
+                warnings: { type: 'integer' },
+                info: { type: 'integer' }
+            }
+        },
+        cadSource: { type: 'string', description: 'Display-only CAD source hint copied into the project.' }
+    },
+    required: ['projectPath', 'saved']
+};
+
 /** Dashboard method used to reveal the adopted project on the right tab. */
 interface FestimTabHost {
     showTab(tabId: string): void;
 }
+
+/** Locally validated headless result of `nuke.cad.meshForFestim`. */
+interface CadMeshStepSuccess {
+    readonly handoff: NukeCadMeshHandoff;
+    readonly manifestPath?: string;
+    readonly volumeFile: string;
+    readonly facetFile: string;
+    readonly warnings: readonly string[];
+}
+
+/** Mesh-step failure with any paths the CAD step already wrote. */
+interface CadMeshStepFailure {
+    readonly message: string;
+    readonly manifestPath?: string;
+    readonly volumeFile?: string;
+    readonly facetFile?: string;
+    readonly warnings?: readonly string[];
+}
+
+/** Result of reading the cross-extension CAD mesh command result. */
+type CadMeshStepResult = { ok: true; mesh: CadMeshStepSuccess } | ({ ok: false } & CadMeshStepFailure);
 
 /** Read a structured capability input as a plain object. */
 function readRecord(value: unknown): Record<string, unknown> {
@@ -263,14 +359,116 @@ function activeProjectGuard(stateManager: FestimStateManager, replaceExisting: u
     return undefined;
 }
 
+/** Deduplicate warnings while preserving first-seen order. */
+function dedupeWarnings(warnings: readonly string[]): string[] {
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const warning of warnings) {
+        const trimmed = warning.trim();
+        if (trimmed.length > 0 && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            unique.push(trimmed);
+        }
+    }
+    return unique;
+}
+
+/** Read the optional project name; when supplied it must not be blank. */
+function readOptionalProjectName(value: unknown): { ok: true; name?: string } | { ok: false; message: string } {
+    if (value === undefined) {
+        return { ok: true };
+    }
+    if (typeof value !== 'string' || value.trim().length === 0) {
+        return { ok: false, message: 'Project name must not be blank.' };
+    }
+    return { ok: true, name: value.trim() };
+}
+
+/** Resolve the saved CAD source from the neutral document or the legacy path. */
+function activeCadSource(context: NukeCapabilityContext): string | undefined {
+    const document = context.activeDocument;
+    if (document?.kind === 'nuke-cad' && typeof document.path === 'string' && document.path.trim().length > 0) {
+        return document.path.trim();
+    }
+    const legacy = context.activeCadDocument;
+    return typeof legacy === 'string' && legacy.trim().length > 0 ? legacy.trim() : undefined;
+}
+
+/** Derive a default project name from the CAD document stem. */
+function cadProjectName(cadSource: string | undefined): string {
+    const base = cadSource?.split(/[\\/]/).pop()?.trim() ?? '';
+    const stem = base.replace(/\.(nuke-cad|py|step|stp|brep)$/i, '').trim();
+    return stem.length > 0 ? stem : 'CAD FESTIM project';
+}
+
+/** Read the warnings from a CAD mesh result without trusting its shape. */
+function readCadMeshWarnings(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value
+        .filter((warning): warning is string => typeof warning === 'string' && warning.trim().length > 0)
+        .map((warning) => warning.trim());
+}
+
+/** Read a non-empty string field. */
+function readNonEmptyString(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+/**
+ * Validate the structured result of `nuke.cad.meshForFestim` locally.
+ *
+ * FESTIM knows only the command result contract, so a malformed or partial
+ * payload is refused before any scaffold is built. A failed result still keeps
+ * the paths and warnings the CAD step reported.
+ */
+function readCadMeshStepResult(value: unknown): CadMeshStepResult {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return { ok: false, message: 'The CAD mesh command did not return a result.' };
+    }
+    const record = value as Record<string, unknown>;
+    const volumeFile = readNonEmptyString(record.volumeFile);
+    const facetFile = readNonEmptyString(record.facetFile);
+    const manifestPath = readNonEmptyString(record.manifestPath);
+    const warnings = readCadMeshWarnings(record.warnings);
+    const reportedPaths = {
+        ...(manifestPath !== undefined ? { manifestPath } : {}),
+        ...(volumeFile !== undefined ? { volumeFile } : {}),
+        ...(facetFile !== undefined ? { facetFile } : {}),
+        ...(warnings.length > 0 ? { warnings } : {})
+    };
+    if (record.success !== true) {
+        return {
+            ok: false,
+            message: readNonEmptyString(record.error) ?? 'The CAD mesh step failed.',
+            ...reportedPaths
+        };
+    }
+    const handoff = record.handoff;
+    if (!isNukeCadMeshHandoff(handoff)) {
+        return { ok: false, message: 'The CAD mesh command did not return a complete handoff payload.', ...reportedPaths };
+    }
+    return {
+        ok: true,
+        mesh: {
+            handoff,
+            ...(manifestPath !== undefined ? { manifestPath } : {}),
+            volumeFile: volumeFile ?? handoff.volumeFile,
+            facetFile: facetFile ?? handoff.facetFile,
+            warnings
+        }
+    };
+}
+
 /** True when a value exposes the dashboard's public tab switch. */
 function isTabHost(value: unknown): value is FestimTabHost {
     return value !== null && typeof value === 'object' && typeof (value as { showTab?: unknown }).showTab === 'function';
 }
 
 /**
- * Register the project creation and CAD import capabilities with the
- * nuke-core registry.
+ * Register the project creation, CAD import, and CAD-to-project capabilities
+ * with the nuke-core registry.
  */
 @injectable()
 export class FestimProjectCapabilities implements NukeCapabilityContribution {
@@ -279,6 +477,7 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
         @inject(FestimFrontendService) protected readonly frontendService: FestimFrontendService,
         @inject(FileService) protected readonly fileService: FileService,
         @inject(FestimActiveCase) protected readonly activeCase: FestimActiveCase,
+        @inject(CommandRegistry) protected readonly commands: CommandRegistry,
         @inject(WidgetManager) @optional() protected readonly widgetManager?: WidgetManager,
         @inject(ApplicationShell) @optional() protected readonly shell?: ApplicationShell
     ) {}
@@ -331,6 +530,32 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
             ],
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.importCadMesh(input, context)
+        });
+
+        registry.register({
+            id: CREATE_FESTIM_PROJECT_FROM_CAD,
+            title: 'Create FESTIM project from CAD',
+            description:
+                'Mesh the active saved CAD document with nuke.cad.meshForFestim, then build and save a tagged FESTIM scaffold at a workspace path. The mesh and the project save are two internal steps: a mesh failure creates nothing, and a save failure after a successful mesh reports the written handoff instead of claiming atomicity. Refuses a dirty FESTIM project and a dirty CAD document unless saveDirty is true; never opens a save dialog.',
+            category: ['FESTIM', 'Project'],
+            inputSchema: CREATE_PROJECT_FROM_CAD_INPUT_SCHEMA,
+            outputSchema: CREATE_PROJECT_FROM_CAD_OUTPUT_SCHEMA,
+            risk: 'write',
+            annotations: deriveAnnotations('write'),
+            requiresConfirmation: true,
+            undoable: false,
+            examples: [
+                {
+                    description: 'Mesh the active CAD document and create a saved FESTIM project from its handoff.',
+                    input: { projectPath: 'cases/component.nuke-festim', meshOptions: { meshSize: 0.004, meshOrder: 1 } }
+                },
+                {
+                    description: 'Mesh a specific saved CAD document and name the project explicitly.',
+                    input: { projectPath: 'cases/armour.nuke-festim', cadUri: 'parts/armour.nuke-cad', name: 'Armour tile' }
+                }
+            ],
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.createProjectFromCad(input, context)
         });
     }
 
@@ -492,6 +717,209 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
                     reason: 'Summarize the imported mesh, subdomains, and materials.'
                 }
             ]
+        };
+    }
+
+    /**
+     * Mesh the active saved CAD document and create the FESTIM project.
+     *
+     * The CAD step is resolved through the command id only; FESTIM never
+     * imports nuke-cad. The mesh result is validated and its XDMF paths are
+     * checked against the workspace before the scaffold is built, so a partial
+     * or rogue result cannot make the project reference files outside it.
+     */
+    protected async createProjectFromCad(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const name = readOptionalProjectName(record.name);
+        if (!name.ok) {
+            return { ok: false, message: name.message };
+        }
+        if (record.cadUri !== undefined && (typeof record.cadUri !== 'string' || record.cadUri.trim().length === 0)) {
+            return { ok: false, message: 'cadUri must be a non-empty CAD document path.' };
+        }
+        if (
+            record.meshOptions !== undefined &&
+            (record.meshOptions === null || typeof record.meshOptions !== 'object' || Array.isArray(record.meshOptions))
+        ) {
+            return { ok: false, message: 'meshOptions must be an object.' };
+        }
+        if (record.saveDirty !== undefined && typeof record.saveDirty !== 'boolean') {
+            return { ok: false, message: 'saveDirty must be a boolean.' };
+        }
+
+        const target = await readFestimProjectTargetPath(record.projectPath, context.workspaceRoots, this.fileService);
+        if (!target.ok) {
+            return { ok: false, message: target.message };
+        }
+        const guard = activeProjectGuard(this.stateManager, record.replaceExisting);
+        if (guard !== undefined) {
+            return { ok: false, message: guard };
+        }
+        if (this.commands.getCommand(NUKE_CAD_MESH_FOR_FESTIM_COMMAND) === undefined) {
+            return {
+                ok: false,
+                message: 'CAD meshing is unavailable; export the handoff and import it from the Mesh tab.'
+            };
+        }
+
+        const requestedCadUri = typeof record.cadUri === 'string' ? record.cadUri.trim() : undefined;
+        const cadSource = requestedCadUri ?? activeCadSource(context);
+        if (cadSource === undefined) {
+            return {
+                ok: false,
+                message:
+                    'No saved CAD document is active. Open a saved .nuke-cad document in nuke-cad, or pass cadUri, before creating a FESTIM project from CAD.'
+            };
+        }
+        const cadFile = await readFestimWorkspaceFile(cadSource, 'CAD document path', context.workspaceRoots, this.fileService);
+        if (!cadFile.ok) {
+            return { ok: false, message: cadFile.message };
+        }
+
+        const saveDirty = record.saveDirty === true;
+        const focusedCad = context.activeDocument?.kind === 'nuke-cad' ? context.activeDocument : undefined;
+        if (focusedCad?.dirty === true) {
+            if (focusedCad.path !== cadFile.filePath) {
+                return {
+                    ok: false,
+                    message: 'The active CAD document has unsaved changes. Save it in nuke-cad before meshing a different CAD document.'
+                };
+            }
+            if (!saveDirty) {
+                return {
+                    ok: false,
+                    message:
+                        'The active CAD document has unsaved changes. Save it in nuke-cad, or set saveDirty to true to save it before meshing.'
+                };
+            }
+        }
+
+        let raw: unknown;
+        try {
+            raw = await this.commands.executeCommand(NUKE_CAD_MESH_FOR_FESTIM_COMMAND, {
+                uri: cadFile.filePath,
+                ...(record.meshOptions !== undefined ? { options: record.meshOptions } : {}),
+                saveDirty
+            });
+        } catch (error) {
+            return this.cadMeshFailure(target.projectPath, errorMessage(error));
+        }
+        const step = readCadMeshStepResult(raw);
+        if (!step.ok) {
+            return this.cadMeshFailure(target.projectPath, step.message, step);
+        }
+
+        const volume = await readFestimWorkspaceFile(step.mesh.volumeFile, 'handoff.volumeFile', context.workspaceRoots, this.fileService);
+        if (!volume.ok) {
+            return this.cadMeshFailure(target.projectPath, volume.message, step.mesh);
+        }
+        const facet = await readFestimWorkspaceFile(step.mesh.facetFile, 'handoff.facetFile', context.workspaceRoots, this.fileService);
+        if (!facet.ok) {
+            return this.cadMeshFailure(target.projectPath, facet.message, step.mesh);
+        }
+        const handoff: NukeCadMeshHandoff = {
+            ...step.mesh.handoff,
+            volumeFile: volume.filePath,
+            facetFile: facet.filePath
+        };
+
+        const { state, warnings: scaffoldWarnings } = buildFestimCadMeshProject(handoff);
+        const projectName = name.name ?? cadProjectName(cadFile.filePath);
+        state.metadata.name = projectName;
+        if (state.mesh[0] !== undefined) {
+            state.mesh[0].name = projectName;
+        }
+        if (state.cadSource === undefined) {
+            state.cadSource = handoff.sourceDocument ?? cadFile.filePath;
+        }
+        const meshWarnings = dedupeWarnings([...step.mesh.warnings, ...(handoff.warnings ?? [])]);
+        const validationResult = validateFestimState(state);
+        const validation = summarizeFestimValidation(validationResult);
+        const warningsOut = dedupeWarnings([
+            ...meshWarnings,
+            ...scaffoldWarnings,
+            ...festimValidationWarnings(validationResult, 'The CAD scaffold')
+        ]);
+        const counts = festimProjectCounts(state);
+        const cadSourceOut = state.cadSource;
+        const mesh = {
+            handoff,
+            ...(step.mesh.manifestPath !== undefined ? { manifestPath: step.mesh.manifestPath } : {}),
+            volumeFile: volume.filePath,
+            facetFile: facet.filePath,
+            ...(meshWarnings.length > 0 ? { warnings: meshWarnings } : {})
+        };
+
+        const saved = await saveFestimProject(this.frontendService, state, target.projectPath);
+        if (!saved.success) {
+            return {
+                ok: false,
+                message: `The CAD mesh and handoff were written, but the FESTIM project was not saved or adopted: ${saved.message} The previous FESTIM project is unchanged.`,
+                warnings: dedupeWarnings([...warningsOut, 'The CAD mesh and handoff remain on disk; no FESTIM project was adopted.']),
+                data: {
+                    projectPath: target.projectPath,
+                    saved: false,
+                    mesh,
+                    counts,
+                    validation,
+                    ...(cadSourceOut !== undefined ? { cadSource: cadSourceOut } : {})
+                }
+            };
+        }
+
+        adoptSavedFestimProject(this.stateManager, this.activeCase, state, target.projectPath);
+        await this.revealDashboard('mesh');
+        return {
+            ok: true,
+            message: `Created ${state.metadata.name} from the CAD mesh at ${target.projectPath}. Review the scaffold warnings before running.`,
+            ...(warningsOut.length > 0 ? { warnings: warningsOut } : {}),
+            data: {
+                projectPath: target.projectPath,
+                saved: true,
+                mesh,
+                counts,
+                validation,
+                ...(cadSourceOut !== undefined ? { cadSource: cadSourceOut } : {})
+            },
+            nextActions: [
+                {
+                    capability: VALIDATE_CASE,
+                    reason: 'Review the scaffold findings and assign the missing materials and boundary conditions.'
+                },
+                {
+                    capability: SUMMARIZE_CASE,
+                    reason: 'Summarize the created mesh, subdomains, and materials.'
+                }
+            ]
+        };
+    }
+
+    /** Report a mesh-step failure without creating or adopting a project. */
+    protected cadMeshFailure(
+        projectPath: string,
+        message: string,
+        written?: Pick<CadMeshStepFailure, 'manifestPath' | 'volumeFile' | 'facetFile' | 'warnings'>
+    ): NukeCapabilityResult {
+        const paths = [written?.manifestPath, written?.volumeFile, written?.facetFile].filter(
+            (value): value is string => value !== undefined
+        );
+        const warnings = dedupeWarnings(written?.warnings ?? []);
+        const pathNote = paths.length > 0 ? ` CAD files already written: ${paths.join(', ')}.` : '';
+        return {
+            ok: false,
+            message: `The CAD mesh step failed: ${message}${pathNote} No FESTIM project was created or adopted.`,
+            ...(warnings.length > 0 ? { warnings } : {}),
+            data: {
+                projectPath,
+                saved: false,
+                mesh: {
+                    ...(written?.manifestPath !== undefined ? { manifestPath: written.manifestPath } : {}),
+                    ...(written?.volumeFile !== undefined ? { volumeFile: written.volumeFile } : {}),
+                    ...(written?.facetFile !== undefined ? { facetFile: written.facetFile } : {}),
+                    ...(warnings.length > 0 ? { warnings } : {}),
+                    error: message
+                }
+            }
         };
     }
 

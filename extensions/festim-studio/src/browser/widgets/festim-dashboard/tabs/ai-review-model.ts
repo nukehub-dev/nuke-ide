@@ -196,20 +196,39 @@ const SCOPE_LABELS: Record<FestimChangeScope, string> = {
     boundaryConditions: 'boundary conditions',
     settings: 'solver settings',
     mesh: 'mesh',
-    enclosures: 'enclosures'
+    enclosures: 'enclosures',
+    sources: 'sources',
+    initialConditions: 'initial conditions',
+    temperature: 'temperature',
+    heatProblem: 'the heat problem',
+    coupledProblem: 'the coupled problem',
+    driftTerms: 'drift terms',
+    interfaces: 'interfaces',
+    manifolds: 'manifolds',
+    exports: 'exports'
 };
 
-/** Build the shared change-set review model for one finding-fix proposal. */
+/** Human-readable scope label for the review surface. */
+export function reviewScopeLabel(scope: FestimChangeScope): string {
+    return SCOPE_LABELS[scope] ?? scope;
+}
+
+/** Build the shared change-set review model for one finding-fix or scoped-change proposal. */
 export function buildFindingFixCard(proposal: FestimChangeProposal): FestimFindingFixCard {
     const provenance = proposal.provenance;
     const entryCount = proposal.changes.length;
-    const scopeLabel = SCOPE_LABELS[proposal.scope] ?? proposal.scope;
+    const scopeLabel = reviewScopeLabel(proposal.scope);
     const matched = provenance?.matchedValidationIssue === true;
+    const findingFix = proposal.kind === 'finding-fix';
     const changeSet: NukeReviewChangeSetLike = {
         id: proposal.id,
         title: proposal.summary,
         summary: `${entryCount} scoped ${scopeLabel} state ${entryCount === 1 ? 'entry' : 'entries'} will change. ${
-            matched ? 'Matched the active validation result.' : 'No exact active-case match; review the values.'
+            findingFix
+                ? matched
+                    ? 'Matched the active validation result.'
+                    : 'No exact active-case match; review the values.'
+                : 'Review the scoped values before applying.'
         }`,
         domain: 'FESTIM',
         changes: proposal.changes
@@ -234,15 +253,15 @@ export function buildFindingFixCard(proposal: FestimChangeProposal): FestimFindi
               }
             : {}),
         provenance: {
-            source: 'NukeAI finding-fix preview',
+            source: findingFix ? 'NukeAI finding-fix preview' : 'NukeAI scoped preview',
             detail: `Scoped to ${scopeLabel}.`,
             ...(provenance !== undefined ? { matchedValidationIssue: provenance.matchedValidationIssue } : {})
         },
         findings,
         confirmation: {
-            title: 'Apply finding fix?',
+            title: findingFix ? 'Apply finding fix?' : 'Apply change?',
             summary: proposal.summary,
-            applyLabel: 'Apply fix',
+            applyLabel: findingFix ? 'Apply fix' : 'Apply change',
             details: `Apply writes only the ${scopeLabel} slice and registers an in-session undo token.`
         }
     };

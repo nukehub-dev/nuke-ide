@@ -303,6 +303,29 @@ describe('NukeCapabilityCatalog', () => {
         }
     });
 
+    it('advertises the FESTIM scoped, CAD-project, and run-plan capabilities in chat only', () => {
+        const expected = [
+            { id: 'nuke.festim.previewScopedChange', toolName: 'nuke_festim_previewScopedChange', risk: 'read', chat: true },
+            { id: 'nuke.festim.applyScopedChange', toolName: 'nuke_festim_applyScopedChange', risk: 'write', chat: true },
+            { id: 'nuke.festim.createProjectFromCad', toolName: 'nuke_festim_createProjectFromCad', risk: 'write', chat: true },
+            { id: 'nuke.festim.previewRunPlan', toolName: 'nuke_festim_previewRunPlan', risk: 'read', chat: true },
+            { id: 'nuke.festim.applyRunPlan', toolName: 'nuke_festim_applyRunPlan', risk: 'execute', chat: true }
+        ];
+
+        for (const item of expected) {
+            const entry = NUKE_CAPABILITY_CATALOG.find((candidate) => candidate.id === item.id);
+
+            expect(entry).toMatchObject(item);
+            expect(entry?.mcpReadOnly).toBeUndefined();
+            expect(entry?.mcpOrder).toBeUndefined();
+            expect(NUKE_CAPABILITY_IDS).toContain(item.id);
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain(item.id);
+            expect(isAllowedMcpCapability(item.id)).toBe(false);
+            expect(NUKE_SYSTEM_PROMPT).toContain(item.toolName);
+        }
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).toHaveLength(30);
+    });
+
     it('keeps the generated chat prompt within its line budget', () => {
         const lines = NUKE_SYSTEM_PROMPT.split('\n');
         expect(lines.length).toBeGreaterThanOrEqual(80);

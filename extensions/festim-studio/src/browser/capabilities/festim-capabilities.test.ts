@@ -180,7 +180,9 @@ describe('festim capabilities', () => {
             'nuke.festim.previewEnclosureChange',
             'nuke.festim.applyEnclosureChange',
             'nuke.festim.suggestFindingFix',
-            'nuke.festim.applyFindingFix'
+            'nuke.festim.applyFindingFix',
+            'nuke.festim.previewScopedChange',
+            'nuke.festim.applyScopedChange'
         ]);
         for (const capability of capabilities.values()) {
             expect(validateCapability(capability)).toEqual([]);
@@ -1224,6 +1226,298 @@ describe('festim capabilities', () => {
         const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId: linkedProposalId }, context);
         expect(applied.ok).toBe(true);
         expect(manager.getState().materials[0].d0).toBe(1e-7);
+    });
+
+    it('previews and applies a source change through the generic scoped pair with undo', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', d0: 1e-7, eD: 0.5, solubilityLaw: 'none' }];
+        state.species = [{ id: 1, name: 'H', mobile: true }];
+        state.subdomains = [
+            { id: 1, kind: 'volume', borders: [0, 0.001], materialId: 1 },
+            { id: 1, kind: 'surface', x: 0 }
+        ];
+        state.sources = [{ id: 1, kind: 'particle', name: 'implant', volumeId: 1, speciesId: 1, value: 1e20 }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const undoService = new FakeUndoService();
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            undoService
+        );
+        const byId = capabilitiesById(capabilities);
+
+        const preview = await byId
+            .get('nuke.festim.previewScopedChange')!
+            .invoke({ scope: 'sources', actions: [{ action: 'update', sourceId: 1, updates: { value: 2e20 } }] }, context);
+        expect(preview.ok).toBe(true);
+        expect(preview.changeSet).toMatchObject({
+            title: 'FESTIM scoped change',
+            applyCapability: 'nuke.festim.applyScopedChange'
+        });
+        expect(preview.changeSet?.changes[0]).toMatchObject({ path: 'sources.1', kind: 'update' });
+        expect(manager.getState().sources[0].value).toBe(1e20);
+
+        const applied = await byId
+            .get('nuke.festim.applyScopedChange')!
+            .invoke({ proposalId: (preview.data as { proposalId: string }).proposalId }, context);
+        expect(applied.ok).toBe(true);
+        expect(applied.undoToken).toBeDefined();
+        expect(applied.changeSet?.applyCapability).toBeUndefined();
+        expect(manager.getState().sources[0].value).toBe(2e20);
+
+        const undone = await undoService.undo(applied.undoToken!);
+        expect(undone.ok).toBe(true);
+        expect(manager.getState().sources[0].value).toBe(1e20);
+
+        const missing = await byId.get('nuke.festim.applyScopedChange')!.invoke({ proposalId: 'missing' }, context);
+        expect(missing.ok).toBe(false);
+        expect(missing.message).toContain('missing or has expired');
+    });
+
+    it('rejects wrong-kind, cross-scope, stale, and invalid generic proposals without writing', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.materials = [{ id: 1, name: 'Tungsten', d0: 1e-7, eD: 0.5, solubilityLaw: 'none' }];
+        state.sources = [{ id: 1, kind: 'particle', name: 'implant', value: 1e20 }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const proposals = new FestimChangeProposalService();
+        const capabilities = new FestimCapabilities(new FestimActiveCase(), manager, undefined, proposals, new FakeUndoService());
+        const byId = capabilitiesById(capabilities);
+
+        const preview = await byId
+            .get('nuke.festim.previewScopedChange')!
+            .invoke({ scope: 'sources', actions: [{ action: 'update', sourceId: 1, updates: { value: 2e20 } }] }, context);
+        expect(preview.ok).toBe(true);
+        const proposalId = (preview.data as { proposalId: string }).proposalId;
+
+        const wrongKind = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId }, context);
+        expect(wrongKind.ok).toBe(false);
+        expect(wrongKind.message).toContain('not a finding-fix preview');
+
+        const materialPreview = await byId
+            .get('nuke.festim.previewMaterialChange')!
+            .invoke({ actions: [{ action: 'update', materialId: 1, updates: { d0: 2e-7 } }] }, context);
+        expect(materialPreview.ok).toBe(true);
+        const crossScope = await byId
+            .get('nuke.festim.applyScopedChange')!
+            .invoke({ proposalId: (materialPreview.data as { proposalId: string }).proposalId }, context);
+        expect(crossScope.ok).toBe(false);
+        expect(crossScope.message).toContain('materials');
+
+        const legacyApply = await byId.get('nuke.festim.applyFestimChange')!.invoke({ proposalId }, context);
+        expect(legacyApply.ok).toBe(false);
+        expect(legacyApply.message).toContain('nuke.festim.applyScopedChange');
+
+        const mutated = manager.getState();
+        mutated.sources[0].value = 5e20;
+        manager.setState(mutated);
+        const stale = await byId.get('nuke.festim.applyScopedChange')!.invoke({ proposalId }, context);
+        expect(stale.ok).toBe(false);
+        expect(stale.message).toContain('Sources changed since the preview');
+
+        const before = manager.getState();
+        const invalid = proposals.create({
+            scope: 'sources',
+            summary: 'Invalid source',
+            changes: [{ path: 'sources.1', label: 'Invalid source', kind: 'update', after: { id: 1 } }],
+            before: before.sources,
+            after: [{ id: 1, kind: 'particle', volumeId: 99 }]
+        });
+        const rejected = await byId.get('nuke.festim.applyScopedChange')!.invoke({ proposalId: invalid.id }, context);
+        expect(rejected.ok).toBe(false);
+        expect(rejected.message).toContain('Validation failed');
+        expect(manager.getState().sources).toEqual(before.sources);
+    });
+
+    it('validates and applies each newly mapped finding-fix category', async () => {
+        const cases: Array<{
+            category: string;
+            path: string;
+            state: FestimState;
+            actions: unknown[];
+            expectedScope: string;
+        }> = [];
+
+        const sourceState = createDefaultFestimState();
+        sourceState.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        sourceState.species = [{ id: 1, name: 'H', mobile: true }];
+        sourceState.subdomains = [{ id: 1, kind: 'volume', borders: [0, 0.001] }];
+        sourceState.sources = [{ id: 1, kind: 'particle', name: 'implant', volumeId: 1, speciesId: 1 }];
+        cases.push({
+            category: 'sources',
+            path: 'sources.1',
+            state: sourceState,
+            actions: [{ action: 'update', sourceId: 1, updates: { value: 1e20 } }],
+            expectedScope: 'sources'
+        });
+
+        const icState = createDefaultFestimState();
+        icState.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        icState.species = [{ id: 1, name: 'H', mobile: true }];
+        icState.subdomains = [{ id: 1, kind: 'volume', borders: [0, 0.001] }];
+        icState.initialConditions = [{ id: 1, kind: 'concentration', volumeId: 1, speciesId: 1, name: 'zero' }];
+        cases.push({
+            category: 'initialConditions',
+            path: 'initialConditions.1',
+            state: icState,
+            actions: [{ action: 'update', initialConditionId: 1, updates: { value: 0 } }],
+            expectedScope: 'initialConditions'
+        });
+
+        const temperatureState = createDefaultFestimState();
+        temperatureState.temperature = [{ id: 1, kind: 'constant', value: 573 }];
+        cases.push({
+            category: 'temperature',
+            path: 'temperature.1',
+            state: temperatureState,
+            actions: [{ action: 'update', temperatureId: 1, updates: { value: 600 } }],
+            expectedScope: 'temperature'
+        });
+
+        const heatState = createDefaultFestimState();
+        heatState.heatProblem = [{ id: 1, name: 'Heat', transient: false }];
+        cases.push({
+            category: 'heatProblem',
+            path: 'heatProblem.1',
+            state: heatState,
+            actions: [{ action: 'update', heatProblemId: 1, updates: { name: 'Thermal' } }],
+            expectedScope: 'heatProblem'
+        });
+
+        const coupledState = createDefaultFestimState();
+        coupledState.coupledProblem = [{ id: 1, name: 'Coupled' }];
+        cases.push({
+            category: 'coupledProblem',
+            path: 'coupledProblem.1',
+            state: coupledState,
+            actions: [{ action: 'update', coupledProblemId: 1, updates: { steadyHandoff: true } }],
+            expectedScope: 'coupledProblem'
+        });
+
+        const driftState = createDefaultFestimState();
+        driftState.driftTerms = [{ id: 1, kind: 'soret', qStar: 0.1 }];
+        cases.push({
+            category: 'driftTerms',
+            path: 'driftTerms.1',
+            state: driftState,
+            actions: [{ action: 'update', driftTermId: 1, updates: { qStar: 0.2 } }],
+            expectedScope: 'driftTerms'
+        });
+
+        const interfaceState = createDefaultFestimState();
+        interfaceState.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001, 0.002], coordinateSystem: 'cartesian', meshDimension: 1 }];
+        interfaceState.problemKind = 'discontinuous';
+        interfaceState.subdomains = [
+            { id: 1, kind: 'volume', borders: [0, 0.001] },
+            { id: 2, kind: 'volume', borders: [0.001, 0.002] },
+            { id: 1, kind: 'surface', x: 0 }
+        ];
+        interfaceState.species = [{ id: 1, name: 'H', mobile: true, subdomains: [1, 2] }];
+        interfaceState.settings.transient = true;
+        interfaceState.settings.finalTime = 100;
+        interfaceState.interfaces = [{ id: 2, name: 'Stack', subdomains: [1, 2], method: 'penalty', penaltyTerm: 10 }];
+        cases.push({
+            category: 'interfaces',
+            path: 'interfaces.2',
+            state: interfaceState,
+            actions: [{ action: 'update', interfaceId: 2, updates: { penaltyTerm: 20 } }],
+            expectedScope: 'interfaces'
+        });
+
+        const exportState = createDefaultFestimState();
+        exportState.exports = [{ id: 1, kind: 'TotalVolume', filename: 'total_volume.csv' }];
+        cases.push({
+            category: 'exports',
+            path: 'exports.1',
+            state: exportState,
+            actions: [{ action: 'update', exportId: 1, updates: { filename: 'inventory.csv' } }],
+            expectedScope: 'exports'
+        });
+
+        for (const entry of cases) {
+            const manager = fakeStateManager(entry.state, '/workspace/case.nuke-festim');
+            const capabilities = new FestimCapabilities(
+                new FestimActiveCase(),
+                manager,
+                undefined,
+                new FestimChangeProposalService(),
+                new FakeUndoService()
+            );
+            const byId = capabilitiesById(capabilities);
+            const finding = { category: entry.category, code: `${entry.category}-finding`, path: entry.path };
+            const preview = await byId.get('nuke.festim.suggestFindingFix')!.invoke({ finding, actions: entry.actions }, context);
+            expect(preview.ok, `${entry.category}: ${preview.message}`).toBe(true);
+            expect(preview.changeSet?.applyCapability).toBe('nuke.festim.applyFindingFix');
+            const data = preview.data as { proposalId: string; scope: string; provenance: { scope: string } };
+            expect(data.scope).toBe(entry.expectedScope);
+            expect(data.provenance.scope).toBe(entry.expectedScope);
+
+            const applied = await byId.get('nuke.festim.applyFindingFix')!.invoke({ proposalId: data.proposalId }, context);
+            expect(applied.ok, `${entry.category} apply: ${applied.message}`).toBe(true);
+        }
+    });
+
+    it('keeps unsupported finding categories unsupported', async () => {
+        const state = createDefaultFestimState();
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+        for (const category of ['subdomains', 'reactions', 'traps', 'implicitSpecies', 'general']) {
+            const result = await byId
+                .get('nuke.festim.suggestFindingFix')!
+                .invoke({ finding: { category, code: 'x' }, actions: [{ action: 'add' }] }, context);
+            expect(result.ok).toBe(false);
+            expect(result.message).toContain('not AI-authorable');
+        }
+    });
+
+    it('reports drift warnings on a generic scoped preview', async () => {
+        const state = createDefaultFestimState();
+        state.mesh = [{ id: 1, kind: 'mesh1d', vertices: [0, 0.001], coordinateSystem: 'cartesian' }];
+        state.species = [{ id: 1, name: 'H', mobile: true }];
+        state.subdomains = [{ id: 1, kind: 'volume', borders: [0, 0.001] }];
+        const manager = fakeStateManager(state, '/workspace/case.nuke-festim');
+        const capabilities = new FestimCapabilities(
+            new FestimActiveCase(),
+            manager,
+            undefined,
+            new FestimChangeProposalService(),
+            new FakeUndoService()
+        );
+        const byId = capabilitiesById(capabilities);
+
+        const preview = await byId
+            .get('nuke.festim.previewScopedChange')!
+            .invoke(
+                { scope: 'driftTerms', actions: [{ action: 'add', driftTerm: { kind: 'soret', speciesId: 1, subdomainId: 1, qStar: 0 } }] },
+                context
+            );
+        expect(preview.ok).toBe(true);
+        expect(preview.warnings ?? []).toContainEqual(expect.stringContaining('zero drift velocity'));
+    });
+
+    it('gates and flags the generic scoped pair like the other authoring capabilities', () => {
+        const capabilities = capabilitiesById(createCapabilities());
+        const preview = capabilities.get('nuke.festim.previewScopedChange')!;
+        const apply = capabilities.get('nuke.festim.applyScopedChange')!;
+        expect(preview.risk).toBe('read');
+        expect(preview.requiresConfirmation).toBeUndefined();
+        expect(apply.risk).toBe('write');
+        expect(apply.requiresConfirmation).toBe(true);
+        expect(apply.undoable).toBe(true);
+        expect(preview.when!(context)).toBe(true);
+        expect(apply.when!({ workspaceRoots: [] })).toBe(false);
+        expect(validateCapability(preview)).toEqual([]);
+        expect(validateCapability(apply)).toEqual([]);
     });
 
     it('summarizes recorded runs and CSV exports without mutating state', async () => {

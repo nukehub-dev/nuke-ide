@@ -84,6 +84,12 @@ import {
     suggestFestimAskAiActions,
     type FestimAskAiSuggestion
 } from '../../../capabilities/festim-prompt-actions';
+import {
+    toFestimSweepPath,
+    type FestimRunPlanDisplay,
+    type FestimRunPlanExecution,
+    type FestimRunPlanExecutionResult
+} from '../../../capabilities/festim-run-plan';
 import type { FestimUiContextService } from '../../../capabilities/festim-ui-context-service';
 import type {
     FestimRunConfig,
@@ -158,6 +164,7 @@ import {
     FESTIM_MAX_SWEEP_RUNS,
     absolutizeSweepInputPaths,
     buildFestimSweepPlan,
+    describeSweepPath,
     formatSweepValue,
     listSweepPaths,
     sweepDirectorySlug,
@@ -213,6 +220,10 @@ export interface ResultsTabHandle {
     stop: () => Promise<void>;
     /** Validate the current case through the backend. */
     validate: () => Promise<void>;
+    /** Reveal Results with a plan's run configuration and optional sweep values; never starts it. */
+    showRunPlan: (plan: FestimRunPlanDisplay) => void;
+    /** Re-check and enqueue a plan through the existing sequential queue. */
+    applyRunPlan: (plan: FestimRunPlanExecution) => Promise<FestimRunPlanExecutionResult>;
 }
 
 /** One in-flight or finished read-only AI insight dialog. */
@@ -524,6 +535,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [sweepOpen, setSweepOpen] = React.useState(false);
     const [sweepPath, setSweepPath] = React.useState<FestimSweepPath | undefined>(undefined);
     const [sweepValues, setSweepValues] = React.useState<string[]>(['']);
+    const [sweepLabels, setSweepLabels] = React.useState<string[] | undefined>(undefined);
     const [sweepPlanName, setSweepPlanName] = React.useState('Scalar sweep');
     const [sweepError, setSweepError] = React.useState<string | undefined>(undefined);
     const [runPhase, setRunPhase] = React.useState<FestimRunPhase>('idle');
@@ -1080,6 +1092,10 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const runCase = async (options: FestimRunCaseOptions = {}): Promise<FestimRunCaseResult> => {
         const runState = options.runState ?? state;
         const directory = options.directory ?? props.projectDirectory;
+        // Read the interpreter from the environment service, not the last render:
+        // a confirmed run plan refreshes the environment immediately before it
+        // enqueues, and the queue can start before React re-renders.
+        const pythonCommand = props.environmentService.getStatus().pythonCommand;
         if (directory === undefined) {
             props.messageService.warn('Save the project before running; the run needs a working directory.', { timeout: 4000 });
             return { outcome: 'failed', error: 'Save the project before running; the run needs a working directory.' };
@@ -1120,7 +1136,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 state: runState,
                 outputDirectory: directory,
                 projectDirectory: directory,
-                pythonCommand: environmentStatus.pythonCommand,
+                pythonCommand,
                 overwrite: true
             });
             if (!generated.success) {
@@ -1141,7 +1157,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             const result = await props.frontendService.runCase({
                 workingDirectory: directory,
                 scriptPath: generated.modelPyPath,
-                pythonCommand: environmentStatus.pythonCommand,
+                pythonCommand,
                 mpi: caseMpi,
                 state: runState,
                 jobId: currentJobId
@@ -1376,6 +1392,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setSweepPath(descriptor.path);
         setSweepPlanName(`${descriptor.label} sweep`);
         setSweepValues([descriptor.current !== undefined ? formatSweepValue(descriptor.current) : '']);
+        setSweepLabels(undefined);
         setSweepError(undefined);
         setSweepOpen(true);
     };
@@ -1389,21 +1406,25 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setSweepPath(descriptor.path);
         setSweepPlanName(`${descriptor.label} sweep`);
         setSweepValues([descriptor.current !== undefined ? formatSweepValue(descriptor.current) : '']);
+        setSweepLabels(undefined);
         setSweepError(undefined);
     };
 
     const updateSweepValue = (index: number, text: string): void => {
         setSweepValues((current) => current.map((value, valueIndex) => (valueIndex === index ? text : value)));
+        setSweepLabels(undefined);
         setSweepError(undefined);
     };
 
     const addSweepValue = (): void => {
         setSweepValues((current) => (current.length >= FESTIM_MAX_SWEEP_RUNS ? current : [...current, '']));
+        setSweepLabels(undefined);
         setSweepError(undefined);
     };
 
     const removeSweepValue = (index: number): void => {
         setSweepValues((current) => (current.length <= 1 ? [''] : current.filter((_, valueIndex) => valueIndex !== index)));
+        setSweepLabels(undefined);
         setSweepError(undefined);
     };
 
@@ -1411,8 +1432,18 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         if (!sweepOpen || sweepPath === undefined) {
             return undefined;
         }
-        return buildFestimSweepPlan(state, { path: sweepPath, values: sweepValues, name: sweepPlanName });
-    }, [sweepOpen, state, sweepPath, sweepValues, sweepPlanName]);
+        const built = buildFestimSweepPlan(state, { path: sweepPath, values: sweepValues, name: sweepPlanName });
+        if (sweepLabels === undefined || sweepLabels.length !== built.runs.length) {
+            return built;
+        }
+        return {
+            ...built,
+            runs: built.runs.map((run, index) => ({
+                ...run,
+                label: sweepLabels[index]?.trim() || run.label
+            }))
+        };
+    }, [sweepOpen, state, sweepPath, sweepValues, sweepLabels, sweepPlanName]);
 
     /** Enqueue the previewed sweep; each run owns a folder under `sweep-runs/`. */
     const enqueueSweep = async (): Promise<void> => {
@@ -1485,6 +1516,200 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             return;
         }
         await runCase({ directory });
+    };
+
+    /** Reveal Results with a plan's run configuration and optional sweep values; never starts it. */
+    const showRunPlan = (plan: FestimRunPlanDisplay): void => {
+        const current = stateRef.current;
+        const currentConfig = normalizeFestimRunConfig(current.run);
+        const processes = plan.processes ?? currentConfig.processes ?? 1;
+        const hosts = plan.hosts !== undefined ? normalizeFestimHosts(plan.hosts) : (currentConfig.hosts ?? []);
+        const next = JSON.parse(JSON.stringify(current)) as FestimState;
+        next.run = normalizeFestimRunConfig({ processes, hosts });
+        if (JSON.stringify(next.run) !== JSON.stringify(current.run)) {
+            props.onChange(next);
+        }
+        setHostsText((next.run?.hosts ?? []).join(', '));
+        if (plan.label !== undefined && plan.label.trim().length > 0) {
+            setQueuePlanName(plan.label.trim());
+        }
+        if (plan.sweep === undefined) {
+            return;
+        }
+        const sweepPath = toFestimSweepPath(plan.sweep.path, plan.sweep.targetId);
+        if (sweepPath === undefined) {
+            props.messageService.warn('Pick a boundary condition before sweeping it.', { timeout: 5000 });
+            return;
+        }
+        setSweepPath(sweepPath);
+        setSweepPlanName(plan.sweep.name ?? `${describeSweepPath(next, sweepPath)} sweep`);
+        setSweepValues(plan.sweep.values.map(formatSweepValue));
+        setSweepLabels(plan.sweep.labels !== undefined ? [...plan.sweep.labels] : undefined);
+        setSweepError(undefined);
+        setSweepOpen(true);
+    };
+
+    /**
+     * Re-check and enqueue a reviewed plan through the existing sequential
+     * queue. The runtime state is the source of truth; a refused guard,
+     * environment, save, or queue limit returns before anything is enqueued.
+     */
+    const applyRunPlan = async (plan: FestimRunPlanExecution): Promise<FestimRunPlanExecutionResult> => {
+        if (isSaving) {
+            return { started: false, message: 'Wait for the current project save to finish; nothing was queued.' };
+        }
+        const current = stateRef.current;
+        const currentConfig = normalizeFestimRunConfig(current.run);
+        const hosts = plan.hosts !== undefined ? normalizeFestimHosts(plan.hosts) : (currentConfig.hosts ?? []);
+        const plannedState = JSON.parse(JSON.stringify(current)) as FestimState;
+        plannedState.run = normalizeFestimRunConfig({ processes: plan.processes, hosts });
+        const plannedRun = plannedState.run;
+        const guards = checkParallelGuards(plannedState, plannedRun);
+        if (guards.refused !== undefined) {
+            return { started: false, message: guards.refused };
+        }
+        const status = props.environmentService.getStatus();
+        if (!status.ready || status.checking === true) {
+            return {
+                started: false,
+                message: status.error ?? 'Select a Python environment with FESTIM and DOLFINx before running; nothing was queued.'
+            };
+        }
+        if (props.projectDirectory === undefined && plan.save !== true) {
+            return { started: false, message: 'Save the project before running; nothing was queued.' };
+        }
+
+        let sweepPlan: FestimSweepPlan | undefined;
+        let sweepPath: FestimSweepPath | undefined;
+        if (plan.sweep !== undefined) {
+            sweepPath = toFestimSweepPath(plan.sweep.path, plan.sweep.targetId);
+            if (sweepPath === undefined) {
+                return { started: false, message: 'Pick a boundary condition before sweeping it; nothing was queued.' };
+            }
+            sweepPlan = buildFestimSweepPlan(plannedState, {
+                path: sweepPath,
+                values: plan.sweep.values,
+                name: plan.sweep.name
+            });
+            if (sweepPlan.errors.length > 0 || sweepPlan.runs.length === 0) {
+                return { started: false, message: sweepPlan.errors[0] ?? 'The sweep has no runnable values.' };
+            }
+            const available = FESTIM_MAX_QUEUED_RUNS - pendingRunCount(queueRef.current);
+            if (sweepPlan.runs.length > available) {
+                return {
+                    started: false,
+                    message: `The queue has ${available} open slot${available === 1 ? '' : 's'} and this sweep needs ${sweepPlan.runs.length}. Nothing was queued.`
+                };
+            }
+        } else if (pendingRunCount(queueRef.current) >= FESTIM_MAX_QUEUED_RUNS) {
+            return {
+                started: false,
+                message: `The queue already holds ${FESTIM_MAX_QUEUED_RUNS} pending runs. Nothing was queued.`
+            };
+        }
+
+        if (JSON.stringify(plannedState.run) !== JSON.stringify(current.run)) {
+            props.onChange(plannedState);
+        }
+        setHostsText((plannedState.run?.hosts ?? []).join(', '));
+
+        /** Restore only the run-config slice when a later step refuses before launch. */
+        const rollbackRunConfig = (): void => {
+            const latest = stateRef.current;
+            if (JSON.stringify(latest.run) !== JSON.stringify(plannedState.run)) {
+                return;
+            }
+            const restored = JSON.parse(JSON.stringify(latest)) as FestimState;
+            restored.run = current.run;
+            props.onChange(restored);
+            setHostsText((current.run?.hosts ?? []).join(', '));
+        };
+
+        let directory: string | undefined;
+        let savedPath: string | undefined;
+        if (plan.save === true) {
+            setIsSaving(true);
+            try {
+                savedPath = await props.onSaveProjectForRun();
+            } finally {
+                setIsSaving(false);
+            }
+            if (savedPath === undefined) {
+                rollbackRunConfig();
+                return { started: false, message: 'The project was not saved; nothing was queued.' };
+            }
+            directory = path.dirname(savedPath);
+        } else {
+            directory = await ensureRunDirectory();
+            if (directory === undefined) {
+                rollbackRunConfig();
+                return { started: false, message: 'The run needs a saved project working directory; nothing was queued.' };
+            }
+        }
+
+        if (sweepPlan !== undefined) {
+            const plannedSweep = sweepPlan;
+            const runDirectory = directory;
+            const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+            const planDirectory = path.join(runDirectory, 'sweep-runs', `${sweepDirectorySlug(plannedSweep.name)}-${stamp}`);
+            const now = Date.now();
+            const rows: QueuedRun[] = plannedSweep.runs.map((run, index) => ({
+                id: `sweep-${now}-${++queueIdRef.current}`,
+                label: plan.sweep?.labels?.[index] ?? run.label,
+                state: 'queued',
+                baseState: absolutizeSweepInputPaths(run.state, runDirectory),
+                directory: path.join(planDirectory, run.directoryName),
+                plan: plannedSweep.name,
+                enqueuedAt: now
+            }));
+            const nextQueue = enqueueRuns(queueRef.current, rows);
+            if (nextQueue.length === queueRef.current.length) {
+                return { started: false, message: 'The queue did not accept the sweep rows; nothing was queued.' };
+            }
+            commitQueue(nextQueue);
+            setQueuePausedState(false);
+            if (jobIdRef.current === undefined) {
+                startQueueRef.current();
+            }
+            return {
+                started: true,
+                runId: rows[0]?.id,
+                queueLength: queueRef.current.length,
+                sweep: {
+                    name: plannedSweep.name,
+                    runIds: rows.map((row) => row.id),
+                    directory: planDirectory
+                },
+                ...(savedPath !== undefined ? { casePath: savedPath } : {})
+            };
+        }
+
+        const label = plan.label?.trim() || 'Run plan';
+        const now = Date.now();
+        const row: QueuedRun = {
+            id: `queue-${now}-${++queueIdRef.current}`,
+            label,
+            state: 'queued',
+            baseState: JSON.parse(JSON.stringify(plannedState)) as FestimState,
+            directory,
+            plan: label,
+            enqueuedAt: now
+        };
+        const nextQueue = enqueueRun(queueRef.current, row);
+        if (nextQueue.length === queueRef.current.length) {
+            return { started: false, message: 'The queue did not accept the run row; nothing was queued.' };
+        }
+        commitQueue(nextQueue);
+        setQueuePausedState(false);
+        if (jobIdRef.current === undefined) {
+            startQueueRef.current();
+        }
+        return {
+            started: true,
+            runId: row.id,
+            queueLength: queueRef.current.length,
+            ...(savedPath !== undefined ? { casePath: savedPath } : {})
+        };
     };
 
     /** Run backend validation and render the findings inline. */
@@ -1834,19 +2059,25 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const toolbarActionsRef = React.useRef<ResultsTabHandle>({
         saveAndRun: async () => undefined,
         stop: async () => undefined,
-        validate: async () => undefined
+        validate: async () => undefined,
+        showRunPlan: () => undefined,
+        applyRunPlan: async () => ({ started: false, message: 'The Results tab is not ready.' })
     });
     toolbarActionsRef.current = {
         saveAndRun,
         stop: stopCase,
-        validate: validateCase
+        validate: validateCase,
+        showRunPlan,
+        applyRunPlan
     };
     React.useImperativeHandle(
         ref,
         () => ({
             saveAndRun: () => toolbarActionsRef.current.saveAndRun(),
             stop: () => toolbarActionsRef.current.stop(),
-            validate: () => toolbarActionsRef.current.validate()
+            validate: () => toolbarActionsRef.current.validate(),
+            showRunPlan: (plan) => toolbarActionsRef.current.showRunPlan(plan),
+            applyRunPlan: (plan) => toolbarActionsRef.current.applyRunPlan(plan)
         }),
         []
     );

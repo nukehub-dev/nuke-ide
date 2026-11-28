@@ -187,6 +187,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_viz_captureView: 'Viewport capture',
     nuke_festim_summarizeCase: 'FESTIM case summary',
     nuke_festim_createProject: 'FESTIM project created',
+    nuke_festim_createProjectFromCad: 'FESTIM project from CAD',
     nuke_festim_importCadMesh: 'FESTIM CAD import',
     nuke_festim_validateCase: 'FESTIM case validation',
     nuke_festim_getRunStatus: 'FESTIM run status',
@@ -212,6 +213,10 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_festim_applyMeshChange: 'FESTIM mesh applied',
     nuke_festim_previewEnclosureChange: 'FESTIM enclosure preview',
     nuke_festim_applyEnclosureChange: 'FESTIM enclosure applied',
+    nuke_festim_previewScopedChange: 'FESTIM scoped-change preview',
+    nuke_festim_applyScopedChange: 'FESTIM scoped change applied',
+    nuke_festim_previewRunPlan: 'FESTIM run plan preview',
+    nuke_festim_applyRunPlan: 'FESTIM run plan started',
     nuke_docs_search: 'Docs search',
     nuke_docs_read: 'Docs page'
 };

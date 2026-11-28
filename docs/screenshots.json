@@ -45,6 +45,12 @@
       "description": "New Project dialog with the runnable project templates."
     },
     {
+      "id": "openmc-ai-menu",
+      "file": "extensions/openmc-studio/docs/user/images/ai-menu.png",
+      "title": "OpenMC Studio Ask AI menu",
+      "description": "Pin Cell project on the Simulation tab with the dashboard header Ask AI about this project menu open and its Create actions visible."
+    },
+    {
       "id": "openmc-csg-builder",
       "file": "extensions/openmc-studio/docs/user/images/csg-builder.png",
       "title": "CSG Builder",
@@ -73,6 +79,12 @@
       "file": "extensions/nuke-cad/docs/user/images/sketch-mode.png",
       "title": "CAD sketch mode",
       "description": "Sketch mode with a rectangle, constraint bar, toolbar, and solver status."
+    },
+    {
+      "id": "cad-ai-menu",
+      "file": "extensions/nuke-cad/docs/user/images/ai-menu.png",
+      "title": "CAD document toolbar Ask AI menu",
+      "description": "Open CAD document with the document toolbar Ask AI menu listing the create, FESTIM, and fix prompt actions."
     },
     {
       "id": "native-viewer",
@@ -145,6 +157,12 @@
       "file": "extensions/festim-studio/docs/user/images/festim-results.png",
       "title": "FESTIM Studio Results tab",
       "description": "Environment card, setup checklist, and serial Run controls."
+    },
+    {
+      "id": "festim-ai-menu",
+      "file": "extensions/festim-studio/docs/user/images/ai-menu.png",
+      "title": "FESTIM Studio Ask AI menu",
+      "description": "Results Run panel on the 1D TDS case with the Ask AI about this case menu open, showing the Create, Explain, and Fix action groups."
     },
     {
       "id": "festim-cad-mesh",

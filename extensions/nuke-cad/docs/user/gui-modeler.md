@@ -189,7 +189,15 @@ feature parameter**, **Create from template**, **Mesh this CAD for FESTIM**, and
 installed; each action opens the chat with a prepared prompt and never applies
 an edit by itself. Meshing for FESTIM is the explicit first step and writes the
 FEM/XDMF pair plus the `.festim-mesh.json` handoff; importing that handoff into a
-FESTIM project remains a separate confirmed step in FESTIM Studio.
+FESTIM project remains a separate confirmed step in FESTIM Studio. FESTIM
+Studio’s own **Create a 3D case from CAD** prompt instead uses one confirmed
+`nuke.festim.createProjectFromCad` capability that calls this headless mesh step
+and then saves the scaffold; it reports a mesh-only partial result if the FESTIM
+save fails.
+
+![CAD document toolbar with the Ask AI menu open, listing the Create, FESTIM, and Fix prompt actions](images/ai-menu.png)
+
+_With no geometry selected, the toolbar's **Ask AI** menu lists the actions available for the open document; each row opens a prepared chat prompt and never applies an edit._
 
 You can also create a `.nuke-cad` file directly in the Explorer; double-clicking
 it opens it in the CAD viewport by default.

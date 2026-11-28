@@ -26,7 +26,13 @@
 // *****************************************************************************
 
 import { describe, expect, it, vi } from 'vitest';
-import { FESTIM_CHANGE_PROPOSAL_TTL_MS, FestimChangeProposalService } from './festim-change-proposal-service';
+import {
+    FESTIM_CHANGE_PROPOSAL_TTL_MS,
+    FestimChangeProposalService,
+    festimScopeLabel,
+    isFestimScopedChangeScope,
+    scopeError
+} from './festim-change-proposal-service';
 
 class TestProposalService extends FestimChangeProposalService {
     readonly clock = { now: 1_000_000 };
@@ -80,6 +86,19 @@ describe('FestimChangeProposalService', () => {
         (copy as { summary: string }).summary = 'mutated';
         expect(service.get(fix.id)?.summary).toBe('Fix');
         expect(service.all().filter((proposal) => proposal.kind === 'finding-fix')).toHaveLength(1);
+    });
+
+    it('labels the extended scopes and rejects cross-scope applies', () => {
+        expect(festimScopeLabel('sources')).toBe('sources');
+        expect(festimScopeLabel('initialConditions')).toBe('initial conditions');
+        expect(festimScopeLabel('heatProblem')).toBe('the heat problem');
+        expect(festimScopeLabel('manifolds')).toBe('manifolds');
+        expect(isFestimScopedChangeScope('sources')).toBe(true);
+        expect(isFestimScopedChangeScope('exports')).toBe(true);
+        expect(isFestimScopedChangeScope('materials')).toBe(false);
+        expect(isFestimScopedChangeScope('settings')).toBe(false);
+        expect(scopeError({ id: 'p-1', scope: 'sources' }, 'temperature')).toBe('Proposal p-1 is for sources, not temperature.');
+        expect(scopeError({ id: 'p-1', scope: 'sources' }, 'sources')).toBeUndefined();
     });
 
     it('fires change events on create and remove, and drops expired proposals', () => {

@@ -75,7 +75,7 @@ export function buildFindingFixPrompt(finding: FestimReviewFinding, casePath?: s
         caseHint,
         `Finding: ${findingPromptExcerpt(finding)}.`,
         'Call nuke_festim_summarizeCase and nuke_festim_validateCase first if you need the current values or the complete finding list.',
-        'Call nuke_festim_suggestFindingFix with that exact finding and one to twenty scoped schema actions (materials, species, boundary conditions, mesh, or enclosures) or settings changes.',
+        'Call nuke_festim_suggestFindingFix with that exact finding and one to twenty scoped schema actions (materials, species, boundary conditions, mesh, enclosures, sources, initial conditions, temperature, heat/coupled problems, drift, interfaces, or exports) or settings path/value changes for settings findings.',
         'Use only supported editable fields. Do not invent Arrhenius values, tolerances, or other physics values; explain any value you propose and where it comes from.',
         'Show the returned before/after changeSet, its provenance, and the validation counts. Do not apply anything until I explicitly confirm.',
         'After I confirm, call nuke_festim_applyFindingFix with only that proposalId. If the preview is stale or cross-domain, preview again instead of widening the scope.',

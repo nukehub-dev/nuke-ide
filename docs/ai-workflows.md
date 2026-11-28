@@ -8,7 +8,7 @@ NukeAI is an optional layer over the same domain tools you use by hand. CAD, Ope
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Nuke CAD        | Document toolbar **Ask AI**, viewport **NukeAI actions**, **CAD Edit Review**                                                             | [CAD AI actions](../extensions/nuke-cad/docs/user/gui-modeler.md#ask-ai-and-context)               |
 | OpenMC Studio   | Dashboard **Ask AI about this project** and **Create with AI**, **AI review**, Explain/Fix with AI on validation, CSG, DAGMC, and tallies | [OpenMC dashboard](../extensions/openmc-studio/docs/user/simulation-dashboard.md#simulation-tab)   |
-| FESTIM Studio   | Header **Create with AI**, Results **Ask AI about this case**, **Explain** and **Fix with AI**, **NukeAI changes**                        | [FESTIM dashboard](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) |
+| FESTIM Studio   | Header **Create with AI**, Results **Ask AI about this case**, **Explain** and **Fix with AI**, **NukeAI changes**, run/sweep plans       | [FESTIM dashboard](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) |
 | Nuke Visualizer | DAGMC and statepoint **NukeAI actions**, **Apply Visualizer Recipe...**, active-view context                                              | [AI context and view recipes](../extensions/nuke-visualizer/docs/user/ai-and-recipes.md)           |
 | Documentation   | Help → **Documentation**, docs-aware chat answers with page citations                                                                     | [Documentation help](../extensions/nuke-docs/docs/user/docs-help.md)                               |
 | Nuke Tools      | **NukeAI** and **Diagnostics** sections with actions for every installed domain                                                           | [NukeAI actions](../extensions/nuke-ai/docs/user/actions.md)                                       |
@@ -32,13 +32,16 @@ A model edit follows one path:
 
 A grouped plan applies its steps in order. If a step fails, completed steps are rolled back in reverse and the result reports whether rollback was complete, partial, or failed. A plan-level **Undo** appears only after every step succeeds. Undo is in memory for the current IDE session and never survives a reload.
 
+A FESTIM run or sweep plan is reviewed the same way but is **not** a state edit. Its preview checks the environment, parallel guards, sweep values, and artifact directory without writing anything. **Apply** starts the existing Results queue only after confirmation, is not undoable, and leaves the run visible and cancellable in the Results monitor and history.
+
 Some confirmed writes are deliberately **not undoable** because they create or export files rather than change reviewed state:
 
 - OpenMC and FESTIM project creation
+- FESTIM run and sweep plans
 - Python model export
 - CAD **Mesh for FESTIM** and the FESTIM CAD import
 
-CAD → FESTIM is two explicit steps: mesh the CAD document and write the handoff, then import that handoff into a FESTIM project. Each step has its own confirmation; there is no atomic cross-extension create.
+CAD → FESTIM can be run as one confirmed **Create project from CAD** action with two internal steps (mesh, then import), or as the same two actions performed separately. The one-click flow reports each step and any partial state; there is no atomic cross-extension transaction.
 
 ## Documentation-aware help
 

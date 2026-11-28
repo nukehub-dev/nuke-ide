@@ -37,8 +37,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
-  never in a per-consumer list. The rendered prompt stays within the 251-line budget with at least four lines of
-  headroom. See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
+  never in a per-consumer list. The rendered prompt is 245 lines within the 251-line budget (six lines of
+  headroom). See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
 - NukeAI's safe-edit section requires preview, a shown diff or plan, confirmation, and undo reporting for OpenMC
   settings/materials/tallies/CSG/DAGMC, FESTIM OpenMC handoff and finding fixes, and CAD feature/sketch/topology/import/assembly/drawing edits;
   script apply is panel-only. See `docs/user/safe-edits.md`.
@@ -53,7 +53,9 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   `nuke_festim_*` tools. `nuke_festim_explainFinding`, `nuke_festim_summarizeRun`, and `nuke_festim_compareRuns` add
   read-only finding and run insight; `nuke_festim_suggestFindingFix` previews a scoped fix and `nuke_festim_applyFindingFix`
   is the confirmed, undoable apply. **Import OpenMC Tallies** opens the FESTIM handoff command; `previewOpenMcHandoff` is MCP-read-only
-  and `applyOpenMcHandoff` is a confirmed write that is never MCP. See `nuke-core/docs/dev/context-actions.md`.
+  and `applyOpenMcHandoff` is a confirmed write that is never MCP. `previewScopedChange`/`applyScopedChange` cover the nine
+  adapter-owned scopes, `createProjectFromCad` is one confirmed write with two internal steps, and `previewRunPlan`/`applyRunPlan`
+  preview and enqueue through Results; all five are chat-only and never MCP. See `nuke-core/docs/dev/context-actions.md`.
 - `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
   `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
   with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a

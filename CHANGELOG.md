@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Results adds an honest conservation card and exports a portable Markdown/JSON run report without absolute paths
 - festim-studio: a first-wall tile benchmark template ships with a checked inventory reference and an opt-in full-profile run
 - festim-studio: NukeAI creates projects (with bundled 3D meshes), imports CAD handoffs, and starts Ask AI actions from the active case
+- festim-studio: NukeAI previews and applies sources, initial conditions, temperature/heat, coupled problems, drift, interfaces, manifolds, and exports in the shared review with session undo
+- festim-studio: NukeAI creates a tagged FESTIM project from a saved CAD document in one confirmed flow and reports the mesh and import steps separately
+- festim-studio: NukeAI previews run and sweep settings with environment and guard checks, then starts the existing Results queue after confirmation and keeps it cancellable
 - festim-studio: Results adds Explain/Fix with AI, a confirmation-gated finding-fix review with session undo, and read-only run summary/comparison
 - festim-studio: tabs, dialogs, and Results surfaces are keyboard- and screen-reader-correct, with reduced motion and an axe UI audit
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions

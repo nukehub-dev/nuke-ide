@@ -42,6 +42,7 @@ import {
     FESTIM_EXPLAIN_FINDING_PROMPT_ACTION,
     FESTIM_FIX_FINDING_PROMPT_ACTION,
     FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,
+    FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION,
     FESTIM_PROMPT_ACTIONS,
     FESTIM_SUMMARIZE_RUN_PROMPT_ACTION,
     FestimPromptActions,
@@ -85,7 +86,8 @@ describe('FESTIM prompt actions', () => {
             FESTIM_CREATE_PROJECT_PROMPT_ACTION,
             FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
             FESTIM_SUMMARIZE_RUN_PROMPT_ACTION,
-            FESTIM_COMPARE_RUNS_PROMPT_ACTION
+            FESTIM_COMPARE_RUNS_PROMPT_ACTION,
+            FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION
         ]);
         for (const action of FESTIM_PROMPT_ACTIONS) {
             expect(validateNukePromptAction(action), action.id).toEqual([]);
@@ -107,13 +109,25 @@ describe('FESTIM prompt actions', () => {
         expect(byId.get(FESTIM_FIX_FINDING_PROMPT_ACTION)?.requiredContext).toEqual(['hasFestimCase']);
         expect(byId.get(FESTIM_CREATE_PROJECT_PROMPT_ACTION)?.requiredContext).toEqual(['workspaceRoots']);
         expect(byId.get(FESTIM_CREATE_PROJECT_PROMPT_ACTION)?.requiredCapabilities).toBeUndefined();
-        expect(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)?.requiredContext).toEqual(['workspaceRoots', 'activeCadDocument']);
+        expect(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)?.requiredContext).toEqual(['workspaceRoots']);
         expect(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)?.requiredCapabilities).toBeUndefined();
+        expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.requiredContext).toEqual(['hasFestimCase']);
+        expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.requiredCapabilities).toEqual(['nuke.festim.previewRunPlan']);
+        expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.command).toBeUndefined();
+        expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.capability).toBeUndefined();
+        const runPlan = resolvePrompt(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)!);
+        expect(runPlan).toContain('nuke_festim_previewRunPlan');
+        expect(runPlan).toContain('nuke_festim_applyRunPlan');
+        expect(runPlan).toContain('never undoable');
+        expect(runPlan).toContain('no raw model.py');
         const create3d = resolvePrompt(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)!);
+        expect(create3d).toContain('nuke_festim_createProjectFromCad');
+        expect(create3d).toContain('If no saved CAD document is active');
         expect(create3d).toContain('nuke.cad.meshForFestim');
         expect(create3d).toContain('nuke_festim_importCadMesh');
-        expect(create3d).toContain('two explicit steps');
-        expect(create3d).toContain('do not claim the two steps are atomic');
+        expect(create3d).toContain('two internal steps');
+        expect(create3d).toContain('Do not claim the two internal steps are atomic');
+        expect(create3d).toContain('no project was adopted');
     });
 
     it('keeps finding fixes scoped, confirmed, and free of raw-file authoring', () => {

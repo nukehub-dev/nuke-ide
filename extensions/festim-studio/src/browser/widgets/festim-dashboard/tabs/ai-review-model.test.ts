@@ -38,7 +38,8 @@ import {
     FESTIM_REVIEW_VALUE_MAX,
     flattenReviewLeaves,
     formatReviewValue,
-    formatValidationTransition
+    formatValidationTransition,
+    reviewScopeLabel
 } from './ai-review-model';
 
 const proposal: FestimChangeProposal = {
@@ -174,6 +175,51 @@ describe('AI review model', () => {
         expect(card.changeSet.summary).toContain('No exact active-case match');
         expect(card.provenance.matchedValidationIssue).toBe(false);
         expect(card.findings).toEqual([{ severity: 'warning', message: 'Missing D0', capability: 'nuke.festim.suggestFindingFix' }]);
+    });
+
+    it('maps a scoped-change proposal onto the shared review model', () => {
+        const scoped: FestimChangeProposal = {
+            id: 'p-2',
+            kind: 'scoped-change',
+            scope: 'driftTerms',
+            summary: 'Add Soret term',
+            changes: [
+                {
+                    path: 'driftTerms.1',
+                    label: 'Add drift term Soret',
+                    kind: 'add',
+                    after: { id: 1, kind: 'soret', qStar: 0.1 }
+                }
+            ],
+            before: [],
+            after: [{ id: 1, kind: 'soret', qStar: 0.1 }],
+            createdAt: 2
+        };
+        const card = buildFindingFixCard(scoped);
+        expect(card.changeSet.summary).toContain('1 scoped drift terms state entry');
+        expect(card.changeSet.summary).toContain('Review the scoped values before applying');
+        expect(card.changeSet.summary).not.toContain('No exact active-case match');
+        expect(card.provenance.source).toBe('NukeAI scoped preview');
+        expect(card.confirmation).toMatchObject({
+            title: 'Apply change?',
+            summary: 'Add Soret term',
+            applyLabel: 'Apply change'
+        });
+        expect(card.confirmation.details).toContain('drift terms slice');
+        expect(card.findings).toEqual([]);
+    });
+
+    it('labels every authoring scope for the review surface', () => {
+        expect(reviewScopeLabel('sources')).toBe('sources');
+        expect(reviewScopeLabel('initialConditions')).toBe('initial conditions');
+        expect(reviewScopeLabel('temperature')).toBe('temperature');
+        expect(reviewScopeLabel('heatProblem')).toBe('the heat problem');
+        expect(reviewScopeLabel('coupledProblem')).toBe('the coupled problem');
+        expect(reviewScopeLabel('driftTerms')).toBe('drift terms');
+        expect(reviewScopeLabel('interfaces')).toBe('interfaces');
+        expect(reviewScopeLabel('manifolds')).toBe('manifolds');
+        expect(reviewScopeLabel('exports')).toBe('exports');
+        expect(reviewScopeLabel('settings')).toBe('solver settings');
     });
 
     it('formats values and prompts without dumping unbounded payloads', () => {

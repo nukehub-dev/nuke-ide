@@ -42,9 +42,9 @@ render nothing in a build without NukeAI.
 
 ## Current guarantees
 
-- **Prompt budget:** `NUKE_SYSTEM_PROMPT` is capped at 251 lines and the eval requires at least four
-  lines of headroom. New catalog entries or guidance must trim equivalent prompt text in the same
-  change.
+- **Prompt budget:** `NUKE_SYSTEM_PROMPT` renders 245 lines, is capped at 251 lines, and the eval
+  requires at least four lines of headroom (six remain). New catalog entries or guidance must trim
+  equivalent prompt text in the same change.
 - **MCP tool cap:** the catalog allowlists exactly 30 read-only ids and `MCP_MAX_TOOLS` is 30, so the
   per-session catalog serves every allowlisted entry by `mcpOrder`. The eval and the MCP catalog test
   both assert that the allowlist never exceeds the cap.

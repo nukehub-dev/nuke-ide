@@ -69,10 +69,12 @@ import { FestimPromptActions } from './capabilities/festim-prompt-actions';
 import { FestimUiContextService } from './capabilities/festim-ui-context-service';
 import { FestimOpenMcHandoffCapabilities } from './capabilities/festim-openmc-handoff-capabilities';
 import { FestimProjectCapabilities } from './capabilities/festim-project-capabilities';
+import { FestimRunPlanCapabilities } from './capabilities/festim-run-plan-capabilities';
 import { FestimHandoffProposalService } from './capabilities/festim-handoff-proposal-service';
 import { FestimProjectCommands, FestimProjectCommandsHandler } from './commands/project-commands';
 import { FestimEnvironmentCommands, FestimEnvironmentCommandsHandler } from './commands/environment-commands';
 import { FestimRunCommands, FestimRunCommandsHandler } from './commands/run-commands';
+import { FestimRunPlanCommands, FestimRunPlanCommandsHandler } from './commands/run-plan-commands';
 import { FestimViewCommands, FestimViewCommandsHandler } from './commands/view-commands';
 import { FestimOpenMcHandoffCommands, FestimOpenMcHandoffCommandsHandler } from './commands/openmc-handoff-commands';
 import { FestimToolbarContribution } from './contributions/festim-toolbar-contribution';
@@ -307,6 +309,17 @@ export class FestimToolsContribution implements NukeToolsContribution {
             onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
+            id: 'festim.run.plan',
+            label: 'Open Run Plan',
+            commandId: FestimRunPlanCommands.RUN_PLAN.id,
+            category: ['FESTIM Studio', 'Run'],
+            sectionOrder: 'c',
+            icon: 'play-circle',
+            description: 'Open Results with an optional run or sweep plan; opening never starts the solver.',
+            enabled: requiresProject,
+            onDidChangeEnabled: onDidChange
+        });
+        registry.registerItem({
             id: 'festim.view.dashboard',
             label: 'Open Dashboard',
             commandId: FestimViewCommands.OPEN_DASHBOARD.id,
@@ -406,6 +419,11 @@ export class FestimMenuContribution implements MenuContribution {
             order: 'h'
         });
         menus.registerMenuAction(FestimMenus.FESTIM, {
+            commandId: FestimRunPlanCommands.RUN_PLAN.id,
+            label: 'Open Run Plan',
+            order: 'h1'
+        });
+        menus.registerMenuAction(FestimMenus.FESTIM, {
             commandId: FestimRunCommands.STOP_CASE.id,
             label: 'Stop Case',
             order: 'i'
@@ -456,6 +474,9 @@ export default new ContainerModule((bind) => {
     bind(FestimProjectCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimProjectCapabilities);
 
+    bind(FestimRunPlanCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(FestimRunPlanCapabilities);
+
     bind(FestimContextContribution).toSelf().inSingletonScope();
     bind(NukeCapabilityContextContribution).toService(FestimContextContribution);
 
@@ -465,6 +486,8 @@ export default new ContainerModule((bind) => {
     bind(CommandContribution).toService(FestimEnvironmentCommandsHandler);
     bind(FestimRunCommandsHandler).toSelf().inSingletonScope();
     bind(CommandContribution).toService(FestimRunCommandsHandler);
+    bind(FestimRunPlanCommandsHandler).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(FestimRunPlanCommandsHandler);
     bind(FestimViewCommandsHandler).toSelf().inSingletonScope();
     bind(CommandContribution).toService(FestimViewCommandsHandler);
     bind(FestimOpenMcHandoffCommandsHandler).toSelf().inSingletonScope();
