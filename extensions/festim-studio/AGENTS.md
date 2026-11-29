@@ -46,10 +46,12 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   region links, name-only materials from `regionMaterials`, H, 573 K, zero initial concentration, VTKHDF and TotalVolume
   exports). Materials never invent Arrhenius values: the scaffold warns to assign D0/ED or pick a fusion-library entry,
   and an exact name match records only the `library`/`citation` marker. `surfaceRoles` become region-link `role` hints.
-  Named facet tags become distinct surface subdomains, so `front`/`back` CAD surfaces take separate boundary conditions;
-  `exterior` is used only when the facet map is empty (and is ignored if a payload mixes it with named tags), zero/duplicate
-  ids are skipped with warnings, and payload `warnings` from the CAD mesher are surfaced. A payload `quality` summary that
-  crosses the CAD thresholds adds one advisory low-quality warning without blocking the scaffold. Mesh → **From CAD** offers
+  Named facet tags become distinct surface subdomains, so `front`/`back` CAD surfaces take separate boundary conditions.
+  Payload `interfaces` become LTE penalty `Interface` entries and switch the scaffold to the discontinuous family with all
+  volume species restrictions and per-volume field/inventory exports; interface facets never become boundary surfaces and
+  the single `exterior` fallback is dropped. `exterior` is used only when the facet map is empty; zero/duplicate ids are
+  skipped with warnings. A payload `quality` summary crossing CAD thresholds adds one advisory warning without blocking
+  the scaffold. Mesh → **From CAD** offers
   both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in
   `src/common/cad-component-3d-mesh.ts` (generated from `resources/cad-component-3d/`) and materializes it with `FileService`,
   so it works before an environment is selected. The AI capability shares that materialization helper and validates volume,

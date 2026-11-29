@@ -243,13 +243,13 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   `mapped solids unavailable` error. It selects bodies, never faces; a facet-only selector with no body mapping returns
   `selector not found`, and it imports no physics extension.
 - Handoff tags are sorted 1-based block/sideset maps; the payload carries optional `warnings`, `quality`/`qualityReportPath`,
-  and `regionMaterials`/`surfaceRoles` keyed by emitted tag names. FESTIM Studio turns them into name-only materials bound to
-  volumes and surface-role boundary-condition hints; it never invents Arrhenius values. The contract lives in nuke-core; the
-  command/menu row hides when FESTIM Studio (the receiving command) is absent. Export-time `regionMeshSizes` override manifest
-  `meshSize` without rewriting the sidecar; unmatched keys warn.
-- Named manifest surfaces become sidesets; `side` (`+x`…`-z`) binds a GUI body's outer planar faces, so a tile exposes
-  front/back. A surface-less model gets one `exterior` sideset, never mixed with named ones, and a declared-but-unemitted
-  surface warns.
+  `regionMaterials`/`surfaceRoles`, and `interfaces` keyed by emitted tag names. FESTIM Studio turns them into name-only
+  materials bound to volumes and boundary/interface targets; it never invents Arrhenius values. The contract lives in nuke-core;
+  the command/menu row hides when FESTIM Studio (the receiving command) is absent. Export-time `regionMeshSizes` override
+  manifest `meshSize` without rewriting the sidecar; unmatched keys warn.
+- Named manifest surfaces become sidesets; `side` (`+x`…`-z`) binds a GUI body's outer planar faces. A surface with
+  `role: "interface"` + two `volumes` becomes a FESTIM `Interface` facet target, not a boundary; unresolved references warn
+  and skip. A surface-less model gets one `exterior` sideset, never mixed with named ones.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
   pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored fixture

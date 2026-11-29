@@ -79,6 +79,20 @@ export interface NukeCadMeshQuality {
 }
 
 /**
+ * One internal interface surface joining two tagged volumes.
+ *
+ * `surface` is an emitted facet-tag name and `volumes` are emitted volume-tag
+ * names, never CAD selectors. The receiving scaffold creates one interface
+ * coupling the two volumes and skips the surface as a boundary surface.
+ */
+export interface NukeCadMeshInterface {
+    /** Emitted facet-tag name. */
+    readonly surface: string;
+    /** Emitted volume-tag names joined by the surface. */
+    readonly volumes: readonly [string, string];
+}
+
+/**
  * Payload handed from nuke-cad to FESTIM Studio after a FEM mesh build.
  *
  * Paths are absolute so the receiving project can run from any working
@@ -118,6 +132,14 @@ export interface NukeCadMeshHandoff {
     readonly regionMaterials?: Readonly<Record<string, string>>;
     /** Facet tag name → CAD surface role (only tagged manifest surfaces with an emitted sideset). */
     readonly surfaceRoles?: Readonly<Record<string, string>>;
+    /**
+     * Internal interfaces between two tagged volumes, sorted by surface name.
+     *
+     * Interface facet tags stay in {@link facetTags} with a `surfaceRoles`
+     * value of `interface`; a receiver creates one interface per entry and
+     * must not also treat those tags as boundary surfaces.
+     */
+    readonly interfaces?: readonly NukeCadMeshInterface[];
 }
 
 /** Validate a tag map: non-empty names, positive integer ids, and unique ids. */
@@ -160,6 +182,55 @@ function isStringMap(value: unknown): value is Readonly<Record<string, string>> 
     return Object.entries(value as Record<string, unknown>).every(
         ([name, entry]) => name.trim().length > 0 && typeof entry === 'string' && entry.trim().length > 0
     );
+}
+
+/** Validate the optional interface list: emitted tag names, exactly two distinct volumes, unique surfaces. */
+function isInterfaceList(value: unknown, facetTags: unknown, volumeTags: unknown): value is readonly NukeCadMeshInterface[] {
+    if (value === undefined) {
+        return true;
+    }
+    if (!Array.isArray(value)) {
+        return false;
+    }
+    const facets = emittedTagNames(facetTags);
+    const volumes = emittedTagNames(volumeTags);
+    const surfaces = new Set<string>();
+    for (const entry of value) {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+            return false;
+        }
+        const candidate = entry as { readonly surface?: unknown; readonly volumes?: unknown };
+        const surface = candidate.surface;
+        if (typeof surface !== 'string' || surface.trim().length === 0 || surfaces.has(surface) || !facets.has(surface)) {
+            return false;
+        }
+        const references = candidate.volumes;
+        if (!Array.isArray(references) || references.length !== 2) {
+            return false;
+        }
+        const [first, second] = references as readonly unknown[];
+        if (
+            typeof first !== 'string' ||
+            first.trim().length === 0 ||
+            typeof second !== 'string' ||
+            second.trim().length === 0 ||
+            first === second ||
+            !volumes.has(first) ||
+            !volumes.has(second)
+        ) {
+            return false;
+        }
+        surfaces.add(surface);
+    }
+    return true;
+}
+
+/** Emitted tag names of a tag map, or an empty set when the map is absent or malformed. */
+function emittedTagNames(tags: unknown): ReadonlySet<string> {
+    if (typeof tags !== 'object' || tags === null || Array.isArray(tags)) {
+        return new Set<string>();
+    }
+    return new Set(Object.keys(tags as Record<string, unknown>));
 }
 
 /** Validate the optional quality summary: finite counts and metrics only. */
@@ -226,6 +297,7 @@ export function isNukeCadMeshHandoff(value: unknown): value is NukeCadMeshHandof
         isWarningList(candidate.warnings) &&
         isQualitySummary(candidate.quality) &&
         isStringMap(candidate.regionMaterials) &&
-        isStringMap(candidate.surfaceRoles)
+        isStringMap(candidate.surfaceRoles) &&
+        isInterfaceList(candidate.interfaces, candidate.facetTags, candidate.volumeTags)
     );
 }

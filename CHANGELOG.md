@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
 - festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
 - festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
+- festim-studio: CAD interface surfaces create LTE interfaces, per-volume boundary surfaces, and a discontinuous scaffold with per-volume field exports
 - festim-studio: Results records successful-run export summaries and compares labeled runs with deltas and a 5% mesh-convergence warning
 - festim-studio: PETSc presets tune large 3D and coupled heat/hydrogen solves from Settings
 - festim-studio: Results restarts a case from a checkpoint into a new unsaved project without touching the original
@@ -66,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: CAD Ask AI adds selection, feature, template, and two-step FESTIM prompts plus a confirmed mesh-to-handoff capability
 - nuke-cad: Mesh for FESTIM builds the FEM volume/facet XDMF pair and opens a tagged FESTIM scaffold
 - nuke-cad: named surfaces in the region manifest become distinct FESTIM boundary targets, with a warning when the mesher skips one
+- nuke-cad: region manifests mark internal surfaces as FESTIM interfaces with two volume references
 - nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
 - nuke-docs: NukeAI searches and reads the shipped docs, cites the page and heading, and keeps the lookup read-only
 - nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
@@ -120,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the one-run comparison card keeps spacing below the recorded-run row
 - festim-studio: Results charts label both axes and use the CSV quantity for the y axis
 - festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
+- festim-studio: CAD handoff import no longer waits on dashboard focus before adopting the scaffold
+- nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors

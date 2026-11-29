@@ -1236,11 +1236,26 @@ def _write_xdmf_volume_and_facet_files(
 
     facet_xdmf.parent.mkdir(parents=True, exist_ok=True)
     if facet_cells:
-        facet_mesh = meshio.Mesh(
-            points=points,
-            cells=facet_cells,
-            cell_data={facet_tag_name: facet_tag_arrays},
-        )
+        # meshio writes multiple cell blocks as XDMF ``Mixed`` even when every
+        # block is a triangle. FESTIM/DOLFINx only read a homogeneous facet
+        # topology, so combine identical triangle blocks before writing.
+        facet_types = {cell_type for cell_type, _ in facet_cells}
+        if len(facet_types) == 1:
+            cell_type = next(iter(facet_types))
+            combined = np.concatenate([np.asarray(data, dtype=np.int32) for _, data in facet_cells], axis=0)
+            combined_tags = np.concatenate([np.asarray(tags, dtype=np.int32) for tags in facet_tag_arrays])
+            facet_mesh = meshio.Mesh(
+                points=points,
+                cells=[(cell_type, combined)],
+                cell_data={facet_tag_name: [combined_tags]},
+            )
+        else:
+            warnings.append("XDMF facet blocks use mixed triangle orders; FESTIM may not read the facet topology.")
+            facet_mesh = meshio.Mesh(
+                points=points,
+                cells=facet_cells,
+                cell_data={facet_tag_name: facet_tag_arrays},
+            )
     else:
         warnings.append("XDMF output: no triangular faces found; facet file carries points only.")
         facet_mesh = meshio.Mesh(points=points, cells=[])

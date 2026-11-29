@@ -259,7 +259,7 @@ After the build, a **Mesh Quality** dialog reports element and node counts, bloc
 
 ![Mesh Quality dialog with element and node counts, blocks, sidesets, and element metrics](images/mesh-quality.png)
 
-The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
+The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. Manifest surfaces with `role: "interface"` become FESTIM `Interface` couplings instead of boundary surfaces (see below). The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared boundary groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
 
 #### Named surfaces for boundary conditions
 
@@ -287,6 +287,24 @@ backward compatible and the manifest version does not change. A declared
 surface that the mesher cannot resolve is reported as a warning instead of
 silently widening the boundary to `exterior`; `exterior` is only written when
 the facet map would otherwise be empty.
+
+#### Internal interfaces
+
+A surface between two volumes inside one component can be handed to FESTIM as
+an interface instead of a boundary. Set `role` to `interface` and list the two
+volumes it joins:
+
+```json
+{ "selector": "w_cu|cu", "name": "w_cu", "role": "interface", "volumes": ["w_cu", "cu"] }
+```
+
+Each entry in `volumes` may be a region-manifest volume `name` or its
+`selector`; both must resolve to an emitted volume tag. The interface keeps
+its facet tag in the mesh, but FESTIM couples the two volumes with an
+`Interface` rather than treating the tag as a boundary surface. Script models
+can name the shared internal faces with a face selector; the `side` shortcut
+binds a GUI body's outer faces only. An interface whose facet tag or either
+volume was not emitted is reported as a warning and skipped.
 
 ### Meshing engines
 

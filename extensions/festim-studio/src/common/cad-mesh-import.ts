@@ -49,6 +49,7 @@ import {
 } from 'nuke-core/lib/common';
 import {
     createDefaultFestimState,
+    type FestimInterface,
     type FestimMaterial,
     type FestimRegionLink,
     type FestimState,
@@ -159,6 +160,95 @@ function surfaceRoleByTag(surfaceRoles: Readonly<Record<string, string>> | undef
         }
     }
     return byTag;
+}
+
+/** One CAD interface: an emitted facet tag couples two emitted volume tags. */
+interface CadMeshInterfaceLink {
+    readonly surface: string;
+    readonly volumes: readonly [string, string];
+}
+
+/** Handoff view with the optional CAD interface links. */
+type HandoffWithInterfaces = NukeCadMeshHandoff & {
+    readonly interfaces?: readonly CadMeshInterfaceLink[];
+};
+
+/** Interface links from the handoff, tolerating payloads without the optional field. */
+function cadInterfaceLinks(handoff: NukeCadMeshHandoff): readonly CadMeshInterfaceLink[] {
+    const links = (handoff as HandoffWithInterfaces).interfaces;
+    return Array.isArray(links) ? links : [];
+}
+
+/**
+ * Resolve CAD interface links to FESTIM interfaces.
+ *
+ * An interface couples two emitted volume tags across one emitted facet tag.
+ * Anything stale or inconsistent is skipped with an actionable warning so a
+ * manifest edit can never create a half-bound interface.
+ */
+function resolveCadInterfaces(
+    links: readonly CadMeshInterfaceLink[],
+    volumeIdByTag: ReadonlyMap<string, number>,
+    facetIdByTag: ReadonlyMap<string, number>,
+    warnings: string[]
+): { interfaces: FestimInterface[]; surfaceNames: Set<string> } {
+    const interfaces: FestimInterface[] = [];
+    const surfaceNames = new Set<string>();
+    const seenSurfaces = new Set<string>();
+    const seenIds = new Set<number>();
+    for (const link of links) {
+        if (typeof link !== 'object' || link === null) {
+            warnings.push('Skipped a malformed CAD interface entry.');
+            continue;
+        }
+        const surface = typeof link.surface === 'string' ? link.surface.trim() : '';
+        if (surface.length === 0) {
+            warnings.push('Skipped a CAD interface entry without a surface name.');
+            continue;
+        }
+        if (seenSurfaces.has(surface)) {
+            warnings.push(`Skipped duplicate CAD interface surface '${surface}'.`);
+            continue;
+        }
+        seenSurfaces.add(surface);
+        const volumes: readonly unknown[] = Array.isArray(link.volumes) ? link.volumes : [];
+        const first = typeof volumes[0] === 'string' ? volumes[0].trim() : '';
+        const second = typeof volumes[1] === 'string' ? volumes[1].trim() : '';
+        if (volumes.length !== 2 || first.length === 0 || second.length === 0 || first === second) {
+            warnings.push(`CAD interface surface '${surface}' must couple two distinct volume tags; the interface was skipped.`);
+            continue;
+        }
+        const facetId = facetIdByTag.get(surface);
+        if (facetId === undefined) {
+            warnings.push(`CAD interface surface '${surface}' has no emitted facet tag; the interface was skipped.`);
+            continue;
+        }
+        const firstId = volumeIdByTag.get(first);
+        const secondId = volumeIdByTag.get(second);
+        if (firstId === undefined || secondId === undefined) {
+            const missing = firstId === undefined ? first : second;
+            warnings.push(
+                `CAD interface surface '${surface}' names volume '${missing}', which has no emitted volume tag; the interface was skipped.`
+            );
+            continue;
+        }
+        if (seenIds.has(facetId)) {
+            warnings.push(`Skipped CAD interface surface '${surface}' because facet id ${facetId} is already used by another interface.`);
+            continue;
+        }
+        seenIds.add(facetId);
+        interfaces.push({
+            id: facetId,
+            name: surface,
+            subdomains: [firstId, secondId],
+            mode: 'lte',
+            method: 'penalty',
+            penaltyTerm: 10
+        });
+        surfaceNames.add(surface);
+    }
+    interfaces.sort((left, right) => left.id - right.id);
+    return { interfaces, surfaceNames };
 }
 
 /**
@@ -292,6 +382,37 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
         }
     }
 
+    const reportedVolumeIdByTag = hasReportedVolumes
+        ? new Map(volumeTags.entries.map(({ name, id }) => [name, id] as const))
+        : new Map<string, number>();
+    const reportedFacetIdByTag = new Map(reportedFacetTags.entries.map(({ name, id }) => [name, id] as const));
+    const { interfaces, surfaceNames: interfaceSurfaceNames } = resolveCadInterfaces(
+        cadInterfaceLinks(handoff),
+        reportedVolumeIdByTag,
+        reportedFacetIdByTag,
+        warnings
+    );
+    const hasInterfaces = interfaces.length > 0;
+    // Interface facets share the CAD facet namespace with boundary surfaces but
+    // never become surface subdomains: a discontinuous interface is not a
+    // boundary the user can apply a boundary condition to.
+    let boundaryFacetEntries = facetEntries.filter((entry) => !interfaceSurfaceNames.has(entry.name));
+    if (hasInterfaces) {
+        const fallbackOnly = boundaryFacetEntries.length === 1 && boundaryFacetEntries[0]?.name === 'exterior';
+        const spansVolumes = volumeTags.entries.length > 1;
+        if ((fallbackOnly || spansVolumes) && boundaryFacetEntries.some((entry) => entry.name === 'exterior')) {
+            boundaryFacetEntries = boundaryFacetEntries.filter((entry) => entry.name !== 'exterior');
+            warnings.push(
+                'Ignored the exterior fallback because a discontinuous interface scaffold needs per-volume boundary surfaces for boundary conditions.'
+            );
+        }
+        if (boundaryFacetEntries.length === 0) {
+            warnings.push(
+                'CAD interface surfaces switch this scaffold to the discontinuous family, but the mesh has no per-volume boundary surface tags. Name boundary surfaces (for example front/back) in the CAD region manifest and mesh again to apply boundary conditions.'
+            );
+        }
+    }
+
     const subdomains: FestimSubdomain[] = [
         ...volumeTags.entries.map(({ name, id }) => {
             const materialId = materialIdForVolume(name);
@@ -303,7 +424,7 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
                 ...(materialId !== undefined && material !== undefined ? { materialId, material } : {})
             };
         }),
-        ...facetEntries.map(({ name, id }) => ({ id, kind: 'surface' as const, name }))
+        ...boundaryFacetEntries.map(({ name, id }) => ({ id, kind: 'surface' as const, name }))
     ];
     state.subdomains = subdomains;
 
@@ -315,7 +436,7 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
               })
             : []),
         ...(hasReportedSurfaces
-            ? facetEntries.map(({ name, id }) => {
+            ? boundaryFacetEntries.map(({ name, id }) => {
                   const role = rolesByTag.get(name);
                   return { selector: name, id, kind: 'surface' as const, ...(role !== undefined ? { role } : {}) };
               })
@@ -325,7 +446,17 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
         state.regionLinks = regionLinks;
     }
 
-    state.species = [{ id: 1, name: 'H', mobile: true }];
+    if (hasInterfaces) {
+        state.problemKind = 'discontinuous';
+        state.discontinuousProblem = [{ id: 1, name: 'CAD interfaces' }];
+        state.interfaces = interfaces;
+    }
+
+    state.species = [
+        hasInterfaces
+            ? { id: 1, name: 'H', mobile: true, subdomains: volumeTags.entries.map(({ id }) => id).sort((left, right) => left - right) }
+            : { id: 1, name: 'H', mobile: true }
+    ];
     state.temperature = [{ id: 1, kind: 'constant', value: 573 }];
     state.initialConditions = volumeTags.entries.map(({ id }, index) => ({
         id: index + 1,
@@ -337,15 +468,36 @@ export function buildFestimCadMeshProject(handoff: NukeCadMeshHandoff): FestimCa
     state.settings.transient = true;
     state.settings.finalTime = 3600;
     state.settings.stepsize = { initialValue: 1 };
-    state.exports = [
-        { id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'hydrogen.vtkhdf', format: 'vtkhdf' },
-        {
-            id: 2,
-            kind: 'TotalVolume',
-            speciesId: 1,
-            volumeId: volumeTags.entries[0].id,
-            filename: 'hydrogen_inventory.csv'
-        }
-    ];
+    // Discontinuous field exports are per volume: FESTIM's SpeciesExport
+    // requires a subdomain, and a single file cannot merge the per-volume
+    // function spaces. Inventory exports follow the same volume split.
+    state.exports = hasInterfaces
+        ? [
+              ...volumeTags.entries.map(({ name, id }, index) => ({
+                  id: index + 1,
+                  kind: 'SpeciesExport',
+                  speciesId: 1,
+                  subdomainId: id,
+                  filename: `hydrogen_${name}.vtkhdf`,
+                  format: 'vtkhdf'
+              })),
+              ...volumeTags.entries.map(({ name, id }, index) => ({
+                  id: volumeTags.entries.length + index + 1,
+                  kind: 'TotalVolume',
+                  speciesId: 1,
+                  volumeId: id,
+                  filename: `hydrogen_${name}_inventory.csv`
+              }))
+          ]
+        : [
+              { id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'hydrogen.vtkhdf', format: 'vtkhdf' },
+              {
+                  id: 2,
+                  kind: 'TotalVolume',
+                  speciesId: 1,
+                  volumeId: volumeTags.entries[0].id,
+                  filename: 'hydrogen_inventory.csv'
+              }
+          ];
     return { state, warnings };
 }

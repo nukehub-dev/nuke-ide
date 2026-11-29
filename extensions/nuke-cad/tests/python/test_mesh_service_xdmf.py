@@ -402,3 +402,55 @@ def test_resolve_surface_face_tags_maps_a_side_to_the_body_cap(
         {"selector": "tile", "side": "-z", "name": "back"}, {"tile": [1]}, warnings
     ) == [12]
     assert warnings == []
+
+
+def test_write_xdmf_combines_homogeneous_triangle_blocks(tmp_path: Path) -> None:
+    """Multiple triangle blocks become one Triangle topology for FESTIM."""
+    meshio = pytest.importorskip("meshio", reason="meshio not installed")
+    pytest.importorskip("h5py", reason="h5py not installed")
+    np = pytest.importorskip("numpy", reason="numpy not installed")
+
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 0.5],
+        ],
+        dtype=float,
+    )
+    tets = np.array([[0, 1, 2, 3], [1, 2, 3, 4]], dtype=np.int32)
+    tris_a = np.array([[0, 1, 2], [1, 2, 4]], dtype=np.int32)
+    tris_b = np.array([[0, 2, 3]], dtype=np.int32)
+    empty_tet = np.array([], dtype=int)
+    empty_a = np.array([], dtype=int)
+    empty_b = np.array([], dtype=int)
+    mesh = meshio.Mesh(
+        points=points,
+        cells=[("tetra", tets), ("triangle", tris_a), ("triangle", tris_b)],
+        cell_sets={
+            "left_block": [np.array([0]), empty_a, empty_b],
+            "right_block": [np.array([1]), empty_a, empty_b],
+            "left_face": [empty_tet, np.array([0]), empty_b],
+            "right_face": [empty_tet, empty_a, np.array([0])],
+        },
+    )
+    tets_out, blocks = mesh_service._extract_tetra_blocks(mesh)
+    sidesets = mesh_service._extract_sidesets(mesh, tets_out)
+    warnings: list[str] = []
+    volume_xdmf = tmp_path / "vol.xdmf"
+    facet_xdmf = tmp_path / "vol.facet.xdmf"
+    tags = mesh_service._write_xdmf_volume_and_facet_files(
+        mesh, tets_out, blocks, sidesets, volume_xdmf, facet_xdmf, warnings=warnings
+    )
+    assert tags["facetTags"] == {"left_face": 1, "right_face": 2}
+    assert warnings == []
+    facet_xml = facet_xdmf.read_text(encoding="utf-8")
+    assert 'TopologyType="Triangle"' in facet_xml
+    assert 'TopologyType="Mixed"' not in facet_xml
+    facet = meshio.read(str(facet_xdmf))
+    assert len(facet.cells) == 1
+    assert facet.cells[0].type == "triangle"
+    assert len(facet.cells[0].data) == 3
+    np.testing.assert_array_equal(facet.cell_data["Grid"][0], np.array([1, 0, 2], dtype=np.int32))

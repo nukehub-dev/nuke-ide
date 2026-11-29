@@ -216,7 +216,9 @@ export class FestimProjectCommandsHandler implements CommandContribution {
     private async openDashboard(): Promise<Widget> {
         const widget = await this.widgetManager.getOrCreateWidget(FestimDashboardWidget.ID);
         await this.shell.addWidget(widget, { area: 'main' });
-        await this.shell.activateWidget(widget.id);
+        // Activation can wait indefinitely when the CAD viewport keeps focus.
+        // Import only needs the attached widget, which addWidget already did.
+        void this.shell.activateWidget(widget.id).catch(() => undefined);
         return widget;
     }
 }

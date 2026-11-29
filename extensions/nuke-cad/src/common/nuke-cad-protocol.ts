@@ -614,6 +614,14 @@ export interface RegionManifestSurface {
      * planar faces on the requested side as this surface.
      */
     readonly side?: string;
+    /**
+     * Optional pair of volumes sharing this internal surface.
+     *
+     * With `role: 'interface'`, the emitted facet tag is handed to FESTIM as an
+     * `Interface` coupling the two volumes instead of a boundary surface. Each
+     * entry names a region-manifest volume (its `name` or its `selector`).
+     */
+    readonly volumes?: readonly [string, string];
 }
 
 /** Region manifest payload. */

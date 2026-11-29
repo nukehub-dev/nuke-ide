@@ -35,7 +35,12 @@
  * @module nuke-cad/common
  */
 
-import { NUKE_MESH_HANDOFF_VERSION, type NukeCadMeshHandoff, type NukeCadMeshQuality } from 'nuke-core/lib/common';
+import {
+    NUKE_MESH_HANDOFF_VERSION,
+    type NukeCadMeshHandoff,
+    type NukeCadMeshInterface,
+    type NukeCadMeshQuality
+} from 'nuke-core/lib/common';
 import type { DocumentUnits } from './cad-document';
 import type { GeometryBuildResult, RegionManifestData, RegionManifestSurface, RegionManifestVolume } from './nuke-cad-protocol';
 
@@ -63,6 +68,42 @@ function resolveVolume(manifest: RegionManifestData | undefined, name: string): 
 function resolveSurface(manifest: RegionManifestData | undefined, name: string): RegionManifestSurface | undefined {
     const surfaces = manifest?.surfaces ?? [];
     return surfaces.find((surface) => surface.name?.trim() === name) ?? surfaces.find((surface) => surface.selector === name);
+}
+
+/** Whether a manifest surface declares an internal interface instead of a boundary. */
+function isInterfaceSurface(surface: RegionManifestSurface): boolean {
+    return surface.role?.trim() === 'interface';
+}
+
+/** Whether an emitted tag map contains exactly this tag name. */
+function hasEmittedTag(tags: Readonly<Record<string, number>> | undefined, name: string): boolean {
+    return tags !== undefined && Object.prototype.hasOwnProperty.call(tags, name);
+}
+
+/** Resolve a manifest surface to its emitted facet tag (display name first, then selector). */
+function emittedFacetName(facetTags: Readonly<Record<string, number>> | undefined, surface: RegionManifestSurface): string | undefined {
+    return [surface.name?.trim(), surface.selector.trim()].find(
+        (name) => name !== undefined && name.length > 0 && hasEmittedTag(facetTags, name)
+    );
+}
+
+/** Resolve a manifest volume reference (its name or selector) to its emitted volume tag. */
+function emittedVolumeName(
+    manifest: RegionManifestData | undefined,
+    volumeTags: Readonly<Record<string, number>> | undefined,
+    reference: string
+): string | undefined {
+    const trimmed = reference.trim();
+    if (trimmed.length === 0) {
+        return undefined;
+    }
+    const volume = resolveVolume(manifest, trimmed);
+    if (volume === undefined) {
+        return undefined;
+    }
+    return [volume.name?.trim(), volume.selector.trim()].find(
+        (name) => name !== undefined && name.length > 0 && hasEmittedTag(volumeTags, name)
+    );
 }
 
 /**
@@ -206,7 +247,9 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
             facetTags = named;
         }
     }
-    const declaredNames = (result.regionManifest?.surfaces ?? [])
+    const manifest = result.regionManifest;
+    const declaredNames = (manifest?.surfaces ?? [])
+        .filter((surface) => !isInterfaceSurface(surface))
         .map((surface) => (surface.name !== undefined && surface.name.trim().length > 0 ? surface.name.trim() : surface.selector.trim()))
         .filter((name) => name.length > 0);
     const emittedNames = new Set(Object.keys(facetTags ?? {}));
@@ -217,9 +260,60 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
             );
         }
     }
+    const interfaces: NukeCadMeshInterface[] = [];
+    const interfaceSurfaces = new Set<string>();
+    for (const surface of manifest?.surfaces ?? []) {
+        if (!isInterfaceSurface(surface)) {
+            continue;
+        }
+        const label = surface.name?.trim() || surface.selector.trim() || '(unnamed surface)';
+        const references = surface.volumes;
+        if (!Array.isArray(references) || references.length !== 2 || !references.every((reference) => typeof reference === 'string')) {
+            warnings.push(
+                `The CAD region manifest declares interface surface '${label}' without two volume references; the interface was ignored.`
+            );
+            continue;
+        }
+        const emittedSurface = emittedFacetName(facetTags, surface);
+        if (emittedSurface === undefined) {
+            warnings.push(
+                `The CAD region manifest declares interface surface '${label}', but the mesher did not emit it; the interface was ignored.`
+            );
+            continue;
+        }
+        if (interfaceSurfaces.has(emittedSurface)) {
+            warnings.push(
+                `The CAD region manifest maps more than one interface to facet tag '${emittedSurface}'; the duplicate was ignored.`
+            );
+            continue;
+        }
+        const [firstReference, secondReference] = references;
+        const first = emittedVolumeName(manifest, volumes.tags, firstReference);
+        const second = emittedVolumeName(manifest, volumes.tags, secondReference);
+        if (first === undefined || second === undefined) {
+            const missing = [firstReference, secondReference].filter(
+                (reference) => emittedVolumeName(manifest, volumes.tags, reference) === undefined
+            );
+            const names = missing.map((reference) => `'${reference}'`).join(' and ');
+            warnings.push(
+                `The CAD region manifest declares interface surface '${label}' between '${firstReference}' and '${secondReference}', but ${names} ${
+                    missing.length > 1 ? 'do' : 'does'
+                } not resolve to an emitted volume tag; the interface was ignored.`
+            );
+            continue;
+        }
+        if (first === second) {
+            warnings.push(
+                `The CAD region manifest declares interface surface '${label}' between '${firstReference}' and '${secondReference}', but both resolve to volume '${first}'; an interface needs two distinct volumes.`
+            );
+            continue;
+        }
+        interfaceSurfaces.add(emittedSurface);
+        interfaces.push({ surface: emittedSurface, volumes: [first, second] });
+    }
+    interfaces.sort((left, right) => left.surface.localeCompare(right.surface));
     const blockDimension = result.meshReport?.blocks.find((block) => block.dimension === 2 || block.dimension === 3)?.dimension;
     const meshDimension = blockDimension === 2 || blockDimension === 3 ? blockDimension : undefined;
-    const manifest = result.regionManifest;
     const regionMaterials = annotationByTag(volumes.tags, (name) => resolveVolume(manifest, name)?.material);
     const surfaceRoles = annotationByTag(facetTags, (name) => resolveSurface(manifest, name)?.role);
     const quality = qualitySummary(result);
@@ -241,6 +335,7 @@ export function buildFestimMeshHandoff(sourceDocument: string | undefined, resul
             ...(qualityReportPath !== undefined && qualityReportPath.length > 0 ? { qualityReportPath } : {}),
             ...(regionMaterials !== undefined ? { regionMaterials } : {}),
             ...(surfaceRoles !== undefined ? { surfaceRoles } : {}),
+            ...(interfaces.length > 0 ? { interfaces } : {}),
             coordinateSystem: 'cartesian'
         },
         ...(warnings.length > 0 ? { warnings } : {})
