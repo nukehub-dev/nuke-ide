@@ -65,7 +65,7 @@ export class NukeChatAgent extends AbstractStreamParsingChatAgent {
 
     description = 'Nuclear engineering assistant for CAD, DAGMC export, OpenMC projects and runs, and statepoint visualization in NukeIDE.';
 
-    iconClass = 'codicon codicon-hubot';
+    iconClass = 'codicon codicon-nuke-ai-torus';
 
     tags = ['nuke', 'nuclear', 'cad', 'openmc', 'visualizer'];
 

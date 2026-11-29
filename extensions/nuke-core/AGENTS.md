@@ -25,7 +25,8 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   command-registry enablement. Contributions provide workbench shortcuts through `getWorkbenchContext`. See `docs/dev/tools-sidebar.md`.
 - Items may declare `visible` to omit rows whose owning extension is not installed; hidden rows are excluded from search too. Use `enabled` when the row should stay discoverable but dimmed.
 - Items may set `iconClass` to a full theme-aware icon class list; it takes precedence over the codicon `icon` name.
-- Nuke Tools uses 16 px section icons and dims the official OpenMC and FESTIM marks. See `docs/dev/tools-sidebar.md`.
+- Nuke Tools uses 16 px section icons, including the flat NukeAI Torus, and dims the official OpenMC and FESTIM marks.
+  See `docs/dev/tools-sidebar.md`.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.

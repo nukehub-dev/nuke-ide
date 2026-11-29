@@ -2,6 +2,15 @@
 
 `nuke-ai` bridges the neutral capability contract in `nuke-core` to Theia's AI tool registry. The bridge runs entirely in the frontend process.
 
+## Torus welcome mascot
+
+The welcome mark loads the Torus WebGL renderer when the chat welcome mounts and disposes the scene and animation work when it unmounts.
+The flat illustration covers loading and unavailable or lost WebGL contexts. Three.js uses the same locked version as the CAD and
+visualizer extensions. The renderer reads the welcome button’s computed accent and subscribes to Theia’s color application event,
+which also applies colors to detached windows. When Theia moves the chat widget, the welcome mark creates its canvas in the destination
+document. The welcome glow inherits the button color in CSS. The AI Chat widget title and small NukeAI icons use the shared
+`codicon-nuke-ai-torus` SVG mask from `nuke-essentials`.
+
 ## In-process flow
 
 ```text

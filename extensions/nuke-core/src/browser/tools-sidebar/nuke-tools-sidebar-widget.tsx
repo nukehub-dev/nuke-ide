@@ -51,7 +51,7 @@ const PINNED_STORAGE_KEY = 'nuke-tools-sidebar:pinned';
 const EXPANDED_STORAGE_KEY = 'nuke-tools-sidebar:expanded';
 
 const SECTION_ICONS = new Map([
-    ['nukeai', codicon('hubot')],
+    ['nukeai', codicon('nuke-ai-torus')],
     ['cad', codicon('nuke-cad-cube')],
     ['openmc studio', 'openmc-brand openmc-brand-openmc'],
     ['festim studio', 'nuke-domain-icon-festim'],

@@ -1,0 +1,119 @@
+/* *****************************************************************************
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ * **************************************************************************** */
+
+.nuke-welcome-logo-frame {
+    container-type: inline-size;
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    margin-bottom: 8px;
+    overflow: clip;
+}
+
+.nuke-ai-welcome-mark {
+    position: relative;
+    flex: 0 0 auto;
+    width: 112px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    border: 0;
+    border-radius: 8px;
+    padding: 0;
+    color: var(--theia-focusBorder, #e28243);
+    background: transparent;
+    cursor: pointer;
+}
+
+.nuke-ai-welcome-mark::before {
+    content: '';
+    position: absolute;
+    inset: 0 -28%;
+    pointer-events: none;
+    background: radial-gradient(
+        ellipse closest-side at 50% 52%,
+        color-mix(in srgb, currentColor 24%, transparent) 28%,
+        color-mix(in srgb, currentColor 13%, transparent) 58%,
+        transparent
+    );
+}
+
+@media (forced-colors: active) {
+    .nuke-ai-welcome-mark::before {
+        display: none;
+    }
+}
+
+.nuke-ai-welcome-mark:disabled {
+    cursor: default;
+}
+
+.nuke-ai-welcome-mark:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: -2px;
+}
+
+.nuke-ai-torus-stage,
+.nuke-ai-torus-fallback {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.nuke-ai-torus-stage > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.nuke-ai-torus-rim {
+    fill: color-mix(in srgb, currentColor 66%, #21191d);
+}
+
+.nuke-ai-torus-visor {
+    fill: #19191e;
+}
+
+.nuke-ai-torus-visor-ink {
+    fill: color-mix(in srgb, currentColor 10%, #fffaf0);
+}
+
+.nuke-ai-torus-visor-ink > path {
+    stroke: color-mix(in srgb, currentColor 10%, #fffaf0);
+}
+
+@container (max-width: 340px) {
+    .nuke-ai-welcome-mark {
+        width: 88px;
+    }
+}
+
+@container (max-width: 200px) {
+    .nuke-ai-welcome-mark {
+        width: 64px;
+    }
+}

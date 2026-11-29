@@ -53,7 +53,7 @@ const NUKE_AI_TOOL_ITEMS: readonly NukeAiToolItem[] = [
         commandId: NukeAiCommands.ASK.id,
         category: ['NukeAI'],
         order: 'a',
-        icon: 'hubot',
+        icon: 'nuke-ai-torus',
         description: 'Explain what the active CAD, OpenMC, and dataset context makes possible without changing anything.',
         keywords: ['ai', 'ask', 'context', 'summary', 'help']
     },

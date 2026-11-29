@@ -20,18 +20,17 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
 - `src/browser/eval/` owns the no-model eval harness and static optionality scans. Production code must not import the
   harness; CI never calls a model provider or network. See `docs/dev/evals.md` and `docs/dev/optionality-matrix.md`.
 - Hover/focus hints in the welcome and chat surfaces use the shared `nuke-essentials` `Tooltip`; native `title` attributes are not product tooltips.
+- The chat frontend module assigns the flat Torus icon to the `ChatViewWidget` title when the widget is created.
 - `src/browser/welcome/nuke-ai-chat-frontend-module.ts` rebinds `ChatWelcomeMessageProvider` to
   `NukeChatWelcomeMessageProvider` (priority 101) and keeps `ChatSessionsWelcomeMessageProvider`; do not change the
   fallback session provider's screens or styling. The welcome surface also owns the `NukeAI quick start` actions,
-  model-setup card, and pointer-tracking decorative bot; the bot replaces the former static logo across the welcome
-  screens, blinks and tilts toward the pointer, stops autonomous motion under `prefers-reduced-motion`, and quick
-  actions only execute existing commands and hide actions whose domain extension is absent from the build. The welcome and tool
-  cards are container-query responsive: the quick-action
-  grid, guide button, chat composer options, and two-column tool-card grids collapse or wrap in a narrow docked panel.
+  model-setup card, and interactive Torus mascot. The welcome renderer follows the theme accent, honors reduced motion, and falls
+  back to a flat illustration when WebGL is unavailable. See `docs/dev/architecture.md`.
+  Quick actions only execute existing commands and hide actions whose domain extension is absent from the build.
+  The welcome and tool cards use container queries for the mark, quick actions, guide button, composer options, and two-column cards.
   The guide link targets `nuke.docs.open` with `/nuke-ai/user/getting-started.md`.
-- `src/browser/nuke-ai-secondary-window-module.ts` imports the NukeAI welcome, bot, tool-card, and
-  preview-gallery CSS into the secondary-window bundle. A detached chat window loads its own CSS, so
-  moved widgets lose styling without this module.
+- `src/browser/nuke-ai-secondary-window-module.ts` imports the NukeAI welcome, Torus, tool cards, preview gallery,
+  and shared icon styles into the secondary-window bundle for detached chat.
 - `src/browser/welcome/nuke-ai-walkthrough-provider.ts` rebinds `WalkthroughProvider` over Theia's AI walkthrough. It keeps
   the walkthrough and step ids (so saved progress and `ai.openGettingStartedWalkthrough` survive) and rewrites the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
@@ -118,7 +117,7 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   and falls back to `NukeAI`; the eight `nuke.ai.diagnose*` commands sit under the NukeAI `Diagnostics` sidebar subgroup.
   `NukeAiActionPrecondition` aliases nuke-core's `NukePromptPrecondition`; prefer the neutral type in new code.
 - `src/browser/actions/` owns the read-only NukeAI commands, `NukeAiActionService`, and the NukeAI Nuke Tools
-  section. The sidebar's NukeAI section and Ask About Active Context use the existing `hubot` glyph.
+  section. NukeAI uses the flat `codicon-nuke-ai-torus` SVG mask for the sidebar, its Ask action, agent, and walkthrough.
   Domain rows carry a `visible` predicate on the owning extension's command (CAD viewport, OpenMC dashboard,
   FESTIM dashboard, visualizer health check), so a build without that extension hides its rows; Ask, Attach, and the
   MCP controls always remain. Actions send `#nukeContext` through `ChatService`, never import domain extensions, and report failures.

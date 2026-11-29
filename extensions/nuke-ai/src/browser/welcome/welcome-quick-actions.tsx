@@ -59,7 +59,7 @@ export const WELCOME_QUICK_ACTIONS: readonly WelcomeQuickAction[] = [
         commandId: NukeAiCommands.ASK.id,
         label: 'Ask About Active Context',
         description: 'Summarize the active CAD model, OpenMC project, and dataset without changing anything.',
-        icon: 'comment-discussion'
+        icon: 'nuke-ai-torus'
     },
     {
         id: 'check-cad',

@@ -26,11 +26,20 @@
 // *****************************************************************************
 
 import { ContainerModule } from '@theia/core/shared/inversify';
+import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { ChatWelcomeMessageProvider } from '@theia/ai-chat-ui/lib/browser/chat-tree-view';
+import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { NukeChatWelcomeMessageProvider } from './nuke-chat-welcome-message-provider';
 import { ChatSessionsWelcomeMessageProvider } from '@theia/ai-ide/lib/browser/chat-sessions-welcome-message-provider';
 
 export default new ContainerModule((bind, unbind, isBound, rebind) => {
+    rebind(ChatViewWidget)
+        .toSelf()
+        .onActivation((_context, widget) => {
+            widget.title.iconClass = codicon('nuke-ai-torus');
+            return widget;
+        });
+
     // Unbind any existing ChatWelcomeMessageProvider contributions
     // This ensures we replace the default IdeChatWelcomeMessageProvider
     const boundBefore = isBound(ChatWelcomeMessageProvider);

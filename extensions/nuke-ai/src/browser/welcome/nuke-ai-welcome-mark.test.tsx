@@ -27,44 +27,21 @@
 
 import { describe, expect, it } from 'vitest';
 import * as React from '@theia/core/shared/react';
+import { Event } from '@theia/core/lib/common/event';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { computeBotLookOffset, NukeAiBot, NUKE_AI_BOT_MAX_LOOK_PX } from './nuke-ai-bot';
+import { NukeAiWelcomeMark } from './nuke-ai-welcome-mark';
 
-describe('NukeAiBot', () => {
-    it('renders a decorative theme-aware mascot without native titles', () => {
-        const html = renderToStaticMarkup(<NukeAiBot />);
+describe('NukeAiWelcomeMark', () => {
+    it('renders the theme-colored Torus fallback before the renderer is ready', () => {
+        const html = renderToStaticMarkup(<NukeAiWelcomeMark onColorsChanged={Event.None} onWindowChanged={Event.None} />);
 
-        expect(html).toContain('class="nuke-ai-bot"');
+        expect(html).toContain('class="nuke-ai-welcome-mark"');
+        expect(html).toContain(' disabled=""');
+        expect(html).toContain('aria-label="Torus, the NukeAI mascot"');
+        expect(html).toContain('nuke-ai-torus-fallback');
         expect(html).toContain('aria-hidden="true"');
         expect(html).toContain('focusable="false"');
-        expect(html).toContain('nuke-ai-bot-head');
-        expect(html).toContain('nuke-ai-bot-blink');
-        expect(html).toContain('nuke-ai-bot-eye');
-        expect(html).toContain('nuke-ai-bot-eye-glow');
-        expect(html).toContain('nuke-ai-bot-tilt');
-        expect(html).toContain('nuke-ai-bot-shadow');
-        expect(html).toContain('nuke-ai-bot-mouth');
-        expect(html).not.toContain('nuke-ai-bot-visor');
-        expect(html).not.toContain('nuke-ai-bot-cheek');
+        expect(html).toContain('fill="currentColor"');
         expect(html).not.toContain('title=');
-    });
-
-    it('supports a host class and explicit size for the large welcome logo', () => {
-        const html = renderToStaticMarkup(<NukeAiBot className="theia-WelcomeMessage-Logo" size={112} />);
-
-        expect(html).toContain('class="nuke-ai-bot theia-WelcomeMessage-Logo"');
-        expect(html).toContain('width:112px');
-        expect(html).toContain('height:112px');
-    });
-
-    it('maps pointer positions to clamped pupil offsets', () => {
-        expect(computeBotLookOffset(100, 100, 100, 100)).toEqual({ x: 0, y: 0 });
-        expect(computeBotLookOffset(240, 100, 100, 100)).toEqual({ x: NUKE_AI_BOT_MAX_LOOK_PX, y: 0 });
-        expect(computeBotLookOffset(100, 240, 100, 100)).toEqual({ x: 0, y: NUKE_AI_BOT_MAX_LOOK_PX });
-        expect(computeBotLookOffset(-1000, -1000, 100, 100)).toEqual({ x: -3, y: -3 });
-    });
-
-    it('honors a custom displacement limit', () => {
-        expect(computeBotLookOffset(9999, 0, 0, 0, 5)).toEqual({ x: 5, y: 0 });
     });
 });

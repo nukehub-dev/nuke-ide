@@ -4,7 +4,7 @@
 
 The extension's actions live in the first section of the Nuke Tools sidebar and in the Command Palette, its tools become visible as domain extensions adopt the capability contract, and **NukeAI: Open Preview Gallery** opens the read-only preview gallery in the main area. Its skills appear as chat slash commands.
 
-Choose the **NukeAI** agent in **AI Chat** for a dedicated assistant, or use the sidebar actions to ask a focused
+Open **AI Chat** using the flat Torus icon and choose the **NukeAI** agent, or use the sidebar actions to ask a focused
 read-only question about the active model. **NukeAI: Attach Active Context** adds the `#nukeContext` chip to the
 active chat. See [NukeAI Actions](actions.md) for the full action list and the read-only guarantee.
 
@@ -27,9 +27,11 @@ opening a chat. If no language model is ready, the section shows a **Choose a mo
 provider and API key there, then return to the chat. The card disappears once a model is ready. NukeAI never ships a
 provider key of its own.
 
-The NukeAI bot above the model configuration and quick-start sections follows the pointer, blinks, and tilts its head.
-It is decorative, and its autonomous motion stops when your system requests reduced motion. The chat agent uses the
-same robot identity (`hubot`) wherever Theia shows an agent icon.
+The Torus mascot and the glow behind it use your theme’s accent color. Torus blinks at rest and turns its whole helmet toward the pointer.
+Click Torus or focus it and press Enter or Space to cycle through a wink, an atom
+with an orbiting electron, surprise, a rotating radiation symbol, and a laugh. Each reaction briefly fills the visor.
+With reduced motion, Torus shows each reaction as a still image. If WebGL is unavailable, the welcome shows a flat
+Torus illustration. The NukeAI agent, walkthrough, and Ask About Active Context use a matching flat icon.
 
 The recommended path is the **Get started with NukeAI** walkthrough (**Help → NukeAI Walkthrough...**): enabling AI,
 connecting a model, choosing a default agent, asking a first question, and keeping tool confirmations on. Its copy and

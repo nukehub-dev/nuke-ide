@@ -108,7 +108,7 @@ describe('NukeAiToolsContribution', () => {
             NukeAiCommands.CAPTURE_VIEW.id
         ]);
         expect(items.map((item) => item.icon)).toEqual([
-            'hubot',
+            'nuke-ai-torus',
             'link',
             'beaker',
             'selection',

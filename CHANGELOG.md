@@ -85,9 +85,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the dashboard uses the official colored FESTIM mark
 - festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
 - festim-studio: the empty dashboard keeps project actions centered when they wrap
+- nuke-ai: AI Chat uses the Torus icon and a theme-colored 3D welcome mascot with a soft glow and click reactions
 - nuke-cad: the viewport groups NukeAI context commands and prompts in one menu beside Search
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
-- nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the NukeAI robot
+- nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
 - openmc-studio: the dashboard header uses the official colored OpenMC mark

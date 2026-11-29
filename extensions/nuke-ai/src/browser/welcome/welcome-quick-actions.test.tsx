@@ -61,7 +61,7 @@ describe('WelcomeQuickActions', () => {
         const html = render(true);
 
         expect(html).toContain('NukeAI quick start');
-        expect(html).not.toContain('class="nuke-ai-bot"');
+        expect(html).not.toContain('nuke-ai-welcome-mark');
         expect(html).toContain('Ask About Active Context');
         expect(html).toContain('Check Active CAD Model');
         expect(html).toContain('Diagnose OpenMC Project');
