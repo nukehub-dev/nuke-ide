@@ -119,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the run log header shows the active run phase and names the generated script without an absolute path
 - festim-studio: the one-run comparison card keeps spacing below the recorded-run row
 - festim-studio: Results charts label both axes and use the CSV quantity for the y axis
+- festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors

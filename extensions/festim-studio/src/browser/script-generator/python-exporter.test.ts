@@ -708,6 +708,7 @@ describe('FESTIM Python exporter', () => {
         const output = exporter.generate(state);
         expect(output).toContain('model = F.HydrogenTransportProblemDiscontinuous(');
         expect(output).toContain('species_5 = F.Species(name="H", mobile=True, subdomains=[volume_3])');
+        expect(output).not.toContain('element_immobile');
     });
 
     it('emits point manifolds and codimension dims', () => {

@@ -1769,10 +1769,10 @@ export class FestimPythonExporter {
         if (petscOptions !== undefined) {
             args.push(petscOptions);
         }
-        if (state.settings.elementImmobile !== undefined) {
+        const problemKind = state.problemKind ?? 'continuous';
+        if (problemKind !== 'discontinuous' && state.settings.elementImmobile !== undefined) {
             args.push(`element_immobile=${formatString(state.settings.elementImmobile)}`);
         }
-        const problemKind = state.problemKind ?? 'continuous';
         const problemClass = problemKind === 'discontinuous' ? 'F.HydrogenTransportProblemDiscontinuous' : 'F.HydrogenTransportProblem';
         lines.push(`model = ${problemClass}(${args.join(', ')})`);
         const enclosureRefs = (state.enclosures ?? []).map((entry) => this.enclosureVar(entry.id));

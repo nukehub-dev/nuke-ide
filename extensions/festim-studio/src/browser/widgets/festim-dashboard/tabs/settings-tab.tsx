@@ -691,26 +691,28 @@ export function SettingsTab(props: SettingsTabProps): React.ReactElement {
                                         />
                                     </Tooltip>
                                 </NukeFormRow>
-                                <NukeFormRow
-                                    label="Immobile element"
-                                    hint="Element for immobile (trapped) species; the P shorthand normalizes to CG."
-                                >
-                                    <Tooltip
-                                        content="Immobile-species finite element (CG by default; DG supported; P normalizes to CG)."
-                                        position="bottom"
+                                {problemKind !== 'discontinuous' && (
+                                    <NukeFormRow
+                                        label="Immobile element"
+                                        hint="Element for immobile (trapped) species; the P shorthand normalizes to CG."
                                     >
-                                        <NukeSelect
-                                            ariaLabel="Immobile element"
-                                            value={settings.elementImmobile ?? 'CG'}
-                                            options={[
-                                                { value: 'CG', label: 'CG (default)' },
-                                                { value: 'DG', label: 'DG' },
-                                                { value: 'P', label: 'P→CG' }
-                                            ]}
-                                            onChange={(value) => updateSettings({ elementImmobile: value as 'DG' | 'CG' | 'P' })}
-                                        />
-                                    </Tooltip>
-                                </NukeFormRow>
+                                        <Tooltip
+                                            content="Immobile-species finite element (CG by default; DG supported; P normalizes to CG)."
+                                            position="bottom"
+                                        >
+                                            <NukeSelect
+                                                ariaLabel="Immobile element"
+                                                value={settings.elementImmobile ?? 'CG'}
+                                                options={[
+                                                    { value: 'CG', label: 'CG (default)' },
+                                                    { value: 'DG', label: 'DG' },
+                                                    { value: 'P', label: 'P→CG' }
+                                                ]}
+                                                onChange={(value) => updateSettings({ elementImmobile: value as 'DG' | 'CG' | 'P' })}
+                                            />
+                                        </Tooltip>
+                                    </NukeFormRow>
+                                )}
                                 <NukeFormRow
                                     label="petsc_options (JSON)"
                                     hint="Curated passthrough. SNES tolerances stay sourced from Settings; `snes_atol`/`snes_rtol`/`snes_max_it` are rejected here."

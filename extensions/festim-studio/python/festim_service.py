@@ -7222,7 +7222,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     if petsc_options_line is not None:
         lines.append(petsc_options_line)
     normalized_element_immobile = _normalize_element_immobile(element_immobile)
-    if normalized_element_immobile is not None:
+    if not discontinuous and normalized_element_immobile is not None:
         lines.append(f"    element_immobile={normalized_element_immobile!r},")
     lines.append(")")
     lines.append(f"model.show_progress_bar = {show_progress_bar!r}")

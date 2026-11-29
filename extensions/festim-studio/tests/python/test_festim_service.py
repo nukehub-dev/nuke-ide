@@ -1502,6 +1502,20 @@ def test_generate_model_py_petsc_and_progress_bar() -> None:
     assert "element_immobile='CG'" in model_py
 
 
+def test_generate_model_py_discontinuous_omits_element_immobile() -> None:
+    """The discontinuous problem class does not accept element_immobile."""
+    state = _permeation_state()
+    state["problemKind"] = "discontinuous"
+    volume_ids = [entry["id"] for entry in state["subdomains"] if entry.get("kind") == "volume"]
+    state["species"][0]["subdomains"] = volume_ids
+    state["settings"] = dict(state["settings"], elementImmobile="DG")
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "F.HydrogenTransportProblemDiscontinuous(" in model_py
+    assert "element_immobile" not in model_py
+
+
 def test_generate_heat_model_keeps_petsc_options_on_hydrogen_only() -> None:
     """HeatTransferProblem has no petsc_options argument on the supported 2.2 line."""
     state = _permeation_state()
