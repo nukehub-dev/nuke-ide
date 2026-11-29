@@ -121,6 +121,8 @@ export interface NukeAskAiMenuProps {
     readonly onExecute?: (action: NukeAskAiActionLike) => void;
     /** Extra class on the root (spacing for the host toolbar). */
     readonly className?: string;
+    readonly placement?: 'top' | 'bottom';
+    readonly align?: 'start' | 'end';
 }
 
 /**
@@ -141,7 +143,9 @@ export const NukeAskAiMenu: React.FC<NukeAskAiMenuProps> = ({
     showLabel = true,
     showChevron = false,
     onExecute,
-    className
+    className,
+    placement = 'bottom',
+    align = 'end'
 }) => {
     const [state, setState] = React.useState<NukeActionMenuState>(CLOSED_NUKE_ACTION_MENU);
     const rootRef = React.useRef<HTMLDivElement>(null);
@@ -273,7 +277,12 @@ export const NukeAskAiMenu: React.FC<NukeAskAiMenuProps> = ({
                 </button>
             </Tooltip>
             {state.open && (
-                <div id={menuId} className="nuke-ask-ai-menu-popup" role="menu" aria-label={label}>
+                <div
+                    id={menuId}
+                    className={`nuke-ask-ai-menu-popup nuke-ask-ai-menu-popup-${placement} nuke-ask-ai-menu-popup-${align}`}
+                    role="menu"
+                    aria-label={label}
+                >
                     {groups.map((group) => (
                         <div key={group.key} className="nuke-ask-ai-menu-group" role="group" aria-label={group.label}>
                             <div className="nuke-ask-ai-menu-group-label" aria-hidden="true">

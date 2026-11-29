@@ -172,6 +172,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   Left/Right/Home/End, Enter/Space) with one `role=tabpanel`; shared `NukeDialog` traps and returns focus and labels its title. FESTIM
   surfaces keep `role=status`/`alert` live regions, `prefers-reduced-motion`, and contrast-blended tokens; `tests/ui/a11y-festim.spec.ts`
   fails on serious/critical axe findings. See `docs/user/accessibility.md`.
+- The dashboard's empty card uses the shared centered action row so starter, open, and AI actions wrap in narrow panes.
 - Dashboard tabs (`src/browser/widgets/festim-dashboard/tabs/`) own the full-physics UI: `tab-registry.ts`
   exports the `DashboardTabContribution` symbol, the sorted registry, and static tab metadata (Mesh, Materials,
   Species & Reactions, Sources & ICs, Boundary Conditions, Drift, Temperature & Heat, Enclosures, Interfaces,
@@ -191,6 +192,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   puts the Execution controls and Run panel first and drives validate / Save & Run / run / cancel through
   `FestimFrontendService` with an inline validation report, export summary, CSV chart, log tail, and `model.py` preview
   (Copy/Download, plus **Restart from checkpoint…**). See `docs/dev/state-model.md`.
+- **Preview model.py** opens the active case's Results tab and focuses its generated script, including for unsaved cases.
 - Discontinuous authoring: Settings' **Problem family** pick (`NukeSelect`) and the shared
   `ProblemFamilyNotice` on Enclosures/Interfaces/Manifolds switch to the discontinuous family and fill only
   empty species/implicit-species subdomain lists with all volume ids. `SpeciesReactionsTab` edits each

@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, waitForWorkbench } from './helpers';
 
 /**
  * Source editor smoke: source-type switching, the shared distribution editors
@@ -31,21 +31,23 @@ test.describe('openmc source editor', () => {
         await page.setViewportSize({ width: 1280, height: 1000 });
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.locator('button', { hasText: 'Add Source' }).click();
         const sourceCard = dashboard.locator('.source-card').first();
         await expect(sourceCard).toBeVisible({ timeout: 30_000 });
-        await expect(sourceCard.locator('.source-summary-card')).toContainText('Box');
 
         // Source type: segmented control on a wide panel, file round trip.
         const typeSection = sourceSection(page, 'Source Type');
         await typeSection.getByRole('button', { name: 'File', exact: true }).click();
         await expect(sourceCard.locator('input[placeholder="surface_source.h5"]')).toBeVisible();
         await typeSection.getByRole('button', { name: 'Independent', exact: true }).click();
-        await expect(sourceSection(page, 'Spatial Distribution')).toBeVisible();
+        const spatialSection = sourceSection(page, 'Spatial Distribution');
+        await chooseOption(page, spatialSection.getByRole('combobox', { name: 'Spatial distribution' }), 'Box');
+        await expect(sourceCard.locator('.source-summary-card')).toContainText('Box');
 
         // Tabular spectrum through the shared table editor.
         const energySection = sourceSection(page, 'Energy Distribution');
@@ -78,6 +80,8 @@ test.describe('openmc source editor', () => {
         await page.setViewportSize({ width: 420, height: 900 });
         await expect(sourceCard.locator('.source-type-segments')).toBeHidden();
         await expect(sourceCard.locator('.source-type-select-control')).toBeVisible();
+        await expect(sourceCard.locator('.source-summary-card')).toHaveCSS('margin-bottom', '12px');
+        await expect(sourceCard.locator('.source-quick-snaps')).toHaveCSS('padding-bottom', '16px');
         const overflow = await sourceCard.locator('.source-editor').evaluate((element) => element.scrollWidth - element.clientWidth);
         if (overflow > 1) {
             const offenders = await sourceCard.locator('.source-editor').evaluate((element) =>
@@ -96,11 +100,12 @@ test.describe('openmc source editor', () => {
         const errors = collectErrors(page);
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.locator('button', { hasText: 'Add Source' }).click();
         const sourceCard = dashboard.locator('.source-card').first();
         await expect(sourceCard).toBeVisible({ timeout: 30_000 });
 
@@ -135,7 +140,7 @@ test.describe('openmc source editor', () => {
         const errors = collectErrors(page);
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
@@ -144,6 +149,8 @@ test.describe('openmc source editor', () => {
         const sourcesSection = dashboard.locator('.settings-section[data-section-title="Sources"]');
         const addSource = sourcesSection.locator('h3 .theia-button');
         const cards = dashboard.locator('.source-card');
+        await addSource.click();
+        await expect(cards).toHaveCount(1);
         await addSource.click();
         await expect(cards).toHaveCount(2);
         await addSource.click();

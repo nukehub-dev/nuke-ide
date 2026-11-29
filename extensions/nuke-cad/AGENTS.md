@@ -178,10 +178,9 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   a saved document from cache) in `onAfterAttach`; the empty-document card must never
   cover an active document. The same hook re-reveals Feature Tree + Model Outline, and
   New Document clears the old model/tokens before installing (no background restore).
-- The viewport context menu appends the neutral `cad.viewport` context-action group; existing
-  rows/separators stay fixed and missing commands are omitted. The document toolbar also renders the same
-  command-backed rows through the shared `NukeActionMenu`; it stays additive and keeps actions enabled so the
-  command's preflight owns missing-state warnings. See `nuke-core/docs/dev/context-actions.md`.
+- The viewport context menu appends the neutral `cad.viewport` context-action group. The same commands sit with CAD prompts in
+  one `NukeAskAiMenu` beside Search. Missing commands are omitted and command preflights own missing-state warnings.
+  See `nuke-core/docs/dev/context-actions.md`.
 - Document opens are generation-guarded: a slower file read, rebuild, or cached-fast-path
   parse is discarded after a newer `.nuke-cad` open, and the Drawing Sheet clears per-document
   linework/results via `CadDocumentStore.documentEpoch` before refreshing the new document.
@@ -231,8 +230,8 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   fields only while a CAD widget is focused, mapping build status to `runState`. See `docs/dev/ai-capabilities.md`.
 - CAD prompt actions (`src/browser/capabilities/nuke-cad-prompt-actions.ts`): `askSelection`, `changeFeature`, `createFromTemplate`,
   `meshForFestim`, and `createFestimCase` carry context preconditions and no capability/command target; `NukeCadAskAiService`
-  resolves only `nuke.cad.*` actions and executes `nuke.ai.askWithPrompt` with `{ prompt, displayText }`. The document toolbar
-  renders the shared `NukeAskAiMenu` and hides without nuke-ai. See `docs/dev/ai-capabilities.md`.
+  resolves only `nuke.cad.*` actions and executes `nuke.ai.askWithPrompt` with `{ prompt, displayText }`. The viewport Search
+  launcher shows the shared `NukeAskAiMenu` when nuke-ai is present. See `docs/dev/ai-capabilities.md`.
 - `nuke.cad.meshForFestim` is also a confirmed write capability (`src/browser/capabilities/nuke-cad-mesh-capabilities.ts`,
   not undoable, never MCP) over the same `FestimMeshExportService`: it returns the handoff, manifest, XDMF paths, and warnings and
   points to `nuke.festim.importCadMesh` without importing FESTIM. The flow stays two explicit steps (mesh, then confirmed import);

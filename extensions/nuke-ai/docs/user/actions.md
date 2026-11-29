@@ -56,10 +56,10 @@ NukeAI actions also appear beside the work, in the menu or toolbar owned by the 
 | Statepoint viewer header and loader               | **Ask About Context**, **Explain Statepoint**, **Diagnose Statepoint**                                                                                           |
 | Tally viewer right-click menu                     | **Ask About Context**, **Explain Statepoint**, **Diagnose Statepoint** (only with a loaded tally)                                                                |
 
-The statepoint header and the CAD viewport's floating Search launcher use an icon-only **NukeAI actions** button. In the
-DAGMC Editor, the robot and chevron open a single **NukeAI actions** menu with viewer commands and prompts for the
-selected volume. The accessible name and tooltip carry the label. `Esc` closes each menu and returns focus to the
-trigger. The OpenMC Simulation tab presents validation and run commands in separate inline groups.
+The CAD viewport's **NukeAI actions** button beside **Search** opens a single menu with context commands and CAD prompts.
+The DAGMC Editor's header menu also combines viewer commands and prompts for the selected volume. The statepoint header
+uses an icon-only **NukeAI actions** button. `Esc` closes each menu and returns focus to the trigger. The OpenMC Simulation
+tab presents validation and run commands in separate inline groups.
 
 Each viewer entry runs the same read-only command as its sidebar and Command Palette action. Domain menus read
 command-backed descriptors from the neutral `nuke-core` context-action registry. Builds without NukeAI hide these

@@ -1,0 +1,77 @@
+/*
+Copyright (C) 2024 NukeHub and others.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+SPDX-License-Identifier: BSD-2-Clause
+*/
+
+.visualizer-start {
+    box-sizing: border-box;
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+    padding: clamp(8px, 4%, 24px);
+    background: var(--theia-editor-background);
+}
+
+.visualizer-start > .nuke-empty-state {
+    width: 100%;
+    max-width: 440px;
+    margin: auto;
+}
+
+.visualizer-start .nuke-empty-state-actions {
+    width: 100%;
+}
+
+.visualizer-start-formats {
+    flex-basis: 100%;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.visualizer-start-formats summary {
+    width: fit-content;
+    margin-inline: auto;
+    padding: 4px;
+    cursor: pointer;
+}
+
+.visualizer-start-formats dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 12px;
+    width: fit-content;
+    margin: 8px auto 0;
+    text-align: start;
+}
+
+.visualizer-start-formats dt {
+    font-weight: 600;
+}
+
+.visualizer-start-formats dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}

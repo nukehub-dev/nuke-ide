@@ -8,6 +8,7 @@
     overflow: hidden;
     overflow: clip;
     position: relative;
+    container-type: size;
     background: var(--theia-editor-background);
 }
 
@@ -1833,15 +1834,22 @@
     container-type: inline-size;
 }
 
-.cad-command-search-nuke-ai-actions {
+.cad-command-search-launcher .cad-command-search-nuke-ai-actions {
+    position: static;
     flex: 0 0 auto;
+}
+
+.cad-command-search-nuke-ai-actions .nuke-ask-ai-menu-popup {
+    width: min(320px, calc(100cqw - 16px));
+    min-width: 0;
+    max-height: min(420px, calc(100cqh - 48px));
 }
 
 /* The NukeAI trigger mirrors the Search pill beside it instead of using the
    heavier global secondary-button treatment. */
-.cad-viewport .cad-command-search-launcher .nuke-action-menu-trigger {
+.cad-viewport .cad-command-search-launcher .nuke-ask-ai-menu-trigger {
     height: 28px;
-    padding: 0 9px;
+    padding: 0 6px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 6px;
     background: var(--theia-editorWidget-background);
@@ -1851,19 +1859,10 @@
     box-shadow: var(--nuke-shadow-sm);
 }
 
-.cad-viewport .cad-command-search-launcher .nuke-action-menu-trigger-icon-only {
-    width: 28px;
-    padding: 0;
-}
-
-.cad-viewport .cad-command-search-launcher .nuke-action-menu-trigger:hover,
-.cad-viewport .cad-command-search-launcher .nuke-action-menu-trigger[aria-expanded='true'] {
+.cad-viewport .cad-command-search-launcher .nuke-ask-ai-menu-trigger:hover,
+.cad-viewport .cad-command-search-launcher .nuke-ask-ai-menu-trigger[aria-expanded='true'] {
     border-color: var(--theia-focusBorder);
     color: var(--theia-foreground);
-}
-
-.cad-viewport .cad-command-search-launcher .nuke-action-menu-icon {
-    font-size: 14px;
 }
 
 /*
@@ -1875,11 +1874,6 @@
     flex: 1 1 auto;
     justify-content: flex-end;
     min-width: 0;
-}
-
-/* The shared Ask AI menu stays a compact icon-only toolbar control. */
-.cad-document-toolbar-ask-ai {
-    flex: 0 0 auto;
 }
 
 /*

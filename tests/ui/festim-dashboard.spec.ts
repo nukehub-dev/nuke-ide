@@ -11,6 +11,34 @@ import { collectErrors, expectNonEmptyContent, openFileByQuickOpen, runCommand, 
  */
 
 test.describe('festim dashboard', () => {
+    test('Preview model.py reveals and focuses the generated script', async ({ page }) => {
+        const errors = collectErrors(page);
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'FESTIM/View: Open FESTIM Dashboard');
+
+        const dashboard = page.locator('.festim-widget');
+        await dashboard.getByRole('button', { name: 'Browse templates' }).click();
+        const dialog = dashboard.locator('.new-project-dialog');
+        await dialog.locator('.new-project-card', { hasText: '1D TDS' }).click();
+        await dialog.getByRole('button', { name: 'Create Project' }).click();
+        await expect(dialog).toBeHidden();
+        await dashboard.getByRole('tab', { name: /^Mesh/ }).click();
+
+        await runCommand(page, 'FESTIM/View: Preview model.py');
+        await expect(dashboard.getByRole('tab', { name: /^Results/ })).toHaveAttribute('aria-selected', 'true');
+        const preview = dashboard.getByLabel('Generated model.py');
+        await expect(preview).toContainText('import festim as F');
+        await expect(preview).toBeInViewport();
+        await expect(preview).toBeFocused();
+
+        // Running the command again also reveals the script from within Results.
+        await dashboard.getByRole('button', { name: 'Validate', exact: true }).focus();
+        await runCommand(page, 'FESTIM/View: Preview model.py');
+        await expect(preview).toBeFocused();
+        expect(errors, `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    });
+
     test('opens with all tabs and a populated Mesh editor', async ({ page }) => {
         const errors = collectErrors(page);
         await page.goto('/');
@@ -20,6 +48,11 @@ test.describe('festim dashboard', () => {
         const dashboard = page.locator('.festim-widget');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await expect(dashboard).toContainText('No FESTIM project');
+        const landing = dashboard.locator('.nuke-empty-state').filter({ hasText: 'No FESTIM project' });
+        const actions = landing.locator('.nuke-empty-state-actions');
+        await expect(actions.getByRole('button', { name: 'Create with AI' })).toBeVisible();
+        await expect(actions).toHaveCSS('justify-content', 'center');
+        await expect(actions).toHaveCSS('flex-wrap', 'wrap');
 
         // New Project opens the template picker with blank plus six starters.
         await dashboard.getByRole('button', { name: 'New project' }).click();

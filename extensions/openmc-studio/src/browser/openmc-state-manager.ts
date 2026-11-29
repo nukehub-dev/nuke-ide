@@ -231,6 +231,11 @@ export class OpenMCStateManager {
         return this._projectPath;
     }
 
+    /** Whether the editor has a saved project or an unsaved model. */
+    get hasProject(): boolean {
+        return this._projectPath !== undefined || this._isDirty;
+    }
+
     // ============================================================================
     // State Modifications
     // ============================================================================

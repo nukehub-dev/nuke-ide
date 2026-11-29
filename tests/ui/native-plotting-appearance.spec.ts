@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Native Plotting appearance controls: background/reset, mask picker, overlap
@@ -19,7 +19,7 @@ async function createMaterial(page: Page, dashboard: Locator, template: RegExp):
 }
 
 async function openAppearanceEditor(page: Page): Promise<Locator> {
-    await runCommand(page, 'Open Simulation Dashboard');
+    await createBlankProject(page);
     const dashboard = page.locator('.simulation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
     await dashboard.locator('.dashboard-tabs').getByRole('button', { name: 'Materials' }).click();

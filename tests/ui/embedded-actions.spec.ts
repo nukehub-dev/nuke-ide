@@ -115,7 +115,6 @@ test('simulation dashboard groups project prompts in one menu and keeps validati
     await runCommand(page, 'Open Simulation Dashboard');
     const dashboard = page.locator('.simulation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
-    await createBlankProject(page);
 
     const header = dashboard.getByRole('toolbar', { name: 'Project actions' });
     const trigger = header.getByRole('button', { name: 'Ask AI about this project' });
@@ -124,6 +123,16 @@ test('simulation dashboard groups project prompts in one menu and keeps validati
     await expect(trigger.locator('.codicon-chevron-down')).toBeVisible();
     await trigger.press('Enter');
     const projectMenu = header.getByRole('menu', { name: 'Ask AI about this project' });
+    await expect(projectMenu.getByRole('menuitem', { name: /^Ask About Context/ })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(projectMenu).toBeHidden();
+    await createBlankProject(page);
+
+    await closeAllEditors(page);
+    await runCommand(page, 'Open Simulation Dashboard');
+    await expect(trigger).toBeVisible();
+    await trigger.press('Enter');
+    await expect(projectMenu.getByRole('menuitem', { name: /^Ask About Context/ })).toBeEnabled();
     await expect(projectMenu.getByRole('menuitem', { name: /^Create a project with AI/ })).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(projectMenu).toBeHidden();

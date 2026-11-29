@@ -619,29 +619,35 @@ test('command search launcher exposes the NukeAI action menu with keyboard dismi
     await waitForWorkbench(page);
     await openCadFixture(page, 'cad-pincell.nuke-cad');
 
-    const launcher = page.locator('.cad-command-search-launcher').first();
+    const viewport = page.locator('.cad-viewport').first();
+    await page.setViewportSize({ width: 1100, height: 540 });
+    const launcher = viewport.locator('.cad-command-search-launcher');
     const trigger = launcher.getByRole('button', { name: 'NukeAI actions' });
     await expect(trigger).toBeVisible();
     await expect(trigger.locator('.codicon-hubot')).toHaveCount(1);
-    await expect(trigger).toHaveClass(/nuke-action-menu-trigger-icon-only/);
-    await expect(trigger.locator('.nuke-action-menu-label')).toHaveCount(0);
+    await expect(page.locator('.cad-document-toolbar button .codicon-hubot')).toHaveCount(0);
+    await expect(trigger.locator('.codicon-chevron-down')).toBeVisible();
     await trigger.click();
-    const menu = launcher.locator('.nuke-action-menu-popup');
+    const menu = launcher.getByRole('menu', { name: 'NukeAI actions' });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem')).toHaveCount(4);
-    await expect(menu.locator('.nuke-action-menu-item-label')).toHaveText([
+    await expect(menu.getByRole('group', { name: 'Context' }).locator('.nuke-ask-ai-menu-item-label')).toHaveText([
         'Ask About Context',
         'Diagnose CAD Model',
         'Explain Selection',
         'Check Active CAD Model'
     ]);
+    await expect(menu.getByRole('menuitem', { name: /Create from template/ })).toBeVisible();
 
     // The floating launcher sits at the bottom, so the menu must open upward
     // instead of clipping below the viewport.
     const triggerBox = await trigger.boundingBox();
     const menuBox = await menu.boundingBox();
+    const viewportBox = await viewport.boundingBox();
     expect(triggerBox).not.toBeNull();
     expect(menuBox).not.toBeNull();
+    expect(viewportBox).not.toBeNull();
+    expect(menuBox!.y).toBeGreaterThanOrEqual(viewportBox!.y);
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(viewportBox!.x + viewportBox!.width);
     expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(triggerBox!.y + 1);
 
     // Escape closes the menu and returns focus to the trigger.

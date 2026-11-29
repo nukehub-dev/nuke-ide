@@ -222,9 +222,9 @@ contribution publishes only the build lifecycle as `runState`.
 a `capability` or `command` target. `NukeCadAskAiService` filters the registry to
 `nuke.cad.*`, checks the required context against the merged capability context,
 hides everything when `nuke.ai.askWithPrompt` is absent, and executes only that
-command with `{ prompt, displayText }`. The document toolbar renders the shared
-`NukeAskAiMenu`; it renders nothing without nuke-ai, and the lane adds no local
-chat launcher.
+command with `{ prompt, displayText }`. The viewport Search launcher renders the
+shared `NukeAskAiMenu` with the available `cad.viewport` commands and CAD prompts.
+The menu opens upward and is hidden in builds without nuke-ai.
 
 ### `nuke.cad.meshForFestim` write capability
 

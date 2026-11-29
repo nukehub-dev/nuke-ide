@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, waitForWorkbench } from './helpers';
 
 /**
  * Controlled-select regression: changing a select in the settings tab must
@@ -13,12 +13,12 @@ test.describe('controlled selects', () => {
         await page.goto('/');
         await waitForWorkbench(page);
 
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
 
-        // The Settings tab is the default; find the first enabled select
-        // with > 1 option
+        // Find the first enabled Settings select with multiple options.
         const trigger = dashboard.locator('.nuke-select-trigger:not([disabled])').first();
         await expect(trigger).toBeVisible({ timeout: 30_000 });
         await trigger.click();

@@ -38,7 +38,6 @@ import * as React from '@theia/core/shared/react';
 import { type MessageService } from '@theia/core/lib/common/message-service';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import {
-    NukeActionMenu,
     NukeAskAiMenu,
     NukeCheckbox,
     NukeDialog,
@@ -49,7 +48,6 @@ import {
     NukeSection,
     NukeSelect,
     selectRibbonDensity,
-    toNukeActionDescriptors,
     type NukeAskAiActionLike,
     type NukeRibbonDensity,
     type NukeRibbonItem
@@ -1465,11 +1463,11 @@ interface DocumentModeToolbarProps {
     readonly ribbonPins: readonly string[];
     /** Toggle a command's inline pin state. */
     readonly onToggleRibbonPin: (commandId: string) => void;
-    /** Command-backed context actions for the toolbar menu. */
+    /** Command-backed context actions for the menu beside Search. */
     readonly getNukeAiActions: () => readonly NukeContextAction[];
     /** Route a selected context action to the Theia command registry. */
     readonly onExecuteContextAction: (commandId: string) => void;
-    /** Neutral CAD prompt actions resolved for the document toolbar. */
+    /** Neutral CAD prompt actions resolved for the menu beside Search. */
     readonly askAiActions: readonly NukeAskAiActionLike[];
     /** Open one prompt action through the neutral NukeAI command. */
     readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
@@ -1728,6 +1726,11 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         group: cadCommandGroupLabel(command.group),
         onClick: command.run
     }));
+    const contextActions = props.getNukeAiActions();
+    const aiActions = [
+        ...contextActions.map(({ id, label, description }, order) => ({ id, title: label, description, group: 'Context', order })),
+        ...props.askAiActions
+    ];
 
     return (
         <>
@@ -1769,24 +1772,23 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                             />
                         ))}
                     </NukeRibbon>
-                    <NukeAskAiMenu
-                        actions={props.askAiActions}
-                        label="Ask AI"
-                        iconClass="hubot"
-                        showLabel={false}
-                        onExecute={props.onExecuteAskAi}
-                        className="cad-document-toolbar-ask-ai"
-                    />
                 </div>
             </div>
             <CadCommandSearchLauncher actions={searchActions} blocked={props.searchShortcutBlocked}>
-                <NukeActionMenu
+                <NukeAskAiMenu
                     className="cad-command-search-nuke-ai-actions"
-                    actions={toNukeActionDescriptors(props.getNukeAiActions())}
-                    onExecute={(action) => props.onExecuteContextAction(action.id)}
+                    actions={aiActions}
+                    onExecute={(action) => {
+                        const contextAction = contextActions.find(({ id }) => id === action.id);
+                        if (contextAction) {
+                            props.onExecuteContextAction(contextAction.commandId);
+                        } else {
+                            props.onExecuteAskAi(action);
+                        }
+                    }}
                     label="NukeAI actions"
-                    iconClass="codicon-hubot"
                     showLabel={false}
+                    showChevron
                     placement="top"
                     align="start"
                 />

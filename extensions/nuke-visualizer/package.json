@@ -33,6 +33,7 @@
     "@theia/workspace": "1.76.0",
     "fflate": "^0.8.3",
     "http-proxy": "^1.18.1",
+    "nuke-core": "0.4.0",
     "nuke-essentials": "0.4.0",
     "plotly.js-dist-min": "^3.7.0",
     "three": "^0.167.1"

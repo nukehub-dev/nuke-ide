@@ -47,7 +47,7 @@ import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-s
 import { OpenMCSimulationRunner } from './simulation-runner';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { NukeAskAiMenu, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiMenu, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCSettings, OpenMCRunSettings } from '../../../common/openmc-state-schema';
 import { SimulationProgress, SimulationStatusEvent, ValidationIssue, XMLImportReport } from '../../../common/openmc-studio-protocol';
@@ -152,8 +152,6 @@ export class SimulationDashboardWidget extends ReactWidget {
     private activeTab: string = 'settings';
     private visibilityHandle?: { dispose: () => void };
     private contextActionsHandle?: { dispose: () => void };
-    /** Resolved OpenMC prompt actions available in the current context. */
-    private askAiActions: readonly NukeAskAiActionLike[] = [];
     /** Last status pushed by the runner, kept to publish a terminal run state after the run ends. */
     private lastSimulationStatus?: SimulationStatusEvent['status'];
     /** True after the dashboard ran model validation, so a clean result publishes valid counts. */
@@ -205,10 +203,24 @@ export class SimulationDashboardWidget extends ReactWidget {
             this.lastSimulationStatus = undefined;
             this.validationRan = false;
             this.uiContext.setValidationSummary('dashboard', undefined);
+            this.updateTitle();
             this.publishUiContext();
             this.update();
         });
-        this.stateManager.onDirtyChange(() => this.updateTitle());
+        this.toDispose.push(
+            this.stateManager.onDirtyChange(() => {
+                this.updateTitle();
+                this.publishUiContext();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onProjectPathChange(() => {
+                this.updateTitle();
+                this.publishUiContext();
+                this.update();
+            })
+        );
 
         // Environment card: initialize Nuke Core detection and refresh on switches.
         void this.environmentService.initialize();
@@ -315,7 +327,7 @@ export class SimulationDashboardWidget extends ReactWidget {
 
         this.contextActionsHandle = this.contextActions.onDidChange(() => this.update());
 
-        this.toDispose.push(this.aiAskService.onDidChangeAskAiActions(() => this.refreshAskAiActionState()));
+        this.toDispose.push(this.aiAskService.onDidChangeAskAiActions(() => this.update()));
         void this.aiAskService.refreshAskAiActions();
 
         this.publishUiContext();
@@ -409,6 +421,10 @@ export class SimulationDashboardWidget extends ReactWidget {
      * Update the widget title with dirty indicator and project name.
      */
     private updateTitle(): void {
+        if (!this.stateManager.hasProject) {
+            this.title.label = SimulationDashboardWidget.LABEL;
+            return;
+        }
         const state = this.stateManager.getState();
         const dirtyIndicator = this.stateManager.isDirty ? '● ' : '';
         this.title.label = `${dirtyIndicator}${state.metadata.name}`;
@@ -426,24 +442,12 @@ export class SimulationDashboardWidget extends ReactWidget {
 
     /** Publish the active dashboard tab, run lifecycle, and validation counts. */
     protected publishUiContext(): void {
-        const tabs = this.tabRegistry.getTabs(this.stateManager.getState());
+        const tabs = this.stateManager.hasProject ? this.tabRegistry.getTabs(this.stateManager.getState()) : [];
         const active = tabs.find((tab) => tab.id === this.activeTab) ?? tabs[0];
-        const tabId = active?.id ?? this.activeTab;
-        this.uiContext.setActiveTab('dashboard', {
-            id: tabId,
-            ...(active?.label !== undefined ? { label: active.label } : {})
-        });
+        this.uiContext.setActiveTab('dashboard', active && { id: active.id, label: active.label });
         this.uiContext.setRunState('dashboard', runStateForSimulationStatus(this.lastSimulationStatus));
         if (this.validationRan) {
             this.uiContext.setValidationSummary('dashboard', summarizeValidationIssues(this.validationIssues));
-        }
-    }
-
-    /** Mirror the resolved prompt actions into the header controls. */
-    private refreshAskAiActionState(): void {
-        this.askAiActions = this.aiAskService.getResolvedActions();
-        if (!this.isDisposed) {
-            this.update();
         }
     }
 
@@ -461,21 +465,53 @@ export class SimulationDashboardWidget extends ReactWidget {
      */
     protected render(): React.ReactNode {
         const state = this.stateManager.getState();
-        const tabs = this.tabRegistry.getTabs(state);
+        const hasProject = this.stateManager.hasProject;
+        const tabs = hasProject ? this.tabRegistry.getTabs(state) : [];
         const activeTab = tabs.find((tab) => tab.id === this.activeTab) ?? tabs[0];
 
         return (
             <div className="simulation-dashboard">
-                {this.renderHeader(state)}
+                {this.renderHeader(state, hasProject)}
                 {this.renderImportReport()}
-                {this.renderTabs(tabs)}
-                <div className="dashboard-content">{activeTab?.render(this, state)}</div>
+                {hasProject ? (
+                    <>
+                        {this.renderTabs(tabs)}
+                        <div className="dashboard-content">{activeTab?.render(this, state)}</div>
+                    </>
+                ) : (
+                    this.renderProjectLanding()
+                )}
                 {this.showNewProjectDialog && (
                     <NewProjectDialog
                         onCancel={() => this.closeNewProjectDialog()}
                         onCreate={(request) => this.createProjectFromTemplate(request)}
                     />
                 )}
+            </div>
+        );
+    }
+
+    private renderProjectLanding(): React.ReactNode {
+        return (
+            <div className="dashboard-content openmc-project-landing">
+                <NukeEmptyState
+                    iconNode={<span className="openmc-brand openmc-brand-openmc openmc-brand-color openmc-empty-logo" />}
+                    title="No OpenMC project"
+                    message="Start with a blank model or a runnable example for particle transport."
+                >
+                    <button type="button" className="theia-button primary" onClick={() => this.openNewProjectDialog()}>
+                        <i className="codicon codicon-library" aria-hidden="true" />
+                        Browse templates
+                    </button>
+                    <button type="button" className="theia-button secondary" onClick={() => void this.openProject()}>
+                        <i className="codicon codicon-folder-opened" aria-hidden="true" />
+                        Open project
+                    </button>
+                    <button type="button" className="theia-button secondary" onClick={() => void this.importXML()}>
+                        <i className="codicon codicon-file-code" aria-hidden="true" />
+                        Import XML
+                    </button>
+                </NukeEmptyState>
             </div>
         );
     }
@@ -556,14 +592,21 @@ export class SimulationDashboardWidget extends ReactWidget {
      * @param state - Current OpenMC simulation state.
      * @returns Header React node.
      */
-    private renderHeader(state: OpenMCState): React.ReactNode {
-        const askAiActions = this.isRunning
-            ? this.askAiActions.map((action) =>
-                  action.id === OPENMC_CREATE_PROJECT_PROMPT_ACTION
-                      ? { ...action, disabledReason: 'Stop the simulation before creating a project.' }
-                      : action
-              )
-            : this.askAiActions;
+    private renderHeader(state: OpenMCState, hasProject: boolean): React.ReactNode {
+        const contextActions = this.contextActions
+            .getActions('openmc.dashboard')
+            .filter(({ commandId }) => this.commands.getCommand(commandId) !== undefined);
+        const promptActions = this.aiAskService
+            .getResolvedActions()
+            .map((action) =>
+                this.isRunning && action.id === OPENMC_CREATE_PROJECT_PROMPT_ACTION
+                    ? { ...action, disabledReason: 'Stop the simulation before creating a project.' }
+                    : action
+            );
+        const askAiActions = [
+            ...contextActions.map(({ id, label, description }, order) => ({ id, title: label, description, group: 'Context', order })),
+            ...promptActions
+        ];
         return (
             <div className="dashboard-header">
                 <div className="project-info">
@@ -574,90 +617,106 @@ export class SimulationDashboardWidget extends ReactWidget {
                         ></span>
                         OpenMC Studio
                     </span>
-                    {this.editingProjectName ? (
-                        <div className="project-name-edit">
-                            <input
-                                type="text"
-                                className="project-name-input"
-                                value={this.newProjectName}
-                                onChange={(e) => {
-                                    this.newProjectName = e.target.value;
-                                    this.update();
-                                }}
-                                placeholder="Project name"
-                                autoFocus
-                            />
-                            <input
-                                type="text"
-                                className="project-desc-input"
-                                value={this.newProjectDescription}
-                                onChange={(e) => {
-                                    this.newProjectDescription = e.target.value;
-                                    this.update();
-                                }}
-                                placeholder="Description (optional)"
-                            />
-                            <Tooltip content="Save" position="top">
-                                <button className="theia-button primary small" onClick={() => this.saveProjectName()}>
-                                    <i className="codicon codicon-check"></i>
-                                </button>
-                            </Tooltip>
-                            <Tooltip content="Cancel" position="top">
-                                <button
-                                    className="theia-button secondary small"
-                                    onClick={() => {
-                                        this.editingProjectName = false;
+                    {hasProject &&
+                        (this.editingProjectName ? (
+                            <div className="project-name-edit">
+                                <input
+                                    type="text"
+                                    className="project-name-input"
+                                    value={this.newProjectName}
+                                    onChange={(e) => {
+                                        this.newProjectName = e.target.value;
                                         this.update();
                                     }}
-                                >
-                                    <i className="codicon codicon-close"></i>
-                                </button>
-                            </Tooltip>
-                        </div>
-                    ) : (
-                        <h2 onClick={() => this.startEditProjectName()}>
-                            {state.metadata.name}
-                            <Tooltip content="Rename project" position="right">
-                                <i className="codicon codicon-edit edit-icon"></i>
-                            </Tooltip>
-                        </h2>
-                    )}
-                    {state.metadata.description && !this.editingProjectName && (
+                                    placeholder="Project name"
+                                    autoFocus
+                                />
+                                <input
+                                    type="text"
+                                    className="project-desc-input"
+                                    value={this.newProjectDescription}
+                                    onChange={(e) => {
+                                        this.newProjectDescription = e.target.value;
+                                        this.update();
+                                    }}
+                                    placeholder="Description (optional)"
+                                />
+                                <Tooltip content="Save" position="top">
+                                    <button className="theia-button primary small" onClick={() => this.saveProjectName()}>
+                                        <i className="codicon codicon-check"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Cancel" position="top">
+                                    <button
+                                        className="theia-button secondary small"
+                                        onClick={() => {
+                                            this.editingProjectName = false;
+                                            this.update();
+                                        }}
+                                    >
+                                        <i className="codicon codicon-close"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        ) : (
+                            <h2 onClick={() => this.startEditProjectName()}>
+                                {state.metadata.name}
+                                <Tooltip content="Rename project" position="right">
+                                    <i className="codicon codicon-edit edit-icon"></i>
+                                </Tooltip>
+                            </h2>
+                        ))}
+                    {hasProject && state.metadata.description && !this.editingProjectName && (
                         <p className="project-description">{state.metadata.description}</p>
                     )}
                 </div>
                 <div className="project-actions" role="toolbar" aria-label="Project actions">
-                    <div className="project-actions-group">
-                        <Tooltip content="New Project" position="bottom">
-                            <button className="theia-button secondary" aria-label="New project" onClick={() => this.newProject()}>
-                                <i className="codicon codicon-new-file"></i>
-                            </button>
-                        </Tooltip>
-                        <Tooltip content="Open Project" position="bottom">
-                            <button className="theia-button secondary" aria-label="Open project" onClick={() => this.openProject()}>
-                                <i className="codicon codicon-folder-opened"></i>
-                            </button>
-                        </Tooltip>
-                        <Tooltip content="Save Project" position="bottom">
-                            <button className="theia-button secondary" aria-label="Save project" onClick={() => this.saveProject()}>
-                                <i className="codicon codicon-save"></i>
-                            </button>
-                        </Tooltip>
-                    </div>
-                    <span className="project-actions-divider" aria-hidden="true"></span>
-                    <div className="project-actions-group">
-                        <Tooltip content="Generate XML Files" position="bottom">
-                            <button className="theia-button secondary" aria-label="Generate XML files" onClick={() => this.generateXML()}>
-                                <i className="codicon codicon-file-code"></i>
-                            </button>
-                        </Tooltip>
-                    </div>
+                    {hasProject && (
+                        <>
+                            <div className="project-actions-group">
+                                <Tooltip content="New Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="New project" onClick={() => this.newProject()}>
+                                        <i className="codicon codicon-new-file"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Open Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="Open project" onClick={() => this.openProject()}>
+                                        <i className="codicon codicon-folder-opened"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Save Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="Save project" onClick={() => this.saveProject()}>
+                                        <i className="codicon codicon-save"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                            <span className="project-actions-divider" aria-hidden="true"></span>
+                            <div className="project-actions-group">
+                                <Tooltip content="Generate XML Files" position="bottom">
+                                    <button
+                                        className="theia-button secondary"
+                                        aria-label="Generate XML files"
+                                        onClick={() => this.generateXML()}
+                                    >
+                                        <i className="codicon codicon-file-code"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </>
+                    )}
                     <NukeAskAiMenu
                         actions={askAiActions}
                         label="Ask AI about this project"
                         showLabel={false}
                         showChevron
-                        onExecute={(action) => void this.runAskAiAction(action)}
+                        onExecute={(action) => {
+                            const contextAction = contextActions.find(({ id }) => id === action.id);
+                            if (contextAction) {
+                                void this.commands.executeCommand(contextAction.commandId);
+                            } else {
+                                void this.runAskAiAction(action);
+                            }
+                        }}
                     />
                 </div>
             </div>

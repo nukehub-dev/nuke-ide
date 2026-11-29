@@ -46,7 +46,7 @@ export class OpenMCToolsContribution implements NukeToolsContribution {
     protected readonly stateManager: OpenMCStateManager;
 
     protected get hasModel(): boolean {
-        return this.stateManager.projectPath !== undefined || this.stateManager.isDirty;
+        return this.stateManager.hasProject;
     }
 
     getWorkbenchContext(widget: { id: string; label: string }): NukeToolsWorkbench | undefined {

@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, waitForWorkbench } from './helpers';
 
 /**
  * Advanced settings navigation: named groups, name search, inline validation,
@@ -14,9 +14,10 @@ import { collectErrors, runCommand, waitForWorkbench } from './helpers';
 async function openAdvanced(page: Page) {
     await page.goto('/');
     await waitForWorkbench(page);
-    await runCommand(page, 'Open Simulation Dashboard');
+    await createBlankProject(page);
     const dashboard = page.locator('.simulation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
+    await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
     const advanced = dashboard.locator('.settings-section[data-section-title="Advanced"]');
     await expect(advanced).toBeVisible({ timeout: 30_000 });
     await advanced.locator('> h3').click();

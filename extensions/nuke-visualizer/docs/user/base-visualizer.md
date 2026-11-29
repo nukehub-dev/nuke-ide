@@ -42,7 +42,7 @@ Click any supported file in the workspace Explorer. A new **Visualizer** tab ope
 ### From the Menu
 
 1. Go to `Tools → Visualizer → Open Visualizer`.
-2. Use the **Browse Files** button in the empty state to pick a file.
+2. Choose **Browse files** to pick a file. Expand **Supported file formats** to see the extensions you can open here.
 
 ### Multiple Files
 

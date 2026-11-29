@@ -9,6 +9,7 @@ The public types and DI tokens live in [`src/common/nuke-context-action-protocol
 | Scope               | Rendered by                                    | Example surface                              |
 | ------------------- | ---------------------------------------------- | -------------------------------------------- |
 | `cad.viewport`      | CAD viewport right-click menu and toolbar      | Solid/empty-space menus, NukeAI actions menu |
+| `openmc.dashboard`  | OpenMC Studio Simulation dashboard             | Header Ask AI menu                           |
 | `openmc.validation` | OpenMC Studio Simulation dashboard             | Validation toolbar group                     |
 | `openmc.run`        | OpenMC Studio Simulation dashboard             | Run toolbar group                            |
 | `festim.validation` | FESTIM Studio Results Run panel                | Validation AI group                          |
@@ -70,11 +71,11 @@ The widget may import the protocol types and registry token from `nuke-core`, bu
 
 ## Consumers
 
-| Domain            | Integration                                                                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nuke-cad`        | `viewport-context-menu.ts` appends a NukeAI group to solid and empty-space menus; the document toolbar adds the shared menu.                              |
-| `openmc-studio`   | `nuke-ai-actions.ts` builds dashboard validation and run groups. The DAGMC Editor groups viewer commands and volume prompts in `NukeAskAiMenu`.           |
-| `nuke-visualizer` | DAGMC and tally context menu builders append their scope's actions after the domain-owned rows; the statepoint viewer header/loader adds the shared menu. |
+| Domain            | Integration                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nuke-cad`        | `viewport-context-menu.ts` appends a NukeAI group to solid and empty-space menus. The Search launcher offers these commands beside CAD prompts.                                       |
+| `openmc-studio`   | The dashboard header groups workspace context and project prompts. `nuke-ai-actions.ts` builds validation and run groups. The DAGMC Editor groups viewer commands and volume prompts. |
+| `nuke-visualizer` | DAGMC and tally context menu builders append their scope's actions after the domain-owned rows; the statepoint viewer header/loader adds the shared menu.                             |
 
 `nuke-ai` registers the current read-only actions in `src/browser/actions/nuke-ai-context-actions.ts`. When NukeAI is excluded from the build, no commands exist, so every domain omits the group.
 

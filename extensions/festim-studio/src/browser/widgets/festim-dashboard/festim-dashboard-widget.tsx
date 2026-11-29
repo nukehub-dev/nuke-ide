@@ -236,6 +236,8 @@ export class FestimDashboardWidget extends ReactWidget {
     private readonly domIdPrefix = nextDashboardDomIdPrefix();
     /** Results tab handle used by the tab-bar toolbar commands. */
     private readonly resultsRef = React.createRef<ResultsTabHandle>();
+    /** Focus request attached when the Results preview commits. */
+    private modelPreviewRef?: React.RefCallback<HTMLPreElement>;
     /** Finding target applied after the next render; cleared once focus lands. */
     private pendingFindingFocus?: FestimFindingTarget;
     /** Cached CAD-source existence check; keyed by the persisted source string. */
@@ -299,6 +301,7 @@ export class FestimDashboardWidget extends ReactWidget {
      * tab. Leaving Results clears the finding path/selection it published.
      */
     private activateTab(tabId: FestimDashboardTabId): void {
+        this.modelPreviewRef = undefined;
         this.activeTab = tabId;
         const tab = FESTIM_DASHBOARD_TABS.find((entry) => entry.id === tabId);
         this.uiContext.setActiveTab({ id: tabId, ...(tab !== undefined ? { label: tab.label } : {}) });
@@ -578,6 +581,19 @@ export class FestimDashboardWidget extends ReactWidget {
         this.activateTab(tabId);
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /** Reveal Results and focus the generated script after it renders. */
+    public showModelPyPreview(): void {
+        this.pendingFindingFocus = undefined;
+        this.activateTab('results');
+        this.modelPreviewRef = (preview) => {
+            if (preview !== null) {
+                this.modelPreviewRef = undefined;
+                preview.focus();
+            }
+        };
+        this.update();
     }
 
     /** DOM id of one tab button. */
@@ -1313,7 +1329,7 @@ export class FestimDashboardWidget extends ReactWidget {
                             message="Start from a runnable template or build a hydrogen transport case tab by tab."
                             hint="Templates open already validated and pre-fill the mesh, materials, species, boundary conditions, and run settings."
                         >
-                            <div className="festim-inline-controls">
+                            <>
                                 <Tooltip content="Browse the starter templates with editable parameters." position="bottom">
                                     <button
                                         type="button"
@@ -1343,7 +1359,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                         onExecute={(action) => void this.runAskAiAction(action)}
                                     />
                                 )}
-                            </div>
+                            </>
                         </NukeEmptyState>
                         <div className="festim-template-gallery" aria-label="Starter templates">
                             <div className="festim-template-gallery-head">
@@ -1464,6 +1480,7 @@ export class FestimDashboardWidget extends ReactWidget {
                                 >
                                     <ResultsTab
                                         ref={this.resultsRef}
+                                        modelPreviewRef={this.modelPreviewRef}
                                         state={state}
                                         projectDirectory={projectDirectory}
                                         onChange={(next) => this.commitState(next)}

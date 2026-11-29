@@ -83,6 +83,15 @@ export const NUKE_AI_CONTEXT_ACTIONS: readonly NukeContextAction[] = [
         order: 'd'
     },
     {
+        id: 'nuke-ai.openmc.dashboard.ask',
+        scope: 'openmc.dashboard',
+        label: 'Ask About Context',
+        description: 'Open NukeAI with the available OpenMC and workspace context attached.',
+        commandId: NukeAiCommands.ASK.id,
+        group: 'nuke-ai',
+        order: 'a'
+    },
+    {
         id: 'nuke-ai.openmc.validation.diagnoseProject',
         scope: 'openmc.validation',
         label: 'Diagnose Project',

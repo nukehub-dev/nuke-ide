@@ -147,6 +147,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
 - Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`. Nuke Tools uses the
   official monochrome OpenMC mark at reduced opacity. See `docs/dev/widget-patterns.md`.
 - The Simulation Dashboard and DAGMC Editor each use one header NukeAI menu for their actions. See `docs/dev/ai-capabilities.md`.
+- The dashboard menu keeps **Ask About Context** available when NukeAI is installed, including without an active project.
+- The Simulation Dashboard shows templates, project open, and XML import on its landing page until a project is active.
+  See `docs/dev/widget-patterns.md`.
 - Hover labels use the shared nuke-essentials `Tooltip`, never native
   `title` attributes. Widget roots set `container-type: inline-size`, narrow layouts use `@container` (tab labels collapse
   to icon-only, headers wrap, tables scroll), never viewport-only breakpoints.

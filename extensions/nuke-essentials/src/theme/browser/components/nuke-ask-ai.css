@@ -79,6 +79,16 @@
     gap: 1px;
 }
 
+.nuke-ask-ai-menu-popup-top {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+
+.nuke-ask-ai-menu-popup-start {
+    right: auto;
+    left: 0;
+}
+
 .nuke-ask-ai-menu-group + .nuke-ask-ai-menu-group {
     margin-top: 2px;
     padding-top: 3px;

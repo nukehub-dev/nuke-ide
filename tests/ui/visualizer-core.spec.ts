@@ -38,6 +38,24 @@ async function openViewerSettings(page: Page) {
     return panel;
 }
 
+test('empty Visualizer fits a narrow pane and reveals supported formats', async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.setViewportSize({ width: 700, height: 560 });
+    await page.goto('/');
+    await waitForWorkbench(page);
+    await runCommand(page, 'Open Visualizer');
+
+    const start = page.locator('.visualizer-start');
+    await expect(start.getByRole('button', { name: 'Browse files' })).toBeVisible();
+    const formats = start.getByText('Supported file formats', { exact: true });
+    await expect(start.getByText('.h5m', { exact: true })).toBeHidden();
+    await formats.click();
+    await expect(start.getByText('.h5m', { exact: true })).toBeVisible();
+    const overflow = await start.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+    expect(severe(errors)).toEqual([]);
+});
+
 test('volume section offers smooth, blend, shade, and opacity stops', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto('/');

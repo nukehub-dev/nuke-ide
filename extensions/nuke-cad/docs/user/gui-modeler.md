@@ -173,21 +173,17 @@ buttons, defaults included.
 
 ### Ask AI and context
 
-The floating **Search** launcher at the bottom-left also carries a compact
-**NukeAI actions** menu beside it (the bot-icon button). It lists **Ask About Context**, **Diagnose CAD
-Model**, **Explain Selection**, and **Check Active CAD Model**; the same rows
-remain in the canvas right-click menu and the NukeAI sidebar. The trigger is an
-icon-only bot button with a tooltip and accessible name. Choose a row to run the
-existing read-only command; if its required CAD state is
-missing, the command's normal warning explains what to open first and no chat
-starts.
+The **NukeAI actions** button beside **Search** at the bottom-left of the
+viewport opens a single menu when NukeAI is installed. Its **Context** group
+lists **Ask About Context**, **Diagnose CAD Model**, **Explain Selection**, and
+**Check Active CAD Model**. These read-only commands are also available in the
+canvas right-click menu. If a command needs more context, it explains what to
+open first.
 
-The document toolbar's icon-only **Ask AI** button opens the neutral prompt
-actions for the active CAD surface: **Ask about this selection**, **Change this
-feature parameter**, **Create from template**, **Mesh this CAD for FESTIM**, and
-**Create a FESTIM case from this CAD**. The button appears only when NukeAI is
-installed; each action opens the chat with a prepared prompt and never applies
-an edit by itself. Meshing for FESTIM is the explicit first step and writes the
+The other groups offer prepared chat prompts such as **Ask about this
+selection**, **Change this feature parameter**, **Create from template**,
+**Mesh this CAD for FESTIM**, and **Create a FESTIM case from this CAD**.
+Changes requested through chat still require confirmation. Meshing for FESTIM writes the
 FEM/XDMF pair plus the `.festim-mesh.json` handoff; importing that handoff into a
 FESTIM project remains a separate confirmed step in FESTIM Studio. FESTIM
 Studio’s own **Create a 3D case from CAD** prompt instead uses one confirmed
@@ -195,9 +191,7 @@ Studio’s own **Create a 3D case from CAD** prompt instead uses one confirmed
 and then saves the scaffold; it reports a mesh-only partial result if the FESTIM
 save fails.
 
-![CAD document toolbar with the Ask AI menu open, listing the Create, FESTIM, and Fix prompt actions](images/ai-menu.png)
-
-_With no geometry selected, the toolbar's **Ask AI** menu lists the actions available for the open document; each row opens a prepared chat prompt and never applies an edit._
+![CAD viewport with the NukeAI actions menu open above the Search launcher](images/ai-menu.png)
 
 You can also create a `.nuke-cad` file directly in the Explorer; double-clicking
 it opens it in the CAD viewport by default.

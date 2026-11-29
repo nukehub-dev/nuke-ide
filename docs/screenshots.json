@@ -48,7 +48,7 @@
       "id": "openmc-ai-menu",
       "file": "extensions/openmc-studio/docs/user/images/ai-menu.png",
       "title": "OpenMC Studio Ask AI menu",
-      "description": "Pin Cell project on the Simulation tab with the dashboard header Ask AI about this project menu open and its Create actions visible."
+      "description": "Pin Cell project on the Simulation tab with Ask About Context and project prompts in the header menu."
     },
     {
       "id": "openmc-csg-builder",
@@ -83,8 +83,8 @@
     {
       "id": "cad-ai-menu",
       "file": "extensions/nuke-cad/docs/user/images/ai-menu.png",
-      "title": "CAD document toolbar Ask AI menu",
-      "description": "Open CAD document with the document toolbar Ask AI menu listing the create, FESTIM, and fix prompt actions."
+      "title": "CAD viewport NukeAI actions menu",
+      "description": "Open CAD document with the NukeAI actions menu above Search, showing context commands and project prompts."
     },
     {
       "id": "native-viewer",

@@ -87,7 +87,9 @@ describe('NukeAiContextActionContribution', () => {
         ]);
     });
 
-    it('covers OpenMC validation and run scopes', () => {
+    it('covers OpenMC dashboard, validation, and run scopes', () => {
+        expect(labelsFor('openmc.dashboard')).toEqual(['Ask About Context']);
+        expect(registeredActions().find((action) => action.scope === 'openmc.dashboard')?.commandId).toBe(NukeAiCommands.ASK.id);
         expect(labelsFor('openmc.validation')).toEqual([
             'Diagnose Project',
             'Validate and Explain',

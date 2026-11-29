@@ -10,7 +10,7 @@ import { collectErrors, createBlankProject, expectNonEmptyContent, runCommand, w
 const DASHBOARD_TABS = ['Settings', 'Materials', 'Tallies', 'Depletion', 'Variance Reduction', 'Random Ray', 'Simulation'];
 
 test.describe('simulation dashboard', () => {
-    test('opens with non-empty content and all tabs render', async ({ page }) => {
+    test('opens on the project landing page and renders all tabs after creating a project', async ({ page }) => {
         const errors = collectErrors(page);
         await page.goto('/');
         await waitForWorkbench(page);
@@ -18,6 +18,16 @@ test.describe('simulation dashboard', () => {
         await runCommand(page, 'Open Simulation Dashboard');
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        await expect(page.locator('.lm-TabBar-tabLabel', { hasText: 'OpenMC Simulation Dashboard' })).toBeVisible();
+        await expect(dashboard.getByText('No OpenMC project')).toBeVisible();
+        await expect(dashboard.getByRole('button', { name: 'Open project', exact: true })).toBeVisible();
+        await expect(dashboard.getByRole('button', { name: 'Import XML', exact: true })).toBeVisible();
+        await expect(dashboard.locator('.dashboard-tabs')).toHaveCount(0);
+        await dashboard.getByRole('button', { name: 'Browse templates' }).click();
+        const picker = dashboard.locator('.new-project-dialog');
+        await expect(picker).toBeVisible();
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        await expect(picker).toBeHidden();
 
         const tabBar = dashboard.locator('.dashboard-tabs');
         await expect(tabBar).toBeVisible();
@@ -90,6 +100,7 @@ test.describe('simulation dashboard', () => {
         // dashboard header, tab row, or form grids.
         const overflow = await dashboard.evaluate((element) => element.scrollWidth - element.clientWidth);
         expect(overflow).toBeLessThanOrEqual(1);
+        await createBlankProject(page);
 
         const tabBar = dashboard.locator('.dashboard-tabs');
         await expect(tabBar).toBeVisible();

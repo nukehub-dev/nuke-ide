@@ -118,10 +118,11 @@ Capability preflight is read-only. The AI bridge refuses a capability whose `ris
 `requiresConfirmation` is `true` before calling `invoke`; a failed preflight warns and never opens a chat. A precondition
 must never write, run, or ask for confirmation on its own.
 
-## Header menus
+## Menu controls
 
 Use `NukeAskAiMenu` from nuke-essentials for a grouped action menu. Set `showLabel={false}` and `showChevron` for a
 compact header button that shows the robot and a dropdown chevron. The `label` still supplies the accessible name and tooltip.
+Bottom launchers can open the menu upward with `placement="top"` and align it on the leading edge with `align="start"`.
 
 ## Related
 

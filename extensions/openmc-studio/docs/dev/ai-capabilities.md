@@ -78,7 +78,9 @@ Use the summaries first and never invent ids.
 
 Every required capability is read-only. `OpenMCAiAskService` (`openmc-ask-ai-service.ts`) resolves the actions against the merged context, filters by required context and enabled capabilities, and executes only `NUKE_AI_PROMPT_COMMAND` with `{ prompt, displayText }`; it never calls an action's optional capability or command. Without that command the resolved list is empty and every shared Ask AI control hides. The service also starts bounded finding-specific fix/explain chats from the Simulation tab and CSG banner.
 
-The dashboard header uses one **Ask AI about this project** menu, including project creation. The DAGMC editor's
+The dashboard header uses one **Ask AI about this project** menu. The command-backed **Ask About Context** entry from
+`openmc.dashboard` keeps the menu available when the prompt resolver has no actions. Project creation and other
+prepared prompts join the same menu when their prerequisites are met. The DAGMC editor's
 **NukeAI actions** menu combines volume prompts with the command-backed viewer actions from `visualizer.dagmc`.
 Each entry uses its existing prompt executor or command preflight. Other entry points include the Simulation tab
 validation rows, the CSG validation banner, the tally configurator header, and the comparison header. The Comparison

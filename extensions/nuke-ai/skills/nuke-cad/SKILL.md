@@ -38,8 +38,8 @@ solid, every highlighted solid, and the hidden solid ids. Pass no arguments.
 `#nukeContext` carries the active CAD document or script model (an unsaved GUI document omits the path), the active
 tab/path, bounded selection, build status, and solid/face/region counts. Read it before asking for a path.
 
-The document toolbar's Ask AI menu exposes **Ask about this selection**, **Change this feature parameter**, **Create from
-template**, **Mesh this CAD for FESTIM**, and **Create a FESTIM case from this CAD**. Use only a registered action; a
+The **NukeAI actions** menu beside **Search** exposes **Ask about this selection**, **Change this feature parameter**,
+**Create from template**, **Mesh this CAD for FESTIM**, and **Create a FESTIM case from this CAD**. Use only a registered action; a
 hidden action means nuke-ai or the required capability is absent. Never invent a menu label.
 
 ## Create a document from a template

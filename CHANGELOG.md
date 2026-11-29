@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
 - openmc-studio: validation, CSG, DAGMC, tally, and comparison add Ask AI, Explain, and Fix with AI, with previews in the AI review panel
 - openmc-studio: Ask AI groups settings, sources, materials, and tallies into one setup plan with one confirmation and one plan-level undo
+- openmc-studio: the Simulation Dashboard opens to templates, project open, and XML import when no project is active
 
 ### Changed
 
@@ -83,9 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the project rename pencil and 2px active-tab marker match OpenMC Studio
 - festim-studio: the dashboard uses the official colored FESTIM mark
 - festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
+- festim-studio: the empty dashboard keeps project actions centered when they wrap
+- nuke-cad: the viewport groups NukeAI context commands and prompts in one menu beside Search
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
 - nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the NukeAI robot
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
+- nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -94,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- festim-studio: Preview model.py opens the current case's generated script in Results
 - festim-studio: every dashboard section keeps an add action in empty and populated states
 - festim-studio: Save & Run on a new case runs in the saved project's folder instead of failing with a spawn error
 - festim-studio: generated and previewed templates run as written (material bindings, trap names, export volumes)
@@ -118,6 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
+- openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
+- openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 
 ## [0.4.0] - 2026-11-07
 

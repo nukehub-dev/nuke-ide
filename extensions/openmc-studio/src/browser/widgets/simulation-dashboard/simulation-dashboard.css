@@ -405,6 +405,20 @@
     scroll-behavior: smooth;
 }
 
+.simulation-dashboard .openmc-project-landing {
+    display: flex;
+}
+
+.openmc-project-landing .nuke-empty-state {
+    max-width: 480px;
+    margin: auto;
+}
+
+.openmc-project-landing .openmc-empty-logo {
+    width: 46px;
+    height: 46px;
+}
+
 /* ============================================================================
    Settings Tab
    ============================================================================ */
@@ -481,9 +495,10 @@
 .simulation-dashboard .source-quick-snaps {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     margin-bottom: 16px;
-    padding: 12px;
+    padding: 12px 12px 16px;
     background: var(--theia-editor-background);
     border-radius: 6px;
     border: 1px dashed var(--theia-panel-border);
@@ -500,6 +515,7 @@
     flex-wrap: wrap;
     gap: 8px;
     flex: 1;
+    min-width: min(100%, 180px);
 }
 
 .simulation-dashboard .quick-snaps-buttons button {
@@ -4309,7 +4325,7 @@
 }
 
 .simulation-dashboard .independent-source-editor .source-summary-card {
-    margin: 12px 16px 0;
+    margin: 12px 16px;
 }
 
 .simulation-dashboard .source-card-body > .source-section:first-child {

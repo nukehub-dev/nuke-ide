@@ -13,6 +13,7 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 
 - TS layout follows `extensions/AGENTS.md`: `src/browser/`, `src/common/`, `src/node/` wired by
   `visualizer-frontend-module.ts` / `visualizer-backend-module.ts`; Python in `python/`, pytest in `tests/python/`.
+- Declare `nuke-core` and `nuke-essentials` as workspace dependencies so clean builds compile their imported services first.
 - Commands run as `python server.py <plugin>.<command> --file <path>` (e.g. `dagmc.info`); framework in
   `python/nuke_viz/` (`plugin.py` `@command`/`@arg`, registry, logging), plugins in `python/plugins/base|openmc/`.
 - Error contract: handlers print one JSON `{"error": ...}` and exit 1, never a traceback; base-plugin errors go to
@@ -156,6 +157,7 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - `contributions/visualizer-tools-contribution.ts` exposes commands in the Nuke Tools sidebar under `Visualizer` and
   `Visualizer > OpenMC`; 3D chrome comes from `nuke-essentials` (`ViewCube`/`ViewerNavBar`/`ViewBadge`,
   `.nuke-viewer-status-line`) — never local gizmo/nav widgets.
+- The empty Visualizer tab uses a responsive `NukeEmptyState` with **Browse files** and a collapsible format list.
 - Panel empty states use `NukeEmptyState`, with `variant="illustration"` plus `icon` or an `iconNode` domain SVG,
   and stay top-aligned in tall sidebars. Reusable domain illustrations live in `src/browser/widgets/domain-icons.tsx`
   instead of generic repo/database codicons. Widget/command `iconClass` hooks and Nuke Tools rows use the matching

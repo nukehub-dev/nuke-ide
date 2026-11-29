@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { runCommand, waitForWorkbench } from './helpers';
+import { createBlankProject, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Layout regressions in the OpenMC Studio chrome: full-width gallery cards,
@@ -62,7 +62,7 @@ test.describe('openmc studio layout', () => {
     test('rename tooltip anchors to the pencil', async ({ page }) => {
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const pencil = page.locator('.simulation-dashboard .project-info h2 .edit-icon');
         await expect(pencil).toBeVisible({ timeout: 30_000 });
@@ -92,7 +92,7 @@ test.describe('openmc studio layout', () => {
         await page.setViewportSize({ width: 420, height: 900 });
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const materials = page.locator('.simulation-dashboard').getByRole('button', { name: 'Materials' });
         await expect(materials).toBeVisible({ timeout: 30_000 });
@@ -105,7 +105,7 @@ test.describe('openmc studio layout', () => {
     test('simulation tab shows the environment card', async ({ page }) => {
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
@@ -122,7 +122,7 @@ test.describe('openmc studio layout', () => {
         await page.setViewportSize({ width: 900, height: 900 });
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });

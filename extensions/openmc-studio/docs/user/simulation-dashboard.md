@@ -18,6 +18,10 @@ Click any `.nuke-openmc` file in the Explorer.
 
 `Ctrl+Shift+P` → **`OpenMC/View: Open Simulation Dashboard`**
 
+When no project is active, the dashboard offers **Browse templates** to start a
+project, **Open project** to load a `.nuke-openmc` file, and **Import XML** to
+start from an existing OpenMC input directory. The tabs appear once you have a project.
+
 ### New Project Templates
 
 **New Project** opens a template picker. **Blank Project** is selected by default; other cards provide runnable starting points:
@@ -39,7 +43,7 @@ Templates are ordinary project states: you can edit every surface, material, tal
 
 ## Dashboard Layout
 
-The dashboard is a single tab with a toolbar at the top and a tabbed panel below.
+With a project active, the dashboard has a toolbar at the top and a tabbed panel below.
 
 ### Toolbar Actions
 
@@ -453,7 +457,8 @@ If NukeAI is excluded from the build, the commands are absent and the groups
 disappear.
 
 Open **Ask AI about this project** from the robot and chevron in the dashboard header.
-The menu includes **Create a project with AI**, finding fixes, a multi-object **Preview a setup plan**, tally,
+**Ask About Context** is available even on the landing page. Depending on the project and workspace, the menu also
+offers **Create a project with AI**, finding fixes, a multi-object **Preview a setup plan**, tally,
 source, and material creation, CAD import, readiness
 diagnosis, settings summaries, and statepoint comparison. Each validation row
 adds **Explain** (read-only) and **Fix with AI** (preview only). Previews open in

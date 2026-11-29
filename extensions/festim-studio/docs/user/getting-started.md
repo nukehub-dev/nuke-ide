@@ -29,7 +29,7 @@ This guide walks through installing Nuke FESTIM and running your first 1D permea
 3. The dashboard opens in the main area. With no project loaded it shows the empty state and the **Starter templates** gallery:
 
    - Title: **No FESTIM project**
-   - Actions: **Browse templates**, **Open project**
+   - Actions: **Browse templates**, **Open project**, and **Create with AI** when NukeAI is installed
    - Cards: **1D TDS**, **Monoblock permeation**, **ARC blanket**, **Permeator probe**, **3D layered component**, **First-wall tile benchmark**
 
 Hover and focus hints use shared tooltips; the dashboard scrolls natively, collapses tab labels to icon-only in narrow panels, and wraps the tab row so Results stays reachable.
@@ -124,7 +124,7 @@ Choose **Tools → FESTIM Studio → Open Project...** or open a `*.nuke-festim`
 | Run FESTIM Case           | `nuke.festim.runCase`           | Generates and runs the case (run config: 1 MPI process by default)    |
 | Stop FESTIM Case          | `nuke.festim.stopCase`          | Cancels the active backend job                                        |
 | Open FESTIM Dashboard     | `nuke.festim.openDashboard`     | Reveals the dashboard                                                 |
-| Preview model.py          | `nuke.festim.openModelPy`       | Reveals the dashboard on the Results tab                              |
+| Preview model.py          | `nuke.festim.openModelPy`       | Opens Results and jumps to the generated script                       |
 
 All twelve are also listed in the Nuke Tools sidebar under **FESTIM Studio**; the three environment commands sit under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
 

@@ -510,7 +510,9 @@ The Markdown and JSON payloads are portable by construction: artifact and mesh-f
 
 ### Chart and preview
 
-The chart reads the first CSV the run writes (preferring a profile CSV when present) and plots it as a native line chart. The artifact chips show only files written by the current run (not unrelated files in the working directory) and cap the display at 12 files. A failed run shows a summary banner with the most useful error line, plus the full traceback in the log. The **model.py preview** shows the generated script with **Copy**; **Export model.py** in the run toolbar downloads the preview directly. The backend writes the run-path script from its Python generator, so keep the TypeScript preview and Python generator in sync when editing codegen.
+The chart reads the first CSV the run writes (preferring a profile CSV when present) and plots it as a native line chart. The artifact chips show only files written by the current run (not unrelated files in the working directory) and cap the display at 12 files. A failed run shows a summary banner with the most useful error line, plus the full traceback in the log.
+
+Use **Preview model.py** from the Command Palette, the Tools menu, or **Nuke Tools → FESTIM Studio → View** to jump to the generated script in Results. Preview is available for unsaved cases and works without a FESTIM Python environment. Use **Copy** in the preview or **Export model.py** in the run toolbar to take the script out of the dashboard.
 
 ---
 

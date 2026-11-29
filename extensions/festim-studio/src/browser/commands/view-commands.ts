@@ -28,17 +28,16 @@
 /**
  * FESTIM view commands.
  *
- * Placeholder commands that reveal the dashboard or preview the generated
- * script. No physics is run.
+ * Commands that reveal the dashboard or its generated script preview.
  *
  * @module festim-studio/browser/commands
  */
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/common';
-import { MessageService } from '@theia/core/lib/common/message-service';
 import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { FestimStateManager } from '../festim-state-manager';
 import { FestimDashboardWidget } from '../widgets/festim-dashboard/festim-dashboard-widget';
 
 export namespace FestimViewCommands {
@@ -60,16 +59,11 @@ export namespace FestimViewCommands {
     };
 }
 
-/**
- * View command handler for the FESTIM dashboard shell.
- *
- * Opening the dashboard reveals the placeholder widget; the `model.py`
- * preview reports through {@link MessageService} until codegen lands.
- */
+/** View commands for the FESTIM dashboard and its Results preview. */
 @injectable()
 export class FestimViewCommandsHandler implements CommandContribution {
-    @inject(MessageService)
-    protected readonly messageService: MessageService;
+    @inject(FestimStateManager)
+    protected readonly stateManager: FestimStateManager;
 
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
@@ -84,11 +78,13 @@ export class FestimViewCommandsHandler implements CommandContribution {
         registry.registerCommand(FestimViewCommands.OPEN_DASHBOARD, {
             isEnabled: () => this.hasWorkspace(),
             isVisible: () => this.hasWorkspace(),
-            execute: () => this.openDashboard()
+            execute: async () => {
+                await this.openDashboard();
+            }
         });
 
         registry.registerCommand(FestimViewCommands.OPEN_MODEL_PY, {
-            isEnabled: () => this.hasWorkspace(),
+            isEnabled: () => this.hasWorkspace() && this.stateManager.hasProject,
             isVisible: () => this.hasWorkspace(),
             execute: () => this.openModelPy()
         });
@@ -102,13 +98,15 @@ export class FestimViewCommandsHandler implements CommandContribution {
         }
     }
 
-    private async openDashboard(): Promise<void> {
-        const widget = await this.widgetManager.getOrCreateWidget(FestimDashboardWidget.ID);
+    private async openDashboard(): Promise<FestimDashboardWidget> {
+        const widget = await this.widgetManager.getOrCreateWidget<FestimDashboardWidget>(FestimDashboardWidget.ID);
         await this.shell.addWidget(widget, { area: 'main' });
         await this.shell.activateWidget(widget.id);
+        return widget;
     }
 
     private async openModelPy(): Promise<void> {
-        await this.messageService.warn('The model.py preview is pending. Full physics is pending.', { timeout: 3000 });
+        const dashboard = await this.openDashboard();
+        dashboard.showModelPyPreview();
     }
 }

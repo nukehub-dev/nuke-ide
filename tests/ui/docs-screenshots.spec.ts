@@ -363,6 +363,7 @@ test.describe('docs screenshots', () => {
             const askMenu = pinDashboard.locator('.nuke-ask-ai-menu-popup');
             await expect(askMenu).toBeVisible();
             await expect(askTrigger).toHaveAttribute('aria-expanded', 'true');
+            await expect(askMenu.getByRole('menuitem', { name: /^Ask About Context/ })).toBeEnabled();
             const askRows = askMenu.locator('.nuke-ask-ai-menu-item');
             await expect(askRows.first()).toBeVisible();
             const collapsedRows = await askRows.evaluateAll(
@@ -540,12 +541,11 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
-    // The document toolbar's Ask AI menu lists the prompt actions for the open
-    // pincell document. Keep the capture on the stable built model.
+    // The menu beside Search lists contextual commands and prompt actions for the open pincell document.
     if (wantsCapture('cad-ai-menu')) {
         await page.mouse.move(10, 10);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        const askTrigger = viewport.locator('.cad-document-toolbar-ask-ai').getByRole('button', { name: 'Ask AI', exact: true });
+        const askTrigger = viewport.locator('.cad-command-search-launcher').getByRole('button', { name: 'NukeAI actions', exact: true });
         await expect(askTrigger).toBeVisible({ timeout: 30_000 });
         await askTrigger.click();
         const askMenu = page.locator('.nuke-ask-ai-menu-popup');

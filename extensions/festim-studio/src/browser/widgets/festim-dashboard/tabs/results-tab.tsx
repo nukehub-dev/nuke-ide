@@ -213,6 +213,8 @@ export interface ResultsTabProps {
     onRunningChange?: (running: boolean) => void;
     /** Keep Results mounted while the queue holds rows so queue state survives tab switches. */
     onQueueActiveChange?: (active: boolean) => void;
+    /** Lets the dashboard focus the generated script after it renders. */
+    modelPreviewRef?: React.Ref<HTMLPreElement>;
     frontendService: FestimFrontendService;
     fileService: FileService;
     messageService: MessageService;
@@ -3780,7 +3782,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             </button>
                         </Tooltip>
                     </div>
-                    <pre aria-label="Generated model.py" className="festim-code-preview" tabIndex={0}>
+                    <pre ref={props.modelPreviewRef} aria-label="Generated model.py" className="festim-code-preview" tabIndex={0}>
                         {modelPy}
                     </pre>
                 </NukeSection>
