@@ -37,12 +37,27 @@ import {
     normalizeSurfaceRole,
     parseExportTimesInput,
     problemKindOf,
+    readCsvValueLabel,
     speciesSubdomainDefaults,
     suggestBoundaryConditionForRole,
     uniformDriftWarning,
     validateDriftTerm,
     zeroVelocityWarning
 } from './festim-permeation-state';
+
+describe('readCsvValueLabel', () => {
+    it('reads the quantity from the value column', () => {
+        expect(readCsvValueLabel('t(s),H flux surface 2\n1,-0.003')).toBe('H flux surface 2');
+        expect(readCsvValueLabel('t(s),Total H volume 1')).toBe('Total H volume 1');
+        expect(readCsvValueLabel('t(s);Average H')).toBe('Average H');
+    });
+
+    it('ignores numeric or empty headers', () => {
+        expect(readCsvValueLabel('')).toBeUndefined();
+        expect(readCsvValueLabel('1,2\n3,4')).toBeUndefined();
+        expect(readCsvValueLabel('t(s),')).toBeUndefined();
+    });
+});
 
 describe('formatVertexValue', () => {
     it('keeps plain decimals down to 1e-4', () => {

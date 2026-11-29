@@ -2493,6 +2493,13 @@
     font-size: 10px;
 }
 
+.festim-dashboard .festim-chart-axis-title {
+    fill: var(--theia-descriptionForeground);
+    font-family: var(--theia-ui-font-family, inherit);
+    font-size: 11px;
+    font-weight: 500;
+}
+
 /* NukeAI validation/run actions inside the Run panel. */
 .festim-dashboard .festim-nuke-ai-actions {
     display: flex;

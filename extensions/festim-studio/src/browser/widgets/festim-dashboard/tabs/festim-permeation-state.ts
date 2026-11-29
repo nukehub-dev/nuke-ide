@@ -313,6 +313,19 @@ export interface CsvRow {
     value: number;
 }
 
+/** Read the value-column label from a CSV header, or undefined for numeric/headerless data. */
+export function readCsvValueLabel(text: string): string | undefined {
+    const header = text.split(/\r?\n/).find((line) => line.trim().length > 0);
+    if (header === undefined) {
+        return undefined;
+    }
+    const parts = header.split(/[,\t;]+/).map((part) => part.trim());
+    if (parts.length < 2 || parts[1].length === 0) {
+        return undefined;
+    }
+    return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(parts[1]) ? undefined : parts[1];
+}
+
 /** Parse a derived-quantity CSV (`t(s),value` with a header row). */
 export function parseDerivedCsv(text: string, maxRows = 500): CsvRow[] {
     const rows: CsvRow[] = [];

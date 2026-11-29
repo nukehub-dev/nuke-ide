@@ -111,7 +111,7 @@ import type { FestimFrontendService } from '../../../festim-frontend-service';
 import type { FestimEnvironmentService, FestimEnvironmentStatus } from '../../../festim-environment-service';
 import { FestimPythonExporter } from '../../../script-generator/python-exporter';
 import { buildFestimNukeAiGroups } from '../nuke-ai-actions';
-import { isCsvFileName, parseDerivedCsv, parseProfileCsv } from './festim-permeation-state';
+import { isCsvFileName, parseDerivedCsv, parseProfileCsv, readCsvValueLabel } from './festim-permeation-state';
 import { buildFestimExportSummary, formatSummaryNumber, FestimSummaryCsvSource } from './results-summary';
 import { buildFestimConservation, conservationStatusLabel, type FestimConservationStatus } from './conservation';
 import { RUN_REPORT_LOG_TAIL_LINES, buildFestimRunReport, formatFestimReportFileName } from './run-report';
@@ -268,11 +268,11 @@ function NativeCsvChart({
     yLabel: string;
 }): React.ReactElement {
     const width = 680;
-    const height = 240;
-    const left = 64;
+    const height = 260;
+    const left = 88;
     const right = 20;
     const top = 18;
-    const bottom = 38;
+    const bottom = 52;
     const plotWidth = width - left - right;
     const plotHeight = height - top - bottom;
     const xs = rows.map((row) => row.t);
@@ -329,7 +329,7 @@ function NativeCsvChart({
                         <circle key={index} cx={xAt(row.t)} cy={yAt(row.value)} r="2" className="festim-chart-point" />
                     ))}
                 {xTicks.map((tick) => (
-                    <text key={`x-label-${tick}`} x={xAt(tick)} y={height - 10} textAnchor="middle" className="festim-chart-tick">
+                    <text key={`x-label-${tick}`} x={xAt(tick)} y={top + plotHeight + 18} textAnchor="middle" className="festim-chart-tick">
                         {formatTick(tick)}
                     </text>
                 ))}
@@ -338,6 +338,18 @@ function NativeCsvChart({
                         {formatTick(tick)}
                     </text>
                 ))}
+                <text
+                    x={16}
+                    y={top + plotHeight / 2}
+                    transform={`rotate(-90 16 ${top + plotHeight / 2})`}
+                    textAnchor="middle"
+                    className="festim-chart-axis-title"
+                >
+                    {yLabel.length > 52 ? `${yLabel.slice(0, 49)}…` : yLabel}
+                </text>
+                <text x={left + plotWidth / 2} y={height - 8} textAnchor="middle" className="festim-chart-axis-title">
+                    {xLabel}
+                </text>
             </svg>
             <figcaption className="festim-chart-caption">
                 {yLabel} vs {xLabel} ({rows.length} rows)
@@ -972,7 +984,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             const text = content.value.toString();
             const profile = choice.toLowerCase().includes('profile');
             setChartRows(profile ? parseProfileCsv(text) : parseDerivedCsv(text));
-            setChartTitle(path.basename(choice));
+            setChartTitle(readCsvValueLabel(text) ?? path.basename(choice));
             setIsProfile(profile);
         } catch {
             setChartRows([]);
