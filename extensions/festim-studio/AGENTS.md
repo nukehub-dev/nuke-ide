@@ -320,7 +320,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `src/common/monoblock-3d-mesh.ts`; the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
   microstructure card embeds `src/common/microstructure-2d-mesh.ts` from `resources/microstructure-2d/` (six-grain Voronoi,
   volume tags 1/2, facet tags 1/2). The `widgets/new-project/` picker
-  adds a blank card, editable parameters, and the gallery. `src/common/new-project.ts` owns the pure
+  adds a blank card, editable parameters, and the gallery; the dialog fixes its height and scrolls the card
+  gallery internally so Parameters, Preview, and Create stay visible. `src/common/new-project.ts` owns the pure
   `buildNewProjectState`/`NewProjectRequest` builder shared by the picker and the AI capabilities.
 - TDS starter (`tds-1d`): workshop two-trap tungsten case with implicit empty sites (ids 4/5), two Arrhenius reactions,
   a Gaussian `ufl.conditional` implant, an expression temperature, three inventories, two surface fluxes, and three

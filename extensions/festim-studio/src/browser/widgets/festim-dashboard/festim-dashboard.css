@@ -2206,7 +2206,9 @@
 
 .festim-dashboard .festim-export-summary-row {
     display: grid;
-    grid-template-columns: minmax(180px, 1.6fr) minmax(120px, auto) minmax(150px, 1fr) minmax(0, auto);
+    /* Fixed proportions keep the value, range, and file columns aligned
+       across every row; per-row auto tracks drift with the content. */
+    grid-template-columns: minmax(0, 1.8fr) minmax(110px, 0.6fr) minmax(190px, 1.2fr) minmax(150px, 0.9fr);
     align-items: center;
     gap: 8px 14px;
     padding: 8px 10px;
@@ -2261,6 +2263,8 @@
     align-items: flex-start;
     gap: 1px;
     min-width: 0;
+    justify-self: start;
+    white-space: nowrap;
 }
 
 .festim-dashboard .festim-export-summary-value {
@@ -2278,11 +2282,13 @@
 
 .festim-dashboard .festim-export-summary-range {
     min-width: 0;
+    justify-self: start;
     overflow-wrap: anywhere;
     color: var(--theia-descriptionForeground);
     font-family: var(--theia-code-font-family);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .festim-dashboard .festim-export-summary-open {
@@ -2297,6 +2303,9 @@
     display: flex;
     min-width: 0;
     max-width: 100%;
+    width: 100%;
+    justify-self: end;
+    justify-content: flex-end;
 }
 
 .festim-dashboard .festim-export-summary-file-cell > span {

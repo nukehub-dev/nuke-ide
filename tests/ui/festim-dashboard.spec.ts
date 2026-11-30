@@ -59,6 +59,16 @@ test.describe('festim dashboard', () => {
         const dialog = dashboard.locator('.new-project-dialog');
         await expect(dialog).toBeVisible();
         await expect(dialog.locator('.new-project-card')).toHaveCount(12);
+        // The card gallery scrolls internally so Parameters/Preview/Create stay visible.
+        const cardGallery = dialog.locator('.new-project-cards');
+        await expect(cardGallery).toHaveCSS('overflow-y', 'auto');
+        const galleryMetrics = await cardGallery.evaluate((element) => ({
+            client: element.clientHeight,
+            scroll: element.scrollHeight
+        }));
+        expect(galleryMetrics.scroll).toBeGreaterThan(galleryMetrics.client);
+        await expect(dialog.locator('.new-project-details')).toBeVisible();
+        await expect(dialog.locator('.new-project-footer')).toBeVisible();
         const benchmarkCard = dialog.locator('.new-project-card', { hasText: 'First-wall tile benchmark' });
         await expect(benchmarkCard).toContainText('Benchmark');
         await dialog.locator('.new-project-card', { hasText: '1D TDS' }).click();

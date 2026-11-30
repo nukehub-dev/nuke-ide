@@ -137,6 +137,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
 - festim-studio: CAD handoff import no longer waits on dashboard focus before adopting the scaffold
 - festim-studio: SurfaceFlux exports whose surface id matches a volume id no longer fail validation
+- festim-studio: CSV export summary values, ranges, and file names stay aligned across rows
+- festim-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
+- openmc-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
 - festim-studio: the Python GasPressure path resolves top-level speciesIds and emits gas_constant like the preview
 - festim-studio: heat transient/finalTime authored in the Temperature & Heat tab are honored by both generators
 - festim-studio: the TS generator registers boundary surfaces in the hydrogen problem, fixing a TDS run divergence
