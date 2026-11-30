@@ -6,7 +6,8 @@ node_modules
 .venv/
 
 # Research/scratch artifacts (large generated JSON, throwaway scripts)
-.planning/
+.research/*
+!.research/AGENTS.md
 
 # Build output (tsc / esbuild / electron-builder)
 extensions/*/lib

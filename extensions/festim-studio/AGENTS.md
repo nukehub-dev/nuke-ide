@@ -365,7 +365,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   extension's `src/`.
 - Keep widgets and services small and composable; register everything through the module files, not
   ad-hoc singletons.
-- Never cite `.planning/`, phase IDs, feature IDs, briefs, or roadmaps in tracked files; describe the
+- Never cite `.research/`, phase IDs, feature IDs, briefs, or roadmaps in tracked files; describe the
   stable contract instead.
 
 ## Verification

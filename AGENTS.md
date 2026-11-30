@@ -86,7 +86,7 @@ Default section order:
 2. Update nearest owning docs and any affected parents or children.
 3. Refresh every affected Child NAD Index.
 4. Remove stale or contradictory text.
-5. Scan changed tracked files for `.planning/`, Wave/phase IDs, feature IDs, brief/roadmap citations, and
+5. Scan changed tracked files for `.research/`, Wave/phase IDs, feature IDs, brief/roadmap citations, and
    replace them with the durable technical name (domain notation such as MGXS `P0`, `Q1/Q3`, `F1`, and
    capture phase stays).
 6. Run existing verification when relevant.
@@ -97,9 +97,9 @@ Default section order:
 When the user requests a durable behavior change, record it here or in the relevant child `AGENTS.md`.
 
 - Do not commit or push changes unless the user explicitly asks; leave completed work uncommitted for review.
-- Never reference `.planning/`, Wave/phase IDs, planning briefs, or roadmap labels in tracked source,
-  tests, docs, or comments. Describe the stable technical contract instead; planning material stays local
-  and gitignored.
+- Never reference `.research/`, Wave/phase IDs, planning briefs, or roadmap labels in tracked source,
+  tests, docs, or comments, except the tracked `.research/AGENTS.md` contract. Describe the stable technical
+  contract instead; planning material stays local and gitignored.
 - Use the shared nuke-essentials `Tooltip` for product hover/focus tooltips. Native `title` attributes are
   not the product tooltip and must not be used for UI hints.
 - Keep a domain icon one coherent glyph. Do not compose detached symbols (for example a grid plus bars) into

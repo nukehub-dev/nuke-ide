@@ -59,7 +59,7 @@ Link, image, and manifest checks prove targets exist, not that the prose is stil
 - Cross-extension links use portable relative paths; the widget maps them to its served routes. Root-absolute routes 404 on GitHub.
 - Adding a product doc: create `docs/<topic>.md` and add it to `docs/index.md`.
 - Keep `docs/architecture.md` (repo layout, extension list) and `docs/extensions.md` (extension catalogue) in sync when extensions are added, removed, or renamed.
-- Tracked docs never cite `.planning/`, Wave/phase IDs, feature IDs, briefs, or roadmaps; describe the stable
+- Tracked docs never cite `.research/`, Wave/phase IDs, feature IDs, briefs, or roadmaps; describe the stable
   technical contract instead.
 - Markdown is formatted by prettier (`yarn format`); run `yarn format:check` before committing.
 
