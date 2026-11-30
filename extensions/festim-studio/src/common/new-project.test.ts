@@ -48,14 +48,17 @@ describe('buildNewProjectState', () => {
         const state = buildNewProjectState({
             templateId: 'tds-1d',
             name: 'Thin wall',
-            parameters: { thicknessMm: 2, temperatureK: 700 }
+            parameters: { thicknessUm: 50, implantTemperatureK: 700 }
         });
         const vertices = state.mesh[0].vertices ?? [];
 
         expect(state.metadata.name).toBe('Thin wall');
         expect(vertices[0]).toBe(0);
-        expect(vertices[vertices.length - 1]).toBeCloseTo(0.002, 12);
-        expect(state.temperature[0]).toMatchObject({ kind: 'xt', expr: '700 + 0.1 * t' });
+        expect(vertices[vertices.length - 1]).toBeCloseTo(50e-6, 15);
+        expect(state.temperature[0]).toMatchObject({
+            kind: 'expression',
+            expr: '700 if t <= 450 else 700 + 8 * (t - 450)'
+        });
     });
 
     it('returns fresh template state so the built project never shares defaults', () => {
@@ -69,7 +72,7 @@ describe('buildNewProjectState', () => {
 
         const second = buildNewProjectState({ templateId: 'tds-1d', name: 'Second', parameters: {} });
         expect(second.materials[0].name).toBe('Tungsten');
-        expect(second.mesh[0].vertices?.length).toBe(21);
+        expect(second.mesh[0].vertices?.length).toBe(698);
         expect(getFestimProjectTemplate('tds-1d')!.defaultState.metadata.name).toBe(defaultName);
         expect(getFestimProjectTemplate('tds-1d')!.defaultState.materials[0].name).toBe('Tungsten');
     });

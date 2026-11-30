@@ -33,7 +33,7 @@
  * Shared project persistence helpers for the dashboard and the FESTIM AI
  * project capabilities.
  *
- * The helpers own workspace-path validation, bundled-3D-mesh materialization,
+ * The helpers own workspace-path validation, bundled-mesh materialization,
  * and the save/adopt order: a caller adopts a saved state only after the
  * backend confirms the write, while an unsaved scaffold uses
  * {@link FestimStateManager.startProject}.
@@ -47,8 +47,15 @@ import { URI } from '@theia/core/lib/common/uri';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { isWithinWorkspace } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
 import { CAD_COMPONENT_3D_MESH_FILES } from '../common/cad-component-3d-mesh';
+import { MICROSTRUCTURE_2D_MESH_FILES } from '../common/microstructure-2d-mesh';
+import { MONOBLOCK_3D_MESH_FILES } from '../common/monoblock-3d-mesh';
+import { UNIT_SQUARE_2D_MESH_FILES } from '../common/unit-square-2d-mesh';
 import { FestimState, FestimValidationResult, validateFestimState } from '../common/festim-state-schema';
-import { CAD_3D_TEMPLATE_MESH_DIRECTORY } from '../common/project-templates';
+import {
+    MICROSTRUCTURE_2D_TEMPLATE_MESH_DIRECTORY,
+    UNIT_SQUARE_2D_TEMPLATE_MESH_DIRECTORY,
+    templateMeshDirectory
+} from '../common/project-templates';
 import type { FestimFrontendService } from './festim-frontend-service';
 import type { FestimStateManager } from './festim-state-manager';
 import type { FestimActiveCase } from './capabilities/festim-capabilities';
@@ -74,7 +81,7 @@ export interface FestimBundledMeshFile {
     readonly path: string;
 }
 
-/** Materialized bundled 3D starter mesh. */
+/** Materialized bundled starter mesh. */
 export interface FestimMaterializedMesh {
     readonly directory: string;
     readonly volumeFile: string;
@@ -86,8 +93,18 @@ export interface FestimMaterializedMesh {
     readonly reusedFiles: readonly string[];
 }
 
-/** Result of materializing the bundled 3D starter mesh. */
+/** Result of materializing a bundled starter mesh. */
 export type FestimMeshMaterializationResult = { ok: true; mesh: FestimMaterializedMesh } | { ok: false; message: string };
+
+/** Embedded mesh payloads keyed by the template that owns them. */
+const BUNDLED_TEMPLATE_MESH_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+    'cad-component-3d': CAD_COMPONENT_3D_MESH_FILES,
+    'first-wall-benchmark': CAD_COMPONENT_3D_MESH_FILES,
+    'monoblock-3d': MONOBLOCK_3D_MESH_FILES,
+    'heat-transfer': UNIT_SQUARE_2D_MESH_FILES,
+    'advection-diffusion': UNIT_SQUARE_2D_MESH_FILES,
+    'microstructure-2d': MICROSTRUCTURE_2D_MESH_FILES
+};
 
 /** Compact validation counts returned by project creation and CAD import. */
 export interface FestimValidationSummary {
@@ -246,6 +263,12 @@ export async function readFestimWorkspaceFile(
     return { ok: true, filePath };
 }
 
+/** Mesh label used in materialization messages. */
+function bundledMeshLabel(templateId: string): '2D' | '3D' {
+    const directory = templateMeshDirectory(templateId);
+    return directory === UNIT_SQUARE_2D_TEMPLATE_MESH_DIRECTORY || directory === MICROSTRUCTURE_2D_TEMPLATE_MESH_DIRECTORY ? '2D' : '3D';
+}
+
 /** Decode one bundled base64 payload into a binary buffer. */
 function decodeBundledMeshFile(payload: string): BinaryBuffer {
     const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
@@ -253,15 +276,25 @@ function decodeBundledMeshFile(payload: string): BinaryBuffer {
 }
 
 /**
- * Write the bundled 3D starter mesh into `<workspace>/festim-meshes/cad-component-3d`.
+ * Write a template's bundled starter mesh into its workspace directory.
  *
  * Existing files are reused byte-for-byte and never overwritten, so two
  * projects created in the same workspace share one mesh directory. A failure
  * removes only files this invocation created; a pre-existing partial folder
  * keeps everything it already had.
  */
-export async function materializeBundledFestimMesh(fileService: FileService, workspaceRoot: URI): Promise<FestimMeshMaterializationResult> {
-    const meshDirectory = workspaceRoot.resolve(CAD_3D_TEMPLATE_MESH_DIRECTORY);
+export async function materializeBundledFestimMesh(
+    fileService: FileService,
+    workspaceRoot: URI,
+    templateId = 'cad-component-3d'
+): Promise<FestimMeshMaterializationResult> {
+    const directory = templateMeshDirectory(templateId);
+    const payloads = BUNDLED_TEMPLATE_MESH_FILES[templateId];
+    if (directory === undefined || payloads === undefined) {
+        return { ok: false, message: `Template '${templateId}' has no bundled mesh.` };
+    }
+    const meshLabel = bundledMeshLabel(templateId);
+    const meshDirectory = workspaceRoot.resolve(directory);
     const createdFiles: string[] = [];
     const reusedFiles: string[] = [];
     const files: FestimBundledMeshFile[] = [];
@@ -273,7 +306,7 @@ export async function materializeBundledFestimMesh(fileService: FileService, wor
     }
 
     try {
-        for (const [name, payload] of Object.entries(CAD_COMPONENT_3D_MESH_FILES)) {
+        for (const [name, payload] of Object.entries(payloads)) {
             const file = meshDirectory.resolve(name);
             const filePath = file.path.toString();
             files.push({ name, path: filePath });
@@ -289,14 +322,14 @@ export async function materializeBundledFestimMesh(fileService: FileService, wor
     } catch (error) {
         await removeFestimMeshFiles(fileService, createdFiles);
         const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, message: `Could not materialize the 3D template mesh: ${message}` };
+        return { ok: false, message: `Could not materialize the ${meshLabel} template mesh: ${message}` };
     }
 
     const volumeFile = files.find((file) => file.name === 'volume.xdmf')?.path;
     const facetFile = files.find((file) => file.name === 'facet.xdmf')?.path;
     if (volumeFile === undefined || facetFile === undefined) {
         await removeFestimMeshFiles(fileService, createdFiles);
-        return { ok: false, message: 'The bundled 3D template mesh is incomplete.' };
+        return { ok: false, message: `The bundled ${meshLabel} template mesh is incomplete.` };
     }
     return {
         ok: true,

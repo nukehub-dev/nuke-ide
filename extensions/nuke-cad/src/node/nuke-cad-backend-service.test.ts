@@ -35,8 +35,10 @@ import {
     buildGeometryArgs,
     buildDocumentArgs,
     buildFeaturesPartialArgs,
+    buildMicrostructureArgs,
     inspectImportArgs,
     normalizeInspectImportResult,
+    normalizeMicrostructureResult,
     isAllowedDownloadUrl,
     isPathWithin,
     validateSandboxedScriptPaths,
@@ -1059,6 +1061,134 @@ describe('sandbox backend service', () => {
         } finally {
             killSpy.mockRestore();
             vi.useRealTimers();
+        }
+    });
+});
+
+describe('microstructure backend wiring', () => {
+    it('passes the request file to the Python service', () => {
+        expect(buildMicrostructureArgs('/tmp/microstructure_service.py', '/tmp/request.json')).toEqual([
+            '/tmp/microstructure_service.py',
+            '--request',
+            '/tmp/request.json'
+        ]);
+    });
+
+    it('normalizes a successful service result', () => {
+        const result = normalizeMicrostructureResult({
+            success: true,
+            name: 'micro6',
+            outputDirectory: '/tmp/out',
+            stepPath: '/tmp/out/micro6.step',
+            mshPath: '/tmp/out/micro6.msh',
+            tessPath: '/tmp/out/micro6.tess.json',
+            volumeXdmfPath: '/tmp/out/micro6.xdmf',
+            volumeH5Path: '/tmp/out/micro6.h5',
+            facetXdmfPath: '/tmp/out/micro6.facet.xdmf',
+            facetH5Path: '/tmp/out/micro6.facet.h5',
+            regionsPath: '/tmp/out/micro6.regions.json',
+            reportPath: '/tmp/out/micro6.microstructure.json',
+            handoffPath: '/tmp/out/micro6.festim-mesh.json',
+            grainCount: 6,
+            requestedGrainCount: 7,
+            grainBoundaryCount: 1,
+            grainArea: 0.9,
+            grainBoundaryArea: 0.1,
+            skippedGrains: [
+                { index: 2, id: 'grain_2', reason: 'vanished' },
+                { index: 'bad', id: 'grain_bad', reason: 'malformed' }
+            ],
+            volumeTags: { grain: 1, grain_boundary: 2, bad: 0 },
+            facetTags: { left: 1, right: 2 },
+            warnings: ['heads up', 42],
+            mesh: {
+                elementType: 'triangle',
+                facetElementType: 'line',
+                triangleCount: 100,
+                facetCount: 20,
+                nodeCount: 60,
+                meshSize: 0.01
+            },
+            step: { units: 'mm', lengthScaleFromModel: 1000, modelUnits: 'm' }
+        });
+
+        expect(result.success).toBe(true);
+        expect(result.stepPath).toBe('/tmp/out/micro6.step');
+        expect(result.facetXdmfPath).toBe('/tmp/out/micro6.facet.xdmf');
+        expect(result.regionsPath).toBe('/tmp/out/micro6.regions.json');
+        expect(result.grainCount).toBe(6);
+        expect(result.skippedGrains).toEqual([{ index: 2, id: 'grain_2', reason: 'vanished' }]);
+        expect(result.volumeTags).toEqual({ grain: 1, grain_boundary: 2 });
+        expect(result.facetTags).toEqual({ left: 1, right: 2 });
+        expect(result.warnings).toEqual(['heads up']);
+        expect(result.mesh?.triangleCount).toBe(100);
+        expect(result.step?.units).toBe('mm');
+    });
+
+    it('keeps a structured failure and never reports success', () => {
+        expect(normalizeMicrostructureResult({ success: false, error: 'missing scipy' })).toMatchObject({
+            success: false,
+            error: 'missing scipy'
+        });
+        expect(normalizeMicrostructureResult({ success: false, error: 'missing scipy', missingDependencies: ['scipy', 3] })).toMatchObject({
+            success: false,
+            error: 'missing scipy',
+            missingDependencies: ['scipy']
+        });
+        expect(normalizeMicrostructureResult({ success: false })).toMatchObject({
+            success: false,
+            error: 'Microstructure generation failed.'
+        });
+        expect(normalizeMicrostructureResult('nope')).toMatchObject({
+            success: false,
+            error: 'Microstructure service returned an invalid result.'
+        });
+    });
+
+    it('falls back to the requested output directory', () => {
+        expect(normalizeMicrostructureResult({ success: true }, '/tmp/fallback').outputDirectory).toBe('/tmp/fallback');
+    });
+
+    it('writes the resolved request, spawns the service, and removes the temp file', async () => {
+        const service = new NukeCadBackendServiceImpl();
+        const outputDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-microstructure-test-'));
+        let requestPath: string | undefined;
+        let capturedRequest: Record<string, unknown> | undefined;
+        const spawn = vi
+            .spyOn(service as unknown as { _spawnJsonService: (...args: unknown[]) => Promise<unknown> }, '_spawnJsonService')
+            .mockImplementation(async (...args: unknown[]) => {
+                const argv = args[1] as string[];
+                requestPath = argv[2];
+                capturedRequest = JSON.parse(fs.readFileSync(requestPath, 'utf8')) as Record<string, unknown>;
+                return {
+                    success: true,
+                    name: capturedRequest.name,
+                    outputDirectory: capturedRequest.outputDirectory,
+                    reportPath: `${outputDirectory}/${String(capturedRequest.name)}.microstructure.json`
+                };
+            });
+        (service as unknown as { nukeCoreService: unknown }).nukeCoreService = {
+            getPythonCommand: async () => '/usr/bin/python3'
+        };
+        try {
+            const result = await service.generateMicrostructure({ outputDirectory, grainCount: 6, seed: 7 });
+
+            expect(result.success).toBe(true);
+            expect(capturedRequest).toEqual({
+                outputDirectory,
+                name: 'microstructure-6g-seed7',
+                domainSize: 1,
+                grainCount: 6,
+                grainBoundaryThickness: 0.01,
+                meshSize: 0.01,
+                seed: 7,
+                includeTopBottom: false
+            });
+            expect(requestPath).toBeDefined();
+            expect(fs.existsSync(requestPath!)).toBe(false);
+        } finally {
+            spawn.mockRestore();
+            fs.rmSync(outputDirectory, { recursive: true, force: true });
         }
     });
 });

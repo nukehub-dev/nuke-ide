@@ -40,6 +40,14 @@
   "numpy": {
     "condaSpec": "numpy"
   },
+  "scipy": {
+    "condaSpec": "scipy",
+    "pipSpec": "scipy"
+  },
+  "shapely": {
+    "condaSpec": "shapely>=2.0,<3",
+    "pipSpec": "shapely>=2.0,<3"
+  },
   "meshio": {
     "condaSpec": "meshio"
   },

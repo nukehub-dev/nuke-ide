@@ -52,10 +52,14 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   the single `exterior` fallback is dropped. `exterior` is used only when the facet map is empty; zero/duplicate ids are
   skipped with warnings. A payload `quality` summary crossing CAD thresholds adds one advisory warning without blocking
   the scaffold. Mesh → **From CAD** offers
-  both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starter embeds its bundled mesh in
-  `src/common/cad-component-3d-mesh.ts` (generated from `resources/cad-component-3d/`) and materializes it with `FileService`,
-  so it works before an environment is selected. The AI capability shares that materialization helper and validates volume,
-  facet, and manifest paths against the workspace.
+  both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starters embed their meshes in
+  `src/common/cad-component-3d-mesh.ts` and `src/common/monoblock-3d-mesh.ts` (generated from `resources/cad-component-3d/`
+  and `resources/monoblock-3d/`) and materialize them with `FileService`, so they work before an environment is selected.
+  The 2D unit-square fixture embeds in `src/common/unit-square-2d-mesh.ts` (from `resources/unit-square-2d/`) and
+  materializes to `festim-meshes/unit-square-2d/` the same way; the 2D microstructure fixture embeds in
+  `src/common/microstructure-2d-mesh.ts` (from `resources/microstructure-2d/`) and materializes to
+  `festim-meshes/microstructure-2d/`.
+  The AI capability shares that materialization helper and validates volume, facet, and manifest paths against the workspace.
 - The Results Run panel renders `festim.validation` / `festim.run` actions from nuke-core's neutral context-action registry;
   nuke-ai contributes Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run. Missing NukeAI commands hide the
   groups. The active case is published as `hasFestimCase` / `activeFestimCase` for action preconditions and `#nukeContext`.
@@ -81,7 +85,9 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `FESTIM_BACKEND_PATH = '/services/festim-studio'` with `validate` (`ValidateRequest` /
   `ValidateResult`), `generateModelPy` (`GenerateModelPyRequest` / `GenerateModelPyResult`),
   `runCase` (`RunCaseRequest` / `RunCaseResult`), `cancelJob` (`CancelJobRequest`),
-  `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`), and `previewOpenMcHandoff` /
+  `fitCase` (`FitCaseRequest` / `FitCaseResult`), `fitCaseProgress` (`FitCaseProgressRequest` / `FitCaseProgress`),
+  `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`), `listHtmMaterials` / `listHtmProperties` /
+  `getHtmMaterialCard` (`Htm*Request` / `Htm*Result`), and `previewOpenMcHandoff` /
   `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`). The apply result carries the updated
   `FestimState` written to the patched copy. Codegen reports skipped sections (`FestimCodegenReport`),
   never silently dropping them.
@@ -103,6 +109,18 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   temperature/heat, drift, enclosures/interfaces, settings, exports). Volumes are
   constructed with `material=None` and bound after the material section; `python/festim_service.py`
   carries the run-path mirror, so change both generators together and validate on the full profile.
+- `GasPressure` exports resolve the gas species from the export `name` first (the Exports tab stores the gas-species name there),
+  then `field`/`speciesId`/`gasSpecies`, then the first enclosure species; both generators emit `F.GasPressure(field=..., filename=...)`.
+  Validation requires an enclosure and the discontinuous family and mirrors the Python filename/field findings.
+- Heat handoff (`temperature.kind = 'heat-handoff'`): the generated `model.py` imports `heat_model` (which runs the
+  steady heat solve on import), reuses `heat_model.mesh` so `heat_model.u` is on the hydrogen mesh, and filters
+  `fixed-temperature`/`heat-flux` BCs and heat sources out of the hydrogen problem. Both generators keep the import,
+  mesh, and boundary split; see `docs/user/getting-started.md`.
+- Heat-only (`isHeatOnlyProject`, mirrored as Python `_is_heat_only`): a heat problem with no species and no coupled
+  problem. Both generators return the runnable heat script as `model.py` (no hydrogen model), use
+  `heatProblem[0].settings`, attach only `TemperatureExport`/`CustomFieldExport`, and allow a steady solve. The
+  checklist marks Species done (`No species — heat-only`); a hydrogen case without species stays not ready and the
+  handoff exception is unchanged. See `docs/user/simulation-dashboard.md`.
 - Process launch (`src/common/festim-run-command.ts`) is pure: `buildFestimRunCommand({ python, script, mpi })` wraps
   `mpirun -np N` for `processes > 1`; `describeFestimParallelism`/`describeSerialFestimBanner` build the log summary.
   `FestimState.run` (`processes` 1–128, optional trimmed unique `hosts`) is orchestration metadata, never FESTIM
@@ -113,9 +131,14 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Results export summary (`tabs/results-summary.ts`) is pure over run CSV artifacts and authored exports: latest,
   finite min/max, sample count, kind unit, and the surface/volume name resolved from `state.subdomains` (filename
   fallback); `Profile1D` stays in the chart; malformed/non-finite cells are skipped and reads memoize per artifact change.
+- Results derived series (`tabs/derived-series.ts`, pure): bounded CSV combination (`+ - * /`, parentheses,
+  `abs`/`min`/`max`) over run artifacts with common-window interpolation and explicit errors; saved only as run-level
+  `runHistory[].derivedSeries` (max 4, never `model.py`). Chart/panel/report: `results-chart.tsx`,
+  `derived-series-panel.tsx`, `run-report.ts`; see `docs/user/simulation-dashboard.md`.
 - Run history/comparison (`tabs/run-comparison.ts`): successful runs append one export-summary entry (cap 20, no
-  paths) and `compareRuns` reports delta/relative change, flags `|relative| > 5%`, and keeps missing rows visible.
-  Results labels runs inline and clears behind a confirmation; remesh/rerun stays manual. See `docs/dev/state-model.md`.
+  paths) and saved derived series appear as extra rows by name; `compareRuns` reports delta/relative change, flags
+  `|relative| > 5%`, and keeps missing rows visible. Results labels runs inline and clears behind a confirmation;
+  remesh/rerun stays manual. See `docs/dev/state-model.md`.
 - Conservation/report (`tabs/conservation.ts`, `tabs/run-report.ts`, pure): `residual = ΔN + ∫J_out dt` from
   `TotalVolume` and a trapezoidal `SurfaceFlux` integral; `checked` needs both exports, full coverage, and no
   sources/traps/reactions. Missing/malformed terms stay explicit; `<project>-report.md|json` uses basenames only.
@@ -136,11 +159,19 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - CAD ingestion (`src/common/festim-state-schema.ts`, `python-exporter.ts`): mesh kinds `mesh1d|xdmf|dolfinx` keep the fixed order (mesh → … → drift → problem); `MeshFromXDMF` locals map the two-file volume+facet tag names (meshio `Grid` or `XDMFFile` `mesh`/`mesh_tags`) with `regionLinks` (CAD selector → `id`, deterministic sorted ids, remesh-stability audit) and coordinate-predicate locators whose fallback claims all entities only when a single bare subdomain exists.
 - Drift and restarts (same files): `SoretTerm` (`Q*` eV), `ElectromigrationTerm` (`z`, potential V), `StressDriftTerm`
   (`partialMolarVolume` m3/mol, `hydrostaticStress` Pa positive in tension; supplied field, constant/`x`/`t`/`T` callable,
-  zero-`V_H` and uniform-stress warnings, no `fem.Function` upload), `AdvectionTerm` (`VelocityField` exactly-`("t",)` guard,
-  deprecated `advection_terms` accepted with warning), divergence-form + `Pe = |v|h/D` advisory, `OutflowBC` outlet hint;
+  zero-`V_H` and uniform-stress warnings, no `fem.Function` upload), `AdvectionTerm` (`VelocityField` exactly-`("t",)` guard or
+  static spatial `expression` with one component per 2D/3D ambient dimension; `t` references refused), deprecated
+  `advection_terms` accepted with warning, divergence-form + `Pe = |v|h/D` advisory, `OutflowBC` outlet hint;
   checkpoint fields (`filename`, `name`, `timestamp`, `mesh`, `backend` `adios2|h5py`, `family`/`order`) map to
   `read_function_from_file` (viz-format read-back refused by dofmap); solver logs (`INFO`/`DEBUG`) map to the
   troubleshooting playbook (`FESTIM_TROUBLESHOOTING`).
+- Spatial velocity codegen (`FestimVelocityField.kind = 'expression'`): `args:['x']`, one component per ambient dimension,
+  2D/3D only. Both generators emit `basix`/`dolfinx.fem.functionspace` + `Function` + `interpolate` on the model mesh and pass
+  the vector function to `F.AdvectionTerm`; see `docs/dev/state-model.md`.
+- Drift tab velocity modes: **Time callable**, **Spatial expression**, **Uploaded function**. Spatial expression inputs follow
+  the mesh ambient dimension (2 or 3) and feed both generators; time-dependent fields stay on `callable(t)`, 1D advection keeps
+  the constant/callable path; uploaded vector checkpoints are read on the model mesh with io4dolfinx, and CFD/OpenFOAM import is not yet supported.
+  See `docs/user/simulation-dashboard.md` and `docs/user/getting-started.md`.
 - Checkpoint imports use the shared `CheckpointEditor` (filename + picker, backend inferred from `.bp`/`.h5`, same-mesh default,
   explicit interpolation warning, advanced name/timestamp/family/order, clear action). Temperature, initial conditions, and
   `ParticleSource`/`HeatSource` accept checkpoints; Dirichlet/flux BCs do not (their constructors convert constants/callables,
@@ -226,7 +257,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   offers CAD-role suggestions as a click-only class change that preserves surface/species; symmetry shows the no-flux hint;
   `TemperatureHeatTab` edits analytic presets, the standalone heat problem, steady handoff, and coupled transient
   (equal `finalTime`, `dt = min(...)`); `ExportsTab` edits the derived suite (`.csv`/`.txt`), custom
-  quantities/fields, reaction rates, and field formats (`GasPressure` disabled); `ResultsTab` runs/previews only
+  quantities/fields, reaction rates, and field formats; `GasPressure` is enabled when an enclosure exists; `ResultsTab` runs/previews only
   (export authoring lives in Exports). See `docs/dev/state-model.md`.
 - Full-physics state integration lives in `tabs/festim-permeation-state.ts` as `Festim*Ext` interfaces plus pure
   validators (`validatePairedDictKeys`, `validateArgToSpecies`, `validateArrheniusBackward`,
@@ -246,11 +277,12 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `OutflowBC` stays allowed on codim-2 boundaries. Facet ids come from `nextFacetId` (surfaces, manifolds, interfaces).
 - `nuke.festim.summarizeCase` counts enclosures, interfaces, and manifolds (`dim`-set subdomains) alongside the existing
   inventories; reads stay structural over the schema-owned shapes.
-- Drift tab (`DriftTab`) authors `SoretTerm`, `ElectromigrationTerm`, `StressDriftTerm`, and `AdvectionTerm` in divergence form via `setState()` copies:
-  `Q*` (eV) constant/`x`/`t`/`T` callable with the uniform-`T` warning, `z` plus potential (V) constant/`x`/`t`/`T` callable with the
-  uniform-potential warning, `V_H` (m3/mol) plus supplied `σ_h` (Pa, positive in tension) with zero-`V_H`/uniform-stress warnings and
-  the no-mechanics note, and advection with `fem.Function` upload or exactly-`("t",)` velocity callable (`velocityMagnitude` feeds the
-  `Pe = |v|h/D` advisory, zero-velocity warnings, `OutflowBC` outlet hint through the shared dialog builder).
+- Drift tab (`DriftTab`) authors `SoretTerm`, `ElectromigrationTerm`, `StressDriftTerm`, and `AdvectionTerm` in divergence
+  form via `setState()` copies: `Q*` (eV) constant/`x`/`t`/`T` callable with the uniform-`T` warning, `z` plus potential (V)
+  constant/`x`/`t`/`T` callable with the uniform-potential warning, `V_H` (m3/mol) plus supplied `σ_h` (Pa, positive in tension)
+  with zero-`V_H`/uniform-stress warnings and the no-mechanics note, and advection with a
+  **Time callable**/**Spatial expression**/**Uploaded function** picker (`velocityMagnitude` feeds the `Pe = |v|h/D` advisory,
+  zero-velocity warnings, `OutflowBC` outlet hint through the shared dialog builder).
 - Mesh tab ingestion (`MeshTab`): `MeshFromXDMF` panel (volume/facet files, `Grid` vs `mesh`/`mesh_tags` tag toggle, subdomain `id`
   must equal tag values, no-locator note) and DOLFINx `Mesh` panel (external variable, locator vocabulary `x-le`/`x-ge`/`x-eq`/`x-between`/
   `isclose` with the single-bare-claims-all fallback, `regionLinks` sorted-selector audit with CAD role display, disconnected `Mesh1D`
@@ -277,18 +309,50 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - UI context (`FestimUiContextService`, `FestimContextContribution`) publishes `activeExtension`, `activeDocument`, tab,
   path, bounded selection, run, and validation state. Unsaved projects omit `activeDocument` (the neutral shape needs a
   path) while still reporting `hasFestimCase`. See `docs/dev/ai-capabilities.md`.
-- Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, monoblock
-  permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`;
-  the starters open validated and the 3D pair embeds its bundled XDMF mesh. The benchmark is a 20 s outgassing case with a
-  committed inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge.
-  The 3D cards write the bundled `src/common/cad-component-3d-mesh.ts` pair with `FileService`; the `widgets/new-project/`
-  picker adds a blank card, editable parameters, and the gallery. `src/common/new-project.ts` owns the pure
+- Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, permeation
+  barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D
+  layered component, 3D monoblock, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`; the starters open validated.
+  `templateMeshDirectory` maps the heat and advection-diffusion cards to `festim-meshes/unit-square-2d`, the microstructure
+  card to `festim-meshes/microstructure-2d`, and the 3D cards to their mesh directories; `templateRequiresBundledMesh` gates
+  materialization for all of them. The benchmark is a 20 s outgassing case with a committed
+  inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge. The 3D
+  layered component and benchmark share `src/common/cad-component-3d-mesh.ts`; the task 08 monoblock uses
+  `src/common/monoblock-3d-mesh.ts`; the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
+  microstructure card embeds `src/common/microstructure-2d-mesh.ts` from `resources/microstructure-2d/` (six-grain Voronoi,
+  volume tags 1/2, facet tags 1/2). The `widgets/new-project/` picker
+  adds a blank card, editable parameters, and the gallery. `src/common/new-project.ts` owns the pure
   `buildNewProjectState`/`NewProjectRequest` builder shared by the picker and the AI capabilities.
+- TDS starter (`tds-1d`): workshop two-trap tungsten case with implicit empty sites (ids 4/5), two Arrhenius reactions,
+  a Gaussian `ufl.conditional` implant, an expression temperature, three inventories, two surface fluxes, and three
+  milestone profiles. Both generators resolve implicit reaction ids, emit multi-reactant lists, and register volume and
+  surface subdomains on the hydrogen problem; `maxStepsize` stays the constant 0.5 instead of the workshop's `None`
+  branch. See `docs/user/getting-started.md` and `docs/dev/state-model.md`.
+- Pumped interspace (`pumped-interspace`): two disconnected 60-point 1D tungsten blocks across an H2 gap, two surface-reaction BCs on
+  the inner faces, and an enclosure with an editable pump opening (speed 0 is the no-pump baseline). Exports are `GasPressure`,
+  per-membrane `Profile1D`, and per-membrane `TotalVolume`; the opt-in e2e compares the pumped and no-pump runs.
+- Heat transfer (`heat-transfer`): heat-only steady 2D case on the bundled unit square with volume 1 and four surface tags
+  (bottom 1, top 2, left 3, right 4). Callable conductivity `3 + 0.1 T`, a volumetric source, a fixed-temperature left side,
+  two convective `HeatFluxBC` entries on bottom/top, an incoming right flux, and `TemperatureExport` to `temperature.vtkhdf`;
+  both generators use `heatProblem[0].settings` and emit the heat model as `model.py`. The opt-in heat-only e2e checks the field.
+- Advection-diffusion (`advection-diffusion`): steady 2D unit-square case with mobile H, fixed inlet on the left, zero top/bottom,
+  an `OutflowBC` on the right, and the workshop's parabolic channel velocity (centerline speed parameter, zero at the walls) authored
+  as a static spatial expression. Both generators build a degree-2 vector `fem.Function` on the model mesh for `AdvectionTerm`; the
+  constant vector literal (`[0.001, 0.0]`) stays available through the Drift tab. Uploaded vector checkpoints are read on the model mesh; CFD/OpenFOAM import is not yet supported.
+  The opt-in e2e runs both velocity paths and checks the field.
 - Project creation/import capabilities (`src/browser/capabilities/festim-project-capabilities.ts`): `nuke.festim.createProject`
-  validates the `.nuke-festim` target, refuses a dirty project, materializes the bundled 3D mesh, saves through the backend,
+  validates the `.nuke-festim` target, refuses a dirty project, materializes the bundled mesh, saves through the backend,
   and adopts only after `{ success: true }`; `nuke.festim.importCadMesh` (same id as the neutral command in a separate
   registry) imports a handoff or manifest as a saved project or an unsaved scaffold. Both are confirmed writes, never
   undoable or MCP. Shared path/materialization/adoption helpers live in `src/browser/festim-project-support.ts`.
+- TDS fitting (`python/tds_fitting.py`, `tabs/fit-dialog.tsx`, `tabs/fit-parameters.ts`, protocol `fitCase`/`fitCaseProgress`):
+  numeric allow-list only; time/temperature objective; serial normalized Nelder-Mead with a budget and penalty; `fits/<timestamp>/` artifacts;
+  progress streams through JSON lines and `cancelJob`; apply builds a deep-copied unsaved case (never mutates the original). See `docs/user/tds-fitting.md`.
+- Optional material library (`python/htm_service.py`, `src/common/htm-material.ts`, `tabs/htm-material-dialog.tsx`): lazy
+  `h_transport_materials` import with a structured missing-package result, per-process catalog cache, `list`/`properties`/`card`
+  operations, canonical units (m²/s, eV, m⁻³ Pa⁻⁰·⁵ or m⁻³ Pa⁻¹) with upstream units/citations retained, and an ambiguity refusal
+  instead of averaging; **Browse h_transport_materials** requires explicit **Use values** before writing a card. The curated
+  `FUSION_LIBRARY` stays the offline default. Packages: `h_transport_materials` is an optional pip-only `health` entry.
+  See `docs/dev/python-backends.md` and `docs/user/simulation-dashboard.md`.
 - `nuke.festim.createProjectFromCad` (confirmed write) calls `nuke.cad.meshForFestim` by command id, then builds/saves/adopts
   the scaffold. Mesh failure creates nothing; a save failure after the mesh reports the written handoff and keeps the previous
   project. It refuses a dirty project and a dirty focused CAD document unless `saveDirty`; never atomic, undoable, or MCP.

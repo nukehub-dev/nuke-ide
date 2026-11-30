@@ -33,4 +33,13 @@ describe('NukeCadToolsContribution FESTIM handoff', () => {
         const withoutFestim = collectItems(false);
         expect(withoutFestim.some((item) => item.id === 'nuke.cad.meshForFestim')).toBe(false);
     });
+
+    it('offers the microstructure generator in the CAD geometry section', () => {
+        const items = collectItems(false);
+        const item = items.find((entry) => entry.id === 'nuke.cad.generateMicrostructure');
+
+        expect(item).toBeDefined();
+        expect(item?.commandId).toBe('nuke.cad.generateMicrostructure');
+        expect(item?.category).toEqual(['CAD', 'Geometry']);
+    });
 });

@@ -200,6 +200,56 @@ describe('compareRuns', () => {
         expect(rows[1].key).not.toBe(rows[0].key);
     });
 
+    it('adds run-level derived series as comparison rows matched by name', () => {
+        const baseline = {
+            ...historyEntry(1, [historyRow(1, 'TotalVolume', 100)]),
+            derivedSeries: [
+                {
+                    id: 1,
+                    name: 'Total flux',
+                    unit: 'particles/m²/s',
+                    expression: 'left_flux + right_flux',
+                    sources: [{ name: 'left_flux', filename: 'left.csv' }],
+                    latest: 10,
+                    min: 1,
+                    max: 10,
+                    samples: 3,
+                    alignment: 'exact' as const
+                }
+            ]
+        };
+        const candidate = {
+            ...historyEntry(2, [historyRow(1, 'TotalVolume', 101)]),
+            derivedSeries: [
+                {
+                    id: 1,
+                    name: 'Total flux',
+                    unit: 'particles/m²/s',
+                    expression: 'left_flux + right_flux',
+                    sources: [{ name: 'left_flux', filename: 'left.csv' }],
+                    latest: 12,
+                    min: 2,
+                    max: 12,
+                    samples: 4,
+                    alignment: 'interpolated' as const
+                }
+            ]
+        };
+        const rows = compareRuns(baseline, candidate);
+        const derived = rows.find((row) => row.kind === 'Derived series');
+        expect(derived).toMatchObject({
+            label: 'Total flux',
+            exportId: undefined,
+            unit: 'particles/m²/s',
+            baselineLatest: 10,
+            candidateLatest: 12,
+            delta: 2,
+            relativePercent: 20,
+            exceedsTolerance: true,
+            missing: undefined
+        });
+    });
+
     it('falls back to kind and target when export ids were re-authored', () => {
         const baseline = historyEntry(1, [historyRow(1, 'SurfaceFlux', 100, 'outer')]);
         const candidate = historyEntry(2, [historyRow(9, 'surface_flux', 90, 'outer')]);

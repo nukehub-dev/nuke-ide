@@ -419,3 +419,6 @@ patch geometry and run with the selected OpenFOAM solver.
   meshio, netCDF4, MOAB, h5py, and netgen are optional.
 - Refine mesh size per region with the optional `meshSize` field in the
   manifest.
+- Generate a 2D grain / grain-boundary mesh for transport work with the
+  [Voronoi microstructure generator](microstructure.md); it needs the optional
+  `scipy` and `shapely` packages.

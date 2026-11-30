@@ -84,6 +84,11 @@ export class NukeCadMenuContribution implements MenuContribution {
             label: 'Create W7-X Coil Shape Study…',
             order: 'h'
         });
+        menus.registerMenuAction(NukeCadMenus.CAD_GEOMETRY, {
+            commandId: NukeCadCommands.GENERATE_MICROSTRUCTURE.id,
+            label: 'Generate Microstructure…',
+            order: 'i'
+        });
 
         menus.registerMenuAction(NukeCadMenus.CAD_PANELS, {
             commandId: NukeCadCommands.OPEN_OUTLINE_PANEL.id,

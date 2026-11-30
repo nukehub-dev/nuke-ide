@@ -175,6 +175,18 @@ export class NukeCadToolsContribution implements NukeToolsContribution {
         });
 
         registry.registerItem({
+            id: 'nuke.cad.generateMicrostructure',
+            label: 'Generate Microstructure',
+            commandId: NukeCadCommands.GENERATE_MICROSTRUCTURE.id,
+            category: ['CAD', 'Geometry'],
+            sectionOrder: 'a',
+            categoryOrder: 'a',
+            order: 'a6',
+            icon: 'symbol-structure',
+            description: 'Generate a deterministic 2D Voronoi grain / grain-boundary mesh.'
+        });
+
+        registry.registerItem({
             id: 'nuke.cad.rebuild',
             label: 'Rebuild Geometry',
             commandId: NukeCadCommands.REBUILD_GEOMETRY.id,

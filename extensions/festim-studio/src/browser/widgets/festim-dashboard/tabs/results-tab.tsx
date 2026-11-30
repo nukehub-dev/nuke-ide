@@ -38,9 +38,12 @@
  * charts inventory CSVs from the files the run writes. An export summary above
  * the chart reads every run CSV once and lists the latest value, finite range,
  * sample count, units, and surface/volume target per authored export. A
- * conservation card balances the exported inventory against the outward
- * surface flux and keeps missing terms explicit; the report action writes a
- * portable Markdown/JSON summary beside the saved project. Field
+ * derived-series panel combines CSV columns with a bounded expression, saves
+ * the result on the run-history entry, and the SVG chart overlays the original
+ * CSV with every saved series. The conservation card balances the exported
+ * inventory against the outward surface flux and keeps missing terms explicit;
+ * the report action writes a portable Markdown/JSON summary beside the saved
+ * project. Field
  * files (`.vtkhdf` / `.vtx` / `.xdmf`) appear in the artifact chips; clicking
  * one opens the native VTK viewer, which converts the latest step and exposes
  * its point arrays for colour-by. **Restart from checkpoint…** builds a new
@@ -93,12 +96,15 @@ import {
 import type { FestimUiContextService } from '../../../capabilities/festim-ui-context-service';
 import type {
     FestimRunConfig,
+    FestimRunHistoryDerivedSeries,
     FestimRunHistoryEntry,
     FestimState,
     FestimValidationIssue,
     FestimValidationResult
 } from '../../../../common/festim-state-schema';
+import type { FitCaseResult } from '../../../../common/festim-protocol';
 import {
+    FESTIM_MAX_RUN_DERIVED_SERIES,
     FESTIM_MAX_RUN_HISTORY,
     inferCheckpointBackend,
     normalizeFestimHosts,
@@ -107,12 +113,28 @@ import {
 } from '../../../../common/festim-state-schema';
 import { checkParallelGuards, describeFestimParallelism, describeSerialFestimBanner } from '../../../../common/festim-run-command';
 import { computeReadinessFromChecklist, computeSetupChecklist } from '../../../../common/run-readiness';
+import { isHeatOnlyProject } from '../../../../common/state-classification';
 import type { FestimFrontendService } from '../../../festim-frontend-service';
 import type { FestimEnvironmentService, FestimEnvironmentStatus } from '../../../festim-environment-service';
 import { FestimPythonExporter } from '../../../script-generator/python-exporter';
 import { buildFestimNukeAiGroups } from '../nuke-ai-actions';
 import { isCsvFileName, parseDerivedCsv, parseProfileCsv, readCsvValueLabel } from './festim-permeation-state';
 import { buildFestimExportSummary, formatSummaryNumber, FestimSummaryCsvSource } from './results-summary';
+import {
+    buildDerivedSourceCandidates,
+    derivedSeriesCsvFileName,
+    derivedSeriesRecord,
+    evaluatePersistedDerivedSeries,
+    formatDerivedSeriesCsv,
+    nextDerivedSeriesId,
+    type FestimDerivedPoint,
+    type FestimDerivedSeriesEvaluationSeries
+} from './derived-series';
+import { DerivedSeriesPanel } from './derived-series-panel';
+import { FitDialog } from './fit-dialog';
+import { buildFestimFitCopy } from './fit-parameters';
+import { FitResultPanel } from './fit-result-panel';
+import { NativeCsvChart, derivedSeriesChartColor, type FestimChartSeries } from './results-chart';
 import { buildFestimConservation, conservationStatusLabel, type FestimConservationStatus } from './conservation';
 import { RUN_REPORT_LOG_TAIL_LINES, buildFestimRunReport, formatFestimReportFileName } from './run-report';
 import {
@@ -207,8 +229,12 @@ export interface ResultsTabProps {
     onOpenArtifact?: (path: string) => void;
     /** Native picker for the restart checkpoint file. */
     onBrowseCheckpoint?: () => Promise<string | undefined>;
+    /** Native picker for a measured CSV used by the fit dialog. */
+    onBrowseMeasuredCsv?: () => Promise<string | undefined>;
     /** Adopt a built restart case as a new unsaved project. */
     onStartRestartProject?: (state: FestimState) => void;
+    /** Adopt a best-fit copy as a new unsaved project. */
+    onStartFitCopy?: (state: FestimState) => void;
     /** Notify the dashboard when a run starts or stops so header actions stay in sync. */
     onRunningChange?: (running: boolean) => void;
     /** Keep Results mounted while the queue holds rows so queue state survives tab switches. */
@@ -257,106 +283,6 @@ const MISSING_HINT: Partial<Record<string, string>> = {
 
 /** Log filenames probed in the working directory while a run is in flight. */
 const RUN_LOG_CANDIDATES = ['log.txt', 'festim.log', 'stdout.txt', 'model.log', 'run.log'] as const;
-
-function NativeCsvChart({
-    rows,
-    xLabel,
-    yLabel
-}: {
-    rows: Array<{ t: number; value: number }>;
-    xLabel: string;
-    yLabel: string;
-}): React.ReactElement {
-    const width = 680;
-    const height = 260;
-    const left = 88;
-    const right = 20;
-    const top = 18;
-    const bottom = 52;
-    const plotWidth = width - left - right;
-    const plotHeight = height - top - bottom;
-    const xs = rows.map((row) => row.t);
-    const ys = rows.map((row) => row.value);
-    const xMin = Math.min(...xs);
-    const xMax = Math.max(...xs);
-    const yMin = Math.min(...ys);
-    const yMax = Math.max(...ys);
-    const xSpan = xMax - xMin || 1;
-    const ySpan = yMax - yMin || 1;
-    const xAt = (value: number): number => left + ((value - xMin) / xSpan) * plotWidth;
-    const yAt = (value: number): number => top + plotHeight - ((value - yMin) / ySpan) * plotHeight;
-    const points = rows.map((row) => `${xAt(row.t)},${yAt(row.value)}`);
-    const formatTick = (value: number): string => {
-        const magnitude = Math.abs(value);
-        if (magnitude !== 0 && (magnitude >= 1e4 || magnitude < 1e-3)) {
-            return value.toExponential(1);
-        }
-        return Number(value.toPrecision(3)).toString();
-    };
-    // A half-span increment can collapse into the endpoint at large magnitudes
-    // (the gap falls below the double's ULP), so drop repeated tick values.
-    const uniqueTicks = (values: number[]): number[] => [...new Set(values)];
-    const xTicks = uniqueTicks([xMin, xMin + xSpan / 2, xMax]);
-    const yTicks = uniqueTicks([yMin, yMin + ySpan / 2, yMax]);
-    return (
-        <figure className="festim-chart">
-            <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${yLabel} versus ${xLabel}`} className="festim-chart-svg">
-                {xTicks.map((tick) => (
-                    <line
-                        key={`x-grid-${tick}`}
-                        x1={xAt(tick)}
-                        x2={xAt(tick)}
-                        y1={top}
-                        y2={top + plotHeight}
-                        className="festim-chart-grid"
-                    />
-                ))}
-                {yTicks.map((tick) => (
-                    <line
-                        key={`y-grid-${tick}`}
-                        x1={left}
-                        x2={left + plotWidth}
-                        y1={yAt(tick)}
-                        y2={yAt(tick)}
-                        className="festim-chart-grid"
-                    />
-                ))}
-                <line x1={left} x2={left} y1={top} y2={top + plotHeight} className="festim-chart-axis" />
-                <line x1={left} x2={left + plotWidth} y1={top + plotHeight} y2={top + plotHeight} className="festim-chart-axis" />
-                <polyline points={points.join(' ')} fill="none" strokeWidth="2" className="festim-chart-line" />
-                {rows.length <= 24 &&
-                    rows.map((row, index) => (
-                        <circle key={index} cx={xAt(row.t)} cy={yAt(row.value)} r="2" className="festim-chart-point" />
-                    ))}
-                {xTicks.map((tick) => (
-                    <text key={`x-label-${tick}`} x={xAt(tick)} y={top + plotHeight + 18} textAnchor="middle" className="festim-chart-tick">
-                        {formatTick(tick)}
-                    </text>
-                ))}
-                {yTicks.map((tick) => (
-                    <text key={`y-label-${tick}`} x={left - 8} y={yAt(tick) + 4} textAnchor="end" className="festim-chart-tick">
-                        {formatTick(tick)}
-                    </text>
-                ))}
-                <text
-                    x={16}
-                    y={top + plotHeight / 2}
-                    transform={`rotate(-90 16 ${top + plotHeight / 2})`}
-                    textAnchor="middle"
-                    className="festim-chart-axis-title"
-                >
-                    {yLabel.length > 52 ? `${yLabel.slice(0, 49)}…` : yLabel}
-                </text>
-                <text x={left + plotWidth / 2} y={height - 8} textAnchor="middle" className="festim-chart-axis-title">
-                    {xLabel}
-                </text>
-            </svg>
-            <figcaption className="festim-chart-caption">
-                {yLabel} vs {xLabel} ({rows.length} rows)
-            </figcaption>
-        </figure>
-    );
-}
 
 /** Format elapsed seconds as mm:ss. */
 function formatElapsed(seconds: number): string {
@@ -546,10 +472,14 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const [chartTitle, setChartTitle] = React.useState<string>('');
     const [isProfile, setIsProfile] = React.useState(false);
     const [summarySources, setSummarySources] = React.useState<FestimSummaryCsvSource[]>([]);
+    const [derivedSeries, setDerivedSeries] = React.useState<FestimRunHistoryDerivedSeries[]>([]);
+    const [activeRunEntryId, setActiveRunEntryId] = React.useState<number | undefined>(undefined);
     const [baselineRunId, setBaselineRunId] = React.useState<number | undefined>(undefined);
     const [candidateRunId, setCandidateRunId] = React.useState<number | undefined>(undefined);
     const [clearHistoryOpen, setClearHistoryOpen] = React.useState(false);
     const [restartOpen, setRestartOpen] = React.useState(false);
+    const [fitOpen, setFitOpen] = React.useState(false);
+    const [fitResult, setFitResult] = React.useState<FitCaseResult | undefined>(undefined);
     const [runReviewOpen, setRunReviewOpen] = React.useState(false);
     const [aiInsight, setAiInsight] = React.useState<FestimAiInsightState | undefined>(undefined);
     const [sweepOpen, setSweepOpen] = React.useState(false);
@@ -759,6 +689,16 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         void loadExportSummarySources(outputFiles);
     }, [loadExportSummarySources, outputFiles]);
     const exportSummaryRows = React.useMemo(() => buildFestimExportSummary(state, summarySources), [state, summarySources]);
+    /** Export identity: source labels/units depend on id, name, kind, and filename only. */
+    const derivedExportSignature = React.useMemo(
+        () => state.exports.map((entry) => `${entry.id}:${entry.kind}:${entry.name ?? ''}:${entry.filename ?? ''}`).join('|'),
+        [state.exports]
+    );
+    /** Selectable CSV columns for the derived-series evaluator. */
+    const derivedSourceCandidates = React.useMemo(
+        () => buildDerivedSourceCandidates(state.exports, summarySources),
+        [derivedExportSignature, summarySources]
+    );
     const conservation = React.useMemo(
         () =>
             buildFestimConservation(state, summarySources, {
@@ -785,6 +725,15 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         return { valid: errors === 0, issues: localValidationIssues, summary: { errors, warnings, info } };
     }, [localValidationIssues]);
     const checkpointArtifacts = React.useMemo(() => outputFiles.filter((file) => isCheckpointRestartArtifact(file)), [outputFiles]);
+    const fitCsvArtifacts = React.useMemo(() => {
+        const profileFilenames = new Set(
+            state.exports
+                .filter((entry) => entry.kind === 'Profile1D' && entry.filename !== undefined)
+                .map((entry) => entry.filename as string)
+        );
+        return outputFiles.filter((file) => isCsvFileName(file) && !profileFilenames.has(path.basename(file)));
+    }, [outputFiles, state.exports]);
+    const canOpenFit = props.onStartFitCopy !== undefined && fitCsvArtifacts.length > 0;
     const restartBackend = inferCheckpointBackend(restartFile);
     const restartMesh = state.mesh[0];
 
@@ -856,6 +805,46 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     );
     const flaggedComparisonCount = comparisonRows.filter((row) => row.exceedsTolerance).length;
 
+    const newestRunDerivedSeries = newestRun?.derivedSeries;
+    /** Seed the local series list when the active recorded run or its series change. */
+    const derivedSeedSignatureRef = React.useRef<string | undefined>(undefined);
+    React.useEffect(() => {
+        const runId = newestRun?.id;
+        const signature = `${runId ?? 'none'}:${JSON.stringify(newestRunDerivedSeries ?? [])}`;
+        if (derivedSeedSignatureRef.current === signature) {
+            return;
+        }
+        derivedSeedSignatureRef.current = signature;
+        setDerivedSeries(newestRunDerivedSeries ?? []);
+        setActiveRunEntryId(runId);
+    }, [newestRun?.id, newestRunDerivedSeries]);
+    /** Saved series re-evaluated against the artifacts loaded in this session. */
+    const derivedChartEvaluations = React.useMemo(
+        () => derivedSeries.map((series) => ({ series, evaluation: evaluatePersistedDerivedSeries(series, derivedSourceCandidates) })),
+        [derivedSeries, derivedSourceCandidates]
+    );
+    /** Original CSV series plus every derived series that still has its artifacts. */
+    const chartSeries = React.useMemo<FestimChartSeries[]>(() => {
+        const entries: FestimChartSeries[] = [];
+        if (chartRows.length > 1) {
+            entries.push({ key: 'primary', label: chartTitle || 'value', points: chartRows });
+        }
+        if (!isProfile && activeRunEntryId !== undefined) {
+            for (const { series, evaluation } of derivedChartEvaluations) {
+                if (evaluation.ok) {
+                    entries.push({
+                        key: `derived-${series.id}`,
+                        label: series.unit !== undefined ? `${series.name} (${series.unit})` : series.name,
+                        color: derivedSeriesChartColor(series.id),
+                        points: evaluation.series.points.map((point) => ({ t: point.t, value: point.y }))
+                    });
+                }
+            }
+        }
+        return entries;
+    }, [chartRows, chartTitle, isProfile, activeRunEntryId, derivedChartEvaluations]);
+    const chartYLabel = chartSeries.length > 1 ? 'value (multiple series)' : chartTitle || 'value';
+
     /** Persist a run-history edit (label, clear) through the dashboard state. */
     const updateRunHistory = (entries: FestimRunHistoryEntry[]): void => {
         props.onChange({ ...state, runHistory: entries });
@@ -870,6 +859,48 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         setBaselineRunId(undefined);
         setCandidateRunId(undefined);
         updateRunHistory([]);
+    };
+
+    /** Keep the local list and the active run's history entry in sync. */
+    const persistRunDerivedSeries = (next: FestimRunHistoryDerivedSeries[]): void => {
+        setDerivedSeries(next);
+        const runId = activeRunEntryId;
+        if (runId === undefined) {
+            return;
+        }
+        const entries = runHistory.map((entry) => {
+            if (entry.id !== runId) {
+                return entry;
+            }
+            const copy = { ...entry };
+            if (next.length > 0) {
+                copy.derivedSeries = next;
+            } else {
+                delete copy.derivedSeries;
+            }
+            return copy;
+        });
+        updateRunHistory(entries);
+    };
+
+    const saveDerivedSeries = (series: FestimDerivedSeriesEvaluationSeries): void => {
+        const record = derivedSeriesRecord(series, nextDerivedSeriesId(derivedSeries));
+        persistRunDerivedSeries([...derivedSeries, record].slice(-FESTIM_MAX_RUN_DERIVED_SERIES));
+    };
+
+    const removeDerivedSeries = (id: number): void => {
+        persistRunDerivedSeries(derivedSeries.filter((series) => series.id !== id));
+    };
+
+    /** Download one derived curve as a two-column CSV; no path is written. */
+    const exportDerivedSeriesCsv = (series: FestimRunHistoryDerivedSeries, points: readonly FestimDerivedPoint[]): void => {
+        const blob = new Blob([formatDerivedSeriesCsv(series, points)], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = derivedSeriesCsvFileName(series.name);
+        anchor.click();
+        URL.revokeObjectURL(url);
     };
 
     const pollIntervalRef = React.useRef<number | undefined>(undefined);
@@ -929,6 +960,13 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
 
     const exporter = React.useMemo(() => new FestimPythonExporter(), []);
     const modelPy = React.useMemo(() => exporter.generate(state), [exporter, state]);
+    const heatOnly = React.useMemo(() => isHeatOnlyProject(state), [state]);
+    // Heat-only runs report the heat problem's final time; everything else uses
+    // the hydrogen problem's settings.
+    const solverSettings = React.useMemo(
+        () => (isHeatOnlyProject(state) ? (state.heatProblem[0]?.settings ?? state.settings) : state.settings),
+        [state]
+    );
 
     const checklist = React.useMemo(() => computeSetupChecklist(state), [state]);
     const readiness = React.useMemo(() => computeReadinessFromChecklist(checklist), [checklist]);
@@ -1065,7 +1103,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
     const runProgress = React.useMemo(
         () =>
             parseRunProgress(logTail, {
-                finalTime: activeRunFinalTimeRef.current ?? state.settings.finalTime,
+                finalTime: activeRunFinalTimeRef.current ?? solverSettings.finalTime,
                 ...(runStartedAtRef.current > 0
                     ? {
                           startedAt: runStartedAtRef.current,
@@ -1073,7 +1111,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                       }
                     : {})
             }),
-        [logTail, state.settings.finalTime, elapsedSeconds]
+        [logTail, solverSettings.finalTime, elapsedSeconds]
     );
     const stepProgress = runProgress.step !== undefined && runProgress.step.total !== undefined ? runProgress.step : undefined;
     const timeProgress = runProgress.time;
@@ -1124,19 +1162,24 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
         const queuedProcesses = queuedRunConfig.processes ?? 1;
         const queuedHosts = queuedRunConfig.hosts ?? [];
         const caseMpi = queuedHosts.length > 0 ? { processes: queuedProcesses, hosts: queuedHosts } : { processes: queuedProcesses };
+        const runSolverSettings = isHeatOnlyProject(runState)
+            ? (runState.heatProblem[0]?.settings ?? runState.settings)
+            : runState.settings;
         const currentJobId = `festim-${Date.now()}-${++queueIdRef.current}`;
         setIsRunning(true);
         props.onRunningChange?.(true);
         jobIdRef.current = currentJobId;
         setRunPhase('generating');
         activeRunDirectoryRef.current = directory;
-        activeRunFinalTimeRef.current = runState.settings.finalTime;
+        activeRunFinalTimeRef.current = runSolverSettings.finalTime;
         activeRunProcessesRef.current = queuedProcesses;
         setLogTail(options.label !== undefined ? `=== ${options.label} ===\nGenerating model.py...\n` : 'Generating model.py...\n');
         setLogFilter('');
         setAutoScroll(true);
         setHighlightedErrorLine(undefined);
         setChartRows([]);
+        setActiveRunEntryId(undefined);
+        setFitResult(undefined);
         setRunFailure(undefined);
         setLastRunOutcome(undefined);
         setElapsedSeconds(0);
@@ -1214,13 +1257,14 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     const entry = buildFestimRunHistoryEntry({
                         history: latestState.runHistory ?? [],
                         rows: buildFestimExportSummary(runState, runSummarySources),
-                        finalTime: runState.settings.finalTime,
+                        finalTime: runSolverSettings.finalTime,
                         processes: queuedProcesses,
                         ...(options.label !== undefined ? { label: options.label } : {})
                     });
                     if (entry !== undefined) {
                         recordedRunKeyRef.current = recordKey;
                         props.onChange(appendRunHistory(latestState, entry));
+                        setActiveRunEntryId(entry.id);
                         appendLog(`Recorded ${runHistoryEntryLabel(entry)} in run history (${entry.rows.length} export rows).\n`);
                     } else {
                         appendLog('No CSV export rows were written; this run was not added to run history.\n');
@@ -1862,6 +1906,7 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                     : {}),
                 conservation,
                 artifacts: outputFiles,
+                ...(activeRunEntryId !== undefined ? { derivedSeries } : {}),
                 logTail
             });
             const fileName = format === 'markdown' ? report.markdownFileName : report.jsonFileName;
@@ -2537,6 +2582,24 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                             >
                                 <i className="codicon codicon-debug-restart" aria-hidden="true" />
                                 <span className="festim-action-label">Restart from checkpoint…</span>
+                            </button>
+                        </Tooltip>
+                        <Tooltip
+                            content={
+                                canOpenFit
+                                    ? 'Fit numeric case parameters to a measured TDS series. Fitting never changes the active project; applying creates a new unsaved copy.'
+                                    : 'Run the case first: fitting needs a CSV artifact from the run.'
+                            }
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button festim-fit-button"
+                                onClick={() => setFitOpen(true)}
+                                disabled={isRunning || isSaving || !canOpenFit}
+                            >
+                                <i className="codicon codicon-graph-line" aria-hidden="true" />
+                                <span className="festim-action-label">Fit…</span>
                             </button>
                         </Tooltip>
                     </div>
@@ -3242,6 +3305,39 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 </NukeSection>
             </NukePanel>
 
+            <NukePanel title="Derived series">
+                <DerivedSeriesPanel
+                    sources={derivedSourceCandidates}
+                    saved={derivedSeries}
+                    editable={activeRunEntryId !== undefined}
+                    onSave={saveDerivedSeries}
+                    onRemove={removeDerivedSeries}
+                    onExportCsv={exportDerivedSeriesCsv}
+                />
+            </NukePanel>
+
+            {fitResult !== undefined && (
+                <NukePanel title="Last fit">
+                    <NukeSection title="Fit result" icon="graph-line">
+                        <FitResultPanel
+                            result={fitResult}
+                            onApply={(values) => {
+                                if (props.onStartFitCopy === undefined) {
+                                    return;
+                                }
+                                try {
+                                    const copy = buildFestimFitCopy(state, values);
+                                    props.onStartFitCopy(copy);
+                                } catch (error) {
+                                    const message = error instanceof Error ? error.message : String(error);
+                                    props.messageService.error(`Could not build the fit copy: ${message}`);
+                                }
+                            }}
+                        />
+                    </NukeSection>
+                </NukePanel>
+            )}
+
             <NukePanel title="Conservation">
                 <NukeSection title="Mass balance" icon="law">
                     <p className="festim-hint">
@@ -3768,20 +3864,34 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
             </NukePanel>
 
             <NukePanel title="Results chart">
-                {chartRows.length > 1 ? (
-                    <NativeCsvChart rows={chartRows} xLabel={isProfile ? 'x (m)' : 't (s)'} yLabel={chartTitle || 'value'} />
+                {chartSeries.length > 0 ? (
+                    <>
+                        <NativeCsvChart series={chartSeries} xLabel={isProfile ? 'x (m)' : 't (s)'} yLabel={chartYLabel} />
+                        {isProfile && derivedSeries.length > 0 && (
+                            <p className="festim-hint">
+                                Derived series are time-based, so the 1D profile chart shows only the profile. Open a run whose chart uses
+                                an inventory or flux CSV to see the combined series.
+                            </p>
+                        )}
+                    </>
                 ) : (
                     <NukeEmptyState
                         icon="graph-line"
                         title="No chart data"
-                        message="Run the case to write inventory CSVs. The chart reads the first CSV (`TotalVolume` / `AverageVolume`) or the profile CSV."
+                        message="Run the case to write inventory CSVs. The chart reads the first CSV (`TotalVolume` / `AverageVolume`) or the profile CSV, then overlays every saved derived series."
                         hint="CSV charts only; click a field-file artifact above for the 3D view."
                     />
                 )}
             </NukePanel>
 
-            <NukePanel title="model.py preview">
+            <NukePanel title={heatOnly ? 'model.py preview (heat model)' : 'model.py preview'}>
                 <NukeSection title="Generated script" icon="code">
+                    {heatOnly && (
+                        <p className="festim-hint">
+                            Heat-only case: this preview is the runnable heat model written as <code>model.py</code>. The run exports the
+                            temperature field; no hydrogen model is generated.
+                        </p>
+                    )}
                     <div className="festim-inline-controls">
                         <Tooltip content="Copy the generated script to the clipboard." position="bottom">
                             <button
@@ -3800,6 +3910,21 @@ export const ResultsTab = React.forwardRef<ResultsTabHandle, ResultsTabProps>(fu
                 </NukeSection>
             </NukePanel>
 
+            {fitOpen && props.onStartFitCopy !== undefined && (
+                <FitDialog
+                    state={state}
+                    projectDirectory={props.projectDirectory}
+                    artifacts={fitCsvArtifacts}
+                    pythonCommand={props.environmentService.getStatus().pythonCommand}
+                    frontendService={props.frontendService}
+                    fileService={props.fileService}
+                    messageService={props.messageService}
+                    onBrowseMeasuredCsv={props.onBrowseMeasuredCsv}
+                    onApply={(next) => props.onStartFitCopy?.(next)}
+                    onResult={setFitResult}
+                    onClose={() => setFitOpen(false)}
+                />
+            )}
             {runReviewOpen && (
                 <RunReviewDialog
                     review={runReview}

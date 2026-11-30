@@ -31,17 +31,22 @@ import * as os from 'os';
 import * as path from 'path';
 import {
     appendOutputTail,
+    buildFitArgs,
     buildGenerateArgs,
     buildHandoffArgs,
+    buildHtmArgs,
     buildRunCaseArgs,
     buildRunCaseArgsWithCheckpoint,
     buildRunCaseCheckpointArgs,
     buildValidateArgs,
+    checkCompoundTransient,
     checkParallelGuards,
     collectFestimRunArtifacts,
     deduplicateCsvContent,
     diagnoseRunFailure,
     FestimBackendServiceImpl,
+    toFitCaseProgress,
+    toFitCaseResult,
     toHandoffApplyResult,
     toHandoffPreviewResult,
     toValidationResult
@@ -68,6 +73,80 @@ describe('buildGenerateArgs', () => {
 describe('buildHandoffArgs', () => {
     it('routes through the handoff driver with a --request file', () => {
         expect(buildHandoffArgs('/tmp/openmc_handoff.py', REQUEST_PATH)).toEqual(['/tmp/openmc_handoff.py', '--request', REQUEST_PATH]);
+    });
+});
+
+describe('buildFitArgs', () => {
+    it('routes through the fitting service with a --request file', () => {
+        expect(buildFitArgs('/tmp/tds_fitting.py', REQUEST_PATH)).toEqual(['/tmp/tds_fitting.py', '--request', REQUEST_PATH]);
+    });
+});
+
+describe('buildHtmArgs', () => {
+    it('routes through the h_transport_materials service with a --request file', () => {
+        expect(buildHtmArgs('/tmp/htm_service.py', REQUEST_PATH)).toEqual(['/tmp/htm_service.py', '--request', REQUEST_PATH]);
+    });
+});
+
+describe('fit result normalization', () => {
+    it('normalizes a successful fit result and keeps curves/history/artifacts', () => {
+        const result = toFitCaseResult({
+            success: true,
+            status: 'converged',
+            objective: 'rmse',
+            mode: 'time',
+            initialObjective: 10,
+            bestObjective: 0.5,
+            xLabel: 't (s)',
+            parameters: [
+                { path: 'reactions.1.eP', initial: 0.9, current: 0.87, best: 0.85, min: 0.7, max: 1.1, fit: true },
+                { path: 'materials.1.d0', current: 1e-7, initial: 1e-7, best: 1e-7, min: 1e-7, max: 2e-7, fit: false }
+            ],
+            history: [{ iteration: 1, objective: 10, parameters: { 'reactions.1.eP': 0.9 } }],
+            measuredCurve: [{ x: 0, value: 1 }],
+            initialCurve: [{ x: 0, value: 2 }],
+            bestCurve: [{ x: 0, value: 1.1 }],
+            artifactDirectory: '/tmp/project/fits/20260101T000000Z',
+            artifacts: { bestCsv: '/tmp/best.csv' },
+            warnings: ['one penalty'],
+            elapsedSeconds: 12.5
+        });
+        expect(result.success).toBe(true);
+        expect(result.status).toBe('converged');
+        expect(result.parameters).toHaveLength(2);
+        expect(result.parameters?.[1].fit).toBe(false);
+        expect(result.history?.[0].objective).toBe(10);
+        expect(result.bestCurve).toEqual([{ x: 0, value: 1.1 }]);
+        expect(result.artifacts?.bestCsv).toBe('/tmp/best.csv');
+        expect(result.elapsedSeconds).toBe(12.5);
+    });
+
+    it('keeps structured missing-scipy and cancellation statuses', () => {
+        const missing = toFitCaseResult({ success: false, limitation: 'missing-scipy', error: 'scipy is not installed' });
+        expect(missing.limitation).toBe('missing-scipy');
+        const cancelled = toFitCaseResult({ success: false, status: 'cancelled', error: 'Job cancelled.', history: [] });
+        expect(cancelled.status).toBe('cancelled');
+        expect(cancelled.history).toEqual([]);
+    });
+
+    it('maps streamed progress records and unknown jobs', () => {
+        const progress = toFitCaseProgress('fit-1', {
+            status: 'running',
+            evaluation: 4,
+            maxEvaluations: 40,
+            elapsedSeconds: 8.5,
+            bestObjective: 1.2,
+            bestParameters: { 'reactions.1.eP': 0.86 },
+            latestHistory: { iteration: 4, objective: 1.2, parameters: { 'reactions.1.eP': 0.86 } },
+            history: [{ iteration: 4, objective: 1.2, parameters: { 'reactions.1.eP': 0.86 } }]
+        });
+        expect(progress.jobId).toBe('fit-1');
+        expect(progress.evaluation).toBe(4);
+        expect(progress.bestParameters?.['reactions.1.eP']).toBe(0.86);
+        expect(progress.latestHistory?.iteration).toBe(4);
+        const unknown = toFitCaseProgress('missing', {});
+        expect(unknown.status).toBe('running');
+        expect(unknown.evaluation).toBe(0);
     });
 });
 
@@ -218,6 +297,37 @@ describe('toValidationResult', () => {
         expect(result.issues[0].code).toBe('subdomains.id');
         expect(result.issues[0].suggestion).toBe('Use a non-zero id.');
         expect(result.summary).toEqual({ errors: 1, warnings: 0, info: 0 });
+    });
+});
+
+describe('checkCompoundTransient', () => {
+    it('allows a steady heat-only case', () => {
+        const state = createDefaultFestimState();
+        state.heatProblem.push({ id: 1 });
+        expect(checkCompoundTransient(state)).toBeUndefined();
+    });
+
+    it('keeps the monoblock steady heat handoff', () => {
+        const state = createDefaultFestimState();
+        state.species.push({ id: 1, name: 'H', mobile: true });
+        state.settings.finalTime = 0;
+        state.heatProblem.push({ id: 1, handoff: true });
+        expect(checkCompoundTransient(state)).toBeUndefined();
+    });
+
+    it('still requires transient for a hydrogen heat problem without handoff', () => {
+        const state = createDefaultFestimState();
+        state.species.push({ id: 1, name: 'H', mobile: true });
+        state.heatProblem.push({ id: 1 });
+        expect(checkCompoundTransient(state)).toContain('must be set to transient');
+    });
+
+    it('still requires transient for a coupled heat + hydrogen case', () => {
+        const state = createDefaultFestimState();
+        state.species.push({ id: 1, name: 'H', mobile: true });
+        state.heatProblem.push({ id: 1 });
+        state.coupledProblem.push({ id: 1 });
+        expect(checkCompoundTransient(state)).toContain('must be set to transient');
     });
 });
 

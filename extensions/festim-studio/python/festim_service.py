@@ -659,7 +659,15 @@ _PRESSURE_ALIASES_BC = ("pressure", "gasPressure", "gas_pressure", "pressureValu
 _FLOW_RATE_ALIASES = ("flowRate", "flow_rate", "flow", "Q", "flow_rate_particle_s")
 _VOLUME_ALIASES_ENC = ("volume", "volumeM3", "volume_m3", "enclosureVolume", "V")
 _TEMPERATURE_ENC_ALIASES = ("temperature", "temperatureK", "temperature_k", "T")
-_SPECIES_ENC_ALIASES = ("species", "gasSpecies", "gas_species", "GasSpecies", "gasSpeciesList")
+_SPECIES_ENC_ALIASES = (
+    "species",
+    "gasSpecies",
+    "gas_species",
+    "GasSpecies",
+    "gasSpeciesList",
+    "speciesIds",
+    "species_ids",
+)
 _SURFACES_ENC_ALIASES = ("surfaces", "surface", "contactSurfaces", "contact_surfaces")
 _OPENINGS_ENC_ALIASES = ("openings", "opening", "openingSet", "openings_list")
 _PENALTY_TERM_ALIASES = ("penaltyTerm", "penalty_term", "penalty", "alpha")
@@ -749,8 +757,21 @@ def _gas_species_names_in_enclosure(entry: Any) -> list[str]:
     return names
 
 
+def _top_level_gas_species(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Top-level gas-species entries (the `speciesIds` reference target)."""
+    return [
+        entry
+        for entry in _entries(state, "gasSpecies", "gas_species", "GasSpecies")
+        if isinstance(entry, dict)
+    ]
+
+
 def _all_gas_species_names(state: dict[str, Any]) -> list[str]:
     names: list[str] = []
+    for entry in _top_level_gas_species(state):
+        name = _entry_get(entry, "name")
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
     for entry in _collect_enclosures(state):
         names.extend(_gas_species_names_in_enclosure(entry))
     return names
@@ -1120,6 +1141,29 @@ def _bc_gas_species_name(entry: Any, gas_names: set[str]) -> str | None:
     return None
 
 
+def _gas_species_var_from_reference(
+    reference: Any, by_name: dict[str, str], by_id: dict[int, str]
+) -> str | None:
+    """Resolve a gas-species id, name, or reference descriptor to its variable."""
+    if isinstance(reference, dict):
+        raw_id = _entry_get(reference, "speciesId", "species_id", "id")
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id in by_id:
+            return by_id[raw_id]
+        raw_name = _entry_get(reference, "name", "gasSpecies", "gas_species", "speciesName")
+        if isinstance(raw_name, str) and raw_name.strip() in by_name:
+            return by_name[raw_name.strip()]
+        return None
+    if isinstance(reference, int) and not isinstance(reference, bool):
+        return by_id.get(reference)
+    if isinstance(reference, str):
+        text = reference.strip()
+        if text in by_name:
+            return by_name[text]
+        if text.isdigit() and int(text) in by_id:
+            return by_id[int(text)]
+    return None
+
+
 def manifold_flux_to_source(flux: float, layer_thickness: float) -> float:
     """Convert a bulk->manifold flux density J (H/m2/s) to a volumetric source.
 
@@ -1424,7 +1468,8 @@ def _check_mesh_and_tiling(state: dict[str, Any], findings: list[dict[str, Any]]
                 _finding(
                     "mesh.disconnected-blocks-uncoupled",
                     "warning",
-                    f"Mesh uses {len(clean_blocks)} disconnected blocks; gaps are uncoupled, enclosure coupling is not yet supported",
+                    f"Mesh uses {len(clean_blocks)} disconnected blocks; gaps are uncoupled, "
+                    "an enclosure with surface reactions can couple them through the gas phase",
                     "Keep gaps uncoupled, or remove a block until enclosures are supported.",
                     path="mesh.blocks",
                     category="mesh",
@@ -1561,6 +1606,9 @@ def _check_paired_dict_pair(
 def _check_materials(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
     materials = _entries(state, "materials", "material")
     laws_seen: set[str] = set()
+    # A heat-only case solves temperature only; D_0/E_D are not part of its
+    # governing equation, and the thermal triple is validated below.
+    heat_only = _is_heat_only(state)
     for entry in materials:
         d0 = _material_field(entry, *_D0_ALIASES)
         ed = _material_field(entry, *_ED_ALIASES)
@@ -1569,43 +1617,44 @@ def _check_materials(state: dict[str, Any], findings: list[dict[str, Any]]) -> N
         d_func = _material_field(entry, *_DFUNC_ALIASES)
         has_d0 = d0 is not None
         has_d = d_func is not None
-        if has_d0 and has_d:
-            findings.append(
-                _finding(
-                    "materials.d0-and-d",
-                    "error",
-                    "D_0 and D cannot be set at the same time. Please set only one of them.",
-                    "Set only D_0 (with E_D) or a D field, not both.",
-                    path="materials",
-                    category="materials",
+        if not heat_only:
+            if has_d0 and has_d:
+                findings.append(
+                    _finding(
+                        "materials.d0-and-d",
+                        "error",
+                        "D_0 and D cannot be set at the same time. Please set only one of them.",
+                        "Set only D_0 (with E_D) or a D field, not both.",
+                        path="materials",
+                        category="materials",
+                    )
                 )
-            )
-        if not has_d0 and not has_d:
-            findings.append(
-                _finding(
-                    "materials.missing-d0",
-                    "error",
-                    "D_0 and D cannot both be None. Please set one of them.",
-                    "Set D_0 and E_D for the material diffusion coefficient.",
-                    path="materials",
-                    category="materials",
+            if not has_d0 and not has_d:
+                findings.append(
+                    _finding(
+                        "materials.missing-d0",
+                        "error",
+                        "D_0 and D cannot both be None. Please set one of them.",
+                        "Set D_0 and E_D for the material diffusion coefficient.",
+                        path="materials",
+                        category="materials",
+                    )
                 )
-            )
-        if has_d and not has_d0:
-            findings.append(
-                _finding(
-                    "materials.d-function",
-                    "error",
-                    "D as fem.Function is not emittable from the schema and is refused",
-                    "Use Arrhenius D_0/E_D values; a direct D fem.Function "
-                    "cannot be generated from the project state.",
-                    path="materials",
-                    category="materials",
+            if has_d and not has_d0:
+                findings.append(
+                    _finding(
+                        "materials.d-function",
+                        "error",
+                        "D as fem.Function is not emittable from the schema and is refused",
+                        "Use Arrhenius D_0/E_D values; a direct D fem.Function "
+                        "cannot be generated from the project state.",
+                        path="materials",
+                        category="materials",
+                    )
                 )
-            )
-        _check_paired_dict_pair(d0, ed, "D_0", "E_D", findings, "materials")
+            _check_paired_dict_pair(d0, ed, "D_0", "E_D", findings, "materials")
         _check_paired_dict_pair(ks0, eks, "K_S_0", "E_K_S", findings, "materials")
-        if not (_is_per_species_dict(d0) or _is_per_species_dict(ed)):
+        if not heat_only and not (_is_per_species_dict(d0) or _is_per_species_dict(ed)):
             if has_d0 and _is_number(d0) and ed is None:
                 findings.append(
                     _finding(
@@ -1651,6 +1700,9 @@ def _check_materials(state: dict[str, Any], findings: list[dict[str, Any]]) -> N
     needs_heat = bool(heat_entries or coupled_entries)
     if needs_heat and materials:
         transient = _settings_transient(state)
+        if heat_entries and not coupled_entries:
+            # The standing heat model uses the heat problem's settings.
+            transient = bool(_heat_settings_of(state).get("transient", transient))
         for entry in materials:
             thermal = _entry_get(entry, *_THERMAL_CONDUCTIVITY_ALIASES)
             density = _entry_get(entry, *_DENSITY_ALIASES)
@@ -2371,6 +2423,11 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
         for entry_id in (_id_of(e) for e in _collect_subdomains(state)[0])
         if entry_id is not None
     }
+    surface_ids_all = {
+        entry_id
+        for entry_id in (_id_of(e) for e in _collect_subdomains(state)[1])
+        if entry_id is not None
+    }
     discontinuous = _is_discontinuous_intent(state)
     gas_names = set(_all_gas_species_names(state))
     has_enclosures = bool(_collect_enclosures(state))
@@ -2480,24 +2537,42 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
                     _finding(
                         "exports.gas-pressure-disabled",
                         "error",
-                        "GasPressure exports require enclosures and are disabled",
-                        "Remove the GasPressure export until enclosures exist.",
+                        "GasPressure exports require enclosures and the discontinuous problem family",
+                        "Add a gas enclosure and switch the problem family to discontinuous.",
                         path=path,
                         category="exports",
                     )
                 )
             else:
+                gas_ids: set[int] = set()
+                for enclosure in _collect_enclosures(state):
+                    for item in _enclosure_species_list(enclosure):
+                        if isinstance(item, dict):
+                            inner_id = _entry_get(item, "id")
+                            if isinstance(inner_id, int) and not isinstance(inner_id, bool):
+                                gas_ids.add(inner_id)
                 field_ref = _entry_get(entry, "field", "speciesId", "species", "gasSpecies")
                 field_name: str | None = None
+                field_known = field_ref is None
                 if isinstance(field_ref, str) and field_ref.strip():
                     field_name = field_ref.strip()
+                    field_known = field_name in gas_names or (
+                        field_name.isdigit() and int(field_name) in gas_ids
+                    )
                 elif isinstance(field_ref, dict):
+                    raw_id = _entry_get(field_ref, "speciesId", "species_id", "id")
                     raw_name = _entry_get(field_ref, "name", "gasSpecies")
                     field_name = str(raw_name).strip() if isinstance(raw_name, str) else None
-                elif isinstance(field_ref, int):
+                    field_known = (
+                        isinstance(raw_id, int)
+                        and not isinstance(raw_id, bool)
+                        and raw_id in gas_ids
+                    ) or (field_name is not None and field_name in gas_names)
+                elif isinstance(field_ref, int) and not isinstance(field_ref, bool):
                     field_name = str(field_ref)
-                if field_name is not None and gas_names and field_name not in gas_names:
-                    # A GasSpecies name that matches no enclosure species is refused.
+                    field_known = field_ref in gas_ids
+                if (gas_names or gas_ids) and not field_known:
+                    # A GasSpecies reference that matches no enclosure species is refused.
                     if field_name != "gas species":
                         findings.append(
                             _finding(
@@ -2636,8 +2711,14 @@ def _check_exports(state: dict[str, Any], findings: list[dict[str, Any]]) -> Non
             elif species_subdomains is not None and not species_subdomains:
                 pass
         # Surface quantity with an ordinary volume as its surface is refused.
+        # Surface subdomains keep their own id namespace, so an id that exists
+        # in both namespaces is a valid surface target.
         if is_surface_quantity and surface_id is not None:
-            if surface_id in volume_ids_all and surface_id not in manifold_ids:
+            if (
+                surface_id in volume_ids_all
+                and surface_id not in surface_ids_all
+                and surface_id not in manifold_ids
+            ):
                 findings.append(
                     _finding(
                         "exports.not-a-manifold",
@@ -3490,7 +3571,12 @@ def _check_enclosures(state: dict[str, Any], findings: list[dict[str, Any]]) -> 
                 )
         except Exception:  # noqa: BLE001
             pass
-    # Duplicate GasSpecies across enclosures.
+    # Duplicate GasSpecies across enclosures and unresolved speciesIds references.
+    top_level_gas_ids = {
+        entry_id
+        for entry in _top_level_gas_species(state)
+        if isinstance((entry_id := _entry_get(entry, "id")), int) and not isinstance(entry_id, bool)
+    }
     seen_names: set[str] = set()
     seen_ids: set[int] = set()
     for enc_idx, enclosure in enumerate(enclosures):
@@ -3512,24 +3598,41 @@ def _check_enclosures(state: dict[str, Any], findings: list[dict[str, Any]]) -> 
             else:
                 seen_names.add(name)
         for item in _enclosure_species_list(enclosure):
-            if isinstance(item, dict):
-                inner_id = _entry_get(item, "id")
-                if isinstance(inner_id, int) and not isinstance(inner_id, bool):
-                    if inner_id in seen_ids:
-                        findings.append(
-                            _finding(
-                                "enclosures.duplicate-gas-species",
-                                "error",
-                                f"GasSpecies {inner_id} belongs to more than one enclosure. "
-                                "A GasSpecies has a single partial pressure and can live in "
-                                "only one enclosure; create a separate GasSpecies for each.",
-                                "Keep each GasSpecies in a single enclosure.",
-                                path=enc_path,
-                                category="enclosures",
-                            )
+            if isinstance(item, bool):
+                continue
+            inner_id: Any = None
+            if isinstance(item, int):
+                inner_id = item
+                if inner_id not in top_level_gas_ids:
+                    findings.append(
+                        _finding(
+                            "enclosures.species-id",
+                            "error",
+                            f"speciesIds references GasSpecies {inner_id}, which is not in "
+                            "the top-level gasSpecies collection.",
+                            "Add the gas species to gasSpecies or use an inline enclosure species.",
+                            path=enc_path,
+                            category="enclosures",
                         )
-                    else:
-                        seen_ids.add(inner_id)
+                    )
+            elif isinstance(item, dict):
+                inner_id = _entry_get(item, "id")
+            if isinstance(inner_id, int) and not isinstance(inner_id, bool):
+                if inner_id in seen_ids:
+                    findings.append(
+                        _finding(
+                            "enclosures.duplicate-gas-species",
+                            "error",
+                            f"GasSpecies {inner_id} belongs to more than one enclosure. "
+                            "A GasSpecies has a single partial pressure and can live in "
+                            "only one enclosure; create a separate GasSpecies for each.",
+                            "Keep each GasSpecies in a single enclosure.",
+                            path=enc_path,
+                            category="enclosures",
+                        )
+                    )
+                else:
+                    seen_ids.add(inner_id)
     for enc_idx, enclosure in enumerate(enclosures):
         enc_path = f"enclosures[{enc_idx}]"
         enclosure_name = str(_entry_get(enclosure, "name", default=f"enclosure {enc_idx}"))
@@ -4665,6 +4768,11 @@ def _check_heat_and_coupled(state: dict[str, Any], findings: list[dict[str, Any]
         # allowed as standalone entries and heat sources are validated for
         # temperature dependence only.
         return
+    # A standalone heat-only case is restricted to heat sources/BCs. A
+    # hydrogen case that hands the temperature to a steady heat solve keeps its
+    # hydrogen sources and boundary conditions (the generators split them).
+    heat_only = _is_heat_only(state)
+    heat_handoff = any(_entry_get(entry, "handoff") is True for entry in heat_entries)
     for idx, entry in enumerate(heat_entries):
         path = f"heatProblem[{idx}]"
         kind_raw = _entry_get(entry, "kind", "type", "class", "problemKind", "problem_kind")
@@ -4729,7 +4837,7 @@ def _check_heat_and_coupled(state: dict[str, Any], findings: list[dict[str, Any]
             )
     sources = _entries(state, "sources", "source")
     boundaries = _entries(state, "boundaryConditions", "boundary_conditions")
-    if heat_entries and not coupled_entries:
+    if heat_entries and not coupled_entries and (heat_only or not heat_handoff):
         for entry in sources:
             kind_raw = _entry_get(entry, "kind", "type", "class")
             kind = str(kind_raw).lower() if kind_raw is not None else ""
@@ -4829,7 +4937,10 @@ def _check_heat_and_coupled(state: dict[str, Any], findings: list[dict[str, Any]
                         category="coupledProblem",
                     )
                 )
-    if (heat_entries or coupled_entries) and not transient:
+    # A standalone heat-only case has a single problem: it may be steady and
+    # has no hydrogen final time to agree with. Coupled cases and hydrogen
+    # cases without a handoff still require transient settings.
+    if (coupled_entries or (heat_entries and not heat_handoff and not heat_only)) and not transient:
         findings.append(
             _finding(
                 "coupledProblem.transient-required",
@@ -5080,6 +5191,98 @@ def _estimate_diffusion(state: dict[str, Any]) -> float | None:
     return float(d0) if _is_number(d0) else None  # type: ignore[arg-type]
 
 
+def _check_spatial_velocity_expression(
+    velocity: dict[str, Any],
+    path: str,
+    mesh_dimension: int | None,
+    findings: list[dict[str, Any]],
+) -> None:
+    """Validate a static spatial velocity expression (2D/3D, per-axis, no t)."""
+    if mesh_dimension == 1:
+        findings.append(
+            _finding(
+                "drift.terms.unsupported-velocity-dimension",
+                "error",
+                "Spatial velocity expressions need a 2D or 3D mesh; 1D advection is not supported",
+                "Use a 2D or 3D mesh, or a constant/callable velocity for 1D advection.",
+                path=path,
+                category="driftTerms",
+            )
+        )
+        return
+    args = _entry_get(velocity, "args", "arguments")
+    if isinstance(args, list) and args != ["x"]:
+        findings.append(
+            _finding(
+                "drift.terms.invalid-velocity-args",
+                "error",
+                "Spatial velocity args must be exactly ('x',)",
+                "Spatial velocity components are expressions over x only.",
+                path=path,
+                category="driftTerms",
+            )
+        )
+    components = _entry_get(velocity, "components")
+    if not isinstance(components, list):
+        findings.append(
+            _finding(
+                "drift.terms.invalid-velocity-components",
+                "error",
+                "Spatial velocity is missing its components",
+                "Give one scalar expression per mesh dimension (2 or 3).",
+                path=path,
+                category="driftTerms",
+            )
+        )
+        return
+    expected = mesh_dimension if mesh_dimension in (2, 3) else None
+    if expected is not None and len(components) != expected:
+        findings.append(
+            _finding(
+                "drift.terms.invalid-velocity-components",
+                "error",
+                f"Spatial velocity has {len(components)} components for a {expected}D mesh",
+                f"Give exactly {expected} components, one per ambient dimension.",
+                path=path,
+                category="driftTerms",
+            )
+        )
+    elif expected is None and len(components) not in (2, 3):
+        findings.append(
+            _finding(
+                "drift.terms.invalid-velocity-components",
+                "error",
+                f"Spatial velocity has {len(components)} components; give 2 or 3",
+                "Give one scalar expression per ambient dimension (2 or 3).",
+                path=path,
+                category="driftTerms",
+            )
+        )
+    for index, component in enumerate(components):
+        if not isinstance(component, str) or not component.strip():
+            findings.append(
+                _finding(
+                    "drift.terms.invalid-velocity-components",
+                    "error",
+                    f"Spatial velocity component {index} is empty",
+                    "Write 0.0 for a zero component; empty expressions are refused.",
+                    path=path,
+                    category="driftTerms",
+                )
+            )
+        elif re.search(r"\bt\b", component):
+            findings.append(
+                _finding(
+                    "drift.terms.invalid-velocity-expression",
+                    "error",
+                    f"Spatial velocity component {index} references t; spatial velocity expressions are static",
+                    "Remove t from the component; use a callable(t) velocity for time dependence.",
+                    path=path,
+                    category="driftTerms",
+                )
+            )
+
+
 def _check_drift_terms(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
     canonical = _entries(state, "driftTerms", "drift_terms", "drift")
     legacy = _entries(state, "advectionTerms", "advection_terms", "advection")
@@ -5113,6 +5316,7 @@ def _check_drift_terms(state: dict[str, Any], findings: list[dict[str, Any]]) ->
     )
     spacing = _mesh_spacing(state)
     diffusion = _estimate_diffusion(state)
+    mesh_dimension = _mesh_dimension(state)
     for idx, entry in enumerate(terms):
         path = f"driftTerms[{idx}]"
         kind_raw = _entry_get(entry, "kind", "type", "class")
@@ -5329,19 +5533,53 @@ def _check_drift_terms(state: dict[str, Any], findings: list[dict[str, Any]]) ->
                 )
             elif isinstance(velocity, dict):
                 kind_value = _entry_get(velocity, "kind", "type", "source")
-                if kind_value is not None and "fem" in str(kind_value).lower():
-                    filename = _entry_get(velocity, "filename", "file", "path")
-                    if not isinstance(filename, str) or not filename.strip():
-                        findings.append(
-                            _finding(
-                                "drift.terms.missing-velocity-file",
-                                "error",
-                                "fem.Function velocity requires a file",
-                                "Upload the fem.Function velocity field.",
-                                path=path,
-                                category="driftTerms",
-                            )
+                if kind_value is not None and str(kind_value).lower() == "expression":
+                    _check_spatial_velocity_expression(velocity, path, mesh_dimension, findings)
+                elif kind_value is not None and "fem" in str(kind_value).lower():
+                    checkpoint = _entry_get(velocity, "checkpoint")
+                    if checkpoint is not None:
+                        _check_checkpoint_import(
+                            checkpoint,
+                            findings,
+                            path,
+                            "driftTerms",
+                            require_name=True,
                         )
+                        if isinstance(checkpoint, dict):
+                            mesh_entries = _entries(state, "mesh")
+                            first_mesh_id = (
+                                _entry_get(mesh_entries[0], "id") if mesh_entries else None
+                            )
+                            checkpoint_mesh_id = _entry_get(checkpoint, "meshId", "mesh_id")
+                            if (
+                                isinstance(first_mesh_id, int)
+                                and isinstance(checkpoint_mesh_id, int)
+                                and not isinstance(checkpoint_mesh_id, bool)
+                                and checkpoint_mesh_id != first_mesh_id
+                            ):
+                                findings.append(
+                                    _finding(
+                                        "velocity-checkpoint-mesh",
+                                        "error",
+                                        "Uploaded velocity checkpoints must be on the model mesh",
+                                        "Velocity fields are not interpolated across meshes; upload a checkpoint on the model mesh.",
+                                        path=path,
+                                        category="driftTerms",
+                                    )
+                                )
+                    else:
+                        filename = _entry_get(velocity, "filename", "file", "path")
+                        if not isinstance(filename, str) or not filename.strip():
+                            findings.append(
+                                _finding(
+                                    "drift.terms.missing-velocity-file",
+                                    "error",
+                                    "fem.Function velocity requires a file",
+                                    "Upload the fem.Function velocity field.",
+                                    path=path,
+                                    category="driftTerms",
+                                )
+                            )
                 else:
                     args = _descriptor_args(velocity)
                     expr = _descriptor_expression(velocity)
@@ -5446,6 +5684,18 @@ def _check_checkpoint_import(
             )
         )
         return
+    name = _entry_get(checkpoint, "name", "functionName", "function_name")
+    if require_name and (not isinstance(name, str) or not name.strip()):
+        findings.append(
+            _finding(
+                "checkpoint.missing-name",
+                "error",
+                "Checkpoint import requires the stored function name",
+                "Use the name the checkpoint function was written with.",
+                path=path,
+                category=category,
+            )
+        )
     fmt = str(source_format).lower().strip() if isinstance(source_format, str) else ""
     lowered = filename.strip().lower()
     if fmt in VISUALISATION_FORMATS or lowered.endswith((".xdmf", ".vtkhdf", ".vtx")):
@@ -5728,6 +5978,121 @@ def _sanitize_var(name: str, fallback: str) -> str:
     return fallback
 
 
+def _parse_constant_vector_literal(expr: Any) -> list[float] | None:
+    """Parse a constant numeric vector literal (``[0.001, 0.0]``).
+
+    FESTIM's ``VelocityField`` accepts a ``fem.Function`` or a ``callable(t)``
+    that returns one, not a bare vector. The generators turn a literal vector
+    into a function on the problem mesh; any other expression stays with the
+    author.
+    """
+    if not isinstance(expr, str):
+        return None
+    text = expr.strip()
+    if not (text.startswith("[") and text.endswith("]")):
+        return None
+    components = [part.strip() for part in text[1:-1].split(",")]
+    if len(components) < 2 or len(components) > 3 or any(not part for part in components):
+        return None
+    try:
+        values = [float(part) for part in components]
+    except ValueError:
+        return None
+    return values if all(math.isfinite(value) for value in values) else None
+
+
+_CONSTANT_VELOCITY_HELPER = "_festim_constant_velocity"
+
+
+def _constant_velocity_helper_lines() -> list[str]:
+    """Emit the shared constant-vector velocity helper (once per script)."""
+    return [
+        "# Constant vector velocity: build the fem.Function on the problem mesh",
+        f"def {_CONSTANT_VELOCITY_HELPER}(dx_mesh, values):",
+        "    import basix",
+        "    import dolfinx.fem",
+        "    import numpy as np",
+        '    element = basix.ufl.element("Lagrange", dx_mesh.topology.cell_name(), 1, shape=(dx_mesh.geometry.dim,))',
+        "    space = dolfinx.fem.functionspace(dx_mesh, element)",
+        "    velocity = dolfinx.fem.Function(space)",
+        "    velocity.interpolate(lambda x: np.array([",
+        "        np.full(x.shape[1], value, dtype=x.dtype) for value in values",
+        "    ]))",
+        "    return velocity",
+    ]
+
+
+def _velocity_checkpoint_helper_lines() -> list[str]:
+    """Emit the uploaded-vector-velocity checkpoint reader (once per script)."""
+    return [
+        "# Uploaded vector velocity checkpoint: read on the model mesh",
+        "def _festim_velocity_from_checkpoint(mesh, filename, name, timestamp, family, order, backend):",
+        "    import io4dolfinx",
+        "    import basix.ufl",
+        "    import dolfinx.fem",
+        "    element = basix.ufl.element(family, mesh.topology.cell_name(), order, shape=(mesh.geometry.dim,))",
+        "    space = dolfinx.fem.functionspace(mesh, element)",
+        "    velocity = dolfinx.fem.Function(space)",
+        "    io4dolfinx.read_function(filename, velocity, time=timestamp, name=name, backend=backend)",
+        "    return velocity",
+    ]
+
+
+def _uses_velocity_checkpoint(state: dict[str, Any]) -> bool:
+    """Return True when an advection term uploads a fem.Function velocity checkpoint."""
+    entries = _entries(state, "driftTerms", "drift_terms", "drift") + _entries(
+        state, "advectionTerms", "advection_terms", "advection"
+    )
+    for entry in entries:
+        kind = str(_entry_get(entry, "kind", "type", "class") or "").lower()
+        if "advection" not in kind:
+            continue
+        velocity = _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
+        if not isinstance(velocity, dict):
+            continue
+        kind_value = str(_entry_get(velocity, "kind", "type", "source") or "").lower()
+        if kind_value not in ("fem-function", "femfunction"):
+            continue
+        checkpoint = _entry_get(velocity, "checkpoint")
+        if isinstance(checkpoint, dict):
+            filename = _entry_get(checkpoint, "filename", "file")
+            if isinstance(filename, str) and filename.strip():
+                return True
+        filename = _entry_get(velocity, "filename", "file", "path")
+        if isinstance(filename, str) and filename.strip():
+            return True
+    return False
+
+
+def _spatial_velocity_components(velocity: Any) -> list[str] | None:
+    """Components of a spatial velocity descriptor (None when it is not an expression)."""
+    if not isinstance(velocity, dict):
+        return None
+    kind_value = str(_entry_get(velocity, "kind", "type", "source") or "").lower()
+    if kind_value != "expression":
+        return None
+    raw_components = _entry_get(velocity, "components")
+    return [
+        component.strip()
+        for component in (raw_components if isinstance(raw_components, list) else [])
+        if isinstance(component, str) and component.strip()
+    ]
+
+
+def _uses_spatial_velocity(state: dict[str, Any]) -> bool:
+    """Return True when an advection term authors a static spatial expression."""
+    entries = _entries(state, "driftTerms", "drift_terms", "drift") + _entries(
+        state, "advectionTerms", "advection_terms", "advection"
+    )
+    for entry in entries:
+        velocity = _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
+        if isinstance(velocity, dict):
+            kind_value = str(_entry_get(velocity, "kind", "type", "source") or "").lower()
+            if kind_value == "expression":
+                return True
+    return False
+
+
 def _value_to_python(value: Any, default_args: str = "t") -> str:
     if _is_number(value):
         return repr(value)
@@ -5811,6 +6176,31 @@ def _settings_of(state: dict[str, Any]) -> dict[str, Any]:
     return settings if isinstance(settings, dict) else {}
 
 
+def _heat_settings_of(state: dict[str, Any]) -> dict[str, Any]:
+    """Return the heat problem's settings, falling back to the project settings.
+
+    Matches the TypeScript generator's ``heatProblem[0].settings`` preference.
+    When the heat entry has no nested ``settings`` (for example a case authored
+    through the Temperature & Heat tab), merge its entry-level ``transient`` and
+    ``finalTime`` over the project settings so those edits are not ignored.
+    """
+    entries = _heat_entries(state)
+    if entries:
+        entry = entries[0]
+        settings = _entry_get(entry, "settings")
+        if isinstance(settings, dict):
+            return settings
+        fallback = dict(_settings_of(state))
+        transient = _entry_get(entry, "transient")
+        if isinstance(transient, bool):
+            fallback["transient"] = transient
+        final_time = _entry_get(entry, "finalTime", "final_time")
+        if _is_number(final_time):
+            fallback["finalTime"] = final_time
+        return fallback
+    return _settings_of(state)
+
+
 def _locator_code(locator: dict[str, Any]) -> str:
     kind_raw = _entry_get(locator, "kind", "type", "predicate")
     kind = str(kind_raw).lower() if kind_raw is not None else ""
@@ -5852,6 +6242,141 @@ def _export_times(entry: Any) -> list[float]:
     return sorted(values)  # type: ignore[type-var]
 
 
+def _export_times_text(entry: Any) -> str:
+    """Render the authored export times keyword (empty when every step)."""
+    export_times = _export_times(entry)
+    return f", times={export_times!r}" if export_times else ""
+
+
+def _checkpoint_backend_text(entry: Any, fmt_text: str | None) -> str:
+    """Render the inferred checkpoint backend keyword when the format is checkpoint."""
+    if fmt_text != "checkpoint":
+        return ""
+    filename = _entry_get(entry, "filename", "file")
+    inferred = _infer_checkpoint_backend(str(filename)) if isinstance(filename, str) else None
+    backend_value = inferred or "adios2"
+    return f", backend={backend_value!r}"
+
+
+def _temperature_export_code(entry: Any) -> str:
+    """Render a ``TemperatureExport`` constructor (heat and hydrogen paths)."""
+    filename = _entry_get(entry, "filename", "file")
+    fmt_raw = _entry_get(entry, "format", "fileFormat", "file_format")
+    fmt_text = str(fmt_raw).lower() if isinstance(fmt_raw, str) and fmt_raw else "vtkhdf"
+    fname = str(filename) if isinstance(filename, str) and filename else "temperature.vtkhdf"
+    return (
+        f"F.TemperatureExport(filename={fname!r}, format={fmt_text!r}"
+        f"{_export_times_text(entry)}{_checkpoint_backend_text(entry, fmt_text)})"
+    )
+
+
+def _custom_field_export_code(entry: Any, volume_var: str) -> str:
+    """Render a ``CustomFieldExport`` constructor (heat and hydrogen paths)."""
+    filename = _entry_get(entry, "filename", "file")
+    fname = str(filename) if isinstance(filename, str) and filename else "custom_field.vtkhdf"
+    expr_raw = _entry_get(entry, "expr", "expression", "code")
+    if isinstance(expr_raw, dict):
+        expr_code = _value_to_python(expr_raw, default_args="x")
+    elif isinstance(expr_raw, str) and expr_raw.strip():
+        expr_code = expr_raw.strip()
+    else:
+        expr_code = "lambda x: x[0]"
+    fmt_raw = _entry_get(entry, "format", "fileFormat", "file_format")
+    fmt_text = str(fmt_raw).lower() if isinstance(fmt_raw, str) and fmt_raw else None
+    format_text = f", format={fmt_text!r}" if fmt_text is not None else ""
+    subdomain_id = _entry_get(entry, "subdomainId", "volumeId")
+    export_subdomain_text = (
+        f", subdomain={volume_var}"
+        if isinstance(subdomain_id, int) and not isinstance(subdomain_id, bool)
+        else ""
+    )
+    return (
+        f"F.CustomFieldExport(filename={fname!r}, expression={expr_code}"
+        f"{format_text}{export_subdomain_text}{_export_times_text(entry)}"
+        f"{_checkpoint_backend_text(entry, fmt_text)})"
+    )
+
+
+def _stepsize_expression(settings: dict[str, Any], exports: list[Any]) -> str | None:
+    """Render the ``F.Stepsize`` constructor for a settings dict, if authored."""
+    stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
+    if stepsize is None:
+        return None
+    if _is_number(stepsize):
+        return f"F.Stepsize(initial_value={stepsize!r})"
+    if not isinstance(stepsize, dict):
+        return None
+    initial = _entry_get(stepsize, "initialValue", "initial_value", "initial", "value")
+    if not _is_number(initial):
+        return None
+    step_args = [f"initial_value={initial!r}"]
+    growth = _entry_get(stepsize, "growthFactor", "growth_factor")
+    if _is_number(growth):
+        step_args.append(f"growth_factor={growth!r}")
+    cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
+    if _is_number(cutback):
+        step_args.append(f"cutback_factor={cutback!r}")
+    target = _entry_get(stepsize, "targetNbIterations", "target_nb_iterations")
+    if isinstance(target, int) and not isinstance(target, bool):
+        step_args.append(f"target_nb_iterations={target!r}")
+    max_stepsize = _entry_get(stepsize, "maxStepsize", "max_stepsize")
+    if max_stepsize is not None:
+        step_args.append(f"max_stepsize={_value_to_python(max_stepsize, default_args='t')}")
+    milestones = _stepsize_milestones(settings, exports)
+    if milestones:
+        step_args.append(f"milestones={milestones!r}")
+    milestone = _entry_get(stepsize, "milestoneTolerance", "milestone_tolerance")
+    if _is_number(milestone):
+        step_args.append(f"milestone_tolerance={float(milestone)!r}")
+    return f"F.Stepsize({', '.join(step_args)})"
+
+
+def _heat_settings_lines(settings: dict[str, Any], exports: list[Any]) -> list[str]:
+    """Render the standalone heat settings (degree-1, heat problem settings)."""
+    atol_text = _tolerance_to_python(settings.get("atol"), "10000000000.0")
+    rtol_text = _tolerance_to_python(settings.get("rtol"), "1e-10")
+    max_it = _entry_get(settings, "maxIterations", "max_iterations")
+    if not isinstance(max_it, int) or isinstance(max_it, bool):
+        max_it = 30
+    transient = bool(settings.get("transient", False))
+    final_time = settings.get("finalTime", settings.get("final_time"))
+    final_part = f", final_time={final_time!r}" if transient and _is_number(final_time) else ""
+    convergence = _entry_get(settings, "convergenceCriterion", "convergence_criterion")
+    convergence_text = (
+        f", convergence_criterion={str(convergence)!r}" if isinstance(convergence, str) else ""
+    )
+    export_time_atol = _entry_get(settings, "exportTimeAtol", "export_time_atol")
+    if not (
+        _is_number(export_time_atol)
+        and math.isfinite(float(export_time_atol))  # type: ignore[arg-type]
+        and float(export_time_atol) >= 0  # type: ignore[arg-type]
+    ):
+        export_time_atol = 0.0
+    export_time_rtol = _entry_get(settings, "exportTimeRtol", "export_time_rtol")
+    if not (
+        _is_number(export_time_rtol)
+        and math.isfinite(float(export_time_rtol))  # type: ignore[arg-type]
+        and float(export_time_rtol) >= 0  # type: ignore[arg-type]
+    ):
+        export_time_rtol = 1e-5
+    export_times_parts: list[str] = []
+    if float(export_time_atol) != 0.0:  # type: ignore[arg-type]
+        export_times_parts.append(f"export_time_atol={float(export_time_atol)!r}")  # type: ignore[arg-type]
+    if float(export_time_rtol) != 1e-5:  # type: ignore[arg-type]
+        export_times_parts.append(f"export_time_rtol={float(export_time_rtol)!r}")  # type: ignore[arg-type]
+    export_times_text = f", {', '.join(export_times_parts)}" if export_times_parts else ""
+    lines = [
+        "heat_settings = F.Settings("
+        f"atol={atol_text}, rtol={rtol_text}, max_iterations={max_it}, "
+        f"transient={transient!r}{final_part}, element_degree=1"
+        f"{convergence_text}{export_times_text})"
+    ]
+    stepsize = _stepsize_expression(settings, exports)
+    if stepsize is not None:
+        lines.append(f"heat_settings.stepsize = {stepsize}")
+    return lines
+
+
 def _read_function_code(
     filename: str,
     name: str,
@@ -5876,12 +6401,52 @@ def _read_function_code(
     return "F.read_function_from_file(" + ", ".join(parts) + ")"
 
 
+def _state_uses_ufl(state: dict[str, Any]) -> bool:
+    """Return True when any authored expression references ``ufl``."""
+
+    def visit(value: Any) -> bool:
+        if isinstance(value, str):
+            return "ufl." in value
+        if isinstance(value, dict):
+            return any(visit(key) or visit(item) for key, item in value.items())
+        if isinstance(value, (list, tuple)):
+            return any(visit(item) for item in value)
+        return False
+
+    return visit(state)
+
+
+def _is_heat_handoff(state: dict[str, Any]) -> bool:
+    """Return True when the hydrogen problem takes T from a steady heat handoff."""
+    entries = _entries(state, "temperature")
+    if not entries:
+        return False
+    kind = str(_entry_get(entries[0], "kind", "type", "class") or "").lower()
+    return kind in ("heat-handoff", "heat_handoff", "handoff")
+
+
+def _is_heat_only(state: dict[str, Any]) -> bool:
+    """Return True when the case solves only a standalone heat problem.
+
+    Mirrors the TypeScript ``isHeatOnlyProject`` predicate: a heat problem is
+    authored, no hydrogen species are defined, and no coupled heat + hydrogen
+    problem exists. A hydrogen case without species is therefore not heat-only.
+    """
+    return (
+        bool(_heat_entries(state))
+        and not _entries(state, "species")
+        and not _coupled_entries(state)
+    )
+
+
 def _temperature_code(state: dict[str, Any]) -> str:
     entries = _entries(state, "temperature")
     if not entries:
         return "500"
     entry = entries[0]
     kind_raw = _entry_get(entry, "kind", "type", "class")
+    if str(kind_raw).lower() in ("heat-handoff", "heat_handoff", "handoff"):
+        return "heat_model.u"
     if str(kind_raw).lower() == "checkpoint":
         filename = _entry_get(entry, "file", "filename", default="")
         name = _entry_get(entry, "checkpointName", "checkpoint_name", default="f") or "f"
@@ -5943,6 +6508,8 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     discontinuous = _is_discontinuous_intent(state)
     mesh_kind_raw = _entry_get(meshes[0], "kind", "type", "class") if meshes else None
     mesh_kind = str(mesh_kind_raw).lower() if mesh_kind_raw is not None else "mesh1d"
+    heat_handoff = _is_heat_handoff(state) and bool(heat_entries)
+    heat_only = _is_heat_only(state)
 
     lines: list[str] = []
     if include_shebang:
@@ -5953,10 +6520,22 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         lines.append(f"# Project: {project_name}")
         lines.append("")
     lines.append("import festim as F")
-    if any(_locator_of(entry) is not None for entry in [*volumes, *surfaces]) or any(
-        isinstance(entry, dict) and entry.get("dim") is not None for entry in [*volumes, *surfaces]
+    if _state_uses_ufl(state):
+        lines.append("import ufl")
+    if (
+        any(_locator_of(entry) is not None for entry in [*volumes, *surfaces])
+        or any(
+            isinstance(entry, dict) and entry.get("dim") is not None
+            for entry in [*volumes, *surfaces]
+        )
+        or _uses_spatial_velocity(state)
     ):
         lines.append("import numpy as np")
+    if _uses_spatial_velocity(state):
+        lines.append("import basix")
+        lines.append("import dolfinx.fem")
+    if heat_handoff:
+        lines.append("from heat_model import heat_model")
     lines.append("")
 
     is_empty = not meshes and not volumes and not surfaces and not materials
@@ -5975,6 +6554,11 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             "modelPy": "\n".join(lines),
             "message": "Generated empty-case model script",
         }
+
+    # Mesh, subdomains, and materials are shared with the standalone heat
+    # script; keep their generated lines so the heat model never re-slices the
+    # hydrogen text (which may suppress section comments).
+    shared_body_start = len(lines)
 
     # Mesh
     if include_comments:
@@ -6130,13 +6714,24 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         thermal_cond = _entry_get(entry, *_THERMAL_CONDUCTIVITY_ALIASES)
         density = _entry_get(entry, *_DENSITY_ALIASES)
         heat_cap = _entry_get(entry, *_HEAT_CAPACITY_ALIASES)
+        d0_value = _material_field(entry, *_D0_ALIASES)
+        ed_value = _material_field(entry, *_ED_ALIASES)
+        # FESTIM requires both diffusion arguments even when only the heat
+        # problem solves on this material; the heat-only path supplies the
+        # neutral zero placeholder.
+        d0_part = (
+            f"D_0={_material_value_to_python(d0_value)}"
+            if d0_value is not None
+            else ("D_0=0.0" if heat_only else None)
+        )
+        ed_part = (
+            f"E_D={_material_value_to_python(ed_value)}"
+            if ed_value is not None
+            else ("E_D=0.0" if heat_only else None)
+        )
         parts = [
-            f"D_0={_material_value_to_python(_material_field(entry, *_D0_ALIASES))}"
-            if _material_field(entry, *_D0_ALIASES) is not None
-            else None,
-            f"E_D={_material_value_to_python(_material_field(entry, *_ED_ALIASES))}"
-            if _material_field(entry, *_ED_ALIASES) is not None
-            else None,
+            d0_part,
+            ed_part,
             f"K_S_0={_material_value_to_python(_material_field(entry, *_KS0_ALIASES))}"
             if _material_field(entry, *_KS0_ALIASES) is not None
             else None,
@@ -6177,6 +6772,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             if mat_var is not None:
                 lines.append(f"{volume_vars[idx][1]}.material = {mat_var}")
     lines.append("")
+    shared_body = list(lines[shared_body_start:])
 
     # Species
     if include_comments:
@@ -6215,29 +6811,84 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     lines.append("")
     # Gas species are defined early so boundary conditions can reference them.
     gas_species_vars: dict[str, str] = {}
+    gas_species_vars_by_id: dict[int, str] = {}
+    defined_gas_names: set[str] = set()
+    defined_gas_ids: set[int] = set()
+
+    def _define_gas_species(
+        gas_name: str,
+        raw_gas_id: Any,
+        initial_pressure: Any,
+        fallback_idx: int,
+    ) -> None:
+        """Emit one GasSpecies once and register both reference maps."""
+        if isinstance(raw_gas_id, int) and not isinstance(raw_gas_id, bool):
+            gas_var = f"gas_species_{raw_gas_id}"
+        else:
+            gas_var = _sanitize_var(gas_name, f"gas_{fallback_idx}")
+        if _is_number(initial_pressure):
+            lines.append(
+                f"{gas_var} = F.GasSpecies(name={gas_name!r}, "
+                f"initial_pressure={initial_pressure!r})"
+            )
+        else:
+            lines.append(f"{gas_var} = F.GasSpecies(name={gas_name!r})")
+        gas_species_vars[gas_name] = gas_var
+        defined_gas_names.add(gas_name)
+        if isinstance(raw_gas_id, int) and not isinstance(raw_gas_id, bool):
+            gas_species_vars_by_id[raw_gas_id] = gas_var
+            defined_gas_ids.add(raw_gas_id)
+
     if enclosure_entries and include_comments:
         lines.append("# Gas species")
-    for _gidx, _enc in enumerate(enclosure_entries):
-        for gas in _enclosure_species_list(_enc):
-            if isinstance(gas, str) and gas.strip():
-                gas_name = gas.strip()
-                gas_var = _sanitize_var(gas_name, f"gas_{_gidx}")
-                lines.append(f"{gas_var} = F.GasSpecies(name={gas_name!r})")
-                gas_species_vars[gas_name] = gas_var
-            elif isinstance(gas, dict):
-                gas_name = str(_entry_get(gas, "name", default=f"H2_{_gidx}"))
-                gas_var = _sanitize_var(gas_name, f"gas_{_gidx}")
-                initial_pressure = _entry_get(
+    if enclosure_entries:
+        # Top-level gas species are the target of enclosure.speciesIds; define
+        # them first so both reference styles share one variable.
+        for _gidx, gas in enumerate(_top_level_gas_species(state)):
+            _define_gas_species(
+                str(_entry_get(gas, "name", default=f"H2_{_gidx}")),
+                _entry_get(gas, "id"),
+                _entry_get(
                     gas, "initialPressure", "initial_pressure", "pressure0", "P0", "pressure"
-                )
-                if _is_number(initial_pressure):
-                    lines.append(
-                        f"{gas_var} = F.GasSpecies(name={gas_name!r}, "
-                        f"initial_pressure={initial_pressure!r})"
+                ),
+                _gidx,
+            )
+        for _gidx, _enc in enumerate(enclosure_entries):
+            for gas in _enclosure_species_list(_enc):
+                if isinstance(gas, bool):
+                    continue
+                if isinstance(gas, int):
+                    # A speciesIds reference; the top-level entry defined it above.
+                    continue
+                if isinstance(gas, str) and gas.strip():
+                    gas_name = gas.strip()
+                    if gas_name in defined_gas_names:
+                        continue
+                    _define_gas_species(gas_name, None, None, _gidx)
+                elif isinstance(gas, dict):
+                    gas_name = str(_entry_get(gas, "name", default=f"H2_{_gidx}"))
+                    raw_gas_id = _entry_get(gas, "id")
+                    if gas_name in defined_gas_names:
+                        continue
+                    if (
+                        isinstance(raw_gas_id, int)
+                        and not isinstance(raw_gas_id, bool)
+                        and raw_gas_id in defined_gas_ids
+                    ):
+                        continue
+                    _define_gas_species(
+                        gas_name,
+                        raw_gas_id,
+                        _entry_get(
+                            gas,
+                            "initialPressure",
+                            "initial_pressure",
+                            "pressure0",
+                            "P0",
+                            "pressure",
+                        ),
+                        _gidx,
                     )
-                else:
-                    lines.append(f"{gas_var} = F.GasSpecies(name={gas_name!r})")
-                gas_species_vars[gas_name] = gas_var
     if enclosure_entries:
         lines.append("")
 
@@ -6425,6 +7076,10 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     for entry in sources:
         kind_raw = _entry_get(entry, "kind", "type", "class")
         kind = str(kind_raw).lower() if kind_raw is not None else "particle"
+        # HeatSource belongs to HeatTransferProblem; the hydrogen problem only
+        # accepts ParticleSource entries (the heat model emits its own list).
+        if "heat" in kind:
+            continue
         vol_ref = _entry_get(entry, "volumeId", "volume_id", "volume", "subdomainId")
         # volume may be a nested dict or id; resolve via id if possible
         if isinstance(vol_ref, dict):
@@ -6538,6 +7193,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     bc_lines: list[str] = []
 
     def _pressure_code_for(value: Any) -> str:
+        resolved = _gas_species_var_from_reference(value, gas_species_vars, gas_species_vars_by_id)
+        if resolved is not None:
+            return resolved
         gas_name = _bc_gas_species_name(
             {"pressure": value, "gasPressure": value}, set(gas_species_vars.keys())
         )
@@ -6556,6 +7214,9 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     for entry in boundaries:
         kind_raw = _entry_get(entry, "kind", "type", "class")
         kind = str(kind_raw).lower().replace("_", "-") if kind_raw is not None else ""
+        # Heat-transfer boundary conditions belong to heat_model.py, not the hydrogen problem.
+        if "heat-flux" in kind or "heatflux" in kind or "temperature" in kind:
+            continue
         surf_ref = _entry_get(entry, "surfaceId", "subdomainId", "subdomain_id", "subdomain")
         if isinstance(surf_ref, dict):
             surf_ref = _entry_get(surf_ref, "id")
@@ -6655,7 +7316,21 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     if include_comments:
         lines.append("# Drift terms")
     drift_lines: list[str] = []
-    for entry in drift_entries:
+    spatial_velocity_lines: list[str] = []
+    constant_velocity_used = False
+    constant_velocity_mesh = f"{mesh_var or 'mesh'}.mesh"
+    if _uses_velocity_checkpoint(state):
+        lines.extend(_velocity_checkpoint_helper_lines())
+        lines.append("")
+    expression_velocity_count = sum(
+        1
+        for entry in drift_entries
+        if _spatial_velocity_components(
+            _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
+        )
+        is not None
+    )
+    for entry_index, entry in enumerate(drift_entries):
         kind_raw = _entry_get(entry, "kind", "type", "class")
         kind = (
             str(kind_raw).lower().replace("-", "").replace("_", "") if kind_raw is not None else ""
@@ -6696,17 +7371,106 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             )
         elif "advection" in kind:
             velocity = _entry_get(entry, "velocity", "velocityField", "velocity_field", "vel")
-            if isinstance(velocity, dict) and _looks_like_callable_descriptor(velocity):
-                velocity_code = _value_to_python(velocity, default_args="t")
-            elif isinstance(velocity, dict):
-                kind_value = _entry_get(velocity, "kind", "type", "source")
-                if kind_value is not None and "fem" in str(kind_value).lower():
-                    filename = str(_entry_get(velocity, "filename", "file") or "upload")
+            velocity_kind_value = (
+                str(_entry_get(velocity, "kind", "type", "source") or "").lower()
+                if isinstance(velocity, dict)
+                else ""
+            )
+            if isinstance(velocity, dict) and velocity_kind_value == "expression":
+                raw_components = _entry_get(velocity, "components")
+                components = [
+                    component.strip()
+                    for component in (raw_components if isinstance(raw_components, list) else [])
+                    if isinstance(component, str) and component.strip()
+                ]
+                if not components:
+                    velocity_code = "None  # missing spatial velocity components"
+                else:
+                    velocity_var = (
+                        "velocity" if expression_velocity_count <= 1 else f"velocity_{entry_index}"
+                    )
+                    velocity_space_var = (
+                        "velocity_space"
+                        if expression_velocity_count <= 1
+                        else f"velocity_space_{entry_index}"
+                    )
+                    spatial_velocity_lines.append("# Spatial velocity expression")
+                    spatial_velocity_lines.append(
+                        f"{velocity_space_var} = dolfinx.fem.functionspace({constant_velocity_mesh}, "
+                        f'basix.ufl.element("Lagrange", {constant_velocity_mesh}.topology.cell_name(), 2, '
+                        f"shape=({constant_velocity_mesh}.geometry.dim,)))"
+                    )
+                    spatial_velocity_lines.append(
+                        f"{velocity_var} = dolfinx.fem.Function({velocity_space_var})"
+                    )
+                    spatial_velocity_lines.append(
+                        "# Broadcast each component so constant entries (0.0) match the coordinate shape"
+                    )
+                    spatial_velocity_lines.append(
+                        f"{velocity_var}.interpolate(lambda x: np.array([np.broadcast_to(component, "
+                        f"x.shape[1]) for component in ({', '.join(components)})]))"
+                    )
+                    velocity_code = velocity_var
+            elif (
+                isinstance(velocity, dict)
+                and velocity_kind_value not in ("fem-function", "femfunction")
+                and _looks_like_callable_descriptor(velocity)
+            ):
+                vector_values = _parse_constant_vector_literal(_descriptor_expression(velocity))
+                if vector_values is not None:
+                    constant_velocity_used = True
                     velocity_code = (
-                        f"None  # fem.Function velocity from {filename}; assign the function here"
+                        f"lambda t: {_CONSTANT_VELOCITY_HELPER}("
+                        f"{constant_velocity_mesh}, {vector_values!r})"
                     )
                 else:
                     velocity_code = _value_to_python(velocity, default_args="t")
+            elif isinstance(velocity, dict):
+                kind_value = _entry_get(velocity, "kind", "type", "source")
+                if kind_value is not None and "fem" in str(kind_value).lower():
+                    checkpoint = _entry_get(velocity, "checkpoint")
+                    filename = str(_entry_get(velocity, "filename", "file") or "").strip()
+                    if not isinstance(checkpoint, dict) and filename:
+                        checkpoint = {"filename": filename, "name": "velocity", "timestamp": 0}
+                    if isinstance(checkpoint, dict):
+                        checkpoint_filename = str(
+                            _entry_get(checkpoint, "filename", "file") or filename
+                        ).strip()
+                        if checkpoint_filename:
+                            timestamp = _entry_get(checkpoint, "timestamp", default=0)
+                            timestamp_value = float(timestamp) if _is_number(timestamp) else 0.0
+                            family = _entry_get(checkpoint, "family")
+                            if not isinstance(family, str) or not family.strip():
+                                family = "P"
+                            order = _entry_get(checkpoint, "order")
+                            if not isinstance(order, int) or isinstance(order, bool):
+                                order = 1
+                            backend = _entry_get(checkpoint, "backend")
+                            if not isinstance(backend, str) or not backend:
+                                backend = _infer_checkpoint_backend(checkpoint_filename) or "h5py"
+                            velocity_code = (
+                                f"_festim_velocity_from_checkpoint({constant_velocity_mesh}, "
+                                f"{checkpoint_filename!r}, "
+                                f"{str(_entry_get(checkpoint, 'name', default='velocity') or 'velocity')!r}, "
+                                f"{timestamp_value!r}, {family!r}, {order}, {backend!r})"
+                            )
+                        else:
+                            velocity_code = "None  # missing velocity checkpoint file"
+                    else:
+                        velocity_code = (
+                            f"None  # fem.Function velocity from {filename or 'upload'}; "
+                            "add a checkpoint file"
+                        )
+                else:
+                    vector_values = _parse_constant_vector_literal(_descriptor_expression(velocity))
+                    if vector_values is not None:
+                        constant_velocity_used = True
+                        velocity_code = (
+                            f"lambda t: {_CONSTANT_VELOCITY_HELPER}("
+                            f"{constant_velocity_mesh}, {vector_values!r})"
+                        )
+                    else:
+                        velocity_code = _value_to_python(velocity, default_args="t")
             elif velocity is not None:
                 velocity_code = _value_to_python(velocity)
             else:
@@ -6716,6 +7480,12 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             )
         else:
             drift_lines.append(f"# Unknown drift kind {kind_raw!r} skipped")
+    if constant_velocity_used:
+        lines.extend(_constant_velocity_helper_lines())
+        lines.append("")
+    if spatial_velocity_lines:
+        lines.extend(spatial_velocity_lines)
+        lines.append("")
     if drift_lines:
         lines.append("drift_terms = [" + ", ".join(drift_lines) + "]")
     else:
@@ -6787,9 +7557,22 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         species_list = _enclosure_species_list(entry)
         species_vars_list: list[str] = []
         for gas in species_list:
-            if isinstance(gas, str) and gas.strip():
+            if isinstance(gas, bool):
+                continue
+            if isinstance(gas, int):
+                # speciesIds reference to a top-level gas species.
+                species_vars_list.append(gas_species_vars_by_id.get(gas, f"gas_species_{gas}"))
+            elif isinstance(gas, str) and gas.strip():
                 species_vars_list.append(gas_species_vars.get(gas.strip(), f"gas_{_idx}"))
             elif isinstance(gas, dict):
+                raw_gas_id = _entry_get(gas, "id")
+                if (
+                    isinstance(raw_gas_id, int)
+                    and not isinstance(raw_gas_id, bool)
+                    and raw_gas_id in gas_species_vars_by_id
+                ):
+                    species_vars_list.append(gas_species_vars_by_id[raw_gas_id])
+                    continue
                 gas_name = str(_entry_get(gas, "name", default=""))
                 species_vars_list.append(gas_species_vars.get(gas_name, f"gas_{_idx}"))
         species_text = "[" + ", ".join(species_vars_list) + "]"
@@ -6871,16 +7654,21 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             if isinstance(enclosure_name, str) and enclosure_name
             else ""
         )
+        gas_constant = _entry_get(entry, *_GAS_CONSTANT_ALIASES)
+        gas_constant_text = (
+            "F.R" if isinstance(gas_constant, str) and gas_constant.strip() == "R" else "F.k_B_SI"
+        )
         if surfaces_text != "None":
             enclosure_lines.append(
                 f"F.Enclosure(volume={volume_code}, species={species_text}, "
                 f"temperature={temp_code}, surfaces={surfaces_text}, "
-                f"openings={openings_text}{name_text})"
+                f"openings={openings_text}, gas_constant={gas_constant_text}{name_text})"
             )
         else:
             enclosure_lines.append(
                 f"F.Enclosure(volume={volume_code}, species={species_text}, "
-                f"temperature={temp_code}, openings={openings_text}{name_text})"
+                f"temperature={temp_code}, openings={openings_text}, "
+                f"gas_constant={gas_constant_text}{name_text})"
             )
     if enclosure_lines:
         lines.append("enclosures = [" + ", ".join(enclosure_lines) + "]")
@@ -7109,14 +7897,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                 f"format='vtkhdf'{subdomain_text}{times_text})"
             )
         elif kind == "temperatureexport":
-            fname = (
-                str(filename) if isinstance(filename, str) and filename else "temperature.vtkhdf"
-            )
-            export_lines.append(
-                f"F.TemperatureExport(filename={fname!r}, format={fmt_text!r}{times_text}{checkpoint_backend_text})"
-                if fmt_text is not None
-                else f"F.TemperatureExport(filename={fname!r}{times_text})"
-            )
+            export_lines.append(_temperature_export_code(entry))
         elif kind in ("customquantity", "custom"):
             fname = str(filename) if isinstance(filename, str) and filename else "custom.csv"
             expr_raw = _entry_get(entry, "expr", "expression", "code")
@@ -7137,30 +7918,19 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
                 f"filename={fname!r}{title_text})"
             )
         elif kind in ("customfieldexport", "customfield"):
-            fname = (
-                str(filename) if isinstance(filename, str) and filename else "custom_field.vtkhdf"
-            )
-            expr_raw = _entry_get(entry, "expr", "expression", "code")
-            if isinstance(expr_raw, dict):
-                expr_code = _value_to_python(expr_raw, default_args="x")
-            elif isinstance(expr_raw, str) and expr_raw.strip():
-                expr_code = expr_raw.strip()
-            else:
-                expr_code = "lambda x: x[0]"
-            format_text = f", format={fmt_text!r}" if fmt_text is not None else ""
-            export_lines.append(
-                f"F.CustomFieldExport(filename={fname!r}, expression={expr_code}"
-                f"{format_text}{export_subdomain_text}{times_text}{checkpoint_backend_text})"
-            )
+            export_lines.append(_custom_field_export_code(entry, volume_var))
         elif kind in ("gaspressure", "gaspressureexport"):
-            field_ref = _entry_get(entry, "field", "speciesId", "species", "gasSpecies")
             field_var = None
-            if isinstance(field_ref, str) and field_ref.strip() in gas_species_vars:
-                field_var = gas_species_vars[field_ref.strip()]
-            elif isinstance(field_ref, dict):
-                raw_name = _entry_get(field_ref, "name")
-                if isinstance(raw_name, str) and raw_name.strip() in gas_species_vars:
-                    field_var = gas_species_vars[raw_name.strip()]
+            for key in ("name", "field", "speciesId", "species", "gasSpecies", "gas_species"):
+                raw = _entry_get(entry, key)
+                if raw is None:
+                    continue
+                resolved = _gas_species_var_from_reference(
+                    raw, gas_species_vars, gas_species_vars_by_id
+                )
+                if resolved is not None:
+                    field_var = resolved
+                    break
             if field_var is None and gas_species_vars:
                 field_var = next(iter(gas_species_vars.values()))
             if field_var is None:
@@ -7251,32 +8021,17 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             heat_lines.append(f"# Project: {project_name}")
             heat_lines.append("")
         heat_lines.append("import festim as F")
+        if _state_uses_ufl(state):
+            heat_lines.append("import ufl")
+        if any(_locator_of(entry) is not None for entry in [*volumes, *surfaces]) or any(
+            isinstance(entry, dict) and entry.get("dim") is not None
+            for entry in [*volumes, *surfaces]
+        ):
+            heat_lines.append("import numpy as np")
         heat_lines.append("")
-        heat_lines.append("# Mesh (heat)")
-        heat_lines.extend(
-            line
-            for line in model_py.splitlines()
-            if line.startswith("mesh = F.Mesh") or line.startswith("# Mesh")
-        )
-        # Reuse subdomain/material definitions from the hydrogen script.
-        in_sub = False
-        in_mat = False
-        for line in model_py.splitlines():
-            if line == "# Subdomains":
-                in_sub = True
-                heat_lines.append(line)
-                continue
-            if line == "# Materials":
-                in_sub = False
-                in_mat = True
-                heat_lines.append(line)
-                continue
-            if line == "# Species":
-                in_sub = False
-                in_mat = False
-                break
-            if in_sub or in_mat:
-                heat_lines.append(line)
+        # Mesh, subdomains, and material binding are shared with the hydrogen
+        # script; the standalone heat script reuses the same definitions.
+        heat_lines.extend(shared_body)
         heat_lines.append("# Heat sources")
         heat_sources: list[str] = []
         for entry in sources:
@@ -7342,45 +8097,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             heat_lines.append("heat_initial_condition = None")
             heat_lines.append("")
         heat_lines.append("# Settings (heat)")
-        heat_lines.append(
-            "heat_settings = F.Settings("
-            f"atol={atol_text}, rtol={rtol_text}, max_iterations={max_it}, "
-            f"transient={transient!r}{final_part}, element_degree={degree}"
-            f"{export_times_text})"
-        )
-        stepsize = _entry_get(settings, "stepsize", "stepSize", "step_size")
-        if stepsize is not None:
-            if _is_number(stepsize):
-                heat_lines.append(
-                    f"heat_settings.stepsize = F.Stepsize(initial_value={stepsize!r})"
-                )
-            elif isinstance(stepsize, dict):
-                initial = _entry_get(stepsize, "initialValue", "initial_value", "initial", "value")
-                if _is_number(initial):
-                    step_args = [f"initial_value={initial!r}"]
-                    growth = _entry_get(stepsize, "growthFactor", "growth_factor")
-                    if _is_number(growth):
-                        step_args.append(f"growth_factor={growth!r}")
-                    cutback = _entry_get(stepsize, "cutbackFactor", "cutback_factor")
-                    if _is_number(cutback):
-                        step_args.append(f"cutback_factor={cutback!r}")
-                    target = _entry_get(stepsize, "targetNbIterations", "target_nb_iterations")
-                    if isinstance(target, int) and not isinstance(target, bool):
-                        step_args.append(f"target_nb_iterations={target!r}")
-                    max_stepsize = _entry_get(stepsize, "maxStepsize", "max_stepsize")
-                    if max_stepsize is not None:
-                        step_args.append(
-                            f"max_stepsize={_value_to_python(max_stepsize, default_args='t')}"
-                        )
-                    milestones = _stepsize_milestones(settings, exports)
-                    if milestones:
-                        step_args.append(f"milestones={milestones!r}")
-                    milestone = _entry_get(stepsize, "milestoneTolerance", "milestone_tolerance")
-                    if _is_number(milestone):
-                        step_args.append(f"milestone_tolerance={float(milestone)!r}")  # type: ignore[arg-type]
-                    heat_lines.append(
-                        f"heat_settings.stepsize = F.Stepsize({', '.join(step_args)})"
-                    )
+        heat_lines.extend(_heat_settings_lines(_heat_settings_of(state), exports))
         heat_lines.append("")
         heat_lines.append("# Heat problem")
         heat_lines.append(
@@ -7395,10 +8112,37 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             heat_lines.append("    initial_condition=heat_initial_condition,")
         heat_lines.append("    settings=heat_settings,")
         heat_lines.append(")")
+        heat_export_lines: list[str] = []
+        for entry in exports:
+            kind_raw = _entry_get(entry, "kind", "type", "class")
+            kind = str(kind_raw).lower().replace("-", "").replace("_", "") if kind_raw else ""
+            if kind == "temperatureexport":
+                heat_export_lines.append(_temperature_export_code(entry))
+            elif kind in ("customfieldexport", "customfield"):
+                volume_ref = _entry_get(entry, "volumeId", "volume", "subdomainId", "subdomain")
+                if isinstance(volume_ref, dict):
+                    volume_ref = _entry_get(volume_ref, "id")
+                heat_export_lines.append(
+                    _custom_field_export_code(entry, volume_var_for(volume_ref))
+                )
+        if heat_export_lines:
+            heat_lines.append("# Exports (heat)")
+            heat_lines.append("heat_exports = [" + ", ".join(heat_export_lines) + "]")
+            heat_lines.append("heat_model.exports = heat_exports")
+        else:
+            heat_lines.append("# No temperature or custom-field exports")
+        heat_lines.append("")
         heat_lines.append(f"heat_model.show_progress_bar = {show_progress_bar!r}")
         heat_lines.append("heat_model.initialise()")
         heat_lines.append("heat_model.run()")
         heat_lines.append("")
+        if _is_heat_only(state):
+            # The heat script is the primary runnable model; no hydrogen model
+            # is emitted and no separate heat_model.py is written.
+            result["modelPy"] = "\n".join(heat_lines)
+            result["files"] = ["model.py"]
+            result["message"] = "Generated heat-only model script"
+            return result
         result["heatModelPy"] = "\n".join(heat_lines)
         result["files"] = ["model.py", "heat_model.py"]
     # Coupled branch: sequential heat then hydrogen per step.
@@ -7519,6 +8263,30 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
             result["files"] = ["model.py", "heat_model.py", "coupled_model.py"]
         else:
             result["files"] = ["model.py", "coupled_model.py"]
+    if heat_handoff and not coupled_entries:
+        model_py = result.get("modelPy", "")
+        mesh_start = model_py.find("# Mesh\n")
+        subdomains_start = model_py.find("# Subdomains\n")
+        if mesh_start != -1 and subdomains_start > mesh_start:
+            model_py = (
+                model_py[:mesh_start]
+                + "# Mesh (shared with the steady heat solve)\n"
+                + "mesh = heat_model.mesh\n\n"
+                + model_py[subdomains_start:]
+            )
+        if "from heat_model import heat_model" not in model_py:
+            model_py = model_py.replace(
+                "import festim as F\n",
+                "import festim as F\nfrom heat_model import heat_model\n",
+                1,
+            )
+        if _state_uses_ufl(state) and "import ufl" not in model_py:
+            model_py = model_py.replace(
+                "import festim as F\n",
+                "import festim as F\nimport ufl\n",
+                1,
+            )
+        result["modelPy"] = model_py
     return result
 
 
@@ -7703,7 +8471,7 @@ def health_check(request: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG001
     import importlib.metadata as importlib_metadata
 
     required = ["festim", "dolfinx", "scifem", "io4dolfinx", "h5py", "tqdm"]
-    optional = ["meshio"]
+    optional = ["meshio", "scipy"]
     missing: list[str] = []
     versions: dict[str, str] = {}
     for name in [*required, *optional]:

@@ -211,6 +211,198 @@ export interface CancelJobRequest {
 }
 
 // ============================================================================
+// Fitting (inverse parameters)
+// ============================================================================
+
+/** Measurement axis for a fit. */
+export type FitCaseMode = 'time' | 'temperature';
+
+/** Error norm minimized by the fit. */
+export type FitObjective = 'mae' | 'rmse';
+
+/** One selected parameter with its initial value and search bounds. */
+export interface FitParameterRequest {
+    /** Allow-listed state path (`<collection>.<id>.<field>`). */
+    path: string;
+    /** Initial (and current) value. */
+    initial: number;
+    /** Lower bound (finite, within the parameter domain). */
+    min: number;
+    /** Upper bound (finite, within the parameter domain). */
+    max: number;
+    /** Whether the optimizer may vary this parameter; false keeps the current value. */
+    fit: boolean;
+}
+
+/** Optional fit window; time in seconds or temperature in kelvin depending on `mode`. */
+export interface FitWindow {
+    /** Inclusive lower bound. */
+    min: number;
+    /** Inclusive upper bound. */
+    max: number;
+}
+
+/** Request to fit case parameters to a measured CSV. */
+export interface FitCaseRequest {
+    /** Complete simulation state to fit (never mutated). */
+    state: FestimState;
+    /** Directory that owns the generated `fits/<timestamp>/` artifacts. */
+    outputDirectory: string;
+    /** Target export CSV file name (for example `left_flux.csv`). */
+    targetFilename: string;
+    /** Optional CSV column name when the export has more than one value column. */
+    targetColumn?: string;
+    /** Measured CSV text (`x,value` or `x,value,weight`, comma or semicolon). */
+    measuredCsv: string;
+    /** Measurement axis (`time` compares by t; `temperature` compares flux vs model T(t)). */
+    mode: FitCaseMode;
+    /** Error norm (default `rmse`). */
+    objective?: FitObjective;
+    /** Selected parameters and bounds. */
+    parameters: FitParameterRequest[];
+    /** Optional window over the measurement axis. */
+    window?: FitWindow;
+    /** Maximum forward evaluations (2-500; default 100). */
+    maxEvaluations?: number;
+    /** Absolute objective tolerance (defaults to 1e-6 of the initial objective). */
+    fatol?: number;
+    /** Normalized simplex tolerance (default 1e-3). */
+    xatol?: number;
+    /** Wall-clock budget in seconds (default 1800). */
+    maxSeconds?: number;
+    /** Python interpreter path (resolved through nuke-core when omitted). */
+    pythonCommand?: string;
+    /** Optional caller-chosen job id for progress polling and cancellation. */
+    jobId?: string;
+}
+
+/** One parameter row in a fit result. */
+export interface FitParameterResult {
+    /** Allow-listed state path. */
+    path: string;
+    /** Value before the fit. */
+    initial: number;
+    /** Current value when the fit started. */
+    current: number;
+    /** Best value (the current value for non-fitted rows). */
+    best: number;
+    /** Lower bound. */
+    min: number;
+    /** Upper bound. */
+    max: number;
+    /** Whether the parameter was fitted. */
+    fit: boolean;
+}
+
+/** One objective-history row. */
+export interface FitHistoryPoint {
+    /** 1-based evaluation number. */
+    iteration: number;
+    /** Objective value (large penalty for invalid vectors). */
+    objective: number;
+    /** Physical parameter values at this evaluation. */
+    parameters: Record<string, number>;
+}
+
+/** One plotted curve point (x is time or temperature depending on mode). */
+export interface FitCurvePoint {
+    /** Time (s) or temperature (K). */
+    x: number;
+    /** Export value. */
+    value: number;
+}
+
+/** Reference to the written fit artifacts. */
+export interface FitArtifacts {
+    /** Best predicted curve CSV. */
+    bestCsv?: string;
+    /** Best predicted curve CSV (alias of `bestCsv`). */
+    predictedCsv?: string;
+    /** Initial predicted curve CSV. */
+    initialCsv?: string;
+    /** Full/partial history JSON. */
+    historyJson?: string;
+    /** Portable Markdown report. */
+    report?: string;
+}
+
+/** Result of a bounded fit. */
+export interface FitCaseResult {
+    /** Whether a best-so-far result is available. */
+    success: boolean;
+    /** `converged`, `budget-exceeded`, `cancelled`, `stopped`, or `failed`. */
+    status?: 'converged' | 'budget-exceeded' | 'cancelled' | 'stopped' | 'failed';
+    /** Human-readable status/error message. */
+    message?: string;
+    /** Error message when the fit failed. */
+    error?: string;
+    /** Structured limitation (`missing-scipy`, `heat-handoff-temperature`, `cancelled`, ...). */
+    limitation?: string;
+    /** Parameter rows with best values. */
+    parameters?: FitParameterResult[];
+    /** Objective at the initial values. */
+    initialObjective?: number;
+    /** Best objective reached. */
+    bestObjective?: number;
+    /** Error norm used. */
+    objective?: FitObjective;
+    /** Measurement axis used. */
+    mode?: FitCaseMode;
+    /** Objective history (including penalty rows). */
+    history?: FitHistoryPoint[];
+    /** Measured curve used for the objective. */
+    measuredCurve?: FitCurvePoint[];
+    /** Model prediction at the initial parameters. */
+    initialCurve?: FitCurvePoint[];
+    /** Model prediction at the best parameters. */
+    bestCurve?: FitCurvePoint[];
+    /** X-axis label (`t (s)` or `T (K)`). */
+    xLabel?: string;
+    /** Artifact directory (machine path; display basenames in reports). */
+    artifactDirectory?: string;
+    /** Written artifact paths. */
+    artifacts?: FitArtifacts;
+    /** Portable report with basenames only. */
+    report?: string;
+    /** Non-fatal warnings (failed evaluations, budgets). */
+    warnings?: string[];
+    /** Wall-clock duration in seconds. */
+    elapsedSeconds?: number;
+    /** Backend job id used for progress and cancellation. */
+    jobId?: string;
+}
+
+/** Request the latest progress record for one fit job. */
+export interface FitCaseProgressRequest {
+    /** Job id from `FitCaseRequest.jobId` or the running result. */
+    jobId: string;
+}
+
+/** Latest streamed progress for a fit job. */
+export interface FitCaseProgress {
+    /** Backend job id. */
+    jobId: string;
+    /** `starting`, `running`, `finished`, `cancelled`, `failed`, or `unknown`. */
+    status: 'starting' | 'running' | 'finished' | 'cancelled' | 'failed' | 'unknown';
+    /** Completed forward evaluations. */
+    evaluation: number;
+    /** Evaluation budget. */
+    maxEvaluations: number;
+    /** Wall-clock seconds since the fit started. */
+    elapsedSeconds: number;
+    /** Best objective so far. */
+    bestObjective?: number;
+    /** Best physical parameter values so far. */
+    bestParameters?: Record<string, number>;
+    /** Latest objective-history row. */
+    latestHistory?: FitHistoryPoint;
+    /** Recent history rows (bounded). */
+    history?: FitHistoryPoint[];
+    /** Error message when the backend stopped the job. */
+    error?: string;
+}
+
+// ============================================================================
 // Health Check
 // ============================================================================
 
@@ -549,6 +741,202 @@ export interface OpenMcHandoffApplyResult {
 }
 
 // ============================================================================
+// h_transport_materials Material Library (optional)
+// ============================================================================
+
+/** Property kind exposed by the optional h_transport_materials database. */
+export type HtmPropertyKind = 'diffusivity' | 'solubility' | 'permeability';
+
+/**
+ * One upstream Arrhenius property entry normalized to app units.
+ *
+ * `preExp`/`actEnergy` always carry canonical values (`m^2/s`, `eV`,
+ * `m^-3 Pa^-0.5`/`m^-3 Pa^-1`, `m^-1 s^-1 Pa^-0.5`/`m^-1 s^-1 Pa^-1`);
+ * the upstream unit strings stay alongside for traceability.
+ */
+export interface HtmPropertyEntry {
+    /** Stable entry id within the installed database (`<kind>:<index>`). */
+    id: string;
+    /** Property kind. */
+    property: HtmPropertyKind;
+    /** Upstream material name (lower-case, as published). */
+    material: string;
+    /** Upstream citation key. */
+    source: string;
+    /** First-author key from the database. */
+    author?: string;
+    /** Publication year. */
+    year?: number | null;
+    /** Measured isotope (`H`, `D`, `T`) when the entry declares one. */
+    isotope?: string;
+    /** Solubility/permeability law inferred from the upstream units. */
+    law?: 'sievert' | 'henry' | null;
+    /** Pre-exponential factor in canonical app units. */
+    preExp?: number | null;
+    /** Activation energy in eV. */
+    actEnergy?: number | null;
+    /** Canonical app unit labels. */
+    units?: { preExp: string; actEnergy: string };
+    /** Original upstream unit strings. */
+    upstreamUnits?: { preExp: string; actEnergy: string };
+    /** Human-readable citation (authors, year, title, journal, DOI). */
+    citation: string;
+    /** DOI when the upstream bibliography carries one. */
+    doi?: string | null;
+    /** Measured temperature interval in kelvin, when published. */
+    temperatureRange?: number[] | null;
+}
+
+/** One material row in the browse list. */
+export interface HtmMaterialSummary {
+    /** Upstream material name. */
+    name: string;
+    /** Diffusivity entry count. */
+    diffusivities: number;
+    /** Solubility entry count. */
+    solubilities: number;
+    /** Permeability entry count. */
+    permeabilities: number;
+    /** Whether diffusivity and solubility entries exist for a complete material card. */
+    cardable: boolean;
+}
+
+/** Request to list/search upstream material names. */
+export interface HtmListRequest {
+    /** Case-insensitive name filter (`eurofer`, `tung`, ...). */
+    query?: string;
+    /** Maximum material rows (1-200; backend default 200). */
+    limit?: number;
+    /** Python interpreter path (resolved through nuke-core when omitted). */
+    pythonCommand?: string;
+}
+
+/** Result of listing upstream materials. */
+export interface HtmListResult {
+    /** Whether the catalog was read. */
+    success: boolean;
+    /** Upstream h_transport_materials version. */
+    version?: string;
+    /** Number of materials matching the query (before `limit`). */
+    total?: number;
+    /** Bounded material rows. */
+    materials?: HtmMaterialSummary[];
+    /** Whether more materials matched than were returned. */
+    truncated?: boolean;
+    /** Set when the optional package is not installed in the selected environment. */
+    missingPackage?: string;
+    /** Suggested install command when the package is missing. */
+    installHint?: string;
+    /** Structured error or missing-package message. */
+    error?: string;
+}
+
+/** Request to list one material's property entries. */
+export interface HtmPropertiesRequest {
+    /** Material name (`tungsten`, `eurofer_97`, ...; case/separator tolerant). */
+    material: string;
+    /** Python interpreter path (resolved through nuke-core when omitted). */
+    pythonCommand?: string;
+}
+
+/** Result of listing one material's property entries. */
+export interface HtmPropertiesResult {
+    /** Whether the material was found. */
+    success: boolean;
+    /** Upstream h_transport_materials version. */
+    version?: string;
+    /** Resolved upstream material name. */
+    material?: string;
+    /** Diffusivity entries (all measured values, never averaged). */
+    diffusivities?: HtmPropertyEntry[];
+    /** Solubility entries (all measured values, never averaged). */
+    solubilities?: HtmPropertyEntry[];
+    /** Permeability entries (informational; no app material field). */
+    permeabilities?: HtmPropertyEntry[];
+    /** Whether diffusivity and solubility entries exist for a complete card. */
+    cardReady?: boolean;
+    /** Set when the optional package is not installed in the selected environment. */
+    missingPackage?: string;
+    /** Suggested install command when the package is missing. */
+    installHint?: string;
+    /** Structured error or missing-package message. */
+    error?: string;
+}
+
+/**
+ * Material card ready to apply to a `FestimMaterial`.
+ *
+ * The card preserves the upstream material name and citations. A card is only
+ * built after explicit diffusivity/solubility selection when multiple entries
+ * exist; measured ranges are never averaged.
+ */
+export interface HtmMaterialCard {
+    /** Upstream material name (kept verbatim for traceability). */
+    name: string;
+    /** Diffusion pre-exponential `D_0` (m^2/s). */
+    d0: number;
+    /** Diffusion activation energy `E_D` (eV). */
+    eD: number;
+    /** Solubility pre-exponential `K_S_0` (m^-3 Pa^-0.5 or m^-3 Pa^-1). */
+    kS0: number;
+    /** Solubility activation energy `E_K_S` (eV). */
+    eKS: number;
+    /** Thermal conductivity (W/m/K) when the database carries a scalar value. */
+    thermalConductivity?: number;
+    /** Solubility law inferred from the upstream units. */
+    solubilityLaw: 'sievert' | 'henry';
+    /** Citations for the selected diffusivity and solubility entries. */
+    citations: string[];
+    /** Source marker (`h_transport_materials <version>`). */
+    source: string;
+    /** Upstream h_transport_materials version. */
+    htmVersion?: string;
+    /** Selected upstream entries (provenance preview). */
+    entries?: {
+        diffusivity: HtmPropertyEntry;
+        solubility: HtmPropertyEntry;
+    };
+    /** Non-fatal notes (isotope mismatch, law reminder). */
+    warnings?: string[];
+}
+
+/** Request to build a card from explicitly selected upstream entries. */
+export interface HtmMaterialCardRequest {
+    /** Material name. */
+    material: string;
+    /** Diffusivity entry id; required when more than one entry exists. */
+    diffusivityId?: string;
+    /** Solubility entry id; required when more than one entry exists. */
+    solubilityId?: string;
+    /** Python interpreter path (resolved through nuke-core when omitted). */
+    pythonCommand?: string;
+}
+
+/** Result of building a material card. */
+export interface HtmMaterialCardResult {
+    /** Whether a complete card was built. */
+    success: boolean;
+    /** Upstream h_transport_materials version. */
+    version?: string;
+    /** Complete card ready for `FestimMaterial`. */
+    card?: HtmMaterialCard;
+    /** Non-fatal notes carried from the card. */
+    warnings?: string[];
+    /** Structured failure code (`ambiguous`, `invalid-request`). */
+    code?: 'ambiguous' | 'invalid-request';
+    /** Property kind that needs a choice (`ambiguous` only). */
+    property?: HtmPropertyKind;
+    /** Candidate entries the caller must choose from (`ambiguous` only). */
+    candidates?: HtmPropertyEntry[];
+    /** Set when the optional package is not installed in the selected environment. */
+    missingPackage?: string;
+    /** Suggested install command when the package is missing. */
+    installHint?: string;
+    /** Structured error or missing-package message. */
+    error?: string;
+}
+
+// ============================================================================
 // State Change Events
 // ============================================================================
 
@@ -588,8 +976,23 @@ export interface FestimBackendService {
     /** Cancel a running job. */
     cancelJob(request: CancelJobRequest): Promise<boolean>;
 
+    /** Run a bounded derivative-free fit in the selected Python environment. */
+    fitCase(request: FitCaseRequest): Promise<FitCaseResult>;
+
+    /** Latest progress record for an in-flight or finished fit job. */
+    fitCaseProgress(request: FitCaseProgressRequest): Promise<FitCaseProgress>;
+
     /** Check the configured Python environment. */
     healthCheck(request?: HealthCheckRequest): Promise<HealthCheckResult>;
+
+    /** List/search materials from the optional h_transport_materials database. */
+    listHtmMaterials(request: HtmListRequest): Promise<HtmListResult>;
+
+    /** List one material's diffusivity/solubility/permeability entries. */
+    listHtmProperties(request: HtmPropertiesRequest): Promise<HtmPropertiesResult>;
+
+    /** Build a material card from explicitly selected upstream entries. */
+    getHtmMaterialCard(request: HtmMaterialCardRequest): Promise<HtmMaterialCardResult>;
 
     /** Preview the OpenMC-to-source handoff (read-only; never writes files). */
     previewOpenMcHandoff(request: OpenMcHandoffPreviewRequest): Promise<OpenMcHandoffPreviewResult>;

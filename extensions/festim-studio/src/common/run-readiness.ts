@@ -47,6 +47,7 @@ import {
     isTimeOnlyFestimExpression,
     validateFestimState
 } from './festim-state-schema';
+import { isHeatExportKind, isHeatOnlyProject } from './state-classification';
 
 /** A single Setup Checklist entry. */
 export interface FestimChecklistItem {
@@ -161,10 +162,23 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
     const firstError = (category: FestimValidationIssue['category']): FestimValidationIssue | undefined =>
         issues.find((issue) => issue.category === category && issue.severity === 'error');
 
-    const sourcesCount = state.sources?.length ?? 0;
-    const conditionsCount = state.initialConditions?.length ?? 0;
+    const heatOnly = isHeatOnlyProject(state);
+    const sourcesCount = heatOnly ? (state.sources ?? []).filter((entry) => entry.kind === 'heat').length : (state.sources?.length ?? 0);
+    const conditionsCount = heatOnly
+        ? (state.initialConditions ?? []).filter((entry) => entry.kind === 'temperature').length
+        : (state.initialConditions?.length ?? 0);
+    const boundaryConditionCount = heatOnly
+        ? (state.boundaryConditions ?? []).filter((entry) => entry.kind === 'fixed-temperature' || entry.kind === 'heat-flux').length
+        : (state.boundaryConditions?.length ?? 0);
+    const exportCount = heatOnly
+        ? (state.exports ?? []).filter((entry) => isHeatExportKind(entry.kind)).length
+        : (state.exports?.length ?? 0);
     const temperatureCount = (state.temperature?.length ?? 0) + (state.heatProblem?.length ?? 0) + (state.coupledProblem?.length ?? 0);
-    const settings = state.settings;
+    // A heat-only case solves with the heat problem's settings when they are authored.
+    const settings = heatOnly ? (state.heatProblem[0]?.settings ?? state.settings) : state.settings;
+    // A steady boundary-value problem is fully specified by its boundary
+    // conditions; sources and initial conditions are transient-case inputs.
+    const steadyBoundaryValueCase = settings.transient !== true && boundaryConditionCount > 0;
     const settingsUsable =
         isUsableTolerance(settings.atol) &&
         isUsableTolerance(settings.rtol) &&
@@ -200,20 +214,24 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
         {
             id: 'species',
             label: 'Species',
-            done: (state.species?.length ?? 0) > 0 && firstError('species') === undefined,
+            done: heatOnly || ((state.species?.length ?? 0) > 0 && firstError('species') === undefined),
             detail:
                 firstError('species') !== undefined
                     ? firstError('species')?.message
-                    : (state.species?.length ?? 0) > 0
-                      ? `${state.species.length} defined`
-                      : 'Not configured',
+                    : heatOnly
+                      ? 'No species — heat-only'
+                      : (state.species?.length ?? 0) > 0
+                        ? `${state.species.length} defined`
+                        : 'Not configured',
             fixAction: 'species-reactions'
         },
         {
             id: 'sources',
             label: 'Sources',
             done:
-                sourcesCount + conditionsCount > 0 && firstError('sources') === undefined && firstError('initialConditions') === undefined,
+                (sourcesCount + conditionsCount > 0 || steadyBoundaryValueCase) &&
+                firstError('sources') === undefined &&
+                firstError('initialConditions') === undefined,
             detail:
                 firstError('sources') !== undefined
                     ? firstError('sources')?.message
@@ -221,19 +239,23 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
                       ? `${sourcesCount} source${sourcesCount === 1 ? '' : 's'}${conditionsCount > 0 ? `, ${conditionsCount} initial conditions` : ''}`
                       : conditionsCount > 0
                         ? `${conditionsCount} initial conditions`
-                        : 'Not configured',
+                        : steadyBoundaryValueCase
+                          ? 'Steady boundary-value case'
+                          : 'Not configured',
             fixAction: 'sources-ics'
         },
         {
             id: 'boundary-conditions',
             label: 'Boundary Conditions',
-            done: (state.boundaryConditions?.length ?? 0) > 0 && firstError('boundaryConditions') === undefined,
+            done: boundaryConditionCount > 0 && firstError('boundaryConditions') === undefined,
             detail:
                 firstError('boundaryConditions') !== undefined
                     ? firstError('boundaryConditions')?.message
-                    : (state.boundaryConditions?.length ?? 0) > 0
-                      ? `${state.boundaryConditions.length} defined`
-                      : 'Not configured',
+                    : boundaryConditionCount > 0
+                      ? `${boundaryConditionCount} defined`
+                      : heatOnly
+                        ? 'No heat boundary condition'
+                        : 'Not configured',
             fixAction: 'boundary-conditions'
         },
         {
@@ -263,13 +285,15 @@ export function computeSetupChecklist(state: FestimState): FestimChecklistItem[]
         {
             id: 'exports',
             label: 'Exports',
-            done: (state.exports?.length ?? 0) > 0 && firstError('exports') === undefined,
+            done: exportCount > 0 && firstError('exports') === undefined,
             detail:
                 firstError('exports') !== undefined
                     ? firstError('exports')?.message
-                    : (state.exports?.length ?? 0) > 0
-                      ? `${state.exports.length} defined`
-                      : 'Not configured',
+                    : exportCount > 0
+                      ? `${exportCount} defined`
+                      : heatOnly
+                        ? 'No temperature or custom-field export'
+                        : 'Not configured',
             fixAction: 'exports'
         }
     ];

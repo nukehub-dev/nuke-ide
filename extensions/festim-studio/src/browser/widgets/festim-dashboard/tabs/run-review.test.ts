@@ -30,7 +30,12 @@ import { buildFestimProjectTemplate } from '../../../../common/project-templates
 import { computeSetupChecklist } from '../../../../common/run-readiness';
 import type { FestimEnvironmentStatus } from '../../../festim-environment-service';
 import { checkParallelGuards, type FestimParallelGuards } from '../../../../common/festim-run-command';
-import { validateFestimState, type FestimState, type FestimValidationIssue } from '../../../../common/festim-state-schema';
+import {
+    createDefaultFestimState,
+    validateFestimState,
+    type FestimState,
+    type FestimValidationIssue
+} from '../../../../common/festim-state-schema';
 import {
     buildRunReview,
     reviewFindings,
@@ -122,7 +127,8 @@ describe('buildRunReview', () => {
 
         expect(section(review, 'mesh').summary).toContain('Mesh1D');
         expect(section(review, 'materials').summary).toContain('1 material');
-        expect(section(review, 'species').summary).toContain('1 species');
+        expect(section(review, 'species').summary).toContain('3 species');
+        expect(section(review, 'species').summary).toContain('2 immobile');
         expect(section(review, 'settings').summary).toContain('Transient');
         expect(section(review, 'settings').summary).toContain('PETSc Default (direct LU)');
         expect(section(review, 'parallel').summary).toBe('Serial (1 MPI process)');
@@ -217,7 +223,7 @@ describe('buildRunReview', () => {
         const boundary = section(review, 'boundary-conditions');
         expect(boundary.summary).toContain('2 boundary conditions');
         expect(boundary.summary).toContain('2/2 surfaces covered');
-        expect(boundary.details.join('\n')).toContain('fixed-concentration (1)');
+        expect(boundary.details.join('\n')).toContain('fixed-concentration (2)');
     });
 
     it('warns when a surface subdomain has no boundary condition without blocking the run', () => {
@@ -269,7 +275,7 @@ describe('buildRunReview', () => {
         const review = reviewFor(state);
         const exports = section(review, 'exports');
 
-        expect(exports.summary).toContain('3 exports');
+        expect(exports.summary).toContain('9 exports');
         expect(exports.summary).toContain('SpeciesExport');
         expect(exports.details.join('\n')).toContain('Field formats:');
         expect(exports.details.join('\n')).toContain('checkpoint (1)');
@@ -297,6 +303,31 @@ describe('buildRunReview', () => {
         const rows = reviewFindings(issues);
         expect(rows).toHaveLength(3);
         expect(rows.map((row) => row.target.tabId)).toEqual(['materials', 'mesh', 'settings']);
+    });
+
+    it('reports a steady heat-only case ready without a species', () => {
+        const state: FestimState = createDefaultFestimState();
+        state.mesh.push({ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1] });
+        state.materials.push({ id: 1, name: 'W', thermalConductivity: 100 });
+        state.subdomains.push({ id: 1, kind: 'volume', borders: [0, 1], materialId: 1 });
+        state.subdomains.push({ id: 2, kind: 'surface', x: 0 });
+        state.sources = [{ id: 1, kind: 'heat', volumeId: 1, value: 1e6 }];
+        state.boundaryConditions = [{ id: 1, kind: 'fixed-temperature', surfaceId: 2, value: 500 }];
+        state.heatProblem.push({ id: 1, settings: { ...state.settings, atol: 1e-8 } });
+        state.exports = [{ id: 1, kind: 'TemperatureExport', filename: 'temperature.vtkhdf', format: 'vtkhdf' }];
+
+        const review = reviewFor(state);
+        const species = section(review, 'species');
+        expect(species.status).toBe('ready');
+        expect(species.summary).toBe('Heat-only · no species');
+        expect(species.details.join('\n')).toContain('no hydrogen species');
+
+        const materials = section(review, 'materials');
+        expect(materials.details.join('\n')).not.toContain('missing D₀ / E_D');
+
+        expect(section(review, 'settings').summary).toContain('Steady');
+        expect(section(review, 'exports').summary).toContain('TemperatureExport');
+        expect(review.ready).toBe(true);
     });
 
     it('never reports ready while any section carries an error', () => {

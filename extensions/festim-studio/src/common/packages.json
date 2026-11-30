@@ -17,6 +17,14 @@
     { "name": "tqdm", "required": true, "condaSpec": "tqdm" },
     { "name": "meshio", "required": false, "condaSpec": "meshio" },
     { "name": "numpy", "required": true, "condaSpec": "numpy" },
-    { "name": "mpi4py", "required": false, "condaOnly": true, "condaSpec": "mpi4py" }
+    { "name": "mpi4py", "required": false, "condaOnly": true, "condaSpec": "mpi4py" },
+    { "name": "scipy", "required": false, "condaSpec": "scipy", "pipSpec": "scipy", "minVersion": "1.9", "maxVersion": "2" },
+    {
+      "name": "h_transport_materials",
+      "required": false,
+      "pipSpec": "h-transport-materials>=0.18,<0.19",
+      "minVersion": "0.18",
+      "maxVersion": "0.19"
+    }
   ]
 }

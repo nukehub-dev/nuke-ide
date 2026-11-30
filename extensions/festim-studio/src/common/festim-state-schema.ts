@@ -45,6 +45,7 @@
 
 import type { FestimDisplayUnits } from './units';
 import { FESTIM_DISPLAY_UNIT_CHOICES } from './units';
+import { isHeatOnlyProject } from './state-classification';
 
 export type { FestimDisplayUnits } from './units';
 
@@ -680,6 +681,9 @@ export const FESTIM_MAX_MPI_PROCESSES = 128;
 /** Maximum number of recorded run summaries kept in a project (oldest entries drop first). */
 export const FESTIM_MAX_RUN_HISTORY = 20;
 
+/** Maximum derived series kept on one recorded run (chart readability, not a physics limit). */
+export const FESTIM_MAX_RUN_DERIVED_SERIES = 4;
+
 /**
  * Project-level run configuration (orchestration metadata, never FESTIM
  * `Settings`). `processes: 1` is a plain Python launch; `processes > 1`
@@ -761,6 +765,53 @@ export interface FestimRunHistoryRow {
 }
 
 /**
+ * One CSV source recorded with a run-level derived series. `name` is the
+ * identifier used inside the expression; `filename` stays a basename so the
+ * series survives moving the run directory.
+ */
+export interface FestimRunHistoryDerivedSource {
+    /** Authored export id when the CSV belongs to one. */
+    exportId?: number;
+    /** Identifier used in the expression (`left_flux`). */
+    name: string;
+    /** Human-readable source label (export name or CSV title). */
+    label?: string;
+    /** Column title for a multi-column CSV. */
+    column?: string;
+    /** CSV basename written by the run (never a path). */
+    filename: string;
+}
+
+/**
+ * One named derived series recorded with a run. The expression is reproducible
+ * from `sources` and the stored summary keeps the run report useful even after
+ * the CSV artifacts are gone. Values are post-processing only: nothing here is
+ * emitted into `model.py`.
+ */
+export interface FestimRunHistoryDerivedSeries {
+    /** Positive id unique within the recorded run. */
+    id: number;
+    /** User-facing series name. */
+    name: string;
+    /** Explicit or suggested unit. */
+    unit?: string;
+    /** Bounded arithmetic expression over the source identifiers. */
+    expression: string;
+    /** CSV sources referenced by the expression. */
+    sources: FestimRunHistoryDerivedSource[];
+    /** Last evaluated value. */
+    latest?: number;
+    /** Smallest evaluated value. */
+    min?: number;
+    /** Largest evaluated value. */
+    max?: number;
+    /** Number of aligned samples evaluated. */
+    samples: number;
+    /** Whether the source grids matched exactly or were linearly interpolated. */
+    alignment?: 'exact' | 'interpolated';
+}
+
+/**
  * One recorded run summary. Entries are append-only within a session, capped at
  * {@link FESTIM_MAX_RUN_HISTORY}, and carry an optional human label (for example
  * `coarse`, `medium`, `fine`) for manual mesh-convergence comparison.
@@ -778,6 +829,8 @@ export interface FestimRunHistoryEntry {
     processes?: number;
     /** Export summary rows captured after the run. */
     rows: FestimRunHistoryRow[];
+    /** Named post-processing series saved with this run (run-level only). */
+    derivedSeries?: FestimRunHistoryDerivedSeries[];
 }
 
 /**
@@ -891,19 +944,33 @@ export function isTimeOnlyFestimExpression(expr: string): boolean {
 
 /**
  * Drift velocity field for an advection term. `fem-function` is an uploaded
- * DOLFINx `fem.Function` (multivalue field over the ambient dimension);
- * `callable-t` is `callable(t) -> fem.Function` with exactly the `(t,)`
- * signature (an `x`-bearing callable is refused).
+ * DOLFINx `fem.Function` (multivalue field over the ambient dimension) read
+ * with `read_function_from_file`; the optional `checkpoint` descriptor carries
+ * the stored name/timestamp/backend/family/order and the model mesh used for
+ * interpolation. `callable-t` is `callable(t) -> fem.Function` with exactly
+ * the `(t,)` signature (an `x`-bearing callable is refused); `expression` is a
+ * static spatial field with one scalar expression per ambient dimension. A
+ * constant numeric vector literal such as `[0.001, 0.0]` is accepted and both
+ * generators emit a constant `fem.Function` on the problem mesh for it.
+ *
+ * `expression` requires a 2D or 3D mesh (1D advection is not supported), one
+ * component per mesh dimension, and `args` fixed to `('x',)`. The components
+ * are interpolated on the model mesh, so they are static: a `t` reference is
+ * refused, and time dependence stays on `callable-t`.
  */
 export interface FestimVelocityField {
     /** Velocity source kind. */
-    kind: 'fem-function' | 'callable-t';
-    /** Uploaded velocity field file (`fem-function` only). */
+    kind: 'fem-function' | 'callable-t' | 'expression';
+    /** Uploaded velocity field file (`fem-function` only; checkpoint takes precedence). */
     filename?: string;
+    /** Checkpoint import metadata for an uploaded velocity (`fem-function` only). */
+    checkpoint?: FestimCheckpointImport;
     /** Callable body for `callable-t` (`lambda t:` body without the prefix). */
     expr?: string;
-    /** Callable arguments (`callable-t` only; exactly `['t']`). */
-    args?: Array<'t'>;
+    /** Callable arguments (`callable-t` exactly `['t']`; `expression` exactly `['x']`). */
+    args?: Array<'t' | 'x'>;
+    /** One scalar spatial expression per ambient dimension (`expression` only). */
+    components?: string[];
 }
 
 // ============================================================================
@@ -916,7 +983,8 @@ export interface FestimVelocityField {
  * surface (`SurfaceFlux`, `TotalSurface`, `AverageSurface`, `MaximumSurface`,
  * `MinimumSurface`), custom (`CustomQuantity`, `CustomFieldExport`,
  * `ReactionRateExport`), `Profile1D`, `SpeciesExport`, `TemperatureExport`.
- * `GasPressure` is a disabled stub (requires enclosures).
+ * `GasPressure` writes an enclosure gas species' live pressure (requires an
+ * enclosure and the discontinuous problem family).
  */
 export interface FestimExport {
     /** Unique export id. */
@@ -2245,7 +2313,7 @@ function validateMeshEntries(state: FestimState, issues: FestimValidationIssue[]
                         severity: 'warning',
                         category: 'mesh',
                         code: 'disconnected-blocks-uncoupled',
-                        message: `Mesh ${meshPath} uses ${ordered.length} disconnected blocks; gaps are uncoupled (enclosure coupling is not yet supported).`,
+                        message: `Mesh ${meshPath} uses ${ordered.length} disconnected blocks; gaps have no direct diffusion coupling (an enclosure with surface reactions can couple them through the gas phase).`,
                         path: `${meshPath}.blocks`,
                         suggestion: 'Keep gaps uncoupled, or remove a block until enclosures are supported.'
                     });
@@ -2873,10 +2941,228 @@ function validateRunHistoryRow(row: unknown, path: string, issues: FestimValidat
     }
 }
 
+/** Whether a stored filename is a basename (never a path). */
+function isPortableBasename(value: string): boolean {
+    return value.trim().length > 0 && !/[\\/]/.test(value) && !/^[a-zA-Z]:/.test(value);
+}
+
+/** Validate one derived-series source (identifier, basename, optional export id). */
+function validateRunDerivedSource(source: unknown, path: string, issues: FestimValidationIssue[]): void {
+    if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-source',
+            message: `${path} must be a derived-series source.`,
+            path,
+            suggestion: 'Record the identifier, CSV basename, and optional export id used by the expression.'
+        });
+        return;
+    }
+    const record = source as Record<string, unknown>;
+    const name = record['name'];
+    if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-source',
+            message: `${path}.name must be an expression identifier such as left_flux.`,
+            path: `${path}.name`,
+            suggestion: 'Use letters, digits, and underscores; start with a letter or underscore.'
+        });
+    }
+    for (const key of ['label', 'column'] as const) {
+        if (!optionalNonEmptyString(record[key])) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-derived-series-source',
+                message: `${path}.${key} must be a non-empty string when set.`,
+                path: `${path}.${key}`,
+                suggestion: 'Remove the field or provide its display text.'
+            });
+        }
+    }
+    const filename = record['filename'];
+    if (typeof filename !== 'string' || !isPortableBasename(filename)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'run-history-path-not-allowed',
+            message: `${path}.filename must be a CSV basename, not a path.`,
+            path: `${path}.filename`,
+            suggestion: 'Keep only the file name so the project survives moving the run directory.'
+        });
+    }
+    const exportId = record['exportId'];
+    if (exportId !== undefined && (typeof exportId !== 'number' || !Number.isInteger(exportId) || exportId < 1)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-source',
+            message: `${path}.exportId must be a positive integer when set.`,
+            path: `${path}.exportId`,
+            suggestion: 'Use the authored export id, or omit the field for a CSV that is not an authored export.'
+        });
+    }
+}
+
+/** Validate one run-level derived series (bounded expression, sources, finite summary). */
+function validateRunDerivedSeries(series: unknown, path: string, issues: FestimValidationIssue[]): void {
+    if (typeof series !== 'object' || series === null || Array.isArray(series)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series',
+            message: `${path} must be a derived series.`,
+            path,
+            suggestion: 'Remove the malformed entry or save the series again from Results.'
+        });
+        return;
+    }
+    const record = series as Record<string, unknown>;
+    const id = record['id'];
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-id',
+            message: `${path}.id must be a positive integer.`,
+            path: `${path}.id`,
+            suggestion: 'Use a positive id unique within the recorded run.'
+        });
+    }
+    const name = record['name'];
+    if (typeof name !== 'string' || name.trim().length === 0) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-name',
+            message: `${path}.name must be a non-empty display name.`,
+            path: `${path}.name`,
+            suggestion: 'Name the series after the quantity it represents (for example total desorption flux).'
+        });
+    }
+    const expression = record['expression'];
+    if (typeof expression !== 'string' || expression.trim().length === 0 || expression.length > 400) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-expression',
+            message: `${path}.expression must be a non-empty expression of at most 400 characters.`,
+            path: `${path}.expression`,
+            suggestion: 'Combine source identifiers with +, -, *, /, parentheses, abs, min, or max.'
+        });
+    }
+    if (!optionalNonEmptyString(record['unit'])) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series',
+            message: `${path}.unit must be a non-empty string when set.`,
+            path: `${path}.unit`,
+            suggestion: 'Remove the field or provide its display unit.'
+        });
+    }
+    const sources = record['sources'];
+    if (!Array.isArray(sources) || sources.length === 0 || sources.length > 8) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-source',
+            message: `${path}.sources must list between one and eight CSV sources.`,
+            path: `${path}.sources`,
+            suggestion: 'Save the series from a run that loaded its CSV exports.'
+        });
+    } else {
+        sources.forEach((source, index) => validateRunDerivedSource(source, `${path}.sources.${index}`, issues));
+    }
+    for (const key of ['latest', 'min', 'max'] as const) {
+        const value = record[key];
+        if (value !== undefined && !isFiniteNumber(value)) {
+            issues.push({
+                severity: 'error',
+                category: 'run',
+                code: 'invalid-run-derived-series-value',
+                message: `${path}.${key} must be a finite number when set.`,
+                path: `${path}.${key}`,
+                suggestion: 'Record only finite evaluated values.'
+            });
+        }
+    }
+    const samples = record['samples'];
+    if (typeof samples !== 'number' || !Number.isInteger(samples) || samples < 0) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-samples',
+            message: `${path}.samples must be a non-negative integer sample count.`,
+            path: `${path}.samples`,
+            suggestion: 'Record the number of aligned points the evaluator produced.'
+        });
+    }
+    const alignment = record['alignment'];
+    if (alignment !== undefined && alignment !== 'exact' && alignment !== 'interpolated') {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series-alignment',
+            message: `${path}.alignment must be exact or interpolated when set.`,
+            path: `${path}.alignment`,
+            suggestion: 'Remove the field or record how the source time grids were aligned.'
+        });
+    }
+}
+
+/** Validate the optional run-level derived series list (unique ids, bounded count). */
+function validateRunDerivedSeriesList(value: unknown, path: string, issues: FestimValidationIssue[]): void {
+    if (!Array.isArray(value)) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'invalid-run-derived-series',
+            message: `${path} must be a list of derived series.`,
+            path,
+            suggestion: 'Remove the section or save the series again from Results.'
+        });
+        return;
+    }
+    if (value.length > FESTIM_MAX_RUN_DERIVED_SERIES) {
+        issues.push({
+            severity: 'error',
+            category: 'run',
+            code: 'run-derived-series-too-many',
+            message: `${path} holds ${value.length} series; at most ${FESTIM_MAX_RUN_DERIVED_SERIES} are kept.`,
+            path,
+            suggestion: 'Remove a series before saving another.'
+        });
+    }
+    const seen = new Set<number>();
+    value.forEach((series, index) => {
+        const seriesPath = `${path}.${index}`;
+        validateRunDerivedSeries(series, seriesPath, issues);
+        const id = typeof series === 'object' && series !== null ? (series as Record<string, unknown>)['id'] : undefined;
+        if (typeof id === 'number' && Number.isInteger(id) && id > 0) {
+            if (seen.has(id)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'run',
+                    code: 'duplicate-id',
+                    message: `${seriesPath}.id ${id} is used more than once in this run.`,
+                    path: `${seriesPath}.id`,
+                    suggestion: 'Save each series with its own id.'
+                });
+            }
+            seen.add(id);
+        }
+    });
+}
+
 /**
  * Validate the recorded run history: an optional array capped at
  * {@link FESTIM_MAX_RUN_HISTORY} with positive unique entry ids, parseable
- * timestamps, and finite summary values. Artifact paths are refused.
+ * timestamps, and finite summary values. Run-level derived series are bounded
+ * to {@link FESTIM_MAX_RUN_DERIVED_SERIES} per run. Artifact paths are refused.
  */
 function validateRunHistory(history: unknown, issues: FestimValidationIssue[]): void {
     if (!Array.isArray(history)) {
@@ -2976,6 +3262,10 @@ function validateRunHistory(history: unknown, issues: FestimValidationIssue[]): 
                 path: `${path}.processes`,
                 suggestion: 'Record the MPI process count used by the run.'
             });
+        }
+        const derivedSeries = record['derivedSeries'];
+        if (derivedSeries !== undefined) {
+            validateRunDerivedSeriesList(derivedSeries, `${path}.derivedSeries`, issues);
         }
         const rows = record['rows'];
         if (!Array.isArray(rows)) {
@@ -3322,6 +3612,7 @@ function validateMaterialEntries(state: FestimState, issues: FestimValidationIss
     if (!Array.isArray(state.materials)) {
         return;
     }
+    const heatOnly = isHeatOnlyProject(state);
     checkDuplicateNames(state.materials, 'materials', 'materials', issues);
     const speciesNames = new Set<string>();
     if (Array.isArray(state.species)) {
@@ -3440,7 +3731,7 @@ function validateMaterialEntries(state: FestimState, issues: FestimValidationIss
             }
             return ok;
         })();
-        if (!hasDiffusion && !isRecordValue(material.d0) && !isRecordValue(material.eD)) {
+        if (!heatOnly && !hasDiffusion && !isRecordValue(material.d0) && !isRecordValue(material.eD)) {
             issues.push({
                 severity: 'error',
                 category: 'materials',
@@ -4775,14 +5066,66 @@ function validateExportEntries(state: FestimState, issues: FestimValidationIssue
             });
         }
         if (normalized === 'gaspressure') {
-            issues.push({
-                severity: 'error',
-                category: 'exports',
-                code: 'unsupported-gas-pressure-export',
-                message: `Export ${exportPath} is GasPressure; gas pressures require enclosures, which are not yet supported.`,
-                path: exportPath,
-                suggestion: 'Remove the GasPressure export until enclosures are supported.'
-            });
+            const enclosures = state.enclosures ?? [];
+            if (enclosures.length === 0 || readProblemKind(state) !== 'discontinuous') {
+                issues.push({
+                    severity: 'error',
+                    category: 'exports',
+                    code: 'unsupported-gas-pressure-export',
+                    message: `Export ${exportPath} is GasPressure; gas pressures require an enclosure and the discontinuous problem family.`,
+                    path: exportPath,
+                    suggestion: 'Add a gas enclosure and switch the problem family to discontinuous.'
+                });
+                continue;
+            }
+            const gasNames = new Set<string>();
+            const gasIds = new Set<number>();
+            for (const enclosure of enclosures) {
+                for (const species of resolveEnclosureSpecies(state, enclosure)) {
+                    gasNames.add(species.name);
+                    gasIds.add(species.id);
+                }
+            }
+            const fieldRef = valueField(exp, 'field', 'speciesId', 'species', 'gasSpecies');
+            let fieldName: string | undefined;
+            let fieldKnown = fieldRef === undefined;
+            if (typeof fieldRef === 'string' && fieldRef.trim().length > 0) {
+                fieldName = fieldRef.trim();
+                fieldKnown = gasNames.has(fieldName) || (/^\d+$/.test(fieldName) && gasIds.has(Number(fieldName)));
+            } else if (isRecordValue(fieldRef)) {
+                const record = fieldRef as Record<string, unknown>;
+                const rawId = record['speciesId'] ?? record['species_id'] ?? record['id'];
+                const rawName = record['name'] ?? record['gasSpecies'];
+                if (typeof rawName === 'string' && rawName.trim().length > 0) {
+                    fieldName = rawName.trim();
+                }
+                fieldKnown =
+                    (typeof rawId === 'number' && Number.isInteger(rawId) && gasIds.has(rawId)) ||
+                    (fieldName !== undefined && gasNames.has(fieldName));
+            } else if (typeof fieldRef === 'number' && Number.isInteger(fieldRef)) {
+                fieldName = String(fieldRef);
+                fieldKnown = gasIds.has(fieldRef);
+            }
+            if ((gasNames.size > 0 || gasIds.size > 0) && !fieldKnown && fieldName !== 'gas species') {
+                issues.push({
+                    severity: 'error',
+                    category: 'exports',
+                    code: 'exports.gas-pressure-field',
+                    message: `GasPressure field '${fieldName ?? ''}' is not a GasSpecies of any enclosure.`,
+                    path: exportPath,
+                    suggestion: 'Name a GasSpecies defined in an enclosure.'
+                });
+            }
+            if (typeof exp.filename === 'string' && exp.filename.length > 0 && !/\.(csv|txt)$/i.test(exp.filename)) {
+                issues.push({
+                    severity: 'error',
+                    category: 'exports',
+                    code: 'exports.gas-pressure-filename',
+                    message: `GasPressure filename must end .csv or .txt (${exportPath}).`,
+                    path: `${exportPath}.filename`,
+                    suggestion: 'Give the GasPressure export a .csv or .txt filename.'
+                });
+            }
             continue;
         }
         const rawTimes = (exp as unknown as Record<string, unknown>)['times'];
@@ -5263,6 +5606,96 @@ function validateRegionLinks(state: FestimState, issues: FestimValidationIssue[]
 }
 
 /** Validate one drift term (Soret / electromigration / advection / stress in divergence form). */
+/**
+ * Validate a static spatial velocity expression: a 2D/3D mesh, one non-empty
+ * component per ambient dimension, `args` exactly `('x',)`, and no `t`
+ * reference. The components are interpolated on the model mesh, so they are
+ * static; time dependence stays on `callable-t`.
+ */
+function validateSpatialVelocityExpression(
+    velocity: unknown,
+    termPath: string,
+    meshDimension: number | undefined,
+    issues: FestimValidationIssue[]
+): void {
+    const record = velocity as Record<string, unknown>;
+    if (meshDimension === 1) {
+        issues.push({
+            severity: 'error',
+            category: 'driftTerms',
+            code: 'unsupported-velocity-dimension',
+            message: `Advection term ${termPath} uses a spatial velocity expression on a 1D mesh; 1D advection is not supported.`,
+            path: `${termPath}.velocity`,
+            suggestion: 'Use a 2D or 3D mesh for a spatial velocity, or a constant/callable velocity for 1D advection.'
+        });
+        return;
+    }
+    const args = record['args'];
+    if (Array.isArray(args) && !(args.length === 1 && args[0] === 'x')) {
+        issues.push({
+            severity: 'error',
+            category: 'driftTerms',
+            code: 'invalid-velocity-args',
+            message: `Advection term ${termPath} must set spatial velocity args to ('x',).`,
+            path: `${termPath}.velocity`,
+            suggestion: 'Spatial velocity components are expressions over x only.'
+        });
+    }
+    const rawComponents = record['components'];
+    if (!Array.isArray(rawComponents)) {
+        issues.push({
+            severity: 'error',
+            category: 'driftTerms',
+            code: 'invalid-velocity-components',
+            message: `Advection term ${termPath} is missing its spatial velocity components.`,
+            path: `${termPath}.velocity`,
+            suggestion: 'Give one scalar expression per mesh dimension (2 or 3).'
+        });
+        return;
+    }
+    const expected = meshDimension !== undefined && meshDimension >= 2 ? meshDimension : undefined;
+    if (expected !== undefined && rawComponents.length !== expected) {
+        issues.push({
+            severity: 'error',
+            category: 'driftTerms',
+            code: 'invalid-velocity-components',
+            message: `Advection term ${termPath} has ${rawComponents.length} spatial velocity components for a ${expected}D mesh.`,
+            path: `${termPath}.velocity`,
+            suggestion: `Give exactly ${expected} components, one per ambient dimension.`
+        });
+    } else if (expected === undefined && rawComponents.length !== 2 && rawComponents.length !== 3) {
+        issues.push({
+            severity: 'error',
+            category: 'driftTerms',
+            code: 'invalid-velocity-components',
+            message: `Advection term ${termPath} has ${rawComponents.length} spatial velocity components; give 2 or 3.`,
+            path: `${termPath}.velocity`,
+            suggestion: 'Give one scalar expression per ambient dimension (2 or 3).'
+        });
+    }
+    rawComponents.forEach((component, index) => {
+        if (typeof component !== 'string' || component.trim().length === 0) {
+            issues.push({
+                severity: 'error',
+                category: 'driftTerms',
+                code: 'invalid-velocity-components',
+                message: `Advection term ${termPath} has an empty spatial velocity component ${index}.`,
+                path: `${termPath}.velocity`,
+                suggestion: 'Write 0.0 for a zero component; empty expressions are refused.'
+            });
+        } else if (/\bt\b/.test(component)) {
+            issues.push({
+                severity: 'error',
+                category: 'driftTerms',
+                code: 'invalid-velocity-expression',
+                message: `Advection term ${termPath} spatial velocity component ${index} references t; spatial velocity expressions are static.`,
+                path: `${termPath}.velocity`,
+                suggestion: 'Remove t from the component; use a callable(t) velocity for time dependence.'
+            });
+        }
+    });
+}
+
 function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[]): void {
     const legacy = (state as unknown as Record<string, unknown>)['advectionTerms'] as FestimDriftTerm[] | undefined;
     const legacyList = Array.isArray(legacy) ? legacy : undefined;
@@ -5309,6 +5742,7 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
         const material = state.materials[0];
         return typeof material.d0 === 'number' && Number.isFinite(material.d0) ? material.d0 : undefined;
     })();
+    const meshDimension = meshDimensionForValidation(state);
     for (const term of terms) {
         const termPath = `driftTerms.${term.id ?? '?'}`;
         if (term.speciesId !== undefined && !speciesIds.has(term.speciesId)) {
@@ -5556,12 +5990,28 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
                 });
             } else {
                 const record = velocity as unknown as Record<string, unknown>;
-                const isField =
-                    typeof record['kind'] === 'string' && (record['kind'] === 'fem-function' || record['kind'] === 'callable-t');
-                if (isField) {
+                const velocityKind = typeof record['kind'] === 'string' ? (record['kind'] as string) : undefined;
+                if (velocityKind === 'fem-function' || velocityKind === 'callable-t') {
                     const field = velocity as FestimVelocityField;
                     if (field.kind === 'fem-function') {
-                        if (typeof field.filename !== 'string' || field.filename.trim().length === 0) {
+                        const checkpoint = field.checkpoint;
+                        if (checkpoint !== undefined) {
+                            validateCheckpointImport(checkpoint, `${termPath}.velocity.checkpoint`, 'driftTerms', issues, {
+                                requireName: true
+                            });
+                            const firstMeshId = state.mesh[0]?.id;
+                            if (checkpoint.meshId !== undefined && firstMeshId !== undefined && checkpoint.meshId !== firstMeshId) {
+                                issues.push({
+                                    severity: 'error',
+                                    category: 'driftTerms',
+                                    code: 'velocity-checkpoint-mesh',
+                                    message: `Advection term ${termPath} uploads a velocity checkpoint on a different mesh.`,
+                                    path: `${termPath}.velocity.checkpoint.meshId`,
+                                    suggestion:
+                                        'Upload a checkpoint written on the model mesh; velocity fields are not interpolated across meshes.'
+                                });
+                            }
+                        } else if (typeof field.filename !== 'string' || field.filename.trim().length === 0) {
                             issues.push({
                                 severity: 'error',
                                 category: 'driftTerms',
@@ -5593,6 +6043,8 @@ function validateDriftTerms(state: FestimState, issues: FestimValidationIssue[])
                             });
                         }
                     }
+                } else if (velocityKind === 'expression') {
+                    validateSpatialVelocityExpression(velocity, termPath, meshDimension, issues);
                 } else if (isCallableValue(velocity)) {
                     const args = callableArgs(velocity);
                     if (args !== undefined && !(args.length === 1 && args[0] === 't')) {

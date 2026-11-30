@@ -1,6 +1,6 @@
 # Python Backends
 
-Conventions for the extension's Python services (`python/festim_service.py` and `python/validate_festim_case.py`).
+Conventions for the extension's Python services (`python/festim_service.py`, `python/validate_festim_case.py`, `python/tds_fitting.py`, `python/openmc_handoff.py`, and `python/htm_service.py`).
 
 ## Contract
 
@@ -11,10 +11,20 @@ Conventions for the extension's Python services (`python/festim_service.py` and 
 
 ## Dependency handling
 
-- `src/common/packages.json` is the single source of truth (groups `core` and `health`); `src/common/packages.ts` exposes typed `FESTIM_CORE_PACKAGES` / `FESTIM_HEALTH_PACKAGES`. Shared entries match `nuke-core`'s `package-registry.json` spec-for-spec.
+- `src/common/packages.json` is the single source of truth (groups `core` and `health`); `src/common/packages.ts` exposes typed `FESTIM_CORE_PACKAGES` / `FESTIM_HEALTH_PACKAGES`. Shared entries match `nuke-core`'s `package-registry.json` spec-for-spec. `h_transport_materials` is an optional `health` entry (`required: false`, pip `h-transport-materials>=0.18,<0.19`); it is installed in the docker image but never blocks the FESTIM environment check.
 - Dependency-absence tests force absence (`monkeypatch.sys.modules` to `None` or `HAS_*` to `False`), never assume the ambient environment lacks the dependency.
 - `festim` binary resolution goes through the selected Python environment (`nuke-core` environment detection → import probe), never a hard-coded interpreter.
 - Runs use the project run config: `processes: 1` stages a plain launch; `processes > 1` stages `mpirun -np N`. `run_case` warns about `Profile1D` truncation, refuses interior manifolds, and notes per-rank CSV folding (the Node runner applies the same shared guards before spawning).
+
+## h_transport_materials card service
+
+`htm_service.py` is a separate optional driver (never imported by `festim_service.py`). It imports `h_transport_materials` lazily on the first request and caches the static catalog per process; the package is not on conda-forge, so it is a pip-only `health` entry. The service supports three operations over one JSON request/result:
+
+- `list` (`query`, `limit`) returns bounded material names with diffusivity/solubility/permeability counts and a `cardable` flag.
+- `properties` (`material`) returns every upstream entry with its source, author, year, isotope, canonical and upstream units, temperature range, DOI, and citation.
+- `card` (`material`, optional `diffusivityId`/`solubilityId`) normalizes `D_0` to m²/s, `E_D`/`E_K_S` to eV, and `K_S_0` to m⁻³ Pa⁻⁰·⁵ (Sievert) or m⁻³ Pa⁻¹ (Henry), then returns `{name, d0, eD, kS0, eKS, solubilityLaw, citations, source}`. When a property has more than one entry the operation refuses with `code: 'ambiguous'` and the candidate list; measured ranges are never averaged. A missing package returns `{success:false, missingPackage:'h_transport_materials', installHint}`.
+
+The backend spawns it through the selected interpreter with the same `--request` temp-file contract as the other drivers. `src/common/htm-material.ts` is the pure TS mapping/validation layer (`validateHtmMaterialCard`, `buildHtmMaterial`, `applyHtmCardToMaterial`); the Materials tab uses `tabs/htm-material-dialog.tsx` and keeps the curated `FUSION_LIBRARY` as the offline default.
 
 ## Validator operations
 
@@ -45,4 +55,4 @@ Findings return through `validate` (`ValidateRequest`/`ValidateResult`) with `su
 
 ## RPC surface
 
-The backend service (`src/node/festim-backend-service.ts`) exposes `validate`, `generateModelPy`, `runCase`, `cancelJob`, `healthCheck`, `previewOpenMcHandoff`, and `applyOpenMcHandoff`; `python-exporter.ts` stays pure on the frontend and the backend writes the file. `cancelJob` kills the process group; `onStop` kills all jobs. Timeouts, log tails, and artifact globs follow the shared job-service pattern (`workingDirectory`, `command`, `env`, `artifacts`). The Results tab drives generate → run → cancel through `FestimFrontendService` and caps the displayed tail (1 MB backend cap, 20k-char UI window). The OpenMC handoff apply returns the same state written to the patched copy, so the dashboard adopts it without re-reading the file.
+The backend service (`src/node/festim-backend-service.ts`) exposes `validate`, `generateModelPy`, `runCase`, `cancelJob`, `healthCheck`, `previewOpenMcHandoff`, and `applyOpenMcHandoff`, plus the optional `listHtmMaterials`, `listHtmProperties`, and `getHtmMaterialCard` reads; `python-exporter.ts` stays pure on the frontend and the backend writes the file. `cancelJob` kills the process group; `onStop` kills all jobs. Timeouts, log tails, and artifact globs follow the shared job-service pattern (`workingDirectory`, `command`, `env`, `artifacts`). The Results tab drives generate → run → cancel through `FestimFrontendService` and caps the displayed tail (1 MB backend cap, 20k-char UI window). The OpenMC handoff apply returns the same state written to the patched copy, so the dashboard adopts it without re-reading the file.

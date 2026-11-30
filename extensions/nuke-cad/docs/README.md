@@ -31,11 +31,13 @@ build123d (CadQuery opt.)  GUI sketcher + feature tree
 - FEM analysis (CalculiX): input-deck writer, boundary-condition/material UI, `ccx` runner with timeout and Stop/cancel, FRD-to-VTK conversion.
 - Generic job runner: declarative local subprocess abstraction for solver hooks, with process-group timeout and cancellation.
 - OpenFOAM scaffolding: case directory + dictionary generation, per-solid STL export from STEP.
+- 2D Voronoi microstructure: deterministic grain / grain-boundary generation with STEP, tessellation, gmsh, 2D XDMF, region manifest, and a neutral FESTIM handoff.
 
 ## User guides
 
 - [Getting started with scripts and STEP files](user/getting-started.md)
 - [GUI parametric modeler](user/gui-modeler.md)
+- [Voronoi microstructure generator](user/microstructure.md)
 
 ## Developer guides
 
@@ -48,6 +50,7 @@ build123d (CadQuery opt.)  GUI sketcher + feature tree
 - [Drawings and assemblies](dev/drawings-assemblies.md)
 - [Features and patterns](dev/features-patterns.md)
 - [FEM, meshing, and OpenFOAM](dev/fem-mesh-foam.md)
+- [Microstructure generator](dev/microstructure.md)
 - [Sketch model](dev/sketch.md)
 - [End-to-end testing](dev/testing-e2e.md)
 - [Viewport outline](dev/viewport-outline.md)

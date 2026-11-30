@@ -1,0 +1,193 @@
+/* h_transport_materials browse dialog: search, property entries, and card preview. */
+
+.festim-htm-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.festim-htm-grid {
+    display: grid;
+    grid-template-columns: minmax(190px, 0.8fr) minmax(0, 1.6fr);
+    gap: 16px;
+    min-height: 280px;
+}
+
+.festim-htm-column {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.festim-htm-material-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 340px;
+    overflow: auto;
+}
+
+.festim-htm-material {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    text-align: left;
+    cursor: pointer;
+}
+
+.festim-htm-material:hover,
+.festim-htm-material:focus-visible {
+    border-color: var(--theia-focusBorder);
+}
+
+.festim-htm-material.is-selected {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-list-activeSelectionBackground);
+    color: var(--theia-list-activeSelectionForeground);
+}
+
+.festim-htm-material-name {
+    font-weight: 600;
+}
+
+.festim-htm-material-counts,
+.festim-htm-property-citation {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.festim-htm-properties {
+    max-height: 430px;
+    overflow: auto;
+}
+
+.festim-htm-properties h3 {
+    margin: 0;
+    font-size: var(--theia-ui-font-size2);
+}
+
+.festim-htm-property-group {
+    border-top: 1px solid var(--theia-panel-border);
+    padding-top: 8px;
+}
+
+.festim-htm-property-group h4 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-htm-property-count {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--theia-badge-background);
+    color: var(--theia-badge-foreground);
+    font-size: var(--theia-ui-font-size0);
+    text-align: center;
+}
+
+.festim-htm-property {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+label.festim-htm-property:hover,
+label.festim-htm-property.is-selected {
+    border-color: var(--theia-panel-border);
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-htm-property input {
+    margin-top: 3px;
+}
+
+.festim-htm-property-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.festim-htm-property-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+}
+
+.festim-htm-property-value {
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.festim-htm-badge {
+    padding: 0 6px;
+    border-radius: 3px;
+    background: var(--theia-badge-background);
+    color: var(--theia-badge-foreground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 400;
+}
+
+.festim-htm-apply {
+    border-top: 1px solid var(--theia-panel-border);
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.festim-htm-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.festim-htm-preview p {
+    margin: 0;
+}
+
+.festim-htm-missing {
+    padding: 8px 0;
+}
+
+.festim-htm-install {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: var(--theia-textCodeBlock-background);
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family);
+    user-select: text;
+}
+
+@media (max-width: 640px) {
+    .festim-htm-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-htm-properties {
+        max-height: none;
+    }
+}

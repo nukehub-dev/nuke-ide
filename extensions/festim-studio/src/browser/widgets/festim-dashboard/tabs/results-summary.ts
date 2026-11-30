@@ -391,6 +391,11 @@ function matchesExport(exportEntry: FestimExport, sourcePath: string): boolean {
     return exportCsvBasenames(exportEntry).some((candidate) => candidate.toLowerCase() === filename);
 }
 
+/** Resolve the authored export that writes one run CSV artifact, if any. */
+export function findFestimExportForCsv(exports: readonly FestimExport[], sourcePath: string): FestimExport | undefined {
+    return exports.find((exportEntry) => matchesExport(exportEntry, sourcePath));
+}
+
 /**
  * Build the Results summary from run CSV sources and the authored exports.
  * Each source is consumed at most once, in export order. Profile CSVs and

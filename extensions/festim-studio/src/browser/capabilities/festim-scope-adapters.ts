@@ -1404,6 +1404,22 @@ function validateVelocity(value: unknown): string | undefined {
         }
         return undefined;
     }
+    if (record['kind'] === 'expression') {
+        const field = value as FestimVelocityField;
+        if (field.args !== undefined && !(field.args.length === 1 && field.args[0] === 'x')) {
+            return 'Spatial velocity args must be exactly (x,).';
+        }
+        if (!Array.isArray(field.components) || field.components.length < 2 || field.components.length > 3) {
+            return 'A spatial velocity needs one component per mesh dimension (2 or 3).';
+        }
+        if (field.components.some((component) => !isNonEmptyString(component))) {
+            return 'Spatial velocity components must be non-empty expressions.';
+        }
+        if (field.components.some((component) => /\bt\b/.test(component))) {
+            return 'Spatial velocity expressions are static; use a callable-t velocity for time dependence.';
+        }
+        return undefined;
+    }
     const args = record['args'];
     if (Array.isArray(args) && !(args.length === 1 && args[0] === 't')) {
         return 'velocity function can only be a function of time arg t';

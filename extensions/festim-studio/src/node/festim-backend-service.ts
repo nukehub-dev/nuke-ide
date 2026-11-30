@@ -47,10 +47,20 @@ import {
     FestimBackendService,
     CancelJobRequest,
     FestimMpiConfig,
+    FitCaseProgress,
+    FitCaseProgressRequest,
+    FitCaseRequest,
+    FitCaseResult,
     GenerateModelPyRequest,
     GenerateModelPyResult,
     HealthCheckRequest,
     HealthCheckResult,
+    HtmListRequest,
+    HtmListResult,
+    HtmMaterialCardRequest,
+    HtmMaterialCardResult,
+    HtmPropertiesRequest,
+    HtmPropertiesResult,
     OpenMcHandoffApplyRequest,
     OpenMcHandoffApplyResult,
     OpenMcHandoffPreviewRequest,
@@ -119,6 +129,26 @@ export function buildGenerateArgs(scriptPath: string, requestPath: string): stri
  * {@link FestimBackendServiceImpl.applyOpenMcHandoff}.
  */
 export function buildHandoffArgs(scriptPath: string, requestPath: string): string[] {
+    return [scriptPath, '--request', requestPath];
+}
+
+/**
+ * Build the argument list for ``python/tds_fitting.py --request``.
+ *
+ * Exported for unit testing; callers should use
+ * {@link FestimBackendServiceImpl.fitCase}.
+ */
+export function buildFitArgs(scriptPath: string, requestPath: string): string[] {
+    return [scriptPath, '--request', requestPath];
+}
+
+/**
+ * Build the argument list for ``python/htm_service.py --request``.
+ *
+ * Exported for unit testing; callers should use
+ * {@link FestimBackendServiceImpl.listHtmMaterials} and its siblings.
+ */
+export function buildHtmArgs(scriptPath: string, requestPath: string): string[] {
     return [scriptPath, '--request', requestPath];
 }
 
@@ -209,6 +239,9 @@ export function checkCompoundTransient(state: unknown): string | undefined {
     const coupledProblem = record['coupledProblem'];
     const hasHeat = Array.isArray(heatProblem) && heatProblem.length > 0;
     const hasCoupled = Array.isArray(coupledProblem) && coupledProblem.length > 0;
+    const species = record['species'];
+    const speciesCount = Array.isArray(species) ? species.length : 0;
+    const heatOnly = hasHeat && !hasCoupled && speciesCount === 0;
     const settings = record['settings'];
     const settingsRecord = typeof settings === 'object' && settings !== null ? (settings as Record<string, unknown>) : undefined;
     const transient = settingsRecord?.['transient'] === true;
@@ -293,7 +326,16 @@ export function checkCompoundTransient(state: unknown): string | undefined {
     if (!hasHeat && !hasCoupled) {
         return undefined;
     }
-    if (!transient) {
+    // A standalone heat problem is a single problem: it may be steady, and it
+    // has no hydrogen final time to agree with. This must not accept a hydrogen
+    // case without species; `heatOnly` requires the heat problem.
+    if (heatOnly) {
+        return undefined;
+    }
+    const heatHandoff =
+        Array.isArray(heatProblem) &&
+        heatProblem.some((entry) => typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>)['handoff'] === true);
+    if (!transient && !heatHandoff) {
         return 'Both the heat and hydrogen problems must be set to transient';
     }
     const finalCandidates: number[] = [];
@@ -610,6 +652,11 @@ function isRecord(value: unknown): value is AnyRecord {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Normalize an h_transport_materials service result to its typed DTO. */
+function toHtmResult<T>(raw: AnyRecord): T {
+    return { ...raw, success: raw['success'] === true } as T;
+}
+
 function parseLastJsonLine(text: string): AnyRecord | undefined {
     const lines = text.trim().split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -619,7 +666,7 @@ function parseLastJsonLine(text: string): AnyRecord | undefined {
         }
         try {
             const parsed: unknown = JSON.parse(candidate);
-            if (isRecord(parsed)) {
+            if (isRecord(parsed) && parsed['type'] !== 'fit-progress') {
                 return parsed;
             }
         } catch {
@@ -741,12 +788,89 @@ export function toHandoffApplyResult(raw: AnyRecord): OpenMcHandoffApplyResult {
     };
 }
 
+/**
+ * Normalize a raw `tds_fitting.py` result into the protocol shape.
+ * Exported for unit testing; callers should use {@link FestimBackendServiceImpl.fitCase}.
+ */
+export function toFitCaseResult(raw: AnyRecord): FitCaseResult {
+    const status = raw['status'];
+    const normalizedStatus: FitCaseResult['status'] =
+        status === 'converged' || status === 'budget-exceeded' || status === 'cancelled' || status === 'stopped' || status === 'failed'
+            ? status
+            : undefined;
+    const objective = raw['objective'];
+    const mode = raw['mode'];
+    return {
+        success: raw['success'] === true,
+        ...(normalizedStatus !== undefined ? { status: normalizedStatus } : {}),
+        ...(typeof raw['message'] === 'string' ? { message: raw['message'] } : {}),
+        ...(typeof raw['error'] === 'string' ? { error: raw['error'] } : {}),
+        ...(typeof raw['limitation'] === 'string' ? { limitation: raw['limitation'] } : {}),
+        parameters: Array.isArray(raw['parameters'])
+            ? raw['parameters'].filter(isRecord).map((entry) => ({
+                  path: String(entry['path'] ?? ''),
+                  initial: Number(entry['initial'] ?? 0),
+                  current: Number(entry['current'] ?? entry['initial'] ?? 0),
+                  best: Number(entry['best'] ?? entry['initial'] ?? 0),
+                  min: Number(entry['min'] ?? 0),
+                  max: Number(entry['max'] ?? 0),
+                  fit: entry['fit'] !== false
+              }))
+            : undefined,
+        ...(typeof raw['initialObjective'] === 'number' ? { initialObjective: raw['initialObjective'] } : {}),
+        ...(typeof raw['bestObjective'] === 'number' ? { bestObjective: raw['bestObjective'] } : {}),
+        ...(objective === 'mae' || objective === 'rmse' ? { objective } : {}),
+        ...(mode === 'time' || mode === 'temperature' ? { mode } : {}),
+        ...(Array.isArray(raw['history']) ? { history: raw['history'] as FitCaseResult['history'] } : {}),
+        ...(Array.isArray(raw['measuredCurve']) ? { measuredCurve: raw['measuredCurve'] as FitCaseResult['measuredCurve'] } : {}),
+        ...(Array.isArray(raw['initialCurve']) ? { initialCurve: raw['initialCurve'] as FitCaseResult['initialCurve'] } : {}),
+        ...(Array.isArray(raw['bestCurve']) ? { bestCurve: raw['bestCurve'] as FitCaseResult['bestCurve'] } : {}),
+        ...(typeof raw['xLabel'] === 'string' ? { xLabel: raw['xLabel'] as string } : {}),
+        ...(typeof raw['artifactDirectory'] === 'string' ? { artifactDirectory: raw['artifactDirectory'] as string } : {}),
+        ...(isRecord(raw['artifacts']) ? { artifacts: raw['artifacts'] as FitCaseResult['artifacts'] } : {}),
+        ...(typeof raw['report'] === 'string' ? { report: raw['report'] as string } : {}),
+        ...(Array.isArray(raw['warnings']) ? { warnings: raw['warnings'] as string[] } : {}),
+        ...(typeof raw['elapsedSeconds'] === 'number' ? { elapsedSeconds: raw['elapsedSeconds'] } : {}),
+        ...(typeof raw['jobId'] === 'string' ? { jobId: raw['jobId'] as string } : {})
+    };
+}
+
+/**
+ * Convert one streamed progress line into the protocol progress shape.
+ * Exported for unit testing; the RPC returns the latest stored record.
+ */
+export function toFitCaseProgress(jobId: string, raw: AnyRecord): FitCaseProgress {
+    const statusRaw = raw['status'];
+    const status: FitCaseProgress['status'] =
+        statusRaw === 'starting' ||
+        statusRaw === 'running' ||
+        statusRaw === 'finished' ||
+        statusRaw === 'cancelled' ||
+        statusRaw === 'failed'
+            ? statusRaw
+            : 'running';
+    return {
+        jobId,
+        status,
+        evaluation: typeof raw['evaluation'] === 'number' ? raw['evaluation'] : 0,
+        maxEvaluations: typeof raw['maxEvaluations'] === 'number' ? raw['maxEvaluations'] : 0,
+        elapsedSeconds: typeof raw['elapsedSeconds'] === 'number' ? raw['elapsedSeconds'] : 0,
+        ...(typeof raw['bestObjective'] === 'number' ? { bestObjective: raw['bestObjective'] } : {}),
+        ...(isRecord(raw['bestParameters']) ? { bestParameters: raw['bestParameters'] as Record<string, number> } : {}),
+        ...(isRecord(raw['latestHistory']) ? { latestHistory: raw['latestHistory'] as FitCaseProgress['latestHistory'] } : {}),
+        ...(Array.isArray(raw['history']) ? { history: raw['history'] as FitCaseProgress['history'] } : {}),
+        ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
+    };
+}
+
 @injectable()
 export class FestimBackendServiceImpl implements FestimBackendService {
     /** Default backend process timeout: one hour. */
     protected static readonly DEFAULT_TIMEOUT_SECONDS = 3600;
     /** Timeout for health probes (a hung interpreter must not pin the RPC). */
     protected static readonly HEALTH_TIMEOUT_SECONDS = 60;
+    /** Timeout for optional material-catalog calls (lazy import + static read). */
+    protected static readonly HTM_TIMEOUT_SECONDS = 120;
     /** Grace period before a cancelled POSIX process group is SIGKILLed. */
     protected static readonly KILL_ESCALATION_MS = 1000;
 
@@ -755,6 +879,8 @@ export class FestimBackendServiceImpl implements FestimBackendService {
     private static jobCounter = 0;
 
     private readonly runningJobs = new Map<string, RunningFestimJob>();
+    /** Latest fit progress per job id (bounded to the 20 most recent jobs). */
+    private readonly fitProgress = new Map<string, FitCaseProgress>();
 
     @inject(NukeCoreBackendService)
     protected readonly nukeCoreService: NukeCoreBackendServiceInterface;
@@ -985,6 +1111,106 @@ export class FestimBackendServiceImpl implements FestimBackendService {
     }
 
     /**
+     * Run a bounded fit through ``python/tds_fitting.py``.
+     *
+     * The service streams JSON progress lines; the backend stores the latest
+     * record for `fitCaseProgress` and resolves when the final result lands.
+     * Cancellation goes through the shared `cancelJob` job table, so a fit is
+     * killed between evaluations like any other backend job. Fits never use
+     * MPI.
+     */
+    async fitCase(request: FitCaseRequest): Promise<FitCaseResult> {
+        const scriptPath = resolvePythonScript({ packageName: 'festim-studio', scriptName: 'tds_fitting.py' });
+        if (!scriptPath) {
+            return { success: false, status: 'failed', error: 'Fitting service script not found.' };
+        }
+        const pythonCommand = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return {
+                success: false,
+                status: 'failed',
+                error: 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.'
+            };
+        }
+        if (typeof request.outputDirectory !== 'string' || request.outputDirectory.trim().length === 0) {
+            return { success: false, status: 'failed', error: 'A fit output directory is required.' };
+        }
+        const jobId = request.jobId ?? `festim-fit-${Date.now()}-${FestimBackendServiceImpl.jobCounter++}`;
+        this.rememberFitProgress({
+            jobId,
+            status: 'starting',
+            evaluation: 0,
+            maxEvaluations: request.maxEvaluations ?? 100,
+            elapsedSeconds: 0
+        });
+        const payload: Record<string, unknown> = { ...(request as unknown as Record<string, unknown>), operation: 'fitCase', jobId };
+        const cwd = request.outputDirectory;
+        try {
+            fs.mkdirSync(path.resolve(cwd), { recursive: true });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { success: false, status: 'failed', jobId, error: `Could not create the fit directory: ${message}` };
+        }
+        const budgetSeconds = Number.isFinite(request.maxSeconds) ? Math.max(30, request.maxSeconds ?? 1800) : 1800;
+        const raw = await this._runRequestFile<AnyRecord>(
+            pythonCommand,
+            buildFitArgs(scriptPath, '<request-file>'),
+            payload,
+            path.resolve(cwd),
+            jobId,
+            budgetSeconds + 120,
+            'fit',
+            pythonCommand
+        );
+        const result = toFitCaseResult(raw);
+        result.jobId = jobId;
+        if (raw['history'] === undefined) {
+            const progress = this.fitProgress.get(jobId);
+            if (progress?.history !== undefined) {
+                result.history = progress.history;
+            }
+        }
+        this.rememberFitProgress({
+            jobId,
+            status: result.success ? 'finished' : result.status === 'cancelled' ? 'cancelled' : 'failed',
+            evaluation: result.history?.length ?? this.fitProgress.get(jobId)?.evaluation ?? 0,
+            maxEvaluations: request.maxEvaluations ?? 100,
+            elapsedSeconds: result.elapsedSeconds ?? this.fitProgress.get(jobId)?.elapsedSeconds ?? 0,
+            ...(result.bestObjective !== undefined ? { bestObjective: result.bestObjective } : {}),
+            ...(result.history !== undefined ? { history: result.history.slice(-50) } : {}),
+            ...(result.error !== undefined ? { error: result.error } : {})
+        });
+        return result;
+    }
+
+    /** Latest streamed progress for one fit job. */
+    async fitCaseProgress(request: FitCaseProgressRequest): Promise<FitCaseProgress> {
+        const jobId = typeof request.jobId === 'string' ? request.jobId : '';
+        const stored = jobId.length > 0 ? this.fitProgress.get(jobId) : undefined;
+        return (
+            stored ?? {
+                jobId,
+                status: 'unknown',
+                evaluation: 0,
+                maxEvaluations: 0,
+                elapsedSeconds: 0
+            }
+        );
+    }
+
+    /** Store a progress record and keep only the 20 most recent jobs. */
+    private rememberFitProgress(progress: FitCaseProgress): void {
+        this.fitProgress.set(progress.jobId, progress);
+        while (this.fitProgress.size > 20) {
+            const oldest = this.fitProgress.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.fitProgress.delete(oldest);
+        }
+    }
+
+    /**
      * Probe the environment (FESTIM/DOLFINx availability) via the Python
      * service's health operation.
      */
@@ -1034,6 +1260,76 @@ export class FestimBackendServiceImpl implements FestimBackendService {
             output: typeof raw['output'] === 'string' ? (raw['output'] as string) : undefined,
             ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
         };
+    }
+
+    /**
+     * List/search upstream materials from the optional
+     * ``h_transport_materials`` database. A missing package or interpreter is
+     * returned as a structured result, never thrown to the UI.
+     */
+    listHtmMaterials(request: HtmListRequest): Promise<HtmListResult> {
+        return this._runHtmOperation<HtmListResult>(
+            request,
+            'list',
+            { operation: 'list', query: request.query, limit: request.limit },
+            'htm-list'
+        );
+    }
+
+    /** List one material's diffusivity, solubility, and permeability entries. */
+    listHtmProperties(request: HtmPropertiesRequest): Promise<HtmPropertiesResult> {
+        return this._runHtmOperation<HtmPropertiesResult>(
+            request,
+            'properties',
+            { operation: 'properties', material: request.material },
+            'htm-properties'
+        );
+    }
+
+    /** Build a material card from explicitly selected upstream entries. */
+    getHtmMaterialCard(request: HtmMaterialCardRequest): Promise<HtmMaterialCardResult> {
+        return this._runHtmOperation<HtmMaterialCardResult>(
+            request,
+            'card',
+            {
+                operation: 'card',
+                material: request.material,
+                diffusivityId: request.diffusivityId,
+                solubilityId: request.solubilityId
+            },
+            'htm-card'
+        );
+    }
+
+    /** Spawn ``python/htm_service.py`` with one operation payload. */
+    private async _runHtmOperation<T extends { success: boolean }>(
+        request: { pythonCommand?: string },
+        operation: string,
+        payload: Record<string, unknown>,
+        tag: string
+    ): Promise<T> {
+        const scriptPath = resolvePythonScript({ packageName: 'festim-studio', scriptName: 'htm_service.py' });
+        if (!scriptPath) {
+            return { success: false, error: 'h_transport_materials service script not found.' } as unknown as T;
+        }
+        const pythonCommand = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return {
+                success: false,
+                error: 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.'
+            } as unknown as T;
+        }
+        const raw = await this._runRequestFile<AnyRecord>(
+            pythonCommand,
+            buildHtmArgs(scriptPath, '<request-file>'),
+            { ...payload, operation },
+            os.tmpdir(),
+            undefined,
+            FestimBackendServiceImpl.HTM_TIMEOUT_SECONDS,
+            tag,
+            pythonCommand
+        );
+        return toHtmResult<T>(raw);
     }
 
     /**
@@ -1215,6 +1511,36 @@ export class FestimBackendServiceImpl implements FestimBackendService {
 
             let stdout = '';
             let stderr = '';
+            let stdoutLineBuffer = '';
+            /** Last parsed non-progress JSON line (single-result services). */
+            let lastJson: AnyRecord | undefined;
+            /** Final line of a streaming service (`{"type":"fit-result"}`). */
+            let finalJson: AnyRecord | undefined;
+
+            const consumeLine = (line: string): void => {
+                const candidate = line.trim();
+                if (!candidate.startsWith('{') || !candidate.endsWith('}')) {
+                    return;
+                }
+                try {
+                    const parsed: unknown = JSON.parse(candidate);
+                    if (!isRecord(parsed)) {
+                        return;
+                    }
+                    if (parsed['type'] === 'fit-progress') {
+                        this.rememberFitProgress(toFitCaseProgress(jobId, parsed));
+                        return;
+                    }
+                    if (parsed['type'] === 'fit-result' && isRecord(parsed['result'])) {
+                        finalJson = parsed['result'];
+                        return;
+                    }
+                    lastJson = parsed;
+                } catch {
+                    // Solver chatter or a partial line; the line buffer retries
+                    // complete lines only.
+                }
+            };
 
             const job: RunningFestimJob = { child, cancelled: false, timedOut: false };
 
@@ -1235,7 +1561,15 @@ export class FestimBackendServiceImpl implements FestimBackendService {
             this.runningJobs.set(jobId, job);
 
             child.stdout?.on('data', (data: Buffer) => {
-                stdout = appendOutputTail(stdout, data.toString());
+                const text = data.toString();
+                stdout = appendOutputTail(stdout, text);
+                stdoutLineBuffer += text;
+                let newline = stdoutLineBuffer.indexOf('\n');
+                while (newline >= 0) {
+                    consumeLine(stdoutLineBuffer.slice(0, newline));
+                    stdoutLineBuffer = stdoutLineBuffer.slice(newline + 1);
+                    newline = stdoutLineBuffer.indexOf('\n');
+                }
             });
 
             child.stderr?.on('data', (data: Buffer) => {
@@ -1255,13 +1589,18 @@ export class FestimBackendServiceImpl implements FestimBackendService {
             });
 
             child.on('close', (code) => {
+                if (stdoutLineBuffer.trim().length > 0) {
+                    consumeLine(stdoutLineBuffer);
+                    stdoutLineBuffer = '';
+                }
                 const lifecycleError = job.cancelled
                     ? 'Job cancelled.'
                     : job.timedOut
                       ? `Job timed out after ${timeoutSeconds} seconds.`
                       : undefined;
-                const parsed = parseLastJsonLine(stdout);
-                if (parsed !== undefined) {
+                const finalRecord = finalJson ?? lastJson ?? parseLastJsonLine(stdout);
+                if (finalRecord !== undefined) {
+                    const parsed: AnyRecord = finalRecord;
                     const success = lifecycleError ? false : code !== 0 && parsed['success'] !== false ? false : parsed['success'];
                     const result: T = {
                         ...parsed,
@@ -1281,13 +1620,17 @@ export class FestimBackendServiceImpl implements FestimBackendService {
                     return;
                 }
                 const detail = stderr.trim() || stdout.trim();
+                const partial = this.fitProgress.get(jobId);
                 const result = {
                     success: false,
+                    ...(job.cancelled ? { status: 'cancelled' } : { status: 'failed' }),
                     error: lifecycleError ?? `Service exited with code ${code}${detail ? `: ${detail.slice(-500)}` : ''}`,
                     output: stderr,
                     stdout,
                     stderr,
-                    exitCode: code
+                    exitCode: code,
+                    ...(partial?.history !== undefined ? { history: partial.history } : {}),
+                    ...(partial?.bestObjective !== undefined ? { bestObjective: partial.bestObjective } : {})
                 } as unknown as T;
                 (result as unknown as Record<string, unknown>)['jobId'] = jobId;
                 finish(result);

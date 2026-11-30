@@ -30,10 +30,11 @@
  *
  * A completed run is projected into a Markdown and JSON payload with project
  * metadata, environment/version, validation, mesh/settings/MPI/PETSc
- * summaries, export summary, run comparison, conservation result, artifacts,
- * and a capped log tail. The report is portable: artifact paths are reduced to
- * basenames, the interpreter command is never accepted, and free text is
- * scrubbed of absolute paths before it is rendered.
+ * summaries, export summary, run-level derived series, run comparison,
+ * conservation result, artifacts, and a capped log tail. The report is
+ * portable: artifact paths are reduced to basenames, the interpreter command
+ * is never accepted, and free text is scrubbed of absolute paths before it is
+ * rendered.
  *
  * @module festim-studio/browser/widgets/festim-dashboard/tabs
  */
@@ -43,6 +44,7 @@ import {
     matchFestimPetscPreset,
     normalizeFestimRunConfig,
     type FestimMesh,
+    type FestimRunHistoryDerivedSeries,
     type FestimRunHistoryEntry,
     type FestimState,
     type FestimTCallableValue,
@@ -115,6 +117,8 @@ export interface FestimRunReportInput {
     run?: FestimRunReportRunInfo;
     /** Export summary rows from the current run CSV artifacts. */
     exports?: readonly FestimExportSummaryRow[];
+    /** Run-level derived series saved with the current run. */
+    derivedSeries?: readonly FestimRunHistoryDerivedSeries[];
     /** Run comparison when two recorded runs exist. */
     comparison?: FestimRunReportComparison;
     /** Conservation/balance result. */
@@ -217,6 +221,28 @@ export interface FestimRunReportExportJson {
     samples: number;
 }
 
+/** One CSV source recorded with a derived series in JSON. */
+export interface FestimRunReportDerivedSourceJson {
+    exportId?: number;
+    name: string;
+    label?: string;
+    column?: string;
+    file?: string;
+}
+
+/** One run-level derived series in JSON. */
+export interface FestimRunReportDerivedSeriesJson {
+    name: string;
+    unit?: string;
+    expression: string;
+    latest?: number;
+    min?: number;
+    max?: number;
+    samples: number;
+    alignment?: 'exact' | 'interpolated';
+    sources: FestimRunReportDerivedSourceJson[];
+}
+
 /** Comparison baseline/candidate metadata in JSON. */
 export interface FestimRunReportComparisonEntryJson {
     id: number;
@@ -290,6 +316,7 @@ export interface FestimRunReportJson {
     settings: FestimRunReportSettingsJson;
     run: FestimRunReportRunJson;
     exports: FestimRunReportExportJson[];
+    derivedSeries: FestimRunReportDerivedSeriesJson[];
     comparison?: FestimRunReportComparisonJson;
     conservation: FestimRunReportConservationJson;
     artifacts: string[];
@@ -621,6 +648,27 @@ function exportsJson(rows: readonly FestimExportSummaryRow[] | undefined): Festi
     }));
 }
 
+/** Run-level derived series JSON; source files become basenames. */
+function derivedSeriesJson(rows: readonly FestimRunHistoryDerivedSeries[] | undefined): FestimRunReportDerivedSeriesJson[] {
+    return (rows ?? []).map((row) => ({
+        name: safeText(row.name) ?? row.name,
+        ...(row.unit !== undefined ? { unit: safeText(row.unit) } : {}),
+        expression: safeText(row.expression) ?? row.expression,
+        ...(row.latest !== undefined ? { latest: row.latest } : {}),
+        ...(row.min !== undefined ? { min: row.min } : {}),
+        ...(row.max !== undefined ? { max: row.max } : {}),
+        samples: row.samples,
+        ...(row.alignment !== undefined ? { alignment: row.alignment } : {}),
+        sources: row.sources.map((source) => ({
+            ...(source.exportId !== undefined ? { exportId: source.exportId } : {}),
+            name: safeText(source.name) ?? source.name,
+            ...(source.label !== undefined ? { label: safeText(source.label) } : {}),
+            ...(source.column !== undefined ? { column: safeText(source.column) } : {}),
+            file: redactAbsolutePaths(basename(source.filename))
+        }))
+    }));
+}
+
 /** Comparison JSON with basename-free labels and run metadata. */
 function comparisonJson(comparison: FestimRunReportComparison | undefined): FestimRunReportComparisonJson | undefined {
     if (comparison === undefined) {
@@ -854,6 +902,34 @@ function renderMarkdown(input: FestimRunReportInput, generatedAt: string, json: 
     }
     lines.push('');
 
+    lines.push('## Derived series', '');
+    if (json.derivedSeries.length === 0) {
+        lines.push('_No derived series saved for this run._');
+    } else {
+        lines.push(
+            '| Series | Expression | Unit | Latest | Range | Samples | Alignment | Sources |',
+            '| --- | --- | --- | --- | --- | --- | --- | --- |'
+        );
+        for (const row of json.derivedSeries) {
+            const range =
+                row.min !== undefined || row.max !== undefined ? `${formatSummaryNumber(row.min)} - ${formatSummaryNumber(row.max)}` : '';
+            const sourceText = row.sources
+                .map((source) => {
+                    const file = source.file ?? source.name;
+                    return source.column !== undefined && source.column !== source.name ? `${file} (${source.column})` : file;
+                })
+                .join(', ');
+            lines.push(
+                `| ${escapeMarkdownTableCell(row.name)} | ${escapeMarkdownTableCell(row.expression)} | ${escapeMarkdownTableCell(
+                    row.unit ?? ''
+                )} | ${formatSummaryNumber(row.latest)} | ${escapeMarkdownTableCell(range)} | ${row.samples} | ${escapeMarkdownTableCell(
+                    row.alignment ?? ''
+                )} | ${escapeMarkdownTableCell(sourceText)} |`
+            );
+        }
+    }
+    lines.push('');
+
     lines.push('## Run comparison', '');
     if (json.comparison === undefined) {
         lines.push('_No second recorded run yet._');
@@ -986,6 +1062,7 @@ export function buildFestimRunReport(input: FestimRunReportInput): FestimRunRepo
         settings: settingsJson(input.state),
         run: runJson(input),
         exports: exportsJson(input.exports),
+        derivedSeries: derivedSeriesJson(input.derivedSeries),
         ...(comparison !== undefined ? { comparison } : {}),
         conservation: conservationJson(input.conservation),
         artifacts: artifacts.files,

@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- festim-studio: New Project offers validated 1D TDS, monoblock, ARC blanket, permeator, 3D layered, first-wall tile, and blank starters
+- festim-studio: New Project offers eleven validated starters plus blank, replacing permeator-probe and monoblock-permeation
 - festim-studio: the 3D layered component starter copies its bundled tetrahedral mesh into the workspace and opens runnable
+- festim-studio: 3D monoblock starter uses the task 08 mesh and heat solve, three materials, two LTE interfaces, and per-volume fields
 - festim-studio: Mesh → From CAD meshes the active CAD document or imports a `.festim-mesh.json` handoff into a tagged 3D project
 - festim-studio: a Quick Start guide, starter gallery, wrapped tab bar, and Results checklist Fix actions walk first-time users to a run
 - festim-studio: Quick Start and validation findings sit below the tab header, and Results has its own run guide
@@ -25,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Export model.py downloads the current generated script, and run actions stay in sync while a job runs
 - festim-studio: Results artifact chips open run files, so XDMF/VTKHDF/VTX field exports render in the native viewer from the dashboard
 - festim-studio: Results adds NukeAI Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run
-- festim-studio: the 1D TDS starter ramps temperature at 0.1 K/s and exports a real desorption-flux series
+- festim-studio: the 1D TDS starter is the workshop two-trap tungsten case with Gaussian implantation and an 8 K/s ramp
 - festim-studio: the continuous or discontinuous problem family is selectable, with species volume restrictions and 1D point manifolds
 - festim-studio: imported CAD meshes keep named surfaces as separate surface subdomains, so front and back boundary conditions differ
 - festim-studio: stress-assisted drift (`StressDriftTerm`) is authorable with V_H and σ_h, with inert warnings
@@ -58,6 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: NukeAI previews run and sweep settings with environment and guard checks, then starts the existing Results queue after confirmation and keeps it cancellable
 - festim-studio: Results adds Explain/Fix with AI, a confirmation-gated finding-fix review with session undo, and read-only run summary/comparison
 - festim-studio: tabs, dialogs, and Results surfaces are keyboard- and screen-reader-correct, with reduced motion and an axe UI audit
+- festim-studio: new starters add 1D permeation, a barrier stack, 2D heat, a pumped H2 gap, 2D advection, and a Voronoi microstructure
+- festim-studio: heat-only projects generate and run the heat model as model.py without a hydrogen species
+- festim-studio: Results adds bounded derived CSV series, a multi-series chart, and run-history/report persistence
+- festim-studio: Results adds a TDS Fit workflow with parameter bounds, a measured CSV objective, and apply-to-copy
+- festim-studio: the Drift tab adds a static spatial-expression velocity mode emitted as a vector fem.Function
+- festim-studio: uploaded vector velocity checkpoints are read on the model mesh for an AdvectionTerm
+- festim-studio: Materials adds an optional h_transport_materials browser with explicit picks and citations
+- nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
+- nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
 - nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
@@ -87,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the dashboard uses the official colored FESTIM mark
 - festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
 - festim-studio: the empty dashboard keeps project actions centered when they wrap
+- festim-studio: heat handoff and heat-only runs use the heat problem settings, and steady heat-only cases are valid
+- festim-studio: GasPressure resolves the named gas species in both preview and run codegen
 - nuke-ai: AI Chat uses the Torus icon and a theme-colored 3D welcome mascot with a soft glow and click reactions
 - nuke-cad: the viewport groups NukeAI context commands and prompts in one menu beside Search
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
@@ -101,6 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- festim-studio: steady heat handoffs no longer require a transient case, and heat BCs stay in heat_model.py
 - festim-studio: Preview model.py opens the current case's generated script in Results
 - festim-studio: every dashboard section keeps an add action in empty and populated states
 - festim-studio: Save & Run on a new case runs in the saved project's folder instead of failing with a spawn error
@@ -123,6 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Results charts label both axes and use the CSV quantity for the y axis
 - festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
 - festim-studio: CAD handoff import no longer waits on dashboard focus before adopting the scaffold
+- festim-studio: SurfaceFlux exports whose surface id matches a volume id no longer fail validation
+- festim-studio: the Python GasPressure path resolves top-level speciesIds and emits gas_constant like the preview
+- festim-studio: heat transient/finalTime authored in the Temperature & Heat tab are honored by both generators
+- festim-studio: the TS generator registers boundary surfaces in the hydrogen problem, fixing a TDS run divergence
+- festim-studio: heat-only runs no longer emit a hydrogen model or require a species
+- nuke-cad: 2D microstructure facet XDMF uses line topology that DOLFINx/FESTIM read
 - nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable

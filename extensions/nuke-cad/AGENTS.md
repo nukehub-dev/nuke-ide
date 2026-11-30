@@ -216,6 +216,9 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
   (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
   (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
+- Microstructure generator (`nuke.cad.generateMicrostructure`, `python/microstructure_service.py`): deterministic
+  scipy Voronoi + shapely grains, planar gmsh faces, STEP/tess/2D XDMF/regions/handoff. Volume `grain`=1/`grain_boundary`=2,
+  facets `left`=1/`right`=2, `Grid` names; scipy/shapely optional reference packages. See `docs/dev/microstructure.md`.
 - **Mesh for FESTIM** (`nuke.cad.meshForFestim`) shares `FestimMeshExportService` (`src/browser/mesh/`): the no-argument command opens
   the options dialog (target/min/max size, element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF,
   reviews element/node/block/sideset counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command.
@@ -260,7 +263,8 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   plus 45/65-solid 4/6-module studies with simulation export blocked),
   `tests/e2e/test_w7x_shape_study.py` (50 native solids, no STEP),
   `tests/e2e/test_component_templates.py` / `_mechanical.py` / `_nuclear.py`
-  (fourteen templates, one solid each), and `tests/python/test_coil_sweep.py`.
+  (fourteen templates, one solid each), `tests/python/test_coil_sweep.py`, and
+  `tests/python/test_microstructure_service.py` (determinism, skipped grains, 2D XDMF).
   See `docs/dev/testing-e2e.md`.
 
 ## Work Guidance

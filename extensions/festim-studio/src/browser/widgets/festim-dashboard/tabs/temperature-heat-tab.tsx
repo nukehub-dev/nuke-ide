@@ -185,7 +185,14 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
                 id,
                 name: heatName,
                 transient: heatTransient,
-                finalTime: heatFinalTime
+                finalTime: heatFinalTime,
+                // Codegen reads the nested settings; seed them from the tab so
+                // the first run already uses the authored transient/final time.
+                settings: {
+                    ...next.settings,
+                    transient: heatTransient,
+                    ...(heatFinalTime !== undefined ? { finalTime: heatFinalTime } : {})
+                }
             });
         });
     };
@@ -195,6 +202,13 @@ export function TemperatureHeatTab(props: TemperatureHeatTabProps): React.ReactE
             const entry = next.heatProblem[0];
             if (entry !== undefined) {
                 Object.assign(entry, updates);
+                if (updates.transient !== undefined || updates.finalTime !== undefined) {
+                    entry.settings = {
+                        ...(entry.settings ?? next.settings),
+                        transient: entry.transient ?? false,
+                        ...(entry.finalTime !== undefined ? { finalTime: entry.finalTime } : {})
+                    };
+                }
             }
         });
     };

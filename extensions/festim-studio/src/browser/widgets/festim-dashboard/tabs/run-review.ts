@@ -48,6 +48,7 @@ import {
     type FestimValidationIssue
 } from '../../../../common/festim-state-schema';
 import { computeReadinessFromChecklist, computeSetupChecklist, type FestimChecklistItem } from '../../../../common/run-readiness';
+import { isHeatExportKind, isHeatOnlyProject } from '../../../../common/state-classification';
 import {
     checkParallelGuards,
     describeFestimParallelism,
@@ -419,7 +420,12 @@ function buildMaterialsSection(
         (entry) => entry.materialId !== undefined || (entry.material !== undefined && entry.material.trim().length > 0)
     );
     const unbound = volumes.filter((entry) => !bound.includes(entry));
-    const missingDiffusion = materials.filter((material) => !hasMaterialValue(material.d0) || !hasMaterialValue(material.eD));
+    const heatOnly = isHeatOnlyProject(state);
+    // A heat-only case solves the temperature field: diffusion/solubility
+    // values stay optional, and the thermal triple is the required input.
+    const missingDiffusion = heatOnly
+        ? []
+        : materials.filter((material) => !hasMaterialValue(material.d0) || !hasMaterialValue(material.eD));
     const heatPresent = (state.heatProblem?.length ?? 0) > 0 || (state.coupledProblem?.length ?? 0) > 0;
     const transientHeat =
         (state.heatProblem ?? []).some((problem) => problem.transient === true) || (state.coupledProblem?.length ?? 0) > 0;
@@ -472,13 +478,17 @@ function buildSpeciesSection(
     issues: readonly FestimValidationIssue[]
 ): FestimRunReviewSection {
     const species = state.species ?? [];
+    const heatOnly = isHeatOnlyProject(state);
     const mobile = species.filter((entry) => entry.mobile).length;
     const immobile = species.length - mobile;
     const implicit = state.implicitSpecies?.length ?? 0;
     const traps = state.traps?.length ?? 0;
     const reactions = state.reactions?.length ?? 0;
     const details: string[] = [];
-    if (species.length === 0) {
+    if (heatOnly) {
+        details.push('Heat-only case: the standalone heat problem solves temperature and transports no hydrogen species.');
+        details.push('Heat sources, heat boundary conditions, and temperature exports define the run.');
+    } else if (species.length === 0) {
         details.push('Add at least one mobile or immobile species.');
     } else {
         details.push(
@@ -486,23 +496,26 @@ function buildSpeciesSection(
         );
         details.push(`${reactions} reaction${reactions === 1 ? '' : 's'} authored`);
     }
-    if (isDiscontinuous(state)) {
-        const unrestricted = [
-            ...species.filter((entry) => (entry.subdomains?.length ?? 0) === 0).map((entry) => entry.name),
-            ...(state.implicitSpecies ?? []).filter((entry) => (entry.subdomains?.length ?? 0) === 0).map((entry) => entry.name)
-        ];
-        if (unrestricted.length > 0) {
-            details.push(`Discontinuous family: ${unrestricted.join(', ')} has no volume restriction.`);
-        } else if (species.length + (state.implicitSpecies?.length ?? 0) > 0) {
-            details.push('Discontinuous family: every species carries a volume restriction.');
+    if (!heatOnly) {
+        if (isDiscontinuous(state)) {
+            const unrestricted = [
+                ...species.filter((entry) => (entry.subdomains?.length ?? 0) === 0).map((entry) => entry.name),
+                ...(state.implicitSpecies ?? []).filter((entry) => (entry.subdomains?.length ?? 0) === 0).map((entry) => entry.name)
+            ];
+            if (unrestricted.length > 0) {
+                details.push(`Discontinuous family: ${unrestricted.join(', ')} has no volume restriction.`);
+            } else if (species.length + (state.implicitSpecies?.length ?? 0) > 0) {
+                details.push('Discontinuous family: every species carries a volume restriction.');
+            }
+        } else {
+            details.push('Continuous family: species are defined on every volume.');
         }
-    } else {
-        details.push('Continuous family: species are defined on every volume.');
     }
-    const summary =
-        species.length === 0
-            ? 'No species defined'
-            : `${species.length} species · ${mobile} mobile · ${immobile} immobile${isDiscontinuous(state) ? ' · discontinuous' : ''}`;
+    const summary = heatOnly
+        ? 'Heat-only · no species'
+        : species.length === 0
+          ? 'No species defined'
+          : `${species.length} species · ${mobile} mobile · ${immobile} immobile${isDiscontinuous(state) ? ' · discontinuous' : ''}`;
     return buildChecklistSection({
         id: 'species',
         label: 'Species & Reactions',
@@ -585,15 +598,20 @@ function buildSourcesSection(
     item: FestimChecklistItem | undefined,
     issues: readonly FestimValidationIssue[]
 ): FestimRunReviewSection {
-    const sources = state.sources ?? [];
-    const conditions = state.initialConditions ?? [];
+    const heatOnly = isHeatOnlyProject(state);
+    const sources = heatOnly ? (state.sources ?? []).filter((source) => source.kind === 'heat') : (state.sources ?? []);
+    const conditions = heatOnly
+        ? (state.initialConditions ?? []).filter((condition) => condition.kind === 'temperature')
+        : (state.initialConditions ?? []);
     const particle = sources.filter((source) => source.kind === 'particle').length;
     const heat = sources.filter((source) => source.kind === 'heat').length;
     const concentration = conditions.filter((condition) => condition.kind === 'concentration').length;
     const temperature = conditions.filter((condition) => condition.kind === 'temperature').length;
     const details: string[] = [];
     if (sources.length + conditions.length === 0) {
-        details.push('Add a particle/heat source or an initial condition.');
+        details.push(
+            heatOnly ? 'Add a heat source or a temperature initial condition.' : 'Add a particle/heat source or an initial condition.'
+        );
     } else {
         details.push(`${particle} particle source${particle === 1 ? '' : 's'} · ${heat} heat source${heat === 1 ? '' : 's'}`);
         details.push(
@@ -650,6 +668,9 @@ function buildTemperatureSection(
     if (heat.length === 0 && coupled.length === 0) {
         details.push('No standalone heat or coupled heat/hydrogen problem.');
     }
+    if (isHeatOnlyProject(state)) {
+        details.push('Heat-only: `model.py` is the runnable heat script; no hydrogen model is emitted.');
+    }
     const summaryParts: string[] = [];
     if (definitions.length > 0) {
         summaryParts.push(describeTemperature(state));
@@ -681,7 +702,9 @@ function buildSettingsSection(
     item: FestimChecklistItem | undefined,
     issues: readonly FestimValidationIssue[]
 ): FestimRunReviewSection {
-    const settings = state.settings;
+    const heatOnly = isHeatOnlyProject(state);
+    // Heat-only runs use the heat problem's settings when they are authored.
+    const settings = heatOnly ? (state.heatProblem[0]?.settings ?? state.settings) : state.settings;
     const transient = settings.transient === true;
     const stepsize = settings.stepsize;
     const presetId = matchFestimPetscPreset(settings.petscOptions);
@@ -717,6 +740,9 @@ function buildSettingsSection(
     }
     if (settings.exportTimeAtol !== undefined || settings.exportTimeRtol !== undefined) {
         details.push(`Export times: atol ${formatNumber(settings.exportTimeAtol)} · rtol ${formatNumber(settings.exportTimeRtol)}`);
+    }
+    if (heatOnly) {
+        details.push('Heat-only: the standalone heat model uses these settings.');
     }
     const summary = transient
         ? `Transient · final time ${formatNumber(settings.finalTime)} s · dt ${formatNumber(stepsize?.initialValue)} s · PETSc ${presetLabel}`
@@ -782,14 +808,19 @@ function buildExportsSection(
     item: FestimChecklistItem | undefined,
     issues: readonly FestimValidationIssue[]
 ): FestimRunReviewSection {
-    const exports = state.exports ?? [];
+    const heatOnly = isHeatOnlyProject(state);
+    const exports = heatOnly ? (state.exports ?? []).filter((entry) => isHeatExportKind(entry.kind)) : (state.exports ?? []);
     const kinds = new Map<string, number>();
     for (const entry of exports) {
         kinds.set(entry.kind, (kinds.get(entry.kind) ?? 0) + 1);
     }
     const details: string[] = [];
     if (exports.length === 0) {
-        details.push('Add an inventory CSV, profile, field export, or reaction rate.');
+        details.push(
+            heatOnly
+                ? 'Add a TemperatureExport so the heat run writes the temperature field.'
+                : 'Add an inventory CSV, profile, field export, or reaction rate.'
+        );
     } else {
         details.push(`Kinds: ${[...kinds.entries()].map(([kind, count]) => `${kind} (${count})`).join(', ')}`);
     }

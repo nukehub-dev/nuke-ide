@@ -52,7 +52,14 @@ import {
     NukeSelect,
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
-import type { FestimCallableValue, FestimDriftTerm, FestimState, FestimVelocityField } from '../../../../common/festim-state-schema';
+import type {
+    FestimCallableValue,
+    FestimCheckpointImport,
+    FestimDriftTerm,
+    FestimState,
+    FestimVelocityField
+} from '../../../../common/festim-state-schema';
+import { CheckpointEditor } from './checkpoint-editor';
 import { FestimGuide } from './festim-guide';
 import {
     DEPRECATED_ADVECTION_TERMS_HINT,
@@ -60,6 +67,7 @@ import {
     DIVERGENCE_FORM_HINT,
     driftClassName,
     hasDeprecatedAdvectionTerms,
+    meshDimensionOf,
     minMeshSpacing,
     missingOutflowFinding,
     nextId,
@@ -85,7 +93,8 @@ type VelocityKind = FestimVelocityField['kind'];
 
 function readVelocityKind(term: FestimDriftTerm): VelocityKind {
     const velocity = term.velocity as unknown as Record<string, unknown> | undefined;
-    return velocity !== undefined && velocity['kind'] === 'fem-function' ? 'fem-function' : 'callable-t';
+    const kind = velocity?.['kind'];
+    return kind === 'fem-function' || kind === 'callable-t' || kind === 'expression' ? kind : 'callable-t';
 }
 
 function readVelocityFilename(term: FestimDriftTerm): string {
@@ -93,13 +102,91 @@ function readVelocityFilename(term: FestimDriftTerm): string {
     return typeof velocity?.['filename'] === 'string' ? (velocity['filename'] as string) : '';
 }
 
+/** Checkpoint metadata for an uploaded velocity; legacy filename-only states get defaults. */
+function readVelocityCheckpoint(term: FestimDriftTerm): FestimCheckpointImport | undefined {
+    const velocity = term.velocity as unknown as Record<string, unknown> | undefined;
+    const checkpoint = velocity?.['checkpoint'];
+    if (typeof checkpoint === 'object' && checkpoint !== null && !Array.isArray(checkpoint)) {
+        return checkpoint as FestimCheckpointImport;
+    }
+    const filename = readVelocityFilename(term).trim();
+    return filename.length > 0 ? { filename, name: 'velocity', timestamp: 0 } : undefined;
+}
+
 function readVelocityExpr(term: FestimDriftTerm): string {
     const velocity = term.velocity as unknown as Record<string, unknown> | undefined;
     return typeof velocity?.['expr'] === 'string' ? (velocity['expr'] as string) : '';
 }
 
+function readVelocityComponents(term: FestimDriftTerm): string[] {
+    const velocity = term.velocity as unknown as Record<string, unknown> | undefined;
+    return Array.isArray(velocity?.['components'])
+        ? (velocity['components'] as unknown[]).filter((component): component is string => typeof component === 'string')
+        : [];
+}
+
+const VELOCITY_AXES = ['x', 'y', 'z'] as const;
+
+/** Component count for a spatial velocity (2D meshes take two, 3D meshes three). */
+function velocityComponentCount(meshDimension: number): number {
+    return meshDimension === 3 ? 3 : 2;
+}
+
+/** Live hint naming the ambient coordinates and the static-field restriction. */
+function velocityExpressionHint(meshDimension: number): string {
+    const count = velocityComponentCount(meshDimension);
+    const coordinates = VELOCITY_AXES.slice(0, count)
+        .map((axis, index) => `\`x[${index}]\` (${axis})`)
+        .join(', ');
+    const oneDimensional = meshDimension === 1 ? ' Spatial velocity expressions need a 2D or 3D mesh; 1D advection is not supported.' : '';
+    return `Scalar components over the ambient coordinates ${coordinates}; time \`t\` is not available in a static field, so use \`callable(t)\` for time dependence.${oneDimensional}`;
+}
+
+interface VelocityExpressionEditorProps {
+    components: string[];
+    meshDimension: number;
+    idPrefix: string;
+    onChange: (components: string[]) => void;
+}
+
+function VelocityExpressionEditor(props: VelocityExpressionEditorProps): React.ReactElement {
+    const count = velocityComponentCount(props.meshDimension);
+    const values = Array.from({ length: count }, (_, index) => props.components[index] ?? '0.0');
+    const update = (axis: number, value: string): void => {
+        const next = [...values];
+        next[axis] = value;
+        props.onChange(next);
+    };
+    return (
+        <React.Fragment>
+            <p className="festim-hint">{velocityExpressionHint(props.meshDimension)}</p>
+            {values.map((value, axis) => (
+                <NukeFormRow
+                    key={axis}
+                    label={`Velocity ${VELOCITY_AXES[axis]} (m/s)`}
+                    hint={`Scalar expression over \`x\`; use \`x[${axis}]\` for the ${VELOCITY_AXES[axis]} coordinate.`}
+                >
+                    <Tooltip
+                        content={`Static spatial component, e.g. \`-4 * 0.001 * x[1] * (x[1] - 1)\`; the emitted code interpolates the components on the model mesh.`}
+                        position="bottom"
+                    >
+                        <input
+                            aria-label={`${props.idPrefix} component ${axis}`}
+                            className="theia-input festim-mono-input"
+                            type="text"
+                            value={value}
+                            onChange={(event) => update(axis, event.target.value)}
+                        />
+                    </Tooltip>
+                </NukeFormRow>
+            ))}
+        </React.Fragment>
+    );
+}
+
 export function DriftTab(props: DriftTabProps): React.ReactElement {
     const state = props.state;
+    const meshDimension = meshDimensionOf(state);
     const [builderOpen, setBuilderOpen] = React.useState(false);
     const [builderKind, setBuilderKind] = React.useState<FestimDriftKind>('soret');
 
@@ -128,7 +215,7 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
     };
 
     const updateVelocityKind = (id: number, kind: string): void => {
-        if (kind !== 'fem-function' && kind !== 'callable-t') {
+        if (kind !== 'fem-function' && kind !== 'callable-t' && kind !== 'expression') {
             return;
         }
         commit((next) => {
@@ -138,9 +225,23 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
             }
             const current = entry.velocity as unknown as Record<string, unknown> | undefined;
             if (kind === 'fem-function') {
+                const checkpoint = current?.['checkpoint'];
                 entry.velocity = {
                     kind: 'fem-function',
-                    filename: typeof current?.['filename'] === 'string' ? (current['filename'] as string) : ''
+                    filename: typeof current?.['filename'] === 'string' ? (current['filename'] as string) : '',
+                    ...(typeof checkpoint === 'object' && checkpoint !== null && !Array.isArray(checkpoint)
+                        ? { checkpoint: checkpoint as FestimCheckpointImport }
+                        : {})
+                };
+            } else if (kind === 'expression') {
+                const count = velocityComponentCount(meshDimension);
+                const existing = Array.isArray(current?.['components'])
+                    ? (current['components'] as unknown[]).filter((component): component is string => typeof component === 'string')
+                    : [];
+                entry.velocity = {
+                    kind: 'expression',
+                    args: ['x'],
+                    components: Array.from({ length: count }, (_, index) => existing[index] ?? '0.0')
                 };
             } else {
                 entry.velocity = {
@@ -152,11 +253,24 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
         });
     };
 
-    const updateVelocityFilename = (id: number, filename: string): void => {
+    const updateVelocityComponents = (id: number, components: string[]): void => {
         commit((next) => {
             const entry = next.driftTerms.find((candidate) => candidate.id === id);
             if (entry !== undefined) {
-                entry.velocity = { kind: 'fem-function', filename };
+                entry.velocity = { kind: 'expression', args: ['x'], components };
+            }
+        });
+    };
+
+    const updateVelocityCheckpoint = (id: number, checkpoint: FestimCheckpointImport | undefined): void => {
+        commit((next) => {
+            const entry = next.driftTerms.find((candidate) => candidate.id === id);
+            if (entry !== undefined) {
+                entry.velocity = {
+                    kind: 'fem-function',
+                    filename: checkpoint?.filename ?? '',
+                    ...(checkpoint !== undefined ? { checkpoint } : {})
+                };
             }
         });
     };
@@ -258,7 +372,7 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                         const termError = validateDriftTerm(term);
                         const zeroWarning = zeroVelocityWarning(term);
                         const uniformWarning = uniformDriftWarning(term, state);
-                        const velocityError = term.kind === 'advection' ? validateVelocityField(term.velocity) : undefined;
+                        const velocityError = term.kind === 'advection' ? validateVelocityField(term.velocity, meshDimension) : undefined;
                         const peAdvisory =
                             term.kind === 'advection' ? pecletAdvisory(term.velocityMagnitude, spacing, diffusion) : undefined;
                         return (
@@ -393,33 +507,35 @@ export function DriftTab(props: DriftTabProps): React.ReactElement {
                                         <React.Fragment>
                                             <NukeFormRow
                                                 label="Velocity source"
-                                                hint="An uploaded multivalue `fem.Function` (built over the ambient dimension for manifolds), or `callable(t)` returning one."
+                                                hint="An uploaded multivalue `fem.Function` (built over the ambient dimension for manifolds), `callable(t)` returning one, or a static spatial expression interpolated on the model mesh."
                                             >
                                                 <NukeSelect
                                                     ariaLabel={`Velocity source for ${driftClassName(term.kind)} ${term.id}`}
                                                     value={readVelocityKind(term)}
                                                     options={[
-                                                        { value: 'fem-function', label: 'fem.Function upload' },
-                                                        { value: 'callable-t', label: 'callable(t)' }
+                                                        { value: 'callable-t', label: 'Time callable' },
+                                                        { value: 'expression', label: 'Spatial expression' },
+                                                        { value: 'fem-function', label: 'Uploaded function' }
                                                     ]}
                                                     onChange={(value) => updateVelocityKind(term.id, value)}
                                                 />
                                             </NukeFormRow>
                                             {readVelocityKind(term) === 'fem-function' ? (
-                                                <NukeFormRow label="Velocity file" hint="Project-relative velocity field file.">
-                                                    <Tooltip
-                                                        content="Project-relative path of the uploaded velocity field."
-                                                        position="bottom"
-                                                    >
-                                                        <input
-                                                            aria-label={`Velocity file for ${driftClassName(term.kind)} ${term.id}`}
-                                                            className="theia-input festim-text-input"
-                                                            type="text"
-                                                            value={readVelocityFilename(term)}
-                                                            onChange={(event) => updateVelocityFilename(term.id, event.target.value)}
-                                                        />
-                                                    </Tooltip>
-                                                </NukeFormRow>
+                                                <CheckpointEditor
+                                                    label={`Advection ${term.id} velocity checkpoint`}
+                                                    checkpoint={readVelocityCheckpoint(term)}
+                                                    meshes={state.mesh.slice(0, 1)}
+                                                    defaultName="velocity"
+                                                    onChange={(checkpoint) => updateVelocityCheckpoint(term.id, checkpoint)}
+                                                    onClear={() => updateVelocityCheckpoint(term.id, undefined)}
+                                                />
+                                            ) : readVelocityKind(term) === 'expression' ? (
+                                                <VelocityExpressionEditor
+                                                    components={readVelocityComponents(term)}
+                                                    meshDimension={meshDimension}
+                                                    idPrefix={`Velocity expression for ${driftClassName(term.kind)} ${term.id}`}
+                                                    onChange={(components) => updateVelocityComponents(term.id, components)}
+                                                />
                                             ) : (
                                                 <NukeFormRow
                                                     label="callable(t) body"
@@ -500,6 +616,7 @@ interface DriftBuilderDialogProps {
 
 function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement {
     const state = props.state;
+    const meshDimension = meshDimensionOf(state);
     const [name, setName] = React.useState('');
     const [speciesId, setSpeciesId] = React.useState<string>(state.species[0] !== undefined ? String(state.species[0].id) : '');
     const [subdomainId, setSubdomainId] = React.useState<string>(
@@ -515,6 +632,9 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
     const [velocityKind, setVelocityKind] = React.useState<VelocityKind>('callable-t');
     const [velocityFile, setVelocityFile] = React.useState('');
     const [velocityExpr, setVelocityExpr] = React.useState('field');
+    const [velocityComponents, setVelocityComponents] = React.useState<string[]>(() =>
+        Array.from({ length: velocityComponentCount(meshDimension) }, () => '0.0')
+    );
     const [velocityMagnitude, setVelocityMagnitude] = React.useState('1e-6');
     const [outflow, setOutflow] = React.useState<boolean>(true);
 
@@ -526,7 +646,12 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
     const kind = props.kind;
     const parsedCharge = parseNumberInput(charge);
     const parsedMagnitude = parseNumberInput(velocityMagnitude);
-    const canBuild = speciesId !== '' && subdomainId !== '' && (kind !== 'electromigration' || Number.isFinite(parsedCharge));
+    const expressionReady = velocityKind !== 'expression' || velocityComponents.every((component) => component.trim().length > 0);
+    const canBuild =
+        speciesId !== '' &&
+        subdomainId !== '' &&
+        (kind !== 'electromigration' || Number.isFinite(parsedCharge)) &&
+        (kind !== 'advection' || expressionReady);
 
     const build = (): void => {
         if (!canBuild) {
@@ -556,7 +681,9 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
             term.velocity =
                 velocityKind === 'fem-function'
                     ? { kind: 'fem-function', filename: velocityFile.trim() }
-                    : { kind: 'callable-t', expr: velocityExpr.trim(), args: ['t'] };
+                    : velocityKind === 'expression'
+                      ? { kind: 'expression', args: ['x'], components: velocityComponents.map((component) => component.trim()) }
+                      : { kind: 'callable-t', expr: velocityExpr.trim(), args: ['t'] };
             if (Number.isFinite(parsedMagnitude)) {
                 term.velocityMagnitude = parsedMagnitude;
             }
@@ -709,31 +836,45 @@ function DriftBuilderDialog(props: DriftBuilderDialogProps): React.ReactElement 
             )}
             {kind === 'advection' && (
                 <React.Fragment>
-                    <NukeFormRow label="Velocity source" hint="An uploaded `fem.Function` or `callable(t)` returning one.">
+                    <NukeFormRow
+                        label="Velocity source"
+                        hint="An uploaded `fem.Function`, `callable(t)` returning one, or a static spatial expression interpolated on the model mesh."
+                    >
                         <NukeSelect
                             ariaLabel="Drift velocity source"
                             value={velocityKind}
                             options={[
-                                { value: 'fem-function', label: 'fem.Function upload' },
-                                { value: 'callable-t', label: 'callable(t)' }
+                                { value: 'callable-t', label: 'Time callable' },
+                                { value: 'expression', label: 'Spatial expression' },
+                                { value: 'fem-function', label: 'Uploaded function' }
                             ]}
                             onChange={(value) => {
-                                if (value === 'fem-function' || value === 'callable-t') {
+                                if (value === 'fem-function' || value === 'callable-t' || value === 'expression') {
                                     setVelocityKind(value);
                                 }
                             }}
                         />
                     </NukeFormRow>
                     {velocityKind === 'fem-function' ? (
-                        <NukeFormRow label="Velocity file" hint="Project-relative velocity field file.">
+                        <NukeFormRow
+                            label="Velocity checkpoint"
+                            hint="Project-relative `.h5`/`.bp` checkpoint; the stored name defaults to `velocity` and can be edited inline after adding."
+                        >
                             <input
-                                aria-label="Drift velocity file"
+                                aria-label="Drift velocity checkpoint file"
                                 className="theia-input festim-text-input"
                                 type="text"
                                 value={velocityFile}
                                 onChange={(event) => setVelocityFile(event.target.value)}
                             />
                         </NukeFormRow>
+                    ) : velocityKind === 'expression' ? (
+                        <VelocityExpressionEditor
+                            components={velocityComponents}
+                            meshDimension={meshDimension}
+                            idPrefix="Drift velocity expression"
+                            onChange={setVelocityComponents}
+                        />
                     ) : (
                         <NukeFormRow label="callable(t) body" hint="Exactly `callable(t)`; x-bearing callables are refused.">
                             <textarea

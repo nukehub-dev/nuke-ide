@@ -228,4 +228,9 @@ export namespace NukeCadCommands {
         id: 'nuke.cad.createW7xShapeStudy',
         label: nls.localize('nuke/cad/createW7xShapeStudy', 'Create W7-X Coil Shape Study…')
     };
+
+    export const GENERATE_MICROSTRUCTURE: Command = {
+        id: 'nuke.cad.generateMicrostructure',
+        label: nls.localize('nuke/cad/generateMicrostructure', 'Generate Microstructure…')
+    };
 }

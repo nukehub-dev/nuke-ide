@@ -1071,8 +1071,15 @@ export function hasDeprecatedAdvectionTerms(state: FestimState): boolean {
 export const DEPRECATED_ADVECTION_TERMS_HINT =
     'Deprecated `advection_terms` entries are kept and merged into `driftTerms` at generation time (upstream warns); move them into `driftTerms` to silence the warning.';
 
-/** Validate an advection velocity field: uploaded `fem.Function` or exactly-`("t",)` callable. */
-export function validateVelocityField(velocity: FestimVelocityField | FestimCallableValue | undefined): string | undefined {
+/**
+ * Validate an advection velocity field: uploaded `fem.Function`, exactly-`("t",)`
+ * callable, or a static spatial expression with one component per ambient
+ * dimension on a 2D/3D mesh.
+ */
+export function validateVelocityField(
+    velocity: FestimVelocityField | FestimCallableValue | undefined,
+    meshDimension?: number
+): string | undefined {
     if (velocity === undefined) {
         return 'Advection terms need a velocity field: upload a `fem.Function` or give a callable of `t`.';
     }
@@ -1082,6 +1089,33 @@ export function validateVelocityField(velocity: FestimVelocityField | FestimCall
         const filename = record['filename'];
         if (typeof filename !== 'string' || filename.trim().length === 0) {
             return 'Upload the `fem.Function` velocity field (project-relative path).';
+        }
+        return undefined;
+    }
+    if (kind === 'expression') {
+        if (meshDimension === 1) {
+            return 'Spatial velocity expressions need a 2D or 3D mesh; 1D advection is not supported.';
+        }
+        const args = record['args'];
+        if (Array.isArray(args) && !(args.length === 1 && args[0] === 'x')) {
+            return 'Spatial velocity components are expressions over `x` only.';
+        }
+        const components = record['components'];
+        if (!Array.isArray(components)) {
+            return 'Give one scalar spatial expression per mesh dimension (2 or 3).';
+        }
+        const expected = meshDimension !== undefined && meshDimension >= 2 ? meshDimension : undefined;
+        if (expected !== undefined && components.length !== expected) {
+            return `Give exactly ${expected} spatial velocity components, one per ambient dimension.`;
+        }
+        if (expected === undefined && components.length !== 2 && components.length !== 3) {
+            return 'Give 2 or 3 spatial velocity components.';
+        }
+        if (components.some((component) => typeof component !== 'string' || component.trim().length === 0)) {
+            return 'Write `0.0` for a zero spatial velocity component; empty expressions are refused.';
+        }
+        if (components.some((component) => typeof component === 'string' && /\bt\b/.test(component))) {
+            return 'Spatial velocity expressions are static; remove `t` and use a callable of `t` for time dependence.';
         }
         return undefined;
     }

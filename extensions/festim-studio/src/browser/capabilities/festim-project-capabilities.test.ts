@@ -63,6 +63,7 @@ import {
 const WORKSPACE = '/workspace';
 const context: NukeCapabilityContext = { workspaceRoots: [WORKSPACE] };
 const MESH_DIRECTORY = `${WORKSPACE}/festim-meshes/cad-component-3d`;
+const UNIT_SQUARE_MESH_DIRECTORY = `${WORKSPACE}/festim-meshes/unit-square-2d`;
 
 interface FakeStat {
     isDirectory: boolean;
@@ -359,14 +360,14 @@ describe('FESTIM project creation capability', () => {
             name: 'Thin wall',
             path: 'cases/thin.nuke-festim',
             templateId: 'tds-1d',
-            parameters: { thicknessMm: 2, temperatureK: 700 }
+            parameters: { thicknessUm: 50, implantTemperatureK: 700 }
         });
 
         expect(result.ok).toBe(true);
         const request = harness.frontendService.saveProject.mock.calls[0][0] as SaveProjectRequest;
         const vertices = request.state.mesh[0].vertices ?? [];
-        expect(vertices[vertices.length - 1]).toBeCloseTo(0.002, 12);
-        expect(request.state.temperature[0]).toMatchObject({ expr: '700 + 0.1 * t' });
+        expect(vertices[vertices.length - 1]).toBeCloseTo(50e-6, 15);
+        expect(request.state.temperature[0]).toMatchObject({ expr: '700 if t <= 450 else 700 + 8 * (t - 450)' });
         expect(harness.widget.showTab).toHaveBeenCalledWith('results');
     });
 
@@ -394,6 +395,30 @@ describe('FESTIM project creation capability', () => {
         expect(harness.fileService.deleted).toEqual([]);
     });
 
+    it('materializes the bundled 2D unit-square mesh for the heat-transfer template', async () => {
+        const harness = createHarness();
+
+        const result = await harness.invoke(CREATE_FESTIM_PROJECT, {
+            name: 'Heat case',
+            path: 'cases/heat.nuke-festim',
+            templateId: 'heat-transfer'
+        });
+
+        expect(result.ok).toBe(true);
+        expect(harness.fileService.writeFile).toHaveBeenCalledTimes(4);
+        expect([...harness.fileService.files.keys()].sort()).toEqual([
+            `${UNIT_SQUARE_MESH_DIRECTORY}/facet.h5`,
+            `${UNIT_SQUARE_MESH_DIRECTORY}/facet.xdmf`,
+            `${UNIT_SQUARE_MESH_DIRECTORY}/volume.h5`,
+            `${UNIT_SQUARE_MESH_DIRECTORY}/volume.xdmf`
+        ]);
+        const request = harness.frontendService.saveProject.mock.calls[0][0] as SaveProjectRequest;
+        expect(request.state.mesh[0].volumeFile).toBe(`${UNIT_SQUARE_MESH_DIRECTORY}/volume.xdmf`);
+        expect(request.state.mesh[0].facetFile).toBe(`${UNIT_SQUARE_MESH_DIRECTORY}/facet.xdmf`);
+        expect((result.data as { meshFiles: { directory: string } }).meshFiles.directory).toBe(UNIT_SQUARE_MESH_DIRECTORY);
+        expect(harness.fileService.deleted).toEqual([]);
+    });
+
     it('reuses an existing shared mesh without overwriting it', async () => {
         const harness = createHarness();
         harness.fileService.files.set(`${MESH_DIRECTORY}/volume.xdmf`, 'existing-volume');
@@ -409,7 +434,7 @@ describe('FESTIM project creation capability', () => {
         expect(harness.fileService.writeFile).toHaveBeenCalledTimes(2);
         expect(harness.fileService.files.get(`${MESH_DIRECTORY}/volume.xdmf`)).toBe('existing-volume');
         expect(harness.fileService.files.get(`${MESH_DIRECTORY}/facet.xdmf`)).toBe('existing-facet');
-        expect(result.warnings).toContain(`Reused the bundled 3D mesh already present in ${MESH_DIRECTORY}.`);
+        expect(result.warnings).toContain(`Reused the bundled mesh already present in ${MESH_DIRECTORY}.`);
     });
 
     it('removes only newly written mesh files when materialization fails', async () => {
@@ -495,15 +520,15 @@ describe('FESTIM project creation capability', () => {
             name: 'Case',
             path: 'case.nuke-festim',
             templateId: 'tds-1d',
-            parameters: { thicknessMm: '1' }
+            parameters: { thicknessUm: '1' }
         });
-        expect(parameter).toEqual({ ok: false, message: 'Template parameter "thicknessMm" must be a finite number.' });
+        expect(parameter).toEqual({ ok: false, message: 'Template parameter "thicknessUm" must be a finite number.' });
 
         const infinite = await harness.invoke(CREATE_FESTIM_PROJECT, {
             name: 'Case',
             path: 'case.nuke-festim',
             templateId: 'tds-1d',
-            parameters: { thicknessMm: Number.POSITIVE_INFINITY }
+            parameters: { thicknessUm: Number.POSITIVE_INFINITY }
         });
         expect(infinite.ok).toBe(false);
         expect(harness.frontendService.saveProject).not.toHaveBeenCalled();

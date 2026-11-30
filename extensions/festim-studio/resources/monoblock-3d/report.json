@@ -1,0 +1,24 @@
+{
+  "source": "festim-dev/FESTIM-workshop@800b0b23f7fe9f45ad77dc24a7d4dfc2765d26fd book/content/04_applications/monoblock_mesh/mesh.med",
+  "coordinates": "metres after mm -> m scaling and y/z swap (z up)",
+  "elementCount": 95616,
+  "nodeCount": 20390,
+  "volumeTags": {
+    "tungsten": 6,
+    "copper": 7,
+    "cucrzr": 8
+  },
+  "facetTags": {
+    "top_surface": 9,
+    "cooling_surface": 10,
+    "poloidal_tungsten": 11,
+    "poloidal_copper": 12,
+    "poloidal_cucrzr": 13,
+    "toroidal": 14,
+    "bottom": 15,
+    "interface_tungsten_copper": 16,
+    "interface_copper_cucrzr": 17
+  },
+  "facetElementCount": 13079,
+  "symmetryFacets": "tag 0 facets omitted (no-flux x=0 plane)"
+}

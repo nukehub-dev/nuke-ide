@@ -29,6 +29,7 @@ import { describe, it, expect } from 'vitest';
 import {
     FESTIM_DEFAULT_PETSC_OPTIONS,
     FESTIM_MAX_MPI_PROCESSES,
+    FESTIM_MAX_RUN_DERIVED_SERIES,
     FESTIM_MAX_RUN_HISTORY,
     FESTIM_PETSC_PRESETS,
     FESTIM_STATE_SCHEMA_VERSION,
@@ -46,7 +47,7 @@ import {
     supportsFestimMilestones,
     validateFestimState
 } from './festim-state-schema';
-import type { FestimRunHistoryEntry } from './festim-state-schema';
+import type { FestimCheckpointImport, FestimRunHistoryEntry } from './festim-state-schema';
 import { normalizeProjectFile } from './festim-state-migration';
 
 /** Build a minimal valid populated 1D case covering the new fields. */
@@ -807,6 +808,20 @@ describe('FESTIM state schema', () => {
         expect(validateFestimState(degree).issues.some((issue) => issue.code === 'invalid-heat-element-degree')).toBe(true);
     });
 
+    it('accepts a steady heat-only case with thermal-only materials', () => {
+        const state = createValidState();
+        state.settings.transient = false;
+        state.settings.finalTime = undefined;
+        state.species = [];
+        state.temperature = [];
+        state.sources = [{ id: 1, kind: 'heat', volumeId: 1, value: 1e6 }];
+        state.boundaryConditions = [{ id: 1, kind: 'fixed-temperature', surfaceId: 1, value: 500 }];
+        state.materials = [{ id: 1, name: 'W', thermalConductivity: 100 }];
+        state.heatProblem.push({ id: 1 });
+        state.exports = [{ id: 1, kind: 'TemperatureExport', filename: 'temperature.vtkhdf' }];
+        expect(validateFestimState(state).valid).toBe(true);
+    });
+
     it('accepts the full export suite and custom quantity kwargs', () => {
         const state = createValidState();
         state.exports.push({ id: 2, kind: 'MaximumVolume', speciesId: 1, volumeId: 1, filename: 'max.csv' });
@@ -844,6 +859,25 @@ describe('FESTIM state schema', () => {
         const gas = createValidState();
         gas.exports.push({ id: 2, kind: 'GasPressure', filename: 'gas.csv' });
         expect(validateFestimState(gas).issues.some((issue) => issue.code === 'unsupported-gas-pressure-export')).toBe(true);
+    });
+
+    it('supports GasPressure exports once an enclosure exists and mirrors the filename finding', () => {
+        const gas = createValidDiscontinuousState();
+        gas.enclosures.push({
+            id: 1,
+            volume: 1e-6,
+            species: [{ id: 1, name: 'H2' }],
+            temperature: 500,
+            surfaces: [{ surfaceId: 1, area: 1e-2 }]
+        });
+        gas.exports.push({ id: 2, kind: 'GasPressure', name: 'H2', filename: 'gas_pressure.csv' });
+        expect(validateFestimState(gas).valid).toBe(true);
+
+        gas.exports[1].filename = 'gas_pressure.vtkhdf';
+        expect(validateFestimState(gas).issues.some((issue) => issue.code === 'exports.gas-pressure-filename')).toBe(true);
+        gas.exports[1].filename = 'gas_pressure.csv';
+        (gas.exports[1] as unknown as { field?: string }).field = 'D2';
+        expect(validateFestimState(gas).issues.some((issue) => issue.code === 'exports.gas-pressure-field')).toBe(true);
     });
 
     it('supports drift and checkpoints, and gates discontinuous sections on the problem family', () => {
@@ -1099,6 +1133,100 @@ describe('FESTIM state schema', () => {
         });
         pe.boundaryConditions.push({ id: 1, kind: 'outflow', surfaceId: 1, speciesId: 1 });
         expect(validateFestimState(pe).issues.some((issue) => issue.code === 'high-peclet')).toBe(true);
+    });
+
+    it('validates static spatial velocity expressions on 2D and 3D meshes', () => {
+        const withDimension = (dimension: number) => {
+            const state = createValidState();
+            state.mesh = [
+                {
+                    id: 1,
+                    kind: 'xdmf',
+                    volumeFile: 'volume.xdmf',
+                    facetFile: 'facet.xdmf',
+                    coordinateSystem: 'cartesian',
+                    meshDimension: dimension
+                }
+            ];
+            state.subdomains = [
+                { id: 1, kind: 'volume', materialId: 1 },
+                { id: 1, kind: 'surface' }
+            ];
+            state.boundaryConditions.push({ id: 1, kind: 'outflow', surfaceId: 1, speciesId: 1 });
+            return state;
+        };
+        const withVelocity = (state: ReturnType<typeof createValidState>, components: string[]) => {
+            state.driftTerms.push({
+                id: 1,
+                kind: 'advection',
+                speciesId: 1,
+                subdomainId: 1,
+                velocity: { kind: 'expression', args: ['x'], components }
+            });
+            return state;
+        };
+
+        expect(validateFestimState(withVelocity(withDimension(2), ['-4 * 0.001 * x[1] * (x[1] - 1)', '0.0'])).valid).toBe(true);
+        expect(validateFestimState(withVelocity(withDimension(3), ['0.0', '-4 * 0.001 * x[2] * (x[2] - 1)', '0.0'])).valid).toBe(true);
+
+        const oneDimensional = withVelocity(createValidState(), ['0.0']);
+        expect(validateFestimState(oneDimensional).issues.some((issue) => issue.code === 'unsupported-velocity-dimension')).toBe(true);
+
+        const missingComponents = withDimension(2);
+        missingComponents.driftTerms.push({
+            id: 1,
+            kind: 'advection',
+            speciesId: 1,
+            subdomainId: 1,
+            velocity: { kind: 'expression', args: ['x'] }
+        });
+        expect(validateFestimState(missingComponents).issues.some((issue) => issue.code === 'invalid-velocity-components')).toBe(true);
+
+        const extraComponents = withVelocity(withDimension(2), ['0.0', '0.0', '0.0']);
+        expect(validateFestimState(extraComponents).issues.some((issue) => issue.code === 'invalid-velocity-components')).toBe(true);
+
+        const emptyComponent = withVelocity(withDimension(2), ['0.0', ' ']);
+        expect(validateFestimState(emptyComponent).issues.some((issue) => issue.code === 'invalid-velocity-components')).toBe(true);
+
+        const timeDependent = withVelocity(withDimension(2), ['t', '0.0']);
+        expect(validateFestimState(timeDependent).issues.some((issue) => issue.code === 'invalid-velocity-expression')).toBe(true);
+    });
+
+    it('validates uploaded velocity checkpoints and requires a stored name', () => {
+        const checkpointState = (checkpoint: FestimCheckpointImport | undefined) => {
+            const state = createValidState();
+            state.driftTerms.push({
+                id: 1,
+                kind: 'advection',
+                speciesId: 1,
+                subdomainId: 1,
+                velocity: {
+                    kind: 'fem-function',
+                    filename: 'velocity.h5',
+                    ...(checkpoint !== undefined ? { checkpoint } : {})
+                }
+            });
+            state.boundaryConditions.push({ id: 1, kind: 'outflow', surfaceId: 1, speciesId: 1 });
+            return state;
+        };
+
+        const valid = checkpointState({
+            filename: 'velocity.h5',
+            name: 'parabolic_velocity',
+            timestamp: 0,
+            backend: 'h5py',
+            meshId: 1
+        });
+        expect(validateFestimState(valid).valid).toBe(true);
+
+        // Legacy filename-only uploads remain valid and default in codegen.
+        expect(validateFestimState(checkpointState(undefined)).valid).toBe(true);
+
+        const missingName = checkpointState({ filename: 'velocity.h5', backend: 'h5py' });
+        expect(validateFestimState(missingName).issues.some((issue) => issue.code === 'missing-checkpoint-name')).toBe(true);
+
+        const vizFormat = checkpointState({ filename: 'velocity.vtkhdf', name: 'velocity', backend: 'h5py' });
+        expect(validateFestimState(vizFormat).issues.some((issue) => issue.code === 'viz-checkpoint-refused')).toBe(true);
     });
 
     it('validates stress-assisted drift fields and inert warnings', () => {
@@ -1880,6 +2008,67 @@ describe('FESTIM problem-family validation', () => {
         timestampState.runHistory = [{ ...createRunHistoryEntry(1), recordedAt: 'not-a-date' }];
         expect(validateFestimState(timestampState).issues.some((issue) => issue.code === 'invalid-run-history-timestamp')).toBe(true);
     });
+
+    it('accepts bounded run-level derived series and validates their sources', () => {
+        const state = createValidState();
+        const entry = createRunHistoryEntry(1);
+        entry.derivedSeries = [createDerivedSeries(1)];
+        state.runHistory = [entry];
+        expect(validateFestimState(state).valid).toBe(true);
+
+        const badPath = createValidState();
+        const pathSeries = createDerivedSeries(1);
+        pathSeries.sources[0].filename = '/tmp/run/left.csv';
+        badPath.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [pathSeries] }];
+        expect(validateFestimState(badPath).issues.some((issue) => issue.code === 'run-history-path-not-allowed')).toBe(true);
+
+        const badExpression = createValidState();
+        const expressionSeries = createDerivedSeries(1);
+        expressionSeries.expression = ' '.repeat(3);
+        badExpression.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [expressionSeries] }];
+        expect(validateFestimState(badExpression).issues.some((issue) => issue.code === 'invalid-run-derived-series-expression')).toBe(
+            true
+        );
+
+        const badSourceName = createValidState();
+        const sourceSeries = createDerivedSeries(1);
+        sourceSeries.sources[0].name = 'left flux';
+        badSourceName.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [sourceSeries] }];
+        expect(validateFestimState(badSourceName).issues.some((issue) => issue.code === 'invalid-run-derived-series-source')).toBe(true);
+
+        const badValue = createValidState();
+        const valueSeries = createDerivedSeries(1);
+        valueSeries.latest = Number.NaN;
+        badValue.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [valueSeries] }];
+        expect(validateFestimState(badValue).issues.some((issue) => issue.code === 'invalid-run-derived-series-value')).toBe(true);
+
+        const badSamples = createValidState();
+        const sampleSeries = createDerivedSeries(1);
+        sampleSeries.samples = -1;
+        badSamples.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [sampleSeries] }];
+        expect(validateFestimState(badSamples).issues.some((issue) => issue.code === 'invalid-run-derived-series-samples')).toBe(true);
+
+        const badAlignment = createValidState();
+        const alignmentSeries = createDerivedSeries(1);
+        (alignmentSeries as { alignment?: string }).alignment = 'nearest';
+        badAlignment.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [alignmentSeries] }];
+        expect(validateFestimState(badAlignment).issues.some((issue) => issue.code === 'invalid-run-derived-series-alignment')).toBe(true);
+    });
+
+    it('caps and de-duplicates run-level derived series', () => {
+        const tooMany = createValidState();
+        tooMany.runHistory = [
+            {
+                ...createRunHistoryEntry(1),
+                derivedSeries: Array.from({ length: FESTIM_MAX_RUN_DERIVED_SERIES + 1 }, (_, index) => createDerivedSeries(index + 1))
+            }
+        ];
+        expect(validateFestimState(tooMany).issues.some((issue) => issue.code === 'run-derived-series-too-many')).toBe(true);
+
+        const duplicate = createValidState();
+        duplicate.runHistory = [{ ...createRunHistoryEntry(1), derivedSeries: [createDerivedSeries(1), createDerivedSeries(1)] }];
+        expect(validateFestimState(duplicate).issues.some((issue) => issue.code === 'duplicate-id')).toBe(true);
+    });
 });
 
 function createRunHistoryEntry(id: number): FestimRunHistoryEntry {
@@ -1903,5 +2092,23 @@ function createRunHistoryEntry(id: number): FestimRunHistoryEntry {
                 target: 'bulk'
             }
         ]
+    };
+}
+
+function createDerivedSeries(id: number) {
+    return {
+        id,
+        name: `Total flux ${id}`,
+        unit: 'particles/m²/s',
+        expression: 'left_flux + right_flux',
+        sources: [
+            { exportId: 1, name: 'left_flux', label: 'left flux', column: 'left', filename: 'left.csv' },
+            { exportId: 2, name: 'right_flux', label: 'right flux', column: 'right', filename: 'right.csv' }
+        ],
+        latest: 42,
+        min: 11,
+        max: 42,
+        samples: 4,
+        alignment: 'exact' as const
     };
 }

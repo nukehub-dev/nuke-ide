@@ -1242,15 +1242,21 @@ def _write_xdmf_volume_and_facet_files(
         facet_types = {cell_type for cell_type, _ in facet_cells}
         if len(facet_types) == 1:
             cell_type = next(iter(facet_types))
-            combined = np.concatenate([np.asarray(data, dtype=np.int32) for _, data in facet_cells], axis=0)
-            combined_tags = np.concatenate([np.asarray(tags, dtype=np.int32) for tags in facet_tag_arrays])
+            combined = np.concatenate(
+                [np.asarray(data, dtype=np.int32) for _, data in facet_cells], axis=0
+            )
+            combined_tags = np.concatenate(
+                [np.asarray(tags, dtype=np.int32) for tags in facet_tag_arrays]
+            )
             facet_mesh = meshio.Mesh(
                 points=points,
                 cells=[(cell_type, combined)],
                 cell_data={facet_tag_name: [combined_tags]},
             )
         else:
-            warnings.append("XDMF facet blocks use mixed triangle orders; FESTIM may not read the facet topology.")
+            warnings.append(
+                "XDMF facet blocks use mixed triangle orders; FESTIM may not read the facet topology."
+            )
             facet_mesh = meshio.Mesh(
                 points=points,
                 cells=facet_cells,

@@ -119,6 +119,20 @@ describe('FESTIM state migration', () => {
                         rows: 3,
                         target: 'bulk'
                     }
+                ],
+                derivedSeries: [
+                    {
+                        id: 1,
+                        name: 'Total flux',
+                        unit: 'particles/m²/s',
+                        expression: 'left_flux + right_flux',
+                        sources: [{ name: 'left_flux', column: 'left', filename: 'left.csv' }],
+                        latest: 33,
+                        min: 11,
+                        max: 33,
+                        samples: 3,
+                        alignment: 'exact'
+                    }
                 ]
             }
         ];

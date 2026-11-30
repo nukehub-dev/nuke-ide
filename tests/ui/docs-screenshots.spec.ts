@@ -627,14 +627,17 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await expect(dashboard).toContainText('No FESTIM project');
 
-        // Template picker with all seven cards and the 1D TDS parameters.
+        // Template picker with the blank card and all eleven starters. A taller
+        // viewport keeps every card in the element screenshot.
+        await page.setViewportSize({ width: 1440, height: 1400 });
         await dashboard.getByRole('button', { name: 'New project' }).click();
         const dialog = dashboard.locator('.new-project-dialog');
         await expect(dialog).toBeVisible({ timeout: 30_000 });
-        await expect(dialog.locator('.new-project-card')).toHaveCount(7);
+        await expect(dialog.locator('.new-project-card')).toHaveCount(12);
         await dialog.locator('.new-project-card', { hasText: '1D TDS' }).click();
-        await expect(dialog).toContainText('Tungsten wall');
+        await expect(dialog).toContainText('two Arrhenius traps');
         await capture(page, 'festim-templates', dialog);
+        await page.setViewportSize({ width: 1440, height: 900 });
 
         await dialog.getByRole('button', { name: 'Create Project' }).click();
         await expect(dialog).toBeHidden();
@@ -786,7 +789,11 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
             await expect(volumeInput).toHaveValue(/festim-meshes\/cad-component-3d\/volume\.xdmf$/, { timeout: 30_000 });
             await expect(dashboard).toContainText('armour');
             await expect(dashboard).toContainText('substrate');
-            await dashboard.getByRole('button', { name: 'Hide the quick start guide' }).click();
+            // The coverage capture above may already have dismissed the guide.
+            const hideGuide = dashboard.getByRole('button', { name: 'Hide the quick start guide' });
+            if (await hideGuide.isVisible().catch(() => false)) {
+                await hideGuide.click();
+            }
             // Show the supported project-relative form instead of a machine-specific path.
             await volumeInput.fill('festim-meshes/cad-component-3d/volume.xdmf');
             await facetInput.fill('festim-meshes/cad-component-3d/facet.xdmf');

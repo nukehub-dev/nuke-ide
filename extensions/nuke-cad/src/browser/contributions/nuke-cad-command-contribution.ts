@@ -45,7 +45,22 @@ import { WorkspaceService } from '@theia/workspace/lib/browser';
 import * as path from 'path';
 import { NukeCadCommands } from '../commands';
 import { NUKE_FESTIM_MESH_HANDOFF_COMMAND } from 'nuke-core/lib/common';
-import { GeometryBuildResult, NukeCadBackendService } from '../../common/nuke-cad-protocol';
+import {
+    GeometryBuildResult,
+    MicrostructureGenerateRequest,
+    MicrostructureGenerateResult,
+    NukeCadBackendService
+} from '../../common/nuke-cad-protocol';
+import {
+    MICROSTRUCTURE_DEFAULT_DOMAIN_SIZE,
+    MICROSTRUCTURE_DEFAULT_GAP_FRACTION,
+    MICROSTRUCTURE_DEFAULT_GRAIN_COUNT,
+    MICROSTRUCTURE_DEFAULT_SEED,
+    MICROSTRUCTURE_MESH_DIVISIONS,
+    defaultMicrostructureName,
+    readMicrostructureCommandArgs,
+    resolveMicrostructureRequest
+} from '../../common/microstructure';
 import { FestimMeshExportService, type FestimMeshExportRequest, type FestimMeshExportResult } from '../mesh/festim-mesh-export-service';
 import { readCadMeshForFestimArgs } from '../mesh/festim-mesh-request';
 import { NukeCadStateManager, sandboxedGeometryResult } from '../state/nuke-cad-state-manager';
@@ -570,6 +585,172 @@ export class NukeCadCommandContribution implements CommandContribution {
                 await widget.createW7xShapeStudy();
             }
         });
+
+        commands.registerCommand(NukeCadCommands.GENERATE_MICROSTRUCTURE, {
+            execute: async (args?: unknown) => this.generateMicrostructure(args)
+        });
+    }
+
+    /**
+     * Generate a 2D Voronoi microstructure.
+     *
+     * No argument opens the prompt sequence (grain count, domain size, grain
+     * boundary thickness, mesh size, seed) and writes under
+     * `<workspace>/microstructures`. An argument object runs headless and
+     * returns the result; it never opens a report or prompts.
+     */
+    protected async generateMicrostructure(args?: unknown): Promise<MicrostructureGenerateResult | undefined> {
+        const parsed = readMicrostructureCommandArgs(args);
+        if (!parsed.ok) {
+            this.messageService.error(parsed.error);
+            return { success: false, error: parsed.error };
+        }
+
+        let request: MicrostructureGenerateRequest;
+        let interactive = false;
+        if (parsed.args === undefined) {
+            interactive = true;
+            const workspaceRoot = this.workspaceRootPath();
+            const baseDirectory = workspaceRoot ? `${workspaceRoot}/microstructures` : undefined;
+            if (baseDirectory === undefined) {
+                const error = 'Open a workspace folder before generating a microstructure.';
+                this.messageService.warn(error);
+                return { success: false, error };
+            }
+            const grainCount = await this.promptNumber(
+                'Generate Microstructure',
+                'Grain count (2-500)',
+                MICROSTRUCTURE_DEFAULT_GRAIN_COUNT,
+                true
+            );
+            if (grainCount === undefined) {
+                return undefined;
+            }
+            const domainSize = await this.promptNumber('Generate Microstructure', 'Domain size (m)', MICROSTRUCTURE_DEFAULT_DOMAIN_SIZE);
+            if (domainSize === undefined) {
+                return undefined;
+            }
+            const gap = await this.promptNumber(
+                'Generate Microstructure',
+                'Grain-boundary thickness (m)',
+                MICROSTRUCTURE_DEFAULT_GAP_FRACTION * domainSize
+            );
+            if (gap === undefined) {
+                return undefined;
+            }
+            const meshSize = await this.promptNumber(
+                'Generate Microstructure',
+                'Mesh size (m)',
+                Math.min(domainSize / MICROSTRUCTURE_MESH_DIVISIONS, gap)
+            );
+            if (meshSize === undefined) {
+                return undefined;
+            }
+            const seed = await this.promptNumber('Generate Microstructure', 'Random seed', MICROSTRUCTURE_DEFAULT_SEED, true);
+            if (seed === undefined) {
+                return undefined;
+            }
+            const defaultName = defaultMicrostructureName(grainCount, seed);
+            const name = await this.quickInput.input({
+                title: 'Generate Microstructure',
+                prompt: 'Artifact name',
+                value: defaultName
+            });
+            if (name === undefined) {
+                return undefined;
+            }
+            if (name.trim().length === 0) {
+                this.messageService.warn('Enter a non-empty artifact name.');
+                return undefined;
+            }
+            request = {
+                outputDirectory: baseDirectory,
+                name: name.trim(),
+                domainSize,
+                grainCount,
+                grainBoundaryThickness: gap,
+                meshSize,
+                seed
+            };
+        } else {
+            const outputDirectory = parsed.args.outputDirectory ?? this.defaultMicrostructureDirectory();
+            if (outputDirectory === undefined) {
+                const error = 'Microstructure outputDirectory is required when no workspace folder is open.';
+                this.messageService.error(error);
+                return { success: false, error };
+            }
+            request = { ...parsed.args, outputDirectory };
+        }
+
+        const validation = resolveMicrostructureRequest(request);
+        if (!validation.ok) {
+            this.messageService.error(validation.error);
+            return { success: false, error: validation.error };
+        }
+
+        this.messageService.info(
+            `Generating ${validation.request.grainCount}-grain Voronoi microstructure (seed ${validation.request.seed})…`
+        );
+        const result = await this.backendService.generateMicrostructure(validation.request);
+        if (!result.success) {
+            this.messageService.error(result.error || 'Microstructure generation failed.');
+            return result;
+        }
+
+        const skipped = result.skippedGrains?.length ?? 0;
+        const summary =
+            `Generated ${result.grainCount ?? validation.request.grainCount} grain(s)` +
+            (skipped > 0 ? `, skipped ${skipped} degenerate grain(s)` : '') +
+            `: ${result.reportPath ?? result.outputDirectory ?? ''}`;
+        if (result.warnings?.length) {
+            this.messageService.warn(`${summary}\n${result.warnings.join('\n')}`);
+        } else {
+            this.messageService.info(summary);
+        }
+
+        if (interactive && result.reportPath) {
+            try {
+                await this.editorManager.open(FileUri.create(result.reportPath));
+            } catch {
+                // The artifact exists; failing to open its report is non-fatal.
+            }
+        }
+        return result;
+    }
+
+    /** Resolve the first workspace root as a filesystem path, if any. */
+    protected workspaceRootPath(): string | undefined {
+        try {
+            const roots = this.workspaceService.tryGetRoots();
+            const root = roots[0]?.resource;
+            return root ? FileUri.fsPath(root) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Default headless output directory under the workspace. */
+    protected defaultMicrostructureDirectory(): string | undefined {
+        const root = this.workspaceRootPath();
+        return root ? `${root}/microstructures` : undefined;
+    }
+
+    /** Prompt for a number; returns undefined when the user cancels or the input is invalid. */
+    protected async promptNumber(title: string, prompt: string, fallback: number, integer: boolean = false): Promise<number | undefined> {
+        const value = await this.quickInput.input({
+            title,
+            prompt,
+            value: String(fallback)
+        });
+        if (value === undefined) {
+            return undefined;
+        }
+        const parsed = Number(value.trim());
+        if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+            this.messageService.warn(`"${value}" is not a valid ${integer ? 'integer' : 'number'}.`);
+            return undefined;
+        }
+        return parsed;
     }
 
     /**

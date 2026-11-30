@@ -51,8 +51,11 @@ import {
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimState } from '../../../../common/festim-state-schema';
+import type { HtmMaterialCard } from '../../../../common/festim-protocol';
 import type { FestimDisplayUnits } from '../../../../common/units';
 import { formatQuantity, unitLabel } from '../../../../common/units';
+import { applyHtmCardToMaterial, buildHtmMaterial } from '../../../../common/htm-material';
+import { HtmMaterialDialog, type HtmMaterialClient } from './htm-material-dialog';
 import { FestimGuide } from './festim-guide';
 import { UnitAwareNumberField } from './units-field';
 import {
@@ -69,6 +72,8 @@ import {
 export interface MaterialsTabProps {
     state: FestimState;
     onChange: (next: FestimState) => void;
+    /** Optional upstream material-library client; the Browse action hides without one. */
+    htmClient?: HtmMaterialClient;
 }
 
 function isRecord(value: unknown): value is Record<string, number> {
@@ -84,6 +89,7 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
     const state = props.state;
     const [libraryOpen, setLibraryOpen] = React.useState(false);
     const [libraryPick, setLibraryPick] = React.useState<string>(FUSION_LIBRARY[0].id);
+    const [htmOpen, setHtmOpen] = React.useState(false);
 
     const commit = (mutator: (next: FestimState) => void): void => {
         const next = JSON.parse(JSON.stringify(state)) as FestimState;
@@ -128,6 +134,17 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
         setLibraryOpen(false);
     };
 
+    const applyHtmCard = (target: number | 'new', card: HtmMaterialCard): void => {
+        commit((next) => {
+            if (target === 'new') {
+                next.materials.push(buildHtmMaterial(card, nextId(next.materials)));
+                return;
+            }
+            next.materials = next.materials.map((material) => (material.id === target ? applyHtmCardToMaterial(material, card) : material));
+        });
+        setHtmOpen(false);
+    };
+
     const updateMaterial = (
         id: number,
         updates: {
@@ -163,6 +180,7 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                 title="How to create materials"
                 steps={[
                     'Add a material or pick a curated fusion material from the library.',
+                    'Optionally browse h_transport_materials and confirm a measured card with its citation.',
                     'Set D_0 and E_D (diffusion) plus K_S_0 and E_K_S (solubility), with the right law (Sievert or Henry).',
                     'Use per-species maps when the material has different values for each species.',
                     'Add thermal conductivity, density, and heat capacity when a heat or coupled problem is present.'
@@ -184,6 +202,17 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                             <span className="festim-action-label">Fusion library</span>
                         </button>
                     </Tooltip>
+                    {props.htmClient !== undefined && (
+                        <Tooltip
+                            content="Browse the optional h_transport_materials database and confirm a measured card."
+                            position="bottom"
+                        >
+                            <button type="button" className="theia-button secondary festim-action-button" onClick={() => setHtmOpen(true)}>
+                                <i className="codicon codicon-database" aria-hidden="true" />
+                                <span className="festim-action-label">Browse h_transport_materials</span>
+                            </button>
+                        </Tooltip>
+                    )}
                 </div>
                 {state.materials.length === 0 ? (
                     <NukeEmptyState
@@ -202,6 +231,21 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                                 <span className="festim-action-label">Fusion library</span>
                             </button>
                         </Tooltip>
+                        {props.htmClient !== undefined && (
+                            <Tooltip
+                                content="Browse the optional h_transport_materials database and confirm a measured card."
+                                position="bottom"
+                            >
+                                <button
+                                    type="button"
+                                    className="theia-button secondary festim-action-button"
+                                    onClick={() => setHtmOpen(true)}
+                                >
+                                    <i className="codicon codicon-database" aria-hidden="true" />
+                                    <span className="festim-action-label">Browse h_transport_materials</span>
+                                </button>
+                            </Tooltip>
+                        )}
                     </NukeEmptyState>
                 ) : (
                     <React.Fragment>
@@ -469,6 +513,16 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                         <LibraryCitation key={entry.id} entry={entry} displayUnits={state.displayUnits} />
                     ))}
                 </NukeDialog>
+            )}
+
+            {htmOpen && props.htmClient !== undefined && (
+                <HtmMaterialDialog
+                    client={props.htmClient}
+                    materials={state.materials}
+                    displayUnits={state.displayUnits}
+                    onApply={applyHtmCard}
+                    onClose={() => setHtmOpen(false)}
+                />
             )}
         </div>
     );

@@ -58,10 +58,15 @@ describe('FESTIM run readiness', () => {
     it('marks every shipped template ready', () => {
         for (const templateId of [
             'tds-1d',
-            'monoblock-permeation',
+            'permeation-barrier',
             'arc-blanket',
-            'permeator-probe',
+            'simple-permeation',
+            'heat-transfer',
+            'pumped-interspace',
+            'advection-diffusion',
+            'microstructure-2d',
             'cad-component-3d',
+            'monoblock-3d',
             'first-wall-benchmark'
         ] as const) {
             const state = buildFestimProjectTemplate(templateId);
@@ -74,6 +79,34 @@ describe('FESTIM run readiness', () => {
             expect(readiness.ready, `${templateId} should be ready`).toBe(true);
             expect(readiness.missing).toEqual([]);
         }
+    });
+
+    it('reports the heat-transfer starter as a heat-only case', () => {
+        const state = buildFestimProjectTemplate('heat-transfer');
+        const checklist = computeSetupChecklist(state);
+        const byId = new Map(checklist.map((item) => [item.id, item]));
+        expect(byId.get('species')?.detail).toBe('No species — heat-only');
+        expect(byId.get('sources')?.detail).toBe('1 source');
+        expect(byId.get('boundary-conditions')?.detail).toBe('4 defined');
+        expect(byId.get('exports')?.detail).toBe('1 defined');
+        expect(computeReadiness(state)).toEqual({ ready: true, missing: [] });
+    });
+
+    it('keeps the advection-diffusion starter on the hydrogen checklist', () => {
+        const state = buildFestimProjectTemplate('advection-diffusion');
+        const checklist = computeSetupChecklist(state);
+        const byId = new Map(checklist.map((item) => [item.id, item]));
+        expect(byId.get('species')?.done).toBe(true);
+        expect(byId.get('species')?.detail).toBe('1 defined');
+        expect(byId.get('boundary-conditions')?.detail).toBe('4 defined');
+        expect(computeReadiness(state)).toEqual({ ready: true, missing: [] });
+    });
+
+    it('accepts a steady boundary-value case without a source or initial condition', () => {
+        const state = buildFestimProjectTemplate('advection-diffusion');
+        const sources = computeSetupChecklist(state).find((item) => item.id === 'sources');
+        expect(sources?.done).toBe(true);
+        expect(sources?.detail).toBe('Steady boundary-value case');
     });
 
     it('reports the first-missing label with a fix tab for an empty case', () => {
@@ -129,6 +162,55 @@ describe('FESTIM run readiness', () => {
         state.settings.finalTime = undefined;
         const settings = computeSetupChecklist(state).find((item) => item.id === 'settings');
         expect(settings?.done).toBe(false);
+    });
+
+    it('marks a steady heat-only case ready without a species', () => {
+        const state = createDefaultFestimState();
+        state.mesh.push({ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1] });
+        state.materials.push({ id: 1, name: 'W', thermalConductivity: 100 });
+        state.subdomains.push({ id: 1, kind: 'volume', borders: [0, 1], materialId: 1 });
+        state.subdomains.push({ id: 2, kind: 'surface', x: 0 });
+        state.sources.push({ id: 1, kind: 'heat', volumeId: 1, value: 1e6 });
+        state.boundaryConditions.push({ id: 1, kind: 'fixed-temperature', surfaceId: 2, value: 500 });
+        state.heatProblem.push({ id: 1, settings: { ...state.settings, atol: 1e-8 } });
+        state.exports.push({ id: 1, kind: 'TemperatureExport', filename: 'temperature.vtkhdf' });
+
+        const checklist = computeSetupChecklist(state);
+        const byId = new Map(checklist.map((item) => [item.id, item]));
+        expect(byId.get('materials')?.done).toBe(true);
+        expect(byId.get('species')?.done).toBe(true);
+        expect(byId.get('species')?.detail).toBe('No species — heat-only');
+        expect(byId.get('sources')?.detail).toBe('1 source');
+        expect(byId.get('exports')?.done).toBe(true);
+        expect(computeReadiness(state)).toEqual({ ready: true, missing: [] });
+    });
+
+    it('keeps a hydrogen case with no species not ready', () => {
+        const state = createDefaultFestimState();
+        state.mesh.push({ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1] });
+        state.materials.push({ id: 1, name: 'W', d0: 1, eD: 0 });
+        const species = computeSetupChecklist(state).find((item) => item.id === 'species');
+        expect(species?.done).toBe(false);
+        expect(computeReadiness(state).missing).toContain('Species');
+    });
+
+    it('ignores hydrogen-only sources, BCs, and exports for heat-only readiness', () => {
+        const state = createDefaultFestimState();
+        state.mesh.push({ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1] });
+        state.materials.push({ id: 1, name: 'W', thermalConductivity: 100 });
+        state.subdomains.push({ id: 1, kind: 'volume', borders: [0, 1], materialId: 1 });
+        state.subdomains.push({ id: 2, kind: 'surface', x: 0 });
+        state.sources.push({ id: 1, kind: 'particle', volumeId: 1, value: 1 });
+        state.boundaryConditions.push({ id: 1, kind: 'fixed-concentration', surfaceId: 2, value: 1 });
+        state.heatProblem.push({ id: 1 });
+        state.exports.push({ id: 1, kind: 'SpeciesExport', filename: 'species.vtkhdf' });
+
+        const checklist = computeSetupChecklist(state);
+        const byId = new Map(checklist.map((item) => [item.id, item]));
+        expect(byId.get('species')?.done).toBe(true);
+        expect(byId.get('sources')?.done).toBe(false);
+        expect(byId.get('boundary-conditions')?.done).toBe(false);
+        expect(byId.get('exports')?.done).toBe(false);
     });
 
     it('never throws on a null-ish state', () => {

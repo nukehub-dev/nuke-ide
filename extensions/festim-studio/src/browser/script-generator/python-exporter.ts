@@ -66,6 +66,7 @@ import {
     mergeFestimMilestones,
     normalizeFestimExportTimes
 } from '../../common/festim-state-schema';
+import { isHeatExportKind, isHeatOnlyProject } from '../../common/state-classification';
 
 /** Options controlling how the Python script is generated. */
 export interface FestimPythonExportOptions {
@@ -137,6 +138,48 @@ function descriptorArgs(value: unknown): string[] | undefined {
         return ['t'];
     }
     return undefined;
+}
+
+/**
+ * Parse a constant numeric vector literal (`[0.001, 0.0]`).
+ *
+ * FESTIM's `VelocityField` accepts a `fem.Function` or a `callable(t)` that
+ * returns one, not a bare vector; the generators turn a literal vector into a
+ * function on the problem mesh. Any other expression is left to the author.
+ */
+function parseConstantVectorLiteral(expr: unknown): number[] | undefined {
+    if (typeof expr !== 'string') {
+        return undefined;
+    }
+    const trimmed = expr.trim();
+    if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+        return undefined;
+    }
+    const components = trimmed
+        .slice(1, -1)
+        .split(',')
+        .map((component) => component.trim());
+    if (components.length < 2 || components.length > 3 || components.some((component) => component.length === 0)) {
+        return undefined;
+    }
+    const values = components.map((component) => Number(component));
+    return values.every((value) => Number.isFinite(value)) ? values : undefined;
+}
+
+/** Emit the shared constant-vector velocity helper (once per script). */
+function constantVelocityHelperLines(): string[] {
+    return [
+        '# Constant vector velocity: build the fem.Function on the problem mesh',
+        'def _festim_constant_velocity(dx_mesh, values):',
+        '    import basix',
+        '    import dolfinx.fem',
+        '    import numpy as np',
+        '    element = basix.ufl.element("Lagrange", dx_mesh.topology.cell_name(), 1, shape=(dx_mesh.geometry.dim,))',
+        '    space = dolfinx.fem.functionspace(dx_mesh, element)',
+        '    velocity = dolfinx.fem.Function(space)',
+        '    velocity.interpolate(lambda x: np.array([np.full(x.shape[1], value, dtype=x.dtype) for value in values]))',
+        '    return velocity'
+    ];
 }
 
 /** Format a value (constant, expression string, time-only or generic callable, refused gas pressure). */
@@ -298,6 +341,9 @@ export class FestimPythonExporter {
      */
     generate(stateOrRequest: FestimState | FestimPythonExportRequest): string {
         const { state, includeComments, includeShebang } = this.resolveOptions(stateOrRequest);
+        if (isHeatOnlyProject(state)) {
+            return this.generateHeatModel({ state, includeComments, includeShebang });
+        }
         const lines: string[] = [];
 
         if (includeShebang) {
@@ -313,12 +359,30 @@ export class FestimPythonExporter {
         if (this.needsUfl(state)) {
             lines.push('import ufl');
         }
-        if (this.needsNumpy(state)) {
+        if (this.needsNumpy(state) || this.usesSpatialVelocity(state)) {
             lines.push('import numpy as np');
+        }
+        if (this.usesSpatialVelocity(state)) {
+            lines.push('import basix');
+            lines.push('import dolfinx.fem');
+        }
+        const heatHandoff = this.isHeatHandoff(state);
+        if (heatHandoff) {
+            lines.push('');
+            if (includeComments) {
+                lines.push('# Steady heat solve imported from heat_model.py (runs on import)');
+            }
+            lines.push('from heat_model import heat_model');
         }
         lines.push('');
 
-        lines.push(...this.generateMeshCode(state, includeComments));
+        if (heatHandoff) {
+            lines.push('# Mesh (shared with the steady heat solve)');
+            lines.push('mesh = heat_model.mesh');
+            lines.push('');
+        } else {
+            lines.push(...this.generateMeshCode(state, includeComments));
+        }
         lines.push(...this.generateSubdomainCode(state, includeComments));
         lines.push(...this.generateMaterialCode(state, includeComments));
         lines.push(...this.generateMaterialBindingCode(state, includeComments));
@@ -335,9 +399,9 @@ export class FestimPythonExporter {
         lines.push(...this.generateInterfaceCode(state, includeComments));
         lines.push(...this.generateProblemCode(state, includeComments));
         lines.push(...this.generateTemperatureCode(state, includeComments));
-        if ((state.heatProblem ?? []).length > 0 || (state.coupledProblem ?? []).length > 0) {
+        if ((state.coupledProblem ?? []).length > 0) {
             if (includeComments) {
-                lines.push('# Heat handoff / coupled problem: see heat_model.py / coupled_model.py');
+                lines.push('# Coupled transient problem: see coupled_model.py');
             }
         }
         lines.push(...this.generateSettingsCode(state, includeComments));
@@ -478,8 +542,88 @@ export class FestimPythonExporter {
         return formatValue(value, fallback);
     }
 
+    /** Resolve a gas-species id, name, or reference descriptor to its generated variable. */
+    private gasSpeciesReferenceVar(state: FestimState, reference: unknown): string | undefined {
+        const entries = this.allGasSpecies(state);
+        const byId = (id: number | undefined): string | undefined => {
+            if (id === undefined || !Number.isInteger(id)) {
+                return undefined;
+            }
+            const match = entries.find((entry) => entry.id === id);
+            return match !== undefined ? this.gasSpeciesVar(match.id) : undefined;
+        };
+        const byName = (name: string | undefined): string | undefined => {
+            const trimmed = typeof name === 'string' ? name.trim() : '';
+            if (trimmed.length === 0) {
+                return undefined;
+            }
+            const match = entries.find((entry) => entry.name === trimmed);
+            return match !== undefined ? this.gasSpeciesVar(match.id) : undefined;
+        };
+        if (typeof reference === 'number') {
+            return byId(reference);
+        }
+        if (typeof reference === 'string') {
+            return byName(reference) ?? (/^\d+$/.test(reference.trim()) ? byId(Number(reference.trim())) : undefined);
+        }
+        if (typeof reference === 'object' && reference !== null && !Array.isArray(reference)) {
+            const record = reference as Record<string, unknown>;
+            const id = typeof record['speciesId'] === 'number' ? (record['speciesId'] as number) : undefined;
+            const name = typeof record['name'] === 'string' ? (record['name'] as string) : undefined;
+            return byId(id) ?? byName(name);
+        }
+        return undefined;
+    }
+
+    /** First gas species declared by an enclosure (inline species, then top-level ids). */
+    private firstEnclosureGasSpeciesVar(state: FestimState): string | undefined {
+        const entries = this.allGasSpecies(state);
+        for (const enclosure of state.enclosures ?? []) {
+            for (const species of enclosure.species ?? []) {
+                const match = entries.find((entry) => entry.id === species.id);
+                if (match !== undefined) {
+                    return this.gasSpeciesVar(match.id);
+                }
+            }
+            for (const speciesId of enclosure.speciesIds ?? []) {
+                const match = entries.find((entry) => entry.id === speciesId);
+                if (match !== undefined) {
+                    return this.gasSpeciesVar(match.id);
+                }
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Resolve a GasPressure export field: the export `name` (the Exports tab
+     * stores the gas-species name there) wins, then `field`/`speciesId`/
+     * `gasSpecies`, then the first gas species of an enclosure.
+     */
+    private resolveGasPressureExportVar(state: FestimState, exp: FestimExport): string | undefined {
+        const named = this.gasSpeciesReferenceVar(state, exp.name);
+        if (named !== undefined) {
+            return named;
+        }
+        for (const key of ['field', 'speciesId', 'species', 'gasSpecies', 'gas_species']) {
+            const referenced = this.gasSpeciesReferenceVar(state, valueField(exp, key));
+            if (referenced !== undefined) {
+                return referenced;
+            }
+        }
+        return this.firstEnclosureGasSpeciesVar(state);
+    }
+
+    /** Whether the hydrogen model takes T from the companion `heat_model.py`. */
+    private isHeatHandoff(state: FestimState): boolean {
+        return state.temperature[0]?.kind === 'heat-handoff';
+    }
+
     /** Whether generated code needs `ufl` (implantation, spatial callables, conditional presets). */
     private needsUfl(state: FestimState): boolean {
+        if (JSON.stringify(state).includes('ufl.')) {
+            return true;
+        }
         const temperature = state.temperature[0];
         if (
             temperature !== undefined &&
@@ -525,6 +669,17 @@ export class FestimPythonExporter {
             }
         }
         return false;
+    }
+
+    /** Whether an advection term authors a static spatial velocity expression. */
+    private usesSpatialVelocity(state: FestimState): boolean {
+        return this.allDriftTerms(state).some((term) => {
+            if (term.kind !== 'advection') {
+                return false;
+            }
+            const velocity = valueField(term, 'velocity') as Record<string, unknown> | undefined;
+            return velocity !== undefined && velocity['kind'] === 'expression';
+        });
     }
 
     /** All drift terms (canonical `driftTerms` plus deprecated `advectionTerms` entries). */
@@ -668,6 +823,16 @@ export class FestimPythonExporter {
             return this.implicitVar(implicit.id);
         }
         return formatString(name);
+    }
+
+    /**
+     * Species reference used inside a reaction side. Implicit species (empty
+     * trap sites) live in their own id namespace and react as reactants, so
+     * they resolve before solved species; this mirrors the Python generator.
+     */
+    private reactionSpeciesVar(state: FestimState, id: number): string {
+        const implicit = (state.implicitSpecies ?? []).find((entry) => entry.id === id);
+        return implicit !== undefined ? this.implicitVar(implicit.id) : this.speciesVar(id);
     }
 
     /** Format a per-species map as a Python dict with Species-object keys when species are known. */
@@ -923,8 +1088,11 @@ export class FestimPythonExporter {
         }
         for (const material of state.materials) {
             const args: string[] = [];
-            args.push(`D_0=${this.formatSpeciesDict(state, material.d0, '0.0  # missing D_0')}`);
-            args.push(`E_D=${this.formatSpeciesDict(state, material.eD, '0.0  # missing E_D')}`);
+            // FESTIM requires both diffusion arguments even for a heat-only
+            // material; the neutral zero placeholder keeps the constructor
+            // valid (validation still requires real values for hydrogen cases).
+            args.push(`D_0=${this.formatSpeciesDict(state, material.d0, '0.0')}`);
+            args.push(`E_D=${this.formatSpeciesDict(state, material.eD, '0.0')}`);
             if (material.kS0 !== undefined) {
                 args.push(`K_S_0=${this.formatSpeciesDict(state, material.kS0, '0.0')}`);
             }
@@ -1091,10 +1259,14 @@ export class FestimPythonExporter {
                 const varName =
                     volumeIds.length <= 1 ? this.reactionVar(reaction.id) : `${this.reactionVar(reaction.id)}_volume_${volumeId}`;
                 const volumeRef = volumeId === 0 ? 'None' : this.volumeVar(volumeId);
-                const reactantRefs = reactants.map((id) => this.speciesVar(id));
-                const productRefs = products.map((id) => this.speciesVar(id));
+                const reactantRefs = reactants.map((id) => this.reactionSpeciesVar(state, id));
+                const productRefs = products.map((id) => this.reactionSpeciesVar(state, id));
                 const reactantRef = reactantRefs[0] ?? 'None';
                 const productRef = productRefs[0] ?? 'None';
+                // FESTIM accepts a list for multi-reactant/-product kinetics;
+                // duplicates still encode stoichiometry.
+                const reactantArg = reactantRefs.length > 1 ? `[${reactantRefs.join(', ')}]` : reactantRef;
+                const productArg = productRefs.length > 1 ? `[${productRefs.join(', ')}]` : productRef;
                 const nameComment = reaction.name !== undefined ? `  # ${reaction.name}` : '';
                 const argToSpeciesRaw = valueField(reaction, 'argToSpecies', 'arg_to_species') as Record<string, number> | undefined;
                 let argToSpeciesArg = '';
@@ -1110,13 +1282,13 @@ export class FestimPythonExporter {
                     const p0 = numericField(reaction, 'p0', 'p_0');
                     const eP = numericField(reaction, 'eP', 'e_p', 'Ep', 'E_p');
                     const args: string[] = [
-                        `reactant=${reactantRef}`,
+                        `reactant=${reactantArg}`,
                         `k_0=${k0 !== undefined ? formatNumber(k0) : '0.0  # missing k_0'}`,
                         `E_k=${eK !== undefined ? formatNumber(eK) : '0.0  # missing E_k'}`,
                         `volume=${volumeRef}`
                     ];
                     if (productRefs.length > 0) {
-                        args.push(`product=${productRef}`);
+                        args.push(`product=${productArg}`);
                     }
                     if (p0 !== undefined) {
                         args.push(`p_0=${formatNumber(p0)}`);
@@ -1132,8 +1304,8 @@ export class FestimPythonExporter {
                     );
                     const args: string[] = [
                         `volume=${volumeRef}`,
-                        `reactant=${reactantRef}`,
-                        `product=${productRef}`,
+                        `reactant=${reactantArg}`,
+                        `product=${productArg}`,
                         `forward_rate=${forwardRate}`
                     ];
                     const backwardRate = valueField(reaction, 'backwardRate', 'backward_rate', 'backward');
@@ -1146,20 +1318,20 @@ export class FestimPythonExporter {
                         valueField(reaction, 'reactionRate', 'reaction_rate', 'rate'),
                         '0.0  # missing reaction_rate'
                     );
-                    const args: string[] = [`reaction_rate=${reactionRate}`, `volume=${volumeRef}`, `reactant=${reactantRef}`];
+                    const args: string[] = [`reaction_rate=${reactionRate}`, `volume=${volumeRef}`, `reactant=${reactantArg}`];
                     if (productRefs.length > 0) {
-                        args.push(`product=${productRef}`);
+                        args.push(`product=${productArg}`);
                     }
                     lines.push(`${varName} = F.ReactionBase(${args.join(', ')}${argToSpeciesArg})${nameComment}`);
                 } else if (reaction.kind === 'decay') {
                     const halfLife = numericField(reaction, 'halfLife', 'half_life', 'half_life_s');
                     const args: string[] = [
-                        `reactant=${reactantRef}`,
+                        `reactant=${reactantArg}`,
                         `half_life=${halfLife !== undefined ? formatNumber(halfLife) : '0.0  # missing half_life'}`,
                         `volume=${volumeRef}`
                     ];
                     if (productRefs.length > 0) {
-                        args.push(`product=${productRef}`);
+                        args.push(`product=${productArg}`);
                     }
                     lines.push(`${varName} = F.DecayReaction(${args.join(', ')})${nameComment}`);
                 } else {
@@ -1375,6 +1547,36 @@ export class FestimPythonExporter {
      * @param includeComments - Whether to emit section comments.
      * @returns An array of code lines.
      */
+    /**
+     * Helper that reads a vector velocity checkpoint into a `fem.Function` on
+     * the model mesh. FESTIM's `read_function_from_file` builds a scalar space,
+     * so vector velocities use `io4dolfinx.read_function` directly.
+     */
+    private velocityCheckpointHelperLines(): string[] {
+        return [
+            'def _festim_velocity_from_checkpoint(mesh, filename, name, timestamp, family, order, backend):',
+            '    import io4dolfinx',
+            '    import basix.ufl',
+            '    import dolfinx.fem',
+            '    element = basix.ufl.element(family, mesh.topology.cell_name(), order, shape=(mesh.geometry.dim,))',
+            '    space = dolfinx.fem.functionspace(mesh, element)',
+            '    velocity = dolfinx.fem.Function(space)',
+            '    io4dolfinx.read_function(filename, velocity, time=timestamp, name=name, backend=backend)',
+            '    return velocity',
+            ''
+        ];
+    }
+
+    /** Read one uploaded velocity checkpoint on the model mesh. */
+    private velocityCheckpointCode(checkpoint: FestimCheckpointImport, meshId: number | undefined): string {
+        const meshRef = meshId !== undefined ? `${this.meshVar(meshId)}.mesh` : 'mesh.mesh';
+        const backend = checkpoint.backend ?? inferCheckpointBackend(checkpoint.filename) ?? 'h5py';
+        const timestamp = typeof checkpoint.timestamp === 'number' && Number.isFinite(checkpoint.timestamp) ? checkpoint.timestamp : 0;
+        return `_festim_velocity_from_checkpoint(${meshRef}, ${formatString(checkpoint.filename)}, ${formatString(
+            checkpoint.name ?? 'velocity'
+        )}, ${formatNumber(timestamp)}, ${formatString(checkpoint.family ?? 'P')}, ${checkpoint.order ?? 1}, ${formatString(backend)})`;
+    }
+
     private generateDriftCode(state: FestimState, includeComments: boolean): string[] {
         const lines: string[] = [];
         const terms = this.allDriftTerms(state);
@@ -1388,6 +1590,42 @@ export class FestimPythonExporter {
             }
             lines.push('');
             return lines;
+        }
+        const meshId = state.mesh[0]?.id;
+        const meshRef = meshId !== undefined ? `${this.meshVar(meshId)}.mesh` : 'None';
+        const usesConstantVelocity = terms.some((term) => {
+            if (term.kind !== 'advection') {
+                return false;
+            }
+            const record = valueField(term, 'velocity') as Record<string, unknown> | undefined;
+            if (record === undefined) {
+                return false;
+            }
+            if (record['kind'] === 'callable-t') {
+                return parseConstantVectorLiteral(record['expr']) !== undefined;
+            }
+            return isCallableLike(record) && parseConstantVectorLiteral((record as { expr?: unknown }).expr) !== undefined;
+        });
+        if (usesConstantVelocity) {
+            lines.push(...constantVelocityHelperLines());
+            lines.push('');
+        }
+        const usesVelocityCheckpoint = terms.some((term) => {
+            if (term.kind !== 'advection') {
+                return false;
+            }
+            const record = valueField(term, 'velocity') as Record<string, unknown> | undefined;
+            if (record?.['kind'] !== 'fem-function') {
+                return false;
+            }
+            const checkpoint = record['checkpoint'] as FestimCheckpointImport | undefined;
+            return (
+                (typeof checkpoint?.filename === 'string' && checkpoint.filename.trim().length > 0) ||
+                (typeof record['filename'] === 'string' && (record['filename'] as string).trim().length > 0)
+            );
+        });
+        if (usesVelocityCheckpoint) {
+            lines.push(...this.velocityCheckpointHelperLines());
         }
         for (const term of terms) {
             const species = term.speciesId !== undefined && Number.isInteger(term.speciesId) ? this.speciesVar(term.speciesId) : 'None';
@@ -1432,20 +1670,58 @@ export class FestimPythonExporter {
                 let velocity: string;
                 const record =
                     typeof velocityRaw === 'object' && velocityRaw !== null ? (velocityRaw as Record<string, unknown>) : undefined;
-                if (record !== undefined && (record['kind'] === 'fem-function' || record['kind'] === 'callable-t')) {
+                if (record !== undefined && record['kind'] === 'expression') {
+                    const components = Array.isArray(record['components'])
+                        ? (record['components'] as unknown[])
+                              .filter((component): component is string => typeof component === 'string' && component.trim().length > 0)
+                              .map((component) => component.trim())
+                        : [];
+                    if (components.length === 0) {
+                        velocity = 'None  # missing spatial velocity components';
+                    } else {
+                        lines.push(`# Spatial velocity expression for ${this.driftVar(term.id)}`);
+                        lines.push(
+                            `velocity_space = dolfinx.fem.functionspace(${meshRef}, basix.ufl.element("Lagrange", ${meshRef}.topology.cell_name(), 2, shape=(${meshRef}.geometry.dim,)))`
+                        );
+                        lines.push('velocity = dolfinx.fem.Function(velocity_space)');
+                        lines.push('# Broadcast each component so constant entries (0.0) match the coordinate shape');
+                        lines.push(
+                            `velocity.interpolate(lambda x: np.array([np.broadcast_to(component, x.shape[1]) for component in (${components.join(', ')})]))`
+                        );
+                        velocity = 'velocity';
+                    }
+                } else if (record !== undefined && (record['kind'] === 'fem-function' || record['kind'] === 'callable-t')) {
                     if (record['kind'] === 'fem-function') {
                         const filename = typeof record['filename'] === 'string' ? (record['filename'] as string) : '';
-                        velocity = `None  # fem.Function velocity from ${filename || 'upload'}; assign the function here`;
+                        const rawCheckpoint = record['checkpoint'] as FestimCheckpointImport | undefined;
+                        const checkpoint =
+                            rawCheckpoint ??
+                            (filename.trim().length > 0 ? { filename: filename.trim(), name: 'velocity', timestamp: 0 } : undefined);
+                        if (checkpoint !== undefined && checkpoint.filename.trim().length > 0) {
+                            const meshId = checkpoint.meshId ?? state.mesh[0]?.id;
+                            velocity = this.velocityCheckpointCode(checkpoint, meshId);
+                        } else {
+                            velocity = `None  # fem.Function velocity from ${filename || 'upload'}; add a checkpoint file`;
+                        }
                     } else {
                         const expr =
                             typeof record['expr'] === 'string' && (record['expr'] as string).trim().length > 0
                                 ? (record['expr'] as string).trim()
                                 : '0.0';
-                        velocity = `lambda t: (${expr})`;
+                        const vector = parseConstantVectorLiteral(expr);
+                        velocity =
+                            vector !== undefined
+                                ? `lambda t: _festim_constant_velocity(${meshRef}, [${vector.map((value) => formatNumber(value)).join(', ')}])`
+                                : `lambda t: (${expr})`;
                     }
                 } else if (isCallableLike(velocityRaw)) {
                     const descriptor = velocityRaw as FestimCallableValue;
-                    velocity = `lambda t: (${(descriptor.expr ?? '0.0').trim()})`;
+                    const expr = (descriptor.expr ?? '0.0').trim();
+                    const vector = parseConstantVectorLiteral(expr);
+                    velocity =
+                        vector !== undefined
+                            ? `lambda t: _festim_constant_velocity(${meshRef}, [${vector.map((value) => formatNumber(value)).join(', ')}])`
+                            : `lambda t: (${expr})`;
                 } else {
                     velocity = 'None  # missing velocity field';
                 }
@@ -1731,7 +2007,13 @@ export class FestimPythonExporter {
             lines.push('# Problem');
         }
         const meshRef = state.mesh.length > 0 ? this.meshVar(state.mesh[0].id) : 'None';
-        const subdomains = state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id));
+        // Boundary conditions reference surface subdomains, so the problem must
+        // receive both namespaces in the same volume-then-surface order as the
+        // heat model; volume-only registration leaves the facet tags undefined.
+        const subdomains = [
+            ...state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id)),
+            ...state.subdomains.filter((entry) => entry.kind === 'surface').map((entry) => this.surfaceVar(entry.id))
+        ];
         const species = state.species.map((entry) => this.speciesVar(entry.id));
         const sources = state.sources.filter((entry) => entry.kind === 'particle').map((entry) => this.sourceVar(entry.id));
         const supportedBcKinds = new Set<string>([
@@ -1746,6 +2028,7 @@ export class FestimPythonExporter {
         ]);
         const boundaryConditions = state.boundaryConditions
             .filter((entry) => supportedBcKinds.has(entry.kind))
+            .filter((entry) => entry.kind !== 'fixed-temperature' && entry.kind !== 'heat-flux')
             .map((entry) => this.boundaryVar(entry.id));
         const args: string[] = [`mesh=${meshRef}`, `subdomains=[${subdomains.join(', ')}]`, `species=[${species.join(', ')}]`];
         const reactions = this.expandedReactionVars(state);
@@ -1809,8 +2092,14 @@ export class FestimPythonExporter {
                 typeof temperature.value === 'number' && Number.isFinite(temperature.value) ? formatNumber(temperature.value) : '0.0';
             lines.push(`model.temperature = ${value}`);
         } else if (temperature.kind === 'xt' || temperature.kind === 'expression') {
-            lines.push('# x-dependent temperature uses ufl operators (not numpy / Python if)');
             const args = Array.isArray(temperature.args) && temperature.args.length > 0 ? temperature.args.join(', ') : 'x, t';
+            if (includeComments) {
+                lines.push(
+                    args.includes('x')
+                        ? '# x-dependent temperature uses ufl operators (not numpy / Python if)'
+                        : '# time-dependent temperature expression (Python conditional is evaluated per step)'
+                );
+            }
             const expr = temperature.expr ?? '300.0';
             lines.push(`model.temperature = lambda ${args}: (${expr})`);
         } else if (temperature.kind === 'conditional') {
@@ -1934,21 +2223,27 @@ export class FestimPythonExporter {
      * Generate the exports section.
      * @param state - The current {@link FestimState}.
      * @param includeComments - Whether to emit section comments.
+     * @param target - Problem whose `exports` list receives the definitions.
      * @returns An array of code lines.
      */
-    private generateExportCode(state: FestimState, includeComments: boolean): string[] {
+    private generateExportCode(state: FestimState, includeComments: boolean, target: 'model' | 'heat_model' = 'model'): string[] {
         const lines: string[] = [];
         if (includeComments) {
             lines.push('# Exports');
         }
-        if (state.exports.length === 0) {
-            lines.push('# No exports defined');
-            lines.push('model.exports = []');
+        const entries = target === 'heat_model' ? state.exports.filter((exp) => isHeatExportKind(exp.kind)) : state.exports;
+        if (entries.length === 0) {
+            if (target === 'model') {
+                lines.push('# No exports defined');
+                lines.push('model.exports = []');
+            } else if (includeComments) {
+                lines.push('# No temperature or custom-field exports for the heat model');
+            }
             lines.push('');
             return lines;
         }
         const refs: string[] = [];
-        for (const exp of state.exports) {
+        for (const exp of entries) {
             const field = exp.speciesId !== undefined && Number.isInteger(exp.speciesId) ? this.speciesVar(exp.speciesId) : 'None';
             const subdomain =
                 exp.subdomainId !== undefined && Number.isInteger(exp.subdomainId) ? this.volumeVar(exp.subdomainId) : undefined;
@@ -2080,8 +2375,15 @@ export class FestimPythonExporter {
                 lines.push(`${this.exportVar(exp.id)} = F.ReactionRateExport(${args.join(', ')})`);
                 refs.push(this.exportVar(exp.id));
             } else if (normalized === 'gaspressure') {
-                lines.push(`# export_${exp.id} (GasPressure) requires enclosures; not supported`);
-                lines.push(`${this.exportVar(exp.id)} = None`);
+                const gasVar = this.resolveGasPressureExportVar(state, exp);
+                const filename = exp.filename ?? 'gas_pressure.csv';
+                if (gasVar !== undefined) {
+                    lines.push(`${this.exportVar(exp.id)} = F.GasPressure(field=${gasVar}, filename=${formatString(filename)})`);
+                    refs.push(this.exportVar(exp.id));
+                } else {
+                    lines.push(`# export_${exp.id} (GasPressure) needs a gas species in an enclosure`);
+                    lines.push(`${this.exportVar(exp.id)} = None`);
+                }
             } else if (normalized === 'profile1d') {
                 const args: string[] = [`field=${field}`];
                 if (subdomain !== undefined) {
@@ -2127,7 +2429,7 @@ export class FestimPythonExporter {
                 lines.push(`${this.exportVar(exp.id)} = None`);
             }
         }
-        lines.push(`model.exports = [${refs.join(', ')}]`);
+        lines.push(`${target}.exports = [${refs.join(', ')}]`);
         lines.push('');
         return lines;
     }
@@ -2165,13 +2467,29 @@ export class FestimPythonExporter {
         lines.push(...this.generateInitialConditionCode(state, includeComments));
         lines.push(...this.generateBoundaryConditionCode(state, includeComments));
         const meshRef = state.mesh.length > 0 ? this.meshVar(state.mesh[0].id) : 'None';
-        const subdomains = state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id));
+        // Boundary conditions reference surface subdomains, so the heat problem
+        // must receive both namespaces in the same volume-then-surface order as
+        // the hydrogen problem.
+        const subdomains = [
+            ...state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id)),
+            ...state.subdomains.filter((entry) => entry.kind === 'surface').map((entry) => this.surfaceVar(entry.id))
+        ];
         const heatSources = state.sources.filter((entry) => entry.kind === 'heat').map((entry) => this.sourceVar(entry.id));
         const heatBcs = state.boundaryConditions
             .filter((entry) => entry.kind === 'fixed-temperature' || entry.kind === 'heat-flux')
             .map((entry) => this.boundaryVar(entry.id));
         const temperatureIc = state.initialConditions.find((entry) => entry.kind === 'temperature');
-        const heatSettings = state.heatProblem[0]?.settings ?? state.settings;
+        const heatEntry = state.heatProblem[0];
+        // Prefer the nested heat settings. Older/tab-authored entries only carry
+        // transient/finalTime at the entry level; merge those over the project
+        // settings instead of silently ignoring them.
+        const heatSettings =
+            heatEntry?.settings ??
+            ({
+                ...state.settings,
+                ...(heatEntry?.transient !== undefined ? { transient: heatEntry.transient } : {}),
+                ...(heatEntry?.finalTime !== undefined ? { finalTime: heatEntry.finalTime } : {})
+            } satisfies typeof state.settings);
         const heatArgs: string[] = [
             `mesh=${meshRef}`,
             `subdomains=[${subdomains.join(', ')}]`,
@@ -2194,10 +2512,12 @@ export class FestimPythonExporter {
                 `atol=${formatScalarValue(heatSettings.atol, '1e10')}`,
                 `rtol=${formatScalarValue(heatSettings.rtol, '1e-10')}`,
                 `max_iterations=${heatSettings.maxIterations}`,
-                `transient=${heatSettings.transient ? 'True' : 'False'}`,
-                'element_degree=1',
-                `convergence_criterion=${formatString(heatSettings.convergenceCriterion)}`
+                `transient=${heatSettings.transient ? 'True' : 'False'}`
             ];
+            if (heatSettings.transient && typeof heatSettings.finalTime === 'number' && Number.isFinite(heatSettings.finalTime)) {
+                heatSettingsArgs.push(`final_time=${formatNumber(heatSettings.finalTime)}`);
+            }
+            heatSettingsArgs.push('element_degree=1', `convergence_criterion=${formatString(heatSettings.convergenceCriterion)}`);
             if (heatExportTimeAtol !== 0) {
                 heatSettingsArgs.push(`export_time_atol=${formatNumber(heatExportTimeAtol)}`);
             }
@@ -2217,21 +2537,7 @@ export class FestimPythonExporter {
             }
         }
         lines.push('');
-        const heatExports = state.exports.filter((exp) => {
-            const normalized = normalizeExportKind(exp.kind);
-            return normalized === 'temperatureexport' || normalized === 'customfieldexport';
-        });
-        if (heatExports.length > 0) {
-            const refs: string[] = [];
-            for (const exp of heatExports) {
-                refs.push(this.exportVar(exp.id));
-            }
-            if (includeComments) {
-                lines.push('# Exports');
-            }
-            lines.push(`heat_model.exports = [${refs.join(', ')}]`);
-            lines.push('');
-        }
+        lines.push(...this.generateExportCode(state, includeComments, 'heat_model'));
         if (includeComments) {
             lines.push('# Run');
         }
@@ -2268,21 +2574,13 @@ export class FestimPythonExporter {
         }
         lines.push('');
         lines.push(...this.generateMeshCode(state, includeComments));
-        lines.push(...this.generateSubdomainCode(state, includeComments));
-        lines.push(...this.generateMaterialCode(state, includeComments));
-        lines.push(...this.generateMaterialBindingCode(state, includeComments));
-        lines.push(...this.generateSpeciesCode(state, includeComments));
-        lines.push(...this.generateImplicitSpeciesCode(state, includeComments));
-        lines.push(...this.generateTrapCode(state, includeComments));
-        lines.push(...this.generateReactionCode(state, includeComments));
-        lines.push(...this.generateSourceCode(state, includeComments));
-        lines.push(...this.generateInitialConditionCode(state, includeComments));
-        lines.push(...this.generateBoundaryConditionCode(state, includeComments));
-        lines.push(...this.generateDriftCode(state, includeComments));
         lines.push(...this.generateGasSpeciesCode(state, includeComments));
         lines.push(...this.generateEnclosureCode(state, includeComments));
         const meshRef = state.mesh.length > 0 ? this.meshVar(state.mesh[0].id) : 'None';
-        const subdomains = state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id));
+        const subdomains = [
+            ...state.subdomains.filter((entry) => entry.kind === 'volume').map((entry) => this.volumeVar(entry.id)),
+            ...state.subdomains.filter((entry) => entry.kind === 'surface').map((entry) => this.surfaceVar(entry.id))
+        ];
         const heatSources = state.sources.filter((entry) => entry.kind === 'heat').map((entry) => this.sourceVar(entry.id));
         const heatBcs = state.boundaryConditions
             .filter((entry) => entry.kind === 'fixed-temperature' || entry.kind === 'heat-flux')

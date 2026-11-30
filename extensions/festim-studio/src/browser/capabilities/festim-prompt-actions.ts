@@ -161,9 +161,9 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
         prompt: () =>
             promptLines([
                 'Help me create a new FESTIM project.',
-                'Ask me for the project name, the target .nuke-festim path, and the template: blank, 1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, or the first-wall tile benchmark.',
+                'Ask me for the project name, the target .nuke-festim path, and the template: blank, 1D TDS, permeation barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D layered component, 3D monoblock, or the first-wall tile benchmark.',
                 'Resolve the target to a workspace path and call nuke_festim_createProject with the name, path, template id, and any template parameters I confirm.',
-                'For a 3D template, explain that the bundled volume/facet mesh is copied into the workspace before the project is saved.',
+                'For a template with a bundled mesh, explain that the volume/facet mesh is copied into the workspace before the project is saved.',
                 'The capability is a confirmed write: show me the template, path, and parameters, and wait for my explicit confirmation before creating anything.',
                 'Never overwrite a dirty project. Use replaceExisting only for a clean project after I confirm.',
                 UNTRUSTED_CONTENT_RULE

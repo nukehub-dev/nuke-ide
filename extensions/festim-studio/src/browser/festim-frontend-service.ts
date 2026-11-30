@@ -45,10 +45,20 @@ import { NukeCoreService } from 'nuke-core/lib/common';
 import type {
     CancelJobRequest,
     FestimBackendService,
+    FitCaseProgress,
+    FitCaseProgressRequest,
+    FitCaseRequest,
+    FitCaseResult,
     GenerateModelPyRequest,
     GenerateModelPyResult,
     HealthCheckRequest,
     HealthCheckResult,
+    HtmListRequest,
+    HtmListResult,
+    HtmMaterialCardRequest,
+    HtmMaterialCardResult,
+    HtmPropertiesRequest,
+    HtmPropertiesResult,
     OpenMcHandoffApplyRequest,
     OpenMcHandoffApplyResult,
     OpenMcHandoffPreviewRequest,
@@ -133,12 +143,57 @@ export class FestimFrontendService implements FestimBackendService {
     }
 
     /**
+     * Run a bounded derivative-free fit through the backend.
+     * @param request - Fit parameters, measured CSV, target export, and budgets.
+     * @returns Best parameters, history, curves, and artifact references.
+     */
+    fitCase(request: FitCaseRequest): Promise<FitCaseResult> {
+        return this.proxy.fitCase(request);
+    }
+
+    /**
+     * Read the latest streamed progress for a fit job.
+     * @param request - Job id used for the fit request.
+     * @returns Latest progress record (status `unknown` for an expired id).
+     */
+    fitCaseProgress(request: FitCaseProgressRequest): Promise<FitCaseProgress> {
+        return this.proxy.fitCaseProgress(request);
+    }
+
+    /**
      * Probe the configured Python environment.
      * @param request - Optional health-check probe request.
      * @returns Environment health result.
      */
     healthCheck(request?: HealthCheckRequest): Promise<HealthCheckResult> {
         return this.proxy.healthCheck(request);
+    }
+
+    /**
+     * List/search materials from the optional h_transport_materials database.
+     * @param request - Optional name query and row limit.
+     * @returns Material summaries or a structured missing-package result.
+     */
+    listHtmMaterials(request: HtmListRequest): Promise<HtmListResult> {
+        return this.proxy.listHtmMaterials(request);
+    }
+
+    /**
+     * List one upstream material's property entries.
+     * @param request - Upstream material name.
+     * @returns Every diffusivity/solubility/permeability entry with citations.
+     */
+    listHtmProperties(request: HtmPropertiesRequest): Promise<HtmPropertiesResult> {
+        return this.proxy.listHtmProperties(request);
+    }
+
+    /**
+     * Build a material card from explicitly selected upstream entries.
+     * @param request - Material name plus selected diffusivity/solubility ids.
+     * @returns A complete card, or an ambiguity error listing the candidates.
+     */
+    getHtmMaterialCard(request: HtmMaterialCardRequest): Promise<HtmMaterialCardResult> {
+        return this.proxy.getHtmMaterialCard(request);
     }
 
     /**

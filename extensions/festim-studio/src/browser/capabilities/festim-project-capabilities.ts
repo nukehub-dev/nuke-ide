@@ -69,7 +69,7 @@ import {
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FestimProjectTemplateParameters,
     getFestimProjectTemplate,
-    templateRequiresBundled3dMesh
+    templateRequiresBundledMesh
 } from '../../common/project-templates';
 import {
     adoptSavedFestimProject,
@@ -161,7 +161,7 @@ const CREATE_PROJECT_OUTPUT_SCHEMA: NukeJsonSchema = {
         },
         meshFiles: {
             type: 'object',
-            description: 'Absolute bundled mesh paths for a 3D template.',
+            description: 'Absolute bundled mesh paths for a template with a bundled mesh.',
             properties: {
                 directory: { type: 'string' },
                 volumeFile: { type: 'string' },
@@ -487,7 +487,7 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
             id: CREATE_FESTIM_PROJECT,
             title: 'Create FESTIM project',
             description:
-                'Create a blank or template .nuke-festim project at a workspace path, materialize the bundled 3D mesh when needed, save it through the backend, and install it only after the save succeeds. Refuses a dirty project; existing files are never overwritten.',
+                'Create a blank or template .nuke-festim project at a workspace path, materialize the bundled mesh when needed, save it through the backend, and install it only after the save succeeds. Refuses a dirty project; existing files are never overwritten.',
             category: ['FESTIM', 'Project'],
             inputSchema: CREATE_PROJECT_INPUT_SCHEMA,
             outputSchema: CREATE_PROJECT_OUTPUT_SCHEMA,
@@ -593,12 +593,12 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
         let meshFiles: { directory: string; volumeFile: string; facetFile: string } | undefined;
         let createdFiles: readonly string[] = [];
 
-        if (templateRequiresBundled3dMesh(template.templateId)) {
+        if (templateRequiresBundledMesh(template.templateId)) {
             const root = context.workspaceRoots[0];
             if (root === undefined) {
-                return { ok: false, message: 'Creating a 3D template needs an open workspace for its bundled mesh.' };
+                return { ok: false, message: 'Creating a template with a bundled mesh needs an open workspace to copy it into.' };
             }
-            const materialized = await materializeBundledFestimMesh(this.fileService, FileUri.create(root));
+            const materialized = await materializeBundledFestimMesh(this.fileService, FileUri.create(root), template.templateId);
             if (!materialized.ok) {
                 return { ok: false, message: materialized.message };
             }
@@ -610,7 +610,7 @@ export class FestimProjectCapabilities implements NukeCapabilityContribution {
             };
             rewriteBundledMeshPaths(state, materialized.mesh);
             if (materialized.mesh.reusedFiles.length > 0) {
-                warnings.push(`Reused the bundled 3D mesh already present in ${materialized.mesh.directory}.`);
+                warnings.push(`Reused the bundled mesh already present in ${materialized.mesh.directory}.`);
             }
         }
 

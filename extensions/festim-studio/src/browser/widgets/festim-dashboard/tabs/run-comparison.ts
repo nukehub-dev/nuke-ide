@@ -220,7 +220,24 @@ export function buildRunHistoryRecordKey(startedAt: number, files: readonly stri
 
 /** Candidate key used when two runs disagree on export ids after re-authoring. */
 function fallbackRowKey(row: FestimRunHistoryRow): string {
+    if (!Number.isInteger(row.exportId) || row.exportId < 1) {
+        return `label:${(row.label ?? '').trim().toLowerCase()}`;
+    }
     return `kind:${normalizeComparisonKind(row.kind)}|target:${(row.target ?? '').trim().toLowerCase()}`;
+}
+
+/** Run-level derived series exposed as comparison rows by display name. */
+function derivedComparisonRows(entry: FestimRunHistoryEntry): FestimRunHistoryRow[] {
+    return (entry.derivedSeries ?? []).map((series) => ({
+        exportId: 0,
+        kind: 'Derived series',
+        label: series.name,
+        ...(series.unit !== undefined ? { unit: series.unit } : {}),
+        ...(series.latest !== undefined ? { latest: series.latest } : {}),
+        ...(series.min !== undefined ? { min: series.min } : {}),
+        ...(series.max !== undefined ? { max: series.max } : {}),
+        rows: Number.isInteger(series.samples) && series.samples >= 0 ? series.samples : 0
+    }));
 }
 
 /** Build one comparison row from an optional baseline and candidate row. */
@@ -270,8 +287,8 @@ function comparisonRow(
  * disappearing series are visible instead of silently omitted.
  */
 export function compareRuns(baseline: FestimRunHistoryEntry, candidate: FestimRunHistoryEntry): FestimRunComparisonRow[] {
-    const baselineRows = baseline.rows ?? [];
-    const candidateRows = candidate.rows ?? [];
+    const baselineRows = [...(baseline.rows ?? []), ...derivedComparisonRows(baseline)];
+    const candidateRows = [...(candidate.rows ?? []), ...derivedComparisonRows(candidate)];
     const candidateUsed = new Array<boolean>(candidateRows.length).fill(false);
     const baselineUsed = new Array<boolean>(baselineRows.length).fill(false);
     const pairs: Array<{ baseline?: FestimRunHistoryRow; candidate?: FestimRunHistoryRow }> = [];

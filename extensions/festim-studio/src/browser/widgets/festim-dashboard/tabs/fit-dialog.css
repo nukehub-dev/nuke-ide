@@ -1,0 +1,134 @@
+/* Fit dialog: target/measurement, parameter table, optimizer, and result. */
+
+.festim-fit-dialog .nuke-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.festim-fit-intro p {
+    margin: 4px 0 0;
+}
+
+.festim-fit-section {
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    padding: 12px;
+    background: var(--theia-editor-background);
+}
+
+.festim-fit-section h3 {
+    margin: 0 0 10px;
+    font-size: var(--theia-ui-font-size2);
+}
+
+.festim-fit-file-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+}
+
+.festim-fit-measured-path {
+    flex: 1;
+    min-width: 0;
+}
+
+.festim-fit-measured-text {
+    width: 100%;
+    margin-top: 8px;
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-code-font-size);
+    resize: vertical;
+}
+
+.festim-fit-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+}
+
+.festim-fit-table-scroll {
+    overflow: auto;
+    max-height: 340px;
+}
+
+.festim-fit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-fit-table th,
+.festim-fit-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--theia-panel-border);
+    text-align: left;
+    vertical-align: middle;
+}
+
+.festim-fit-table th {
+    position: sticky;
+    top: 0;
+    background: var(--theia-editor-background);
+    z-index: 1;
+    font-weight: 600;
+}
+
+.festim-fit-path {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    margin-top: 2px;
+}
+
+.festim-fit-bound {
+    width: 9rem;
+    min-width: 7rem;
+}
+
+.festim-fit-parameter-result,
+.festim-fit-history {
+    margin-top: 12px;
+}
+
+.festim-fit-status {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--theia-panel-border);
+}
+
+.festim-fit-status.is-success {
+    border-left: 3px solid var(--theia-focusBorder);
+}
+
+.festim-fit-status.is-error {
+    border-left: 3px solid var(--theia-errorForeground);
+}
+
+.festim-fit-warnings {
+    margin: 10px 0 0;
+    padding-left: 18px;
+}
+
+.festim-fit-apply-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+}
+
+.festim-fit-inline-error {
+    color: var(--theia-errorForeground);
+}
+
+@media (max-width: 720px) {
+    .festim-fit-grid-2 {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .festim-fit-file-row {
+        flex-wrap: wrap;
+    }
+}

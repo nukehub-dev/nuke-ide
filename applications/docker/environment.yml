@@ -13,6 +13,7 @@ dependencies:
   # Core scientific stack
   - numpy
   - scipy
+  - shapely>=2.0,<3
   - h5py
   - matplotlib
   - pandas
@@ -95,5 +96,9 @@ dependencies:
       - py-lib3mf
       # FESTIM file-format bridge (nuke-festim): VTKHDF writer backing.
       - 'io4dolfinx[h5py]'
+      # Optional upstream material database for the Materials tab (nuke-festim).
+      # Not on conda-forge; the Python backend imports it lazily, so omitting
+      # it only disables the Browse h_transport_materials action.
+      - 'h-transport-materials>=0.18,<0.19'
       # Convenience for interactive sessions (build123d declares ipython<9)
       - 'ipython<9'

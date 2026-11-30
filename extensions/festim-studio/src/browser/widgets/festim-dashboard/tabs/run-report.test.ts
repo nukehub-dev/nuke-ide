@@ -284,6 +284,49 @@ describe('buildFestimRunReport', () => {
         expect(report.markdown).toContain('## Run log tail');
     });
 
+    it('publishes run-level derived series with basenames only', () => {
+        const report = buildFestimRunReport({
+            ...fullInput(),
+            derivedSeries: [
+                {
+                    id: 1,
+                    name: 'Total desorption flux',
+                    unit: 'particles/m²/s',
+                    expression: 'left_flux + right_flux',
+                    sources: [
+                        { exportId: 1, name: 'left_flux', label: 'left flux', column: 'left', filename: '/home/alice/case/left.csv' },
+                        { exportId: 2, name: 'right_flux', label: 'right flux', column: 'right', filename: 'right.csv' }
+                    ],
+                    latest: 42,
+                    min: 11,
+                    max: 42,
+                    samples: 4,
+                    alignment: 'interpolated'
+                }
+            ]
+        });
+        expect(report.json.derivedSeries).toEqual([
+            {
+                name: 'Total desorption flux',
+                unit: 'particles/m²/s',
+                expression: 'left_flux + right_flux',
+                latest: 42,
+                min: 11,
+                max: 42,
+                samples: 4,
+                alignment: 'interpolated',
+                sources: [
+                    { exportId: 1, name: 'left_flux', label: 'left flux', column: 'left', file: 'left.csv' },
+                    { exportId: 2, name: 'right_flux', label: 'right flux', column: 'right', file: 'right.csv' }
+                ]
+            }
+        ]);
+        expect(report.markdown).toContain('## Derived series');
+        expect(report.markdown).toContain('left\\_flux + right\\_flux');
+        expect(report.markdown).toContain('left.csv (left)');
+        expect(report.markdown).not.toContain('/home/alice');
+    });
+
     it('matches the full synthetic report', () => {
         expect(buildFestimRunReport(fullInput()).markdown).toMatchInlineSnapshot(`
           "# FESTIM run report - Arc blanket \\| case
@@ -347,6 +390,10 @@ describe('buildFestimRunReport', () => {
           | --- | --- | --- | --- | --- | --- | --- |
           | H \\| inventory | TotalVolume | bulk | 7 atoms | 7 - 10 | 2 | inventory.csv |
           | H flux | SurfaceFlux | left | 3 particles/m²/s | 3 - 3 | 2 | flux.csv |
+
+          ## Derived series
+
+          _No derived series saved for this run._
 
           ## Run comparison
 

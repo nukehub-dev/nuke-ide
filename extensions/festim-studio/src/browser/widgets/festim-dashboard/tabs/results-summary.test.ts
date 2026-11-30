@@ -206,6 +206,9 @@ describe('resolveExportTargetName', () => {
         expect(resolveExportTargetName(subdomains, exportWith({ id: 10, kind: 'TotalVolume', volumeId: 99 }))).toBe(undefined);
         expect(resolveExportTargetName(subdomains, exportWith({ id: 11, kind: 'TotalVolume', volumeId: 5 }))).toBe(undefined);
         expect(resolveExportTargetName(subdomains, exportWith({ id: 12, kind: 'GasPressure' }))).toBeUndefined();
+        // Temperature field exports carry no volume/species target and must not
+        // resolve a subdomain for a heat-only project with no species.
+        expect(resolveExportTargetName(subdomains, exportWith({ id: 13, kind: 'TemperatureExport' }))).toBeUndefined();
     });
 });
 

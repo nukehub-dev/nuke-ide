@@ -244,6 +244,270 @@ def _permeation_state() -> dict:
     }
 
 
+def _heat_only_state() -> dict:
+    """A steady heat-only state: heat problem, no species, no coupling."""
+    return {
+        "metadata": {"name": "Heat only"},
+        "mesh": [
+            {"id": 1, "kind": "mesh1d", "coordinateSystem": "cartesian", "vertices": [0, 0.5, 1]}
+        ],
+        "subdomains": [
+            {"id": 1, "kind": "volume", "borders": [0, 1], "materialId": 1},
+            {"id": 2, "kind": "surface", "x": 0},
+            {"id": 3, "kind": "surface", "x": 1},
+        ],
+        "materials": [{"id": 1, "name": "W", "thermalConductivity": 100.0}],
+        "species": [],
+        "sources": [{"id": 1, "kind": "heat", "volumeId": 1, "value": 1e6}],
+        "initialConditions": [],
+        "boundaryConditions": [
+            {"id": 1, "kind": "fixed-temperature", "subdomainId": 2, "value": 500}
+        ],
+        "temperature": [],
+        "settings": {
+            "atol": 1e10,
+            "rtol": 1e-10,
+            "maxIterations": 30,
+            "transient": False,
+            "elementDegree": 1,
+        },
+        "exports": [
+            {
+                "id": 1,
+                "kind": "TemperatureExport",
+                "filename": "temperature.vtkhdf",
+                "format": "vtkhdf",
+            }
+        ],
+        "heatProblem": [
+            {
+                "id": 1,
+                "name": "heat",
+                "settings": {
+                    "atol": 1e-8,
+                    "rtol": 1e-10,
+                    "maxIterations": 10,
+                    "transient": False,
+                    "elementDegree": 1,
+                },
+            }
+        ],
+        "coupledProblem": [],
+    }
+
+
+def _heat_transfer_template_state() -> dict:
+    """State mirroring the shipped 2D heat-transfer starter defaults."""
+    return {
+        "metadata": {"name": "2D heat transfer — unit square"},
+        "mesh": [
+            {
+                "id": 1,
+                "kind": "xdmf",
+                "coordinateSystem": "cartesian",
+                "meshDimension": 2,
+                "volumeFile": "festim-meshes/unit-square-2d/volume.xdmf",
+                "facetFile": "festim-meshes/unit-square-2d/facet.xdmf",
+                "meshName": "Grid",
+                "volumeMeshtagsName": "Grid",
+                "surfaceMeshtagsName": "Grid",
+            }
+        ],
+        "subdomains": [
+            {"id": 1, "kind": "volume", "name": "domain", "materialId": 1},
+            {"id": 1, "kind": "surface", "name": "bottom"},
+            {"id": 2, "kind": "surface", "name": "top"},
+            {"id": 3, "kind": "surface", "name": "left"},
+            {"id": 4, "kind": "surface", "name": "right"},
+        ],
+        "materials": [
+            {
+                "id": 1,
+                "name": "Steel-like",
+                "d0": 4.1e-7,
+                "eD": 0.39,
+                "thermalConductivity": {
+                    "kind": "callable",
+                    "args": ["T"],
+                    "expr": "3 + 0.1 * T",
+                },
+            }
+        ],
+        "species": [],
+        "sources": [
+            {
+                "id": 1,
+                "kind": "heat",
+                "volumeId": 1,
+                "value": {"kind": "callable", "args": ["x"], "expr": "1 + 0.1 * x[0]"},
+            }
+        ],
+        "initialConditions": [],
+        "boundaryConditions": [
+            {
+                "id": 1,
+                "kind": "fixed-temperature",
+                "subdomainId": 3,
+                "value": {
+                    "kind": "callable",
+                    "args": ["x"],
+                    "expr": "350 + 20 * ufl.cos(x[0]) * ufl.sin(x[1])",
+                },
+            },
+            {
+                "id": 2,
+                "kind": "heat-flux",
+                "subdomainId": 1,
+                "value": {
+                    "kind": "callable",
+                    "args": ["x", "T"],
+                    "expr": "(100 * x[0]) * (300 + 3 * x[1] - T)",
+                },
+            },
+            {
+                "id": 3,
+                "kind": "heat-flux",
+                "subdomainId": 2,
+                "value": {
+                    "kind": "callable",
+                    "args": ["x", "T"],
+                    "expr": "(100 * x[0]) * (300 + 3 * x[1] - T)",
+                },
+            },
+            {
+                "id": 4,
+                "kind": "heat-flux",
+                "subdomainId": 4,
+                "value": {
+                    "kind": "callable",
+                    "args": ["x"],
+                    "expr": "10 + 3 * ufl.cos(x[0]) + ufl.sin(x[1])",
+                },
+            },
+        ],
+        "temperature": [],
+        "settings": {
+            "atol": 1e10,
+            "rtol": 1e-10,
+            "maxIterations": 30,
+            "transient": False,
+            "elementDegree": 1,
+        },
+        "exports": [
+            {
+                "id": 1,
+                "kind": "TemperatureExport",
+                "filename": "temperature.vtkhdf",
+                "format": "vtkhdf",
+            }
+        ],
+        "heatProblem": [
+            {
+                "id": 1,
+                "name": "Steady conduction",
+                "transient": False,
+                "handoff": False,
+                "settings": {
+                    "atol": 1e-9,
+                    "rtol": 1e-9,
+                    "maxIterations": 10,
+                    "transient": False,
+                    "elementDegree": 1,
+                },
+            }
+        ],
+        "coupledProblem": [],
+    }
+
+
+def _constant_advection_diffusion_state() -> dict:
+    """State mirroring a constant-velocity 2D advection-diffusion case."""
+    return {
+        "metadata": {"name": "2D advection-diffusion — unit square"},
+        "mesh": [
+            {
+                "id": 1,
+                "kind": "xdmf",
+                "coordinateSystem": "cartesian",
+                "meshDimension": 2,
+                "volumeFile": "festim-meshes/unit-square-2d/volume.xdmf",
+                "facetFile": "festim-meshes/unit-square-2d/facet.xdmf",
+                "meshName": "Grid",
+                "volumeMeshtagsName": "Grid",
+                "surfaceMeshtagsName": "Grid",
+            }
+        ],
+        "subdomains": [
+            {"id": 1, "kind": "volume", "name": "domain", "materialId": 1},
+            {"id": 1, "kind": "surface", "name": "bottom"},
+            {"id": 2, "kind": "surface", "name": "top"},
+            {"id": 3, "kind": "surface", "name": "left"},
+            {"id": 4, "kind": "surface", "name": "right"},
+        ],
+        "materials": [{"id": 1, "name": "Diffusion medium", "d0": 1.0, "eD": 0.0}],
+        "species": [{"id": 1, "name": "H", "mobile": True}],
+        "sources": [],
+        "initialConditions": [],
+        "boundaryConditions": [
+            {"id": 1, "kind": "fixed-concentration", "subdomainId": 1, "speciesId": 1, "value": 0},
+            {"id": 2, "kind": "fixed-concentration", "subdomainId": 2, "speciesId": 1, "value": 0},
+            {"id": 3, "kind": "fixed-concentration", "subdomainId": 3, "speciesId": 1, "value": 1},
+            {"id": 4, "kind": "outflow", "subdomainId": 4, "speciesId": 1},
+        ],
+        "temperature": [{"id": 1, "kind": "constant", "value": 500.0}],
+        "driftTerms": [
+            {
+                "id": 1,
+                "kind": "advection",
+                "name": "constant velocity",
+                "speciesId": 1,
+                "subdomainId": 1,
+                "velocity": {"kind": "callable-t", "args": ["t"], "expr": "[0.001, 0.0]"},
+                "velocityMagnitude": 0.001,
+            }
+        ],
+        "settings": {
+            "atol": 1e-10,
+            "rtol": 1e-10,
+            "maxIterations": 30,
+            "transient": False,
+            "elementDegree": 1,
+        },
+        "exports": [
+            {
+                "id": 1,
+                "kind": "SpeciesExport",
+                "speciesId": 1,
+                "filename": "hydrogen.vtkhdf",
+                "format": "vtkhdf",
+            }
+        ],
+        "heatProblem": [],
+        "coupledProblem": [],
+    }
+
+
+def _parabolic_advection_diffusion_state() -> dict:
+    """State mirroring the shipped 2D advection-diffusion starter default."""
+    state = _constant_advection_diffusion_state()
+    state["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "advection",
+            "name": "parabolic channel velocity",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "velocity": {
+                "kind": "expression",
+                "args": ["x"],
+                "components": ["-4 * 0.001 * x[1] * (x[1] - 1)", "0.0"],
+            },
+            "velocityMagnitude": 0.001,
+        }
+    ]
+    return state
+
+
 def _messages(result: dict) -> list[str]:
     return [str(finding.get("message", "")) for finding in result.get("findings", [])]
 
@@ -937,6 +1201,241 @@ def test_generate_model_py_heat_and_coupled() -> None:
     assert "HeatTransferProblem" in str(result.get("heatModelPy", ""))
     assert "CoupledTransientHeatTransferHydrogenTransport" in str(result.get("coupledModelPy", ""))
     assert "nmm_interpolate" in str(result.get("coupledModelPy", ""))
+
+
+def test_is_heat_only_predicate() -> None:
+    """Heat-only needs a heat problem, no species, and no coupled problem."""
+    assert festim_service._is_heat_only(_heat_only_state()) is True
+    hydrogen = _heat_only_state()
+    hydrogen["species"] = [{"id": 1, "name": "H", "mobile": True}]
+    assert festim_service._is_heat_only(hydrogen) is False
+    coupled = _heat_only_state()
+    coupled["coupledProblem"] = [{"id": 1}]
+    assert festim_service._is_heat_only(coupled) is False
+    assert festim_service._is_heat_only(_permeation_state()) is False
+
+
+def test_validate_heat_only_steady_passes() -> None:
+    """A steady heat-only case validates without hydrogen species."""
+    result = festim_service.validate_case({"state": _heat_only_state()})
+    assert result["success"] is True
+    assert result["findings"] == []
+
+
+def test_generate_model_py_heat_only_primary_script() -> None:
+    """Heat-only generation returns the runnable heat model as model.py."""
+    result = festim_service.generate_model_py({"state": _heat_only_state()})
+    assert result["success"] is True
+    assert result["files"] == ["model.py"]
+    assert "heatModelPy" not in result
+    model_py = str(result["modelPy"])
+    assert "F.HeatTransferProblem(" in model_py
+    assert "HydrogenTransportProblem" not in model_py
+    assert "heat_model.initialise()" in model_py
+    assert "heat_model.run()" in model_py
+    # Heat settings come from heatProblem[0].settings, not the project defaults.
+    assert "atol=1e-08" in model_py
+    assert "atol=10000000000.0" not in model_py
+    assert "F.HeatSource(" in model_py
+    assert "F.FixedTemperatureBC(" in model_py
+    assert "heat_model.exports = heat_exports" in model_py
+    assert "F.TemperatureExport(" in model_py
+
+
+def test_generate_model_py_heat_transfer_template() -> None:
+    """The 2D heat-transfer starter emits a runnable heat model with mixed BCs."""
+    state = _heat_transfer_template_state()
+    validated = festim_service.validate_case({"state": state})
+    assert validated["success"] is True
+    assert validated["valid"] is True, validated["findings"]
+    assert festim_service._is_heat_only(state) is True
+
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    assert result["files"] == ["model.py"]
+    model_py = str(result["modelPy"])
+    assert "import ufl" in model_py
+    assert "F.HeatTransferProblem(" in model_py
+    assert "HydrogenTransportProblem" not in model_py
+    assert "thermal_conductivity=lambda T: 3 + 0.1 * T" in model_py
+    assert "F.HeatSource(value=lambda x: 1 + 0.1 * x[0]" in model_py
+    assert "F.FixedTemperatureBC(subdomain=surf_3" in model_py
+    assert model_py.count("F.HeatFluxBC(") == 3
+    assert model_py.count("(100 * x[0]) * (300 + 3 * x[1] - T)") == 2
+    assert "F.TemperatureExport(filename='temperature.vtkhdf', format='vtkhdf')" in model_py
+    assert "atol=1e-09" in model_py
+
+
+def test_generate_model_py_constant_velocity_advection() -> None:
+    """A constant velocity literal emits the shared fem.Function helper and an outflow."""
+    state = _constant_advection_diffusion_state()
+    validated = festim_service.validate_case({"state": state})
+    assert validated["success"] is True
+    assert validated["valid"] is True, validated["findings"]
+
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "def _festim_constant_velocity(dx_mesh, values):" in model_py
+    assert (
+        "F.AdvectionTerm(velocity=lambda t: _festim_constant_velocity(mesh.mesh, [0.001, 0.0]), "
+        "subdomain=vol_1, species=H)" in model_py
+    )
+    assert "F.OutflowBC(subdomain=surf_4, species=H)" in model_py
+    assert "drift_terms = [" in model_py
+    assert "F.SpeciesExport(filename='hydrogen.vtkhdf', field=[H], format='vtkhdf')" in model_py
+    assert "F.HeatTransferProblem(" not in model_py
+    assert "velocity_space = " not in model_py
+
+
+def test_generate_model_py_spatial_velocity_expression() -> None:
+    """A spatial velocity expression builds a vector fem.Function on the model mesh."""
+    state = _parabolic_advection_diffusion_state()
+    validated = festim_service.validate_case({"state": state})
+    assert validated["success"] is True
+    assert validated["valid"] is True, validated["findings"]
+
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "import basix" in model_py
+    assert "import dolfinx.fem" in model_py
+    assert (
+        "velocity_space = dolfinx.fem.functionspace(mesh.mesh, "
+        'basix.ufl.element("Lagrange", mesh.mesh.topology.cell_name(), 2, '
+        "shape=(mesh.mesh.geometry.dim,)))" in model_py
+    )
+    assert "velocity = dolfinx.fem.Function(velocity_space)" in model_py
+    assert (
+        "velocity.interpolate(lambda x: np.array([np.broadcast_to(component, "
+        "x.shape[1]) for component in (-4 * 0.001 * x[1] * (x[1] - 1), 0.0)]))" in model_py
+    )
+    assert "F.AdvectionTerm(velocity=velocity, subdomain=vol_1, species=H)" in model_py
+    assert "F.OutflowBC(subdomain=surf_4, species=H)" in model_py
+    assert "_festim_constant_velocity" not in model_py
+
+
+def test_generate_model_py_uploaded_velocity_checkpoint() -> None:
+    """An uploaded fem.Function velocity is read on the model mesh."""
+    state = _parabolic_advection_diffusion_state()
+    state["driftTerms"][0]["velocity"] = {
+        "kind": "fem-function",
+        "filename": "velocity.h5",
+        "checkpoint": {
+            "filename": "velocity.h5",
+            "name": "parabolic_velocity",
+            "timestamp": 0.0,
+            "backend": "h5py",
+            "family": "P",
+            "order": 1,
+            "meshId": 1,
+        },
+    }
+    validated = festim_service.validate_case({"state": state})
+    assert validated["success"] is True
+    assert validated["valid"] is True, validated["findings"]
+
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "def _festim_velocity_from_checkpoint(" in model_py
+    assert (
+        "_festim_velocity_from_checkpoint(mesh.mesh, 'velocity.h5', 'parabolic_velocity', "
+        "0.0, 'P', 1, 'h5py')" in model_py
+    )
+    assert "F.AdvectionTerm(velocity=_festim_velocity_from_checkpoint(" in model_py
+
+    missing_name = json.loads(json.dumps(state))
+    missing_name["driftTerms"][0]["velocity"]["checkpoint"].pop("name")
+    missing = festim_service.validate_case({"state": missing_name})
+    assert missing["success"] is False
+    codes = {finding.get("code") for finding in missing.get("findings", [])}
+    assert "checkpoint.missing-name" in codes
+
+
+def test_generate_model_py_multiple_spatial_velocities() -> None:
+    """Each spatial velocity term gets its own function so the drift list is not rebound."""
+    state = _parabolic_advection_diffusion_state()
+    second = json.loads(json.dumps(state["driftTerms"][0]))
+    second["id"] = 2
+    second["name"] = "second profile"
+    second["velocity"]["components"] = ["0.0", "-4 * 0.002 * x[1] * (x[1] - 1)"]
+    state["driftTerms"].append(second)
+
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "velocity_space_0 = dolfinx.fem.functionspace(" in model_py
+    assert "velocity_space_1 = dolfinx.fem.functionspace(" in model_py
+    assert "velocity_0 = dolfinx.fem.Function(velocity_space_0)" in model_py
+    assert "velocity_1 = dolfinx.fem.Function(velocity_space_1)" in model_py
+    assert "F.AdvectionTerm(velocity=velocity_0, subdomain=vol_1, species=H)" in model_py
+    assert "F.AdvectionTerm(velocity=velocity_1, subdomain=vol_1, species=H)" in model_py
+
+
+def test_generate_model_py_heat_entry_settings_fallback() -> None:
+    """Entry-level heat transient/finalTime are honored when settings are absent."""
+    state = _heat_only_state()
+    state["heatProblem"][0].pop("settings")
+    state["heatProblem"][0]["transient"] = True
+    state["heatProblem"][0]["finalTime"] = 42.0
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "transient=True" in model_py
+    assert "final_time=42.0" in model_py
+
+
+def test_generate_model_py_heat_only_transient_settings() -> None:
+    """A transient heat-only case emits final time and stepsize from heat settings."""
+    state = _heat_only_state()
+    state["materials"][0].update({"density": 19000.0, "heatCapacity": 134.0})
+    state["heatProblem"][0]["settings"].update(
+        {"transient": True, "finalTime": 10.0, "stepsize": {"initialValue": 0.1}}
+    )
+    assert festim_service.validate_case({"state": state})["success"] is True
+    result = festim_service.generate_model_py({"state": state})
+    model_py = str(result["modelPy"])
+    assert "transient=True" in model_py
+    assert "final_time=10.0" in model_py
+    assert "heat_settings.stepsize = F.Stepsize(initial_value=0.1)" in model_py
+
+
+def test_run_case_heat_only_writes_model_py(tmp_path: Path) -> None:
+    """run_case writes the primary heat script as model.py and nothing else."""
+    result = festim_service.run_case(
+        {"state": _heat_only_state(), "outputDirectory": str(tmp_path)}
+    )
+    assert result["success"] is True
+    assert (tmp_path / "model.py").is_file()
+    assert not (tmp_path / "heat_model.py").exists()
+    assert "modelPy" in result
+    assert "HydrogenTransportProblem" not in str(result["modelPy"])
+    assert "HeatTransferProblem" in str(result["modelPy"])
+
+
+def test_generate_model_py_heat_handoff_keeps_hydrogen_model() -> None:
+    """The hydrogen handoff path still imports and splits the heat model."""
+    state = _permeation_state()
+    state["materials"][0]["thermalConductivity"] = 100.0
+    state["sources"] = [{"id": 1, "kind": "heat", "volumeId": 1, "value": 1e6}]
+    state["boundaryConditions"].append(
+        {"id": 3, "kind": "fixed-temperature", "subdomainId": 2, "value": 500}
+    )
+    state["heatProblem"] = [{"id": 1, "handoff": True}]
+    state["temperature"] = [{"id": 1, "kind": "heat-handoff"}]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    heat_py = str(result.get("heatModelPy", ""))
+    assert "from heat_model import heat_model" in model_py
+    assert "HydrogenTransportProblem" in model_py
+    # Heat sources and heat BCs belong to the heat model only.
+    assert "F.HeatSource(" not in model_py
+    assert "F.FixedTemperatureBC(" not in model_py
+    assert "F.HeatSource(" in heat_py
+    assert "F.FixedTemperatureBC(" in heat_py
+    assert "HeatTransferProblem" in heat_py
 
 
 def test_validate_t_only_uses_x() -> None:
@@ -1827,6 +2326,57 @@ def test_validate_high_peclet_advisory() -> None:
         finding.get("severity") == "warning" and "Peclet" in finding.get("message", "")
         for finding in result["findings"]
     )
+
+
+def test_validate_spatial_velocity_expression() -> None:
+    """Spatial velocity expressions need 2D/3D, one component per axis, and no t."""
+    valid = _parabolic_advection_diffusion_state()
+    valid_result = festim_service.validate_case({"state": valid})
+    assert valid_result["success"] is True, valid_result["findings"]
+    assert valid_result["valid"] is True, valid_result["findings"]
+
+    one_dimensional = _drift_state()
+    one_dimensional["driftTerms"] = [
+        {
+            "id": 1,
+            "kind": "advection",
+            "speciesId": 1,
+            "subdomainId": 1,
+            "velocity": {"kind": "expression", "args": ["x"], "components": ["0.0"]},
+        }
+    ]
+    one_dimensional_result = festim_service.validate_case({"state": one_dimensional})
+    assert "drift.terms.unsupported-velocity-dimension" in {
+        finding.get("code") for finding in one_dimensional_result["findings"]
+    }
+
+    missing = _parabolic_advection_diffusion_state()
+    missing["driftTerms"][0]["velocity"].pop("components")
+    missing_result = festim_service.validate_case({"state": missing})
+    assert "drift.terms.invalid-velocity-components" in {
+        finding.get("code") for finding in missing_result["findings"]
+    }
+
+    extra = _parabolic_advection_diffusion_state()
+    extra["driftTerms"][0]["velocity"]["components"] = ["0.0", "0.0", "0.0"]
+    extra_result = festim_service.validate_case({"state": extra})
+    assert "drift.terms.invalid-velocity-components" in {
+        finding.get("code") for finding in extra_result["findings"]
+    }
+
+    empty = _parabolic_advection_diffusion_state()
+    empty["driftTerms"][0]["velocity"]["components"] = ["0.0", " "]
+    empty_result = festim_service.validate_case({"state": empty})
+    assert "drift.terms.invalid-velocity-components" in {
+        finding.get("code") for finding in empty_result["findings"]
+    }
+
+    time_dependent = _parabolic_advection_diffusion_state()
+    time_dependent["driftTerms"][0]["velocity"]["components"] = ["t", "0.0"]
+    time_result = festim_service.validate_case({"state": time_dependent})
+    assert "drift.terms.invalid-velocity-expression" in {
+        finding.get("code") for finding in time_result["findings"]
+    }
 
 
 def test_validate_checkpoint_backend_and_viz_refusal() -> None:
@@ -2988,6 +3538,49 @@ def test_validate_manifold_exports() -> None:
     assert festim_service.validate_case({"state": volume_export})["success"] is True
 
 
+def test_validate_surface_flux_with_surface_id_matching_a_volume() -> None:
+    """Surface subdomains keep their own id namespace.
+
+    A surface whose id also names a volume is still a valid SurfaceFlux target;
+    only a volume id that is not a surface may be reported as not-a-manifold.
+    """
+    state = _permeation_state()
+    state["subdomains"] = [
+        {"id": 1, "kind": "volume", "borders": [0, 0.5], "materialId": 1},
+        {"id": 2, "kind": "volume", "borders": [0.5, 1], "materialId": 1},
+        {"id": 1, "kind": "surface", "x": 0},
+        {"id": 2, "kind": "surface", "x": 1},
+    ]
+    state["initialConditions"] = [
+        {"id": 1, "kind": "concentration", "volumeId": 1, "speciesId": 1, "value": 0},
+        {"id": 2, "kind": "concentration", "volumeId": 2, "speciesId": 1, "value": 0},
+    ]
+    state["boundaryConditions"] = [
+        {"id": 1, "kind": "fixed-concentration", "subdomainId": 1, "speciesId": 1, "value": 0},
+        {"id": 2, "kind": "fixed-concentration", "subdomainId": 2, "speciesId": 1, "value": 0},
+    ]
+    state["exports"] = [
+        {
+            "id": 1,
+            "kind": "SurfaceFlux",
+            "speciesId": 1,
+            "surfaceId": 2,
+            "filename": "right_flux.csv",
+        }
+    ]
+    result = festim_service.validate_case({"state": state})
+    assert result["success"] is True, result["findings"]
+    assert not any("not a manifold" in message for message in _messages(result))
+
+    volume_only = _permeation_state()
+    volume_only["exports"] = [
+        {"id": 1, "kind": "SurfaceFlux", "speciesId": 1, "surfaceId": 1, "filename": "flux.csv"}
+    ]
+    volume_only_result = festim_service.validate_case({"state": volume_only})
+    assert volume_only_result["success"] is False
+    assert any("not a manifold" in message for message in _messages(volume_only_result))
+
+
 def test_validate_manifold_interface_overlap() -> None:
     """Interface and manifold on the same facets are rejected."""
     state = _manifold_state()
@@ -3055,6 +3648,83 @@ def test_validate_gas_pressure_export() -> None:
     result = festim_service.validate_case({"state": continuous})
     assert result["success"] is False
     assert any("GasPressure exports require enclosures" in message for message in _messages(result))
+
+
+def test_generate_model_py_gas_pressure_prefers_the_export_name() -> None:
+    """The export name wins over field, then the first enclosure species is the fallback."""
+    state = _interface_base_state()
+    state["enclosures"] = [
+        {
+            "id": 1,
+            "volume": 1e-3,
+            "temperature": 500.0,
+            "species": [
+                {"id": 1, "name": "H2", "initialPressure": 0},
+                {"id": 2, "name": "D2", "initialPressure": 0},
+            ],
+            "surfaces": {"3": 0.5},
+        }
+    ]
+    state["exports"] = [
+        {
+            "id": 1,
+            "kind": "gas-pressure",
+            "name": "D2",
+            "field": "H2",
+            "filename": "gas_pressure.csv",
+        }
+    ]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "gas_species_2 = F.GasSpecies(name='D2', initial_pressure=0)" in model_py
+    assert "F.GasPressure(field=gas_species_2, filename='gas_pressure.csv')" in model_py
+
+    state["exports"] = [{"id": 1, "kind": "gas-pressure", "filename": "gas.csv"}]
+    fallback = festim_service.generate_model_py({"state": state})
+    assert fallback["success"] is True
+    assert "F.GasPressure(field=gas_species_1, filename='gas.csv')" in str(fallback["modelPy"])
+
+
+def test_generate_model_py_top_level_gas_species_ids_and_gas_constant() -> None:
+    """speciesIds resolve to top-level gas species and gas_constant is emitted."""
+    state = _enclosure_state()
+    state["enclosures"][0].pop("species")
+    state["enclosures"][0]["speciesIds"] = [1]
+    state["enclosures"][0]["gasConstant"] = "R"
+    state["gasSpecies"] = [{"id": 1, "name": "H2", "initialPressure": 1e5}]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "gas_species_1 = F.GasSpecies(name='H2', initial_pressure=100000.0)" in model_py
+    assert "species=[gas_species_1]" in model_py
+    assert "gas_constant=F.R" in model_py
+
+    missing = _enclosure_state()
+    missing["enclosures"][0].pop("species")
+    missing["enclosures"][0]["speciesIds"] = [99]
+    validation = festim_service.validate_case({"state": missing})
+    assert validation["success"] is False
+    codes = {finding.get("code") for finding in validation.get("findings", [])}
+    assert "enclosures.species-id" in codes
+
+
+def test_generate_model_py_pumped_interspace_fixture() -> None:
+    """The committed pumped-interspace state generates both membranes and the H2 enclosure."""
+    fixture = (
+        Path(__file__).resolve().parents[1] / "e2e" / "assets" / "pumped-interspace.nuke-festim"
+    )
+    state = json.loads(fixture.read_text(encoding="utf-8"))["state"]
+    result = festim_service.generate_model_py({"state": state})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+    assert "F.Mesh1D(vertices=[[0.0," in model_py
+    assert "F.GasSpecies(name='H2', initial_pressure=0)" in model_py
+    assert "F.Pump(pumping_speed=0.001)" in model_py
+    assert model_py.count("F.SurfaceReactionBC(") == 2
+    assert "gas_pressure=gas_species_1" in model_py
+    assert "F.GasPressure(field=gas_species_1, filename='gas_pressure.csv')" in model_py
+    assert "HydrogenTransportProblemDiscontinuous" in model_py
 
 
 def test_generate_model_py_discontinuous_interfaces_enclosures() -> None:

@@ -383,6 +383,174 @@
     margin-top: 4px;
 }
 
+.festim-dashboard .festim-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 16px;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.festim-dashboard .festim-chart-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-chart-legend-swatch {
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+}
+
+.festim-dashboard .festim-chart-legend-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--theia-foreground);
+    font-size: 11px;
+}
+
+/* Derived CSV series: expression form, preview, and saved rows. */
+.festim-dashboard .festim-derived-series-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 8px;
+}
+
+.festim-dashboard .festim-derived-series-persistence {
+    flex: 1 1 240px;
+    margin: 0;
+}
+
+.festim-dashboard .festim-derived-series-form {
+    display: grid;
+    gap: 10px;
+    margin: 8px 0 12px;
+    padding: 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-derived-series-sources {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.festim-dashboard .festim-derived-series-sources-label {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.festim-dashboard .festim-derived-series-source {
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+}
+
+.festim-dashboard .festim-derived-series-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.festim-dashboard .festim-derived-series-row {
+    display: grid;
+    gap: 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-derived-series-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-derived-series-kind {
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 8px;
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family);
+    font-size: 10px;
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-derived-series-unit {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.festim-dashboard .festim-derived-series-expression {
+    overflow-wrap: anywhere;
+    font-family: var(--theia-code-font-family);
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-derived-series-meta,
+.festim-dashboard .festim-derived-series-sources {
+    overflow-wrap: anywhere;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.festim-dashboard .festim-derived-series-unavailable {
+    margin: 0;
+}
+
+.festim-dashboard .festim-derived-series-actions {
+    margin-top: 2px;
+}
+
+.festim-dashboard .festim-derived-series-preview {
+    margin: 4px 0;
+}
+
+.festim-dashboard .festim-derived-series-errors ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.festim-dashboard .festim-derived-series-empty {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 10px 12px;
+    gap: 4px;
+}
+
+.festim-dashboard .festim-derived-series-empty .nuke-empty-state-icon {
+    margin: 0;
+    font-size: 20px;
+    opacity: 0.6;
+}
+
+.festim-dashboard .festim-derived-series-empty .nuke-empty-state-title {
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-derived-series-empty .nuke-empty-state-message {
+    font-size: 11px;
+}
+
 @container (max-width: 560px) {
     .festim-dashboard .festim-action-label {
         display: none;

@@ -59,7 +59,12 @@ vi.mock('../mesh/festim-mesh-export-service', () => ({ FestimMeshExportService: 
 
 import { URI } from '@theia/core/lib/common/uri';
 import type { CommandRegistry } from '@theia/core/lib/common/command';
-import type { GeometryBuildResult, SandboxedScriptBuildRequest } from '../../common/nuke-cad-protocol';
+import type {
+    GeometryBuildResult,
+    MicrostructureGenerateRequest,
+    MicrostructureGenerateResult,
+    SandboxedScriptBuildRequest
+} from '../../common/nuke-cad-protocol';
 import type { FestimMeshExportRequest, FestimMeshExportResult } from '../mesh/festim-mesh-export-service';
 import type { WorkspaceService } from '@theia/workspace/lib/browser';
 import type { CadModel, NukeCadStateManager } from '../state/nuke-cad-state-manager';
@@ -88,6 +93,20 @@ const SANDBOX_RESULT = {
     exitCode: 0
 };
 
+const MICROSTRUCTURE_RESULT: MicrostructureGenerateResult = {
+    success: true,
+    name: 'microstructure-6g-seed7',
+    outputDirectory: `${WORKSPACE}/microstructures`,
+    reportPath: `${WORKSPACE}/microstructures/microstructure-6g-seed7.microstructure.json`,
+    grainCount: 6,
+    requestedGrainCount: 6,
+    grainBoundaryCount: 1,
+    volumeTags: { grain: 1, grain_boundary: 2 },
+    facetTags: { left: 1, right: 2 },
+    skippedGrains: [],
+    warnings: []
+};
+
 interface Harness {
     contribution: NukeCadCommandContribution;
     handlers: Map<string, { execute: (...args: unknown[]) => unknown }>;
@@ -95,6 +114,7 @@ interface Harness {
         buildGeometry: ReturnType<typeof vi.fn>;
         buildSandboxedScript: ReturnType<typeof vi.fn>;
         getScriptSandboxStatus: ReturnType<typeof vi.fn>;
+        generateMicrostructure: ReturnType<typeof vi.fn>;
     };
     stateManager: NukeCadStateManager & { setModel: ReturnType<typeof vi.fn>; setSelection: ReturnType<typeof vi.fn> };
     messageService: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
@@ -102,6 +122,9 @@ interface Harness {
     openHandler: { open: ReturnType<typeof vi.fn> };
     documentStore: { hasDocument: boolean; uri?: string };
     scriptBuilds: SandboxedScriptBuildRequest[];
+    microstructureRequests: MicrostructureGenerateRequest[];
+    quickInput: { input: ReturnType<typeof vi.fn> };
+    editorManager: { open: ReturnType<typeof vi.fn> };
     viewport: {
         setLoading: ReturnType<typeof vi.fn>;
         showBuildError: ReturnType<typeof vi.fn>;
@@ -127,6 +150,7 @@ interface HarnessOptions {
 function createHarness(options: HarnessOptions = {}): Harness {
     const handlers = new Map<string, { execute: (...args: unknown[]) => unknown }>();
     const scriptBuilds: SandboxedScriptBuildRequest[] = [];
+    const microstructureRequests: MicrostructureGenerateRequest[] = [];
     const viewport = { setLoading: vi.fn(), showBuildError: vi.fn(), exportFestimMesh: vi.fn(async () => undefined) };
     const selectorMap =
         options.selectorMap === null
@@ -161,11 +185,17 @@ function createHarness(options: HarnessOptions = {}): Harness {
         buildSandboxedScript: vi.fn(async (request: SandboxedScriptBuildRequest) => {
             scriptBuilds.push(request);
             return options.sandboxSuccess === false ? { success: false, error: 'The sandbox rejected the script.' } : SANDBOX_RESULT;
+        }),
+        generateMicrostructure: vi.fn(async (request: MicrostructureGenerateRequest) => {
+            microstructureRequests.push(request);
+            return MICROSTRUCTURE_RESULT;
         })
     };
     const messageService = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const fileService = { createFolder: vi.fn(async () => undefined) };
     const commands = { getCommand: vi.fn(), executeCommand: vi.fn() };
+    const quickInput = { input: vi.fn(async (): Promise<string | undefined> => undefined) };
+    const editorManager = { open: vi.fn(async () => undefined) };
     const meshExportResult: FestimMeshExportResult = {
         success: true,
         manifestPath: `${WORKSPACE}/component.festim-mesh.json`,
@@ -201,7 +231,8 @@ function createHarness(options: HarnessOptions = {}): Harness {
         meshExportService,
         commands,
         fileDialogService: {},
-        quickInput: {},
+        quickInput,
+        editorManager,
         workspaceService: {
             tryGetRoots: () => [{ resource: new URI(WORKSPACE) }]
         } as unknown as WorkspaceService,
@@ -222,6 +253,9 @@ function createHarness(options: HarnessOptions = {}): Harness {
         openHandler,
         documentStore,
         scriptBuilds,
+        microstructureRequests,
+        quickInput,
+        editorManager,
         viewport,
         meshExportService: meshExportService as unknown as Harness['meshExportService'],
         commands
@@ -244,6 +278,12 @@ async function meshForFestim(harness: Harness, args?: unknown): Promise<FestimMe
     const handler = harness.handlers.get(NukeCadCommands.MESH_FOR_FESTIM.id);
     expect(handler).toBeDefined();
     return (await (args === undefined ? handler!.execute() : handler!.execute(args))) as FestimMeshExportResult | undefined;
+}
+
+async function generateMicrostructure(harness: Harness, args?: unknown): Promise<MicrostructureGenerateResult | undefined> {
+    const handler = harness.handlers.get(NukeCadCommands.GENERATE_MICROSTRUCTURE.id);
+    expect(handler).toBeDefined();
+    return (await (args === undefined ? handler!.execute() : handler!.execute(args))) as MicrostructureGenerateResult | undefined;
 }
 
 const ACTIVE_DOCUMENT = 'file:///workspace/project/component.nuke-cad';
@@ -466,5 +506,109 @@ describe('NukeCadCommandContribution selectRegions', () => {
 
         expect(result).toEqual({ success: false, error: 'no selectors requested' });
         expect(harness.stateManager.setSelection).not.toHaveBeenCalled();
+    });
+});
+
+describe('NukeCadCommandContribution microstructure generation', () => {
+    it('runs a headless request with the shared defaults', async () => {
+        const harness = createHarness();
+
+        const result = await generateMicrostructure(harness, {
+            outputDirectory: `${WORKSPACE}/out`,
+            grainCount: 6,
+            seed: 7,
+            meshSize: 0.02
+        });
+
+        expect(result?.success).toBe(true);
+        expect(harness.microstructureRequests).toEqual([
+            {
+                outputDirectory: `${WORKSPACE}/out`,
+                name: 'microstructure-6g-seed7',
+                domainSize: 1,
+                grainCount: 6,
+                grainBoundaryThickness: 0.01,
+                meshSize: 0.02,
+                seed: 7,
+                includeTopBottom: false
+            }
+        ]);
+        expect(harness.editorManager.open).not.toHaveBeenCalled();
+        expect(harness.messageService.error).not.toHaveBeenCalled();
+    });
+
+    it('defaults the headless output directory to the workspace microstructures folder', async () => {
+        const harness = createHarness();
+
+        const result = await generateMicrostructure(harness, { grainCount: 5, seed: 3 });
+
+        expect(result?.success).toBe(true);
+        expect(harness.microstructureRequests[0].outputDirectory).toBe(`${WORKSPACE}/microstructures`);
+        expect(harness.microstructureRequests[0].name).toBe('microstructure-5g-seed3');
+    });
+
+    it('prompts for parameters and opens the report in the interactive flow', async () => {
+        const harness = createHarness();
+        harness.quickInput.input
+            .mockResolvedValueOnce('6')
+            .mockResolvedValueOnce('2')
+            .mockResolvedValueOnce('0.02')
+            .mockResolvedValueOnce('0.01')
+            .mockResolvedValueOnce('7')
+            .mockResolvedValueOnce('microstructure-6g-seed7');
+
+        const result = await generateMicrostructure(harness);
+
+        expect(result?.success).toBe(true);
+        expect(harness.microstructureRequests).toEqual([
+            {
+                outputDirectory: `${WORKSPACE}/microstructures`,
+                name: 'microstructure-6g-seed7',
+                domainSize: 2,
+                grainCount: 6,
+                grainBoundaryThickness: 0.02,
+                meshSize: 0.01,
+                seed: 7,
+                includeTopBottom: false
+            }
+        ]);
+        expect(harness.editorManager.open).toHaveBeenCalledTimes(1);
+        expect(harness.editorManager.open.mock.calls[0][0].toString()).toContain('microstructure-6g-seed7.microstructure.json');
+    });
+
+    it('cancels cleanly when a prompt is dismissed', async () => {
+        const harness = createHarness();
+        harness.quickInput.input.mockResolvedValueOnce(undefined);
+
+        const result = await generateMicrostructure(harness);
+
+        expect(result).toBeUndefined();
+        expect(harness.microstructureRequests).toEqual([]);
+        expect(harness.editorManager.open).not.toHaveBeenCalled();
+    });
+
+    it('rejects unknown arguments before calling the backend', async () => {
+        const harness = createHarness();
+
+        const result = await generateMicrostructure(harness, { unknown: true });
+
+        expect(result).toEqual({ success: false, error: 'Unknown generateMicrostructure argument "unknown".' });
+        expect(harness.microstructureRequests).toEqual([]);
+        expect(harness.messageService.error).toHaveBeenCalledWith('Unknown generateMicrostructure argument "unknown".');
+    });
+
+    it('rejects a request without a workspace root or explicit output directory', async () => {
+        const harness = createHarness();
+        (harness.contribution as unknown as { workspaceService: { tryGetRoots: () => [] } }).workspaceService = {
+            tryGetRoots: () => []
+        };
+
+        const result = await generateMicrostructure(harness, { grainCount: 6 });
+
+        expect(result).toEqual({
+            success: false,
+            error: 'Microstructure outputDirectory is required when no workspace folder is open.'
+        });
+        expect(harness.microstructureRequests).toEqual([]);
     });
 });

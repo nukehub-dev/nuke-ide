@@ -83,9 +83,11 @@ No-code graphical workspace for OpenMC Monte Carlo neutron transport simulations
 
 No-code graphical workbench for FESTIM finite-element hydrogen and tritium transport simulations.
 
-- Project templates (1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, first-wall tile benchmark) plus a blank starter, with editable parameters and a checked benchmark reference curve
+- Project templates (1D TDS, permeation barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D layered component, 3D monoblock, first-wall tile benchmark) plus a blank starter, with editable parameters and a checked benchmark reference curve
 - Thirteen-tab dashboard: mesh (1D authoring plus 2D/3D XDMF/DOLFINx ingestion), materials, species and reactions, sources and initial conditions, boundary conditions, drift, temperature and heat, enclosures, interfaces, manifolds, settings, exports, and results
-- Standalone `model.py` generation (plus `heat_model.py` / `coupled_model.py`) with a serial runner, log tail, CSV/profile chart, and setup checklist
+- Standalone `model.py` generation (plus `heat_model.py` / `coupled_model.py`, or the heat script as `model.py` for heat-only cases) with a serial runner, log tail, CSV/profile chart, and setup checklist
+- Results export summary, bounded derived series and a multi-series chart, run comparison, checkpoint restart, TDS fitting, and portable Markdown/JSON run reports
+- Optional `h_transport_materials` browser with explicit property picks, canonical units, and citations; the curated fusion library stays the offline default
 - Save/open `.nuke-festim` projects and NukeAI read plus preview/apply authoring for materials, species, boundary conditions, settings, mesh, and enclosures
 - NukeAI project creation from validated starters, CAD handoff import, finding fixes with a confirmation-gated review, and read-only run summary/comparison
 - CAD mesh ingestion through the nuke-cad XDMF export, and a results path into the native visualizer
@@ -113,9 +115,10 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 - FEM volume meshing (gmsh or optional netgen engine; `.msh`, ExodusII `.e`, CalculiX `.inp`, VTK `.vtk`)
 - FEM analysis with CalculiX, FRD-to-VTK conversion, and OpenFOAM case export
 - Mesh for FESTIM: FEM volume/facet XDMF plus a tagged FESTIM handoff, with mesh-size options and a pre-handoff quality review
+- 2D Voronoi microstructure generator: deterministic grains and grain boundaries, planar STEP, 2D XDMF volume/facet tags, region manifest, and a FESTIM handoff
 - One-click import into OpenMC Studio: `.h5m` + `.regions.json` → DAGMC project
 
-[User Guide](../extensions/nuke-cad/docs/user/getting-started.md) · [GUI Modeler](../extensions/nuke-cad/docs/user/gui-modeler.md) · [Mesh for FESTIM](../extensions/nuke-cad/docs/user/getting-started.md#mesh-for-festim) · [Developer Guide](../extensions/nuke-cad/docs/dev/index.md)
+[User Guide](../extensions/nuke-cad/docs/user/getting-started.md) · [GUI Modeler](../extensions/nuke-cad/docs/user/gui-modeler.md) · [Mesh for FESTIM](../extensions/nuke-cad/docs/user/getting-started.md#mesh-for-festim) · [Microstructure](../extensions/nuke-cad/docs/user/microstructure.md) · [Developer Guide](../extensions/nuke-cad/docs/dev/index.md)
 
 ## Utility Extensions
 

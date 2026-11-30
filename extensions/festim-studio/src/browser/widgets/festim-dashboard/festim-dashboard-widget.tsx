@@ -67,7 +67,7 @@ import { migrateProjectFile } from '../../../common/festim-state-migration';
 import {
     FESTIM_PROJECT_TEMPLATE_DEFINITIONS,
     FestimProjectTemplateType,
-    templateRequiresBundled3dMesh
+    templateRequiresBundledMesh
 } from '../../../common/project-templates';
 import { buildFestimCadMeshProject } from '../../../common/cad-mesh-import';
 import { adoptUnsavedFestimProject, materializeBundledFestimMesh, rewriteBundledMeshPaths } from '../../festim-project-support';
@@ -539,6 +539,38 @@ export class FestimDashboardWidget extends ReactWidget {
         return uri?.path.toString();
     }
 
+    /** Native picker for a measured TDS CSV used by the Results fit dialog. */
+    private async browseMeasuredCsv(): Promise<string | undefined> {
+        const uri = await this.fileDialogService.showOpenDialog({
+            title: 'Select Measured TDS CSV',
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters: {
+                'CSV Files': ['csv', 'txt'],
+                'All Files': ['*']
+            }
+        });
+        return uri?.path.toString();
+    }
+
+    /**
+     * Adopt a best-fit parameter copy as a new unsaved case. The original
+     * project and its file are untouched, and nothing runs automatically.
+     */
+    private startFitCopy(state: FestimState): void {
+        this.activeCase.clear();
+        this.stateManager.startProject(state);
+        this.activateTab('results');
+        this.quickStartDismissed = false;
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        void this.messageService.info(
+            'Opened a new unsaved copy with the fitted parameters. The original project is unchanged; review the values, then run from Results.',
+            { timeout: 6000 }
+        );
+    }
+
     /** Preview the handoff through the backend (read-only). */
     private previewHandoff(request: OpenMcHandoffPreviewRequest): Promise<OpenMcHandoffPreviewResult> {
         return this.frontendService.previewOpenMcHandoff(request);
@@ -870,15 +902,16 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Create the picked template, reveal the dashboard, and start on a useful tab. */
     public async createProjectFromTemplate(request: NewProjectRequest): Promise<void> {
         let state: FestimState;
-        if (templateRequiresBundled3dMesh(request.templateId)) {
+        if (templateRequiresBundledMesh(request.templateId)) {
             const roots = this.workspaceService.tryGetRoots();
             if (roots.length === 0) {
-                await this.messageService.error('Open a workspace folder before creating the 3D template; its mesh is copied there.', {
-                    timeout: 6000
-                });
+                await this.messageService.error(
+                    'Open a workspace folder before creating a template with a bundled mesh; the mesh is copied there.',
+                    { timeout: 6000 }
+                );
                 return;
             }
-            const materialized = await materializeBundledFestimMesh(this.fileService, roots[0].resource);
+            const materialized = await materializeBundledFestimMesh(this.fileService, roots[0].resource, request.templateId);
             if (!materialized.ok) {
                 await this.messageService.error(materialized.message, { timeout: 6000 });
                 return;
@@ -1445,7 +1478,9 @@ export class FestimDashboardWidget extends ReactWidget {
                                     cadSourceExists={this.cadSourceExists(state.cadSource)}
                                 />
                             )}
-                            {this.activeTab === 'materials' && <MaterialsTab state={state} onChange={(next) => this.commitState(next)} />}
+                            {this.activeTab === 'materials' && (
+                                <MaterialsTab state={state} onChange={(next) => this.commitState(next)} htmClient={this.frontendService} />
+                            )}
                             {this.activeTab === 'species-reactions' && (
                                 <SpeciesReactionsTab state={state} onChange={(next) => this.commitState(next)} />
                             )}
@@ -1507,7 +1542,9 @@ export class FestimDashboardWidget extends ReactWidget {
                                         }}
                                         onOpenArtifact={(file) => void this.openArtifact(file)}
                                         onBrowseCheckpoint={() => this.browseCheckpointFile()}
+                                        onBrowseMeasuredCsv={() => this.browseMeasuredCsv()}
                                         onStartRestartProject={(next) => this.startCheckpointRestart(next)}
+                                        onStartFitCopy={(next) => this.startFitCopy(next)}
                                         frontendService={this.frontendService}
                                         fileService={this.fileService}
                                         messageService={this.messageService}
@@ -1591,8 +1628,9 @@ export class FestimDashboardWidget extends ReactWidget {
                         <span>
                             <strong>Start from a template</strong>
                             <em>
-                                1D TDS, monoblock permeation, ARC blanket, permeator probe, 3D layered component, or the first-wall
-                                benchmark — each opens validated.
+                                1D TDS, permeation barrier, ARC blanket, simple permeation, heat transfer, pumped interspace,
+                                advection-diffusion, microstructure 2D, 3D layered component, 3D monoblock, or the first-wall benchmark —
+                                each opens validated.
                             </em>
                         </span>
                     </button>

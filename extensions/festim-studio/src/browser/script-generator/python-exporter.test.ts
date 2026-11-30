@@ -61,6 +61,25 @@ function createPopulatedState() {
     return state;
 }
 
+/** Build a standalone heat-only case: heat problem, no species, no coupling. */
+function createHeatOnlyState() {
+    const state = createDefaultFestimState();
+    state.metadata.name = 'Heat Only';
+    state.mesh.push({ id: 1, kind: 'mesh1d', vertices: [0, 0.5, 1], coordinateSystem: 'cartesian' });
+    state.materials.push({ id: 1, name: 'W', thermalConductivity: 100, density: 19000, heatCapacity: 134 });
+    state.subdomains.push({ id: 1, kind: 'volume', borders: [0, 1], materialId: 1 });
+    state.subdomains.push({ id: 2, kind: 'surface', x: 0 });
+    state.sources.push({ id: 1, kind: 'heat', volumeId: 1, value: 1e6 });
+    state.boundaryConditions.push({ id: 1, kind: 'fixed-temperature', surfaceId: 2, value: 500 });
+    state.heatProblem.push({
+        id: 1,
+        settings: { ...state.settings, atol: 1e-8, rtol: 1e-10, maxIterations: 10, elementDegree: 1 }
+    });
+    state.exports.push({ id: 1, kind: 'TemperatureExport', filename: 'temperature.vtkhdf', format: 'vtkhdf' });
+    state.exports.push({ id: 2, kind: 'CustomFieldExport', filename: 'custom.vtkhdf', expression: 'x[0] + 300' });
+    return state;
+}
+
 describe('FESTIM Python exporter', () => {
     const exporter = new FestimPythonExporter();
 
@@ -258,6 +277,8 @@ describe('FESTIM Python exporter', () => {
         const heat = createPopulatedState();
         heat.heatProblem.push({ id: 1, transient: true, finalTime: 10 });
         const heatOutput = exporter.generateHeatModel(heat);
+        expect(heatOutput).toContain('transient=True');
+        expect(heatOutput).toContain('final_time=10');
         expect(heatOutput).not.toContain('petsc_options=');
         expect(FESTIM_PETSC_PRESETS['3d-amg'].options['pc_type']).toBe('gamg');
     });
@@ -430,6 +451,219 @@ describe('FESTIM Python exporter', () => {
         expect(coupled).toContain('F.CoupledTransientHeatTransferHydrogenTransport(');
         expect(coupled).toContain('dt = min');
         expect(coupled).toContain('coupled.initialise()');
+    });
+
+    it('generates the runnable heat model as the primary script for a heat-only case', () => {
+        const state = createHeatOnlyState();
+        const output = exporter.generate(state);
+
+        expect(output).toContain('# FESTIM project - generated heat model');
+        expect(output).toContain('F.HeatTransferProblem(');
+        expect(output).not.toContain('F.HydrogenTransportProblem(');
+        expect(output).toContain('heat_model.initialise()');
+        expect(output).toContain('heat_model.run()');
+        // Settings come from the heat problem, not the project defaults.
+        expect(output).toContain('atol=1e-8');
+        expect(output).not.toContain('atol=10000000000');
+        expect(output).toContain('F.FixedTemperatureBC(subdomain=surface_2, value=500)');
+        expect(output).toContain('F.HeatSource(value=1000000, volume=volume_1)');
+        // Surface subdomains must reach the heat problem or its BCs tag no facets.
+        expect(output).toContain('subdomains=[volume_1, surface_2]');
+    });
+
+    it('generates the 2D heat-transfer template as a heat model with mixed boundaries', () => {
+        const state = buildFestimProjectTemplate('heat-transfer');
+        const output = exporter.generate(state);
+
+        expect(output).toContain('# FESTIM project - generated heat model');
+        expect(output).toContain('import ufl');
+        expect(output).toContain('thermal_conductivity=lambda T: (3 + 0.1 * T)');
+        expect(output).toContain('F.HeatSource(value=lambda x: (1 + 0.1 * x[0]), volume=volume_1)');
+        expect(output).toContain('F.FixedTemperatureBC(subdomain=surface_3, value=lambda x: (350 + 20 * ufl.cos(x[0]) * ufl.sin(x[1])))');
+        expect(output.match(/F\.HeatFluxBC\(/g)).toHaveLength(3);
+        expect(output.match(/\(100 \* x\[0\]\) \* \(300 \+ 3 \* x\[1\] - T\)/g)).toHaveLength(2);
+        expect(output).toContain('F.HeatFluxBC(subdomain=surface_4, value=lambda x: (10 + 3 * ufl.cos(x[0]) + ufl.sin(x[1])))');
+        expect(output).toContain('F.HeatTransferProblem(');
+        expect(output).toContain('export_1 = F.TemperatureExport(filename="temperature.vtkhdf", format=\'vtkhdf\')');
+        expect(output).toContain('atol=1e-9');
+        expect(output).not.toContain('F.HydrogenTransportProblem(');
+    });
+
+    it('generates the 2D advection-diffusion template with a parabolic spatial velocity and outflow', () => {
+        const state = buildFestimProjectTemplate('advection-diffusion');
+        const output = exporter.generate(state);
+
+        expect(output).toContain('import basix');
+        expect(output).toContain('import dolfinx.fem');
+        expect(output).toContain('import numpy as np');
+        expect(output).toContain(
+            'velocity_space = dolfinx.fem.functionspace(mesh_1.mesh, basix.ufl.element("Lagrange", mesh_1.mesh.topology.cell_name(), 2, shape=(mesh_1.mesh.geometry.dim,)))'
+        );
+        expect(output).toContain('velocity = dolfinx.fem.Function(velocity_space)');
+        expect(output).toContain(
+            'velocity.interpolate(lambda x: np.array([np.broadcast_to(component, x.shape[1]) for component in (-4 * 0.001 * x[1] * (x[1] - 1), 0.0)]))'
+        );
+        expect(output).toContain('F.AdvectionTerm(velocity=velocity, subdomain=volume_1, species=species_1)');
+        expect(output).toContain('F.OutflowBC(subdomain=surface_4, species=species_1)');
+        expect(output).toContain('F.HydrogenTransportProblem(');
+        expect(output).not.toContain('F.HeatTransferProblem(');
+        expect(output).not.toContain('_festim_constant_velocity');
+        expect(output).toContain('atol=1e-10');
+        expect(output).toContain('F.SpeciesExport(field=species_1, filename="hydrogen.vtkhdf", format=\'vtkhdf\')');
+        expect(output).toContain('drift_terms=[drift_1]');
+    });
+
+    it('keeps the constant vector literal velocity on the helper path', () => {
+        const state = createPopulatedState();
+        state.driftTerms = [
+            {
+                id: 1,
+                kind: 'advection',
+                speciesId: 5,
+                subdomainId: 3,
+                velocity: { kind: 'callable-t', expr: '[0.001, 0.0]', args: ['t'] }
+            }
+        ];
+        state.boundaryConditions.push({ id: 31, kind: 'outflow', surfaceId: 3, speciesId: 5 });
+        const output = exporter.generate(state);
+        expect(output).toContain('def _festim_constant_velocity(dx_mesh, values):');
+        expect(output).toContain(
+            'F.AdvectionTerm(velocity=lambda t: _festim_constant_velocity(mesh_3.mesh, [0.001, 0]), subdomain=volume_3, species=species_5)'
+        );
+        expect(output).not.toContain('velocity_space = dolfinx.fem.functionspace');
+    });
+
+    it('reads an uploaded velocity checkpoint on the model mesh', () => {
+        const state = createPopulatedState();
+        state.driftTerms = [
+            {
+                id: 1,
+                kind: 'advection',
+                speciesId: 5,
+                subdomainId: 3,
+                velocity: {
+                    kind: 'fem-function',
+                    filename: 'velocity.h5',
+                    checkpoint: {
+                        filename: 'velocity.h5',
+                        name: 'parabolic_velocity',
+                        timestamp: 2,
+                        backend: 'h5py',
+                        meshId: 3
+                    }
+                }
+            }
+        ];
+        state.boundaryConditions.push({ id: 31, kind: 'outflow', surfaceId: 3, speciesId: 5 });
+        const output = exporter.generate(state);
+        expect(output).toContain('_festim_velocity_from_checkpoint(mesh_3.mesh, "velocity.h5", "parabolic_velocity", 2, "P", 1, "h5py")');
+        expect(output).toContain('F.AdvectionTerm(velocity=_festim_velocity_from_checkpoint(');
+        expect(output).toContain('def _festim_velocity_from_checkpoint(');
+
+        // Legacy filename-only uploads default the stored name and model mesh.
+        state.driftTerms[0].velocity = { kind: 'fem-function', filename: 'velocity.h5' };
+        const legacy = exporter.generate(state);
+        expect(legacy).toContain('_festim_velocity_from_checkpoint(mesh_3.mesh, "velocity.h5", "velocity", 0, "P", 1, "h5py")');
+    });
+
+    it('emits a vector fem.Function for a 3D spatial velocity expression', () => {
+        const state = createPopulatedState();
+        state.mesh = [
+            {
+                id: 3,
+                kind: 'xdmf',
+                volumeFile: 'volume.xdmf',
+                facetFile: 'facet.xdmf',
+                coordinateSystem: 'cartesian',
+                meshDimension: 3
+            }
+        ];
+        state.subdomains = [
+            { id: 3, kind: 'volume', materialId: 3 },
+            { id: 3, kind: 'surface' }
+        ];
+        state.driftTerms = [
+            {
+                id: 1,
+                kind: 'advection',
+                speciesId: 5,
+                subdomainId: 3,
+                velocity: {
+                    kind: 'expression',
+                    args: ['x'],
+                    components: ['0.0', '0.0', '-4 * 0.001 * x[2] * (x[2] - 1)']
+                }
+            }
+        ];
+        state.boundaryConditions.push({ id: 31, kind: 'outflow', surfaceId: 3, speciesId: 5 });
+        const output = exporter.generate(state);
+        expect(output).toContain(
+            'velocity.interpolate(lambda x: np.array([np.broadcast_to(component, x.shape[1]) for component in (0.0, 0.0, -4 * 0.001 * x[2] * (x[2] - 1))]))'
+        );
+        expect(output).toContain('F.AdvectionTerm(velocity=velocity, subdomain=volume_3, species=species_5)');
+        expect(output.indexOf('velocity_space =')).toBeLessThan(output.indexOf('F.AdvectionTerm('));
+    });
+
+    it('generates the 2D microstructure template with two volume materials and fixed-concentration sides', () => {
+        const state = buildFestimProjectTemplate('microstructure-2d');
+        const output = exporter.generate(state);
+
+        expect(output).toContain('F.MeshFromXDMF(volume_file="festim-meshes/microstructure-2d/volume.xdmf"');
+        expect(output).toContain('facet_file="festim-meshes/microstructure-2d/facet.xdmf"');
+        expect(output).toContain('F.VolumeSubdomain(id=1, material=None');
+        expect(output).toContain('F.VolumeSubdomain(id=2, material=None');
+        expect(output).toContain('volume_1.material = material_1');
+        expect(output).toContain('volume_2.material = material_2');
+        expect(output).toContain('material_1 = F.Material(D_0=1e-7, E_D=0.5, name="grain")');
+        expect(output).toContain('material_2 = F.Material(D_0=0.000001, E_D=0.4, name="grain boundary")');
+        expect(output).toContain('F.FixedConcentrationBC(subdomain=surface_1, value=0, species=species_1)');
+        expect(output).toContain('F.FixedConcentrationBC(subdomain=surface_2, value=1, species=species_1)');
+        expect(output).toContain('F.SpeciesExport(field=species_1, filename="hydrogen.vtkhdf", format=\'vtkhdf\')');
+        expect(output).toContain('F.TotalVolume(field=species_1, volume=volume_1, filename="grain_inventory.csv")');
+        expect(output).toContain('F.TotalVolume(field=species_1, volume=volume_2, filename="grain_boundary_inventory.csv")');
+        expect(output).toContain('atol=1e-10');
+        expect(output).toContain('rtol=1e-10');
+        expect(output).toContain('F.HydrogenTransportProblem(');
+        expect(output).not.toContain('F.Interface(');
+        expect(output).not.toContain('F.HeatTransferProblem(');
+        expect(output).not.toContain('drift_terms=');
+    });
+
+    it('emits transient heat settings from the heat problem', () => {
+        const state = createHeatOnlyState();
+        const heatSettings = state.heatProblem[0].settings;
+        if (heatSettings === undefined) {
+            throw new Error('heat-only fixture must author heat settings');
+        }
+        state.heatProblem[0].settings = { ...heatSettings, transient: true, finalTime: 10, stepsize: { initialValue: 0.1 } };
+        const output = exporter.generate(state);
+        expect(output).toContain('transient=True');
+        expect(output).toContain('final_time=10');
+        expect(output).toContain('heat_model.settings.stepsize = F.Stepsize(initial_value=0.1)');
+    });
+
+    it('writes temperature and custom-field exports from the heat model', () => {
+        const state = createHeatOnlyState();
+        const output = exporter.generate(state);
+
+        expect(output).toContain('export_1 = F.TemperatureExport(');
+        expect(output).toContain('export_2 = F.CustomFieldExport(');
+        expect(output).toContain('heat_model.exports = [export_1, export_2]');
+        expect(output).not.toMatch(/^model\.exports = /m);
+    });
+
+    it('keeps the steady heat handoff on the hydrogen path', () => {
+        const state = createPopulatedState();
+        state.materials[0].thermalConductivity = 100;
+        state.heatProblem.push({ id: 1, handoff: true });
+        state.temperature = [{ id: 1, kind: 'heat-handoff' }];
+        const handoff = exporter.generate(state);
+
+        expect(handoff).toContain('from heat_model import heat_model');
+        expect(handoff).toContain('mesh = heat_model.mesh');
+        expect(handoff).toContain('model.temperature = heat_model.u');
+        expect(handoff).toContain('F.HydrogenTransportProblem(');
+        expect(exporter.generateHeatModel(state)).toContain('F.HeatTransferProblem(');
     });
 
     it('round-trip harness: populated output is deterministic and import-shaped', () => {
@@ -845,6 +1079,45 @@ describe('FESTIM Python exporter', () => {
         expect(output).toContain('enforce_weakly=True, penalty=100');
     });
 
+    it('emits GasPressure with export-name priority and the first-enclosure fallback', () => {
+        const state = createPopulatedState();
+        state.problemKind = 'discontinuous';
+        state.enclosures = [
+            {
+                id: 1,
+                volume: 1e-3,
+                temperature: 500,
+                species: [
+                    { id: 1, name: 'H2', initialPressure: 0 },
+                    { id: 2, name: 'D2', initialPressure: 0 }
+                ]
+            }
+        ];
+        state.exports.push({ id: 51, kind: 'GasPressure', name: 'D2', field: 'H2', filename: 'gas_pressure.csv' } as never);
+        state.exports.push({ id: 53, kind: 'GasPressure', filename: 'fallback.csv' } as never);
+        const output = exporter.generate(state);
+        expect(output).toContain('F.GasPressure(field=gas_species_2, filename="gas_pressure.csv")');
+        expect(output).toContain('F.GasPressure(field=gas_species_1, filename="fallback.csv")');
+        expect(output).not.toContain('requires enclosures; not supported');
+    });
+
+    it('emits the pumped-interspace template with the enclosure, pump, reactions, and pressure export', () => {
+        const state = buildFestimProjectTemplate('pumped-interspace');
+        const output = exporter.generate(state);
+        expect(output).toContain('F.Mesh1D(vertices=[[0,');
+        expect(output).toContain('], [0.002, ');
+        expect(output).toContain('gas_species_1 = F.GasSpecies(name="H2", initial_pressure=0)');
+        expect(output).toContain('F.Enclosure(volume=1e-7, species=[gas_species_1], temperature=600');
+        expect(output).toContain('surfaces={surface_2: 0.01, surface_3: 0.01}');
+        expect(output).toContain('F.Pump(pumping_speed=0.001)');
+        expect((output.match(/F.SurfaceReactionBC\(/g) ?? []).length).toBe(2);
+        expect(output).toContain('gas_pressure=gas_species_1');
+        expect(output).toContain('F.GasPressure(field=gas_species_1, filename="gas_pressure.csv")');
+        expect(output).toContain('F.Profile1DExport(field=species_1, subdomain=volume_1, times=[2000])');
+        expect(output).toContain('F.Profile1DExport(field=species_1, subdomain=volume_2, times=[2000])');
+        expect(output).toContain('HydrogenTransportProblemDiscontinuous');
+    });
+
     it('ignores display units so generated Python stays canonical', () => {
         const baseline = createPopulatedState();
         const displayed = createPopulatedState();
@@ -863,10 +1136,43 @@ describe('FESTIM Python exporter', () => {
             expect(materialDefinition, `${template.id} must define materials`).toBeGreaterThanOrEqual(0);
             expect(materialBinding, `${template.id} must bind materials after definition`).toBeGreaterThan(materialDefinition);
             expect(output, `${template.id} must not reference materials before definition`).not.toMatch(/material=material_/);
-            if (template.id === 'tds-1d') {
-                expect(output, `${template.id} must name traps`).toContain('F.Trap(name=');
-            }
             expect(output, `${template.id} must resolve export volumes`).not.toContain('volume=None');
         }
+    });
+
+    it('emits the two-trap TDS starter with implicit sites, reactions, and milestone profiles', () => {
+        const state = buildFestimProjectTemplate('tds-1d');
+        const output = exporter.generate(state);
+        expect(output).not.toContain('F.Trap(');
+        expect(output).toContain('F.ImplicitSpecies(');
+        expect(output).toContain('name="empty_trap1"');
+        expect(output).toContain('others=[species_2]');
+        expect(output).toContain('name="empty_trap2"');
+        expect(output).toContain('others=[species_3]');
+        expect(output).toContain('reaction_1 = F.ArrheniusReaction(reactant=[species_1, implicit_4], k_0=');
+        expect(output).toContain('product=species_2');
+        expect(output).toContain('p_0=10000000000000');
+        expect(output).toContain('E_p=0.87');
+        expect(output).toContain('reaction_2 = F.ArrheniusReaction(reactant=[species_1, implicit_5], k_0=');
+        expect(output).toContain('product=species_3');
+        expect(output).toContain('E_p=1');
+        expect(output).toContain('import ufl');
+        expect(output).toContain('subdomains=[volume_1, surface_1, surface_2]');
+        expect(output).toContain('F.ParticleSource(value=lambda x, t: (ufl.conditional(t <= 400,');
+        expect(output).toContain('ufl.exp');
+        expect(output).toContain('model.temperature = lambda t: (300 if t <= 450 else 300 + 8 * (t - 450))');
+        expect(output).toContain('final_time=500');
+        expect(output).toContain(
+            'F.Stepsize(initial_value=0.5, growth_factor=1.1, cutback_factor=0.9, target_nb_iterations=4, ' +
+                'max_stepsize=0.5, milestones=[400, 450, 500])'
+        );
+        expect((output.match(/F.TotalVolume\(/g) ?? []).length).toBe(3);
+        expect((output.match(/F.SurfaceFlux\(/g) ?? []).length).toBe(2);
+        expect((output.match(/F.Profile1DExport\(/g) ?? []).length).toBe(3);
+        expect(output).toContain('F.Profile1DExport(field=species_1, subdomain=volume_1, times=[400, 450, 500])');
+        expect(output).toContain('F.Profile1DExport(field=species_2, subdomain=volume_1, times=[400, 450, 500])');
+        expect(output).toContain('F.Profile1DExport(field=species_3, subdomain=volume_1, times=[400, 450, 500])');
+        expect(output).toContain('F.SurfaceFlux(field=species_1, surface=surface_1, filename="left_flux.csv")');
+        expect(output).toContain('F.SurfaceFlux(field=species_1, surface=surface_2, filename="right_flux.csv")');
     });
 });
