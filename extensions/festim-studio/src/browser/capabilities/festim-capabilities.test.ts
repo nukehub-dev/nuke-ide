@@ -303,6 +303,8 @@ describe('festim capabilities', () => {
         expect(data.mesh.vertexCount).toBe(3);
         expect(data.mesh.cellCount).toBe(2);
         expect(data.counts.materials).toBe(1);
+        expect((result.data as { materials: Array<{ id: number }> }).materials[0]?.id).toBe(1);
+        expect((result.data as { species: Array<{ id: number }> }).species[0]?.id).toBe(1);
         expect(data.boundaryConditions['fixed-concentration']).toBe(1);
         expect(data.boundaryConditions.sievert).toBe(1);
         expect(data.settings.stepsizeInitialValue).toBe(1);

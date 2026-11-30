@@ -1872,6 +1872,7 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                     cellCount: Math.max(0, vertices.length - 1)
                 },
                 materials: state.materials.map((material) => ({
+                    id: material.id,
                     name: material.name,
                     solubilityLaw: material.solubilityLaw ?? 'none',
                     d0: typeof material.d0 === 'number' ? material.d0 : undefined,
@@ -1885,13 +1886,18 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                             : undefined,
                     thermalConductivity: material.thermalConductivity
                 })),
-                species: state.species.map((species) => ({ name: species.name, mobile: species.mobile })),
+                species: state.species.map((species) => ({ id: species.id, name: species.name, mobile: species.mobile })),
                 speciesKinds: { mobile: mobileSpecies, immobile: immobileSpecies },
                 materialsDict: dictMaterials,
                 reactions: state.reactions.map((reaction) => ({ kind: reaction.kind })),
                 reactionsByKind: countByKind(state.reactions),
                 sources: countByKind(state.sources),
                 temperature: state.temperature.length === 0 ? 'none' : state.temperature[0].kind,
+                temperatureEntries: state.temperature.map((entry) => ({
+                    id: entry.id,
+                    kind: entry.kind,
+                    value: entry.kind === 'constant' ? entry.value : undefined
+                })),
                 heatProblem: state.heatProblem.length > 0,
                 coupledProblem: state.coupledProblem.length > 0,
                 boundaryConditions: countByKind(state.boundaryConditions),

@@ -136,6 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: Results charts label both axes and use the CSV quantity for the y axis
 - festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
 - festim-studio: CAD handoff import no longer waits on dashboard focus before adopting the scaffold
+- festim-studio: NukeAI case summaries expose material, species, and temperature entry ids for scoped previews
 - festim-studio: SurfaceFlux exports whose surface id matches a volume id no longer fail validation
 - festim-studio: CSV export summary values, ranges, and file names stay aligned across rows
 - festim-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible

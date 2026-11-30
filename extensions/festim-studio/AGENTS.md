@@ -242,7 +242,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   above 1); field exports open in the native VTK viewer from the artifact chips.
 - AI reads (`nuke.festim.summarizeCase`/`validateCase`/`getRunStatus`/`diagnoseRun`) read the loaded state via
   the optional `FestimStateManager` (counts, mesh class, BC inventory, stepsize, export inventory, material dict
-  counts, reaction inventory, heat/coupled presence) and triage
+  counts, reaction inventory, heat/coupled presence; materials, species, and temperature entries carry their ids for scoped previews) and triage
   run logs via optional `FileService` (SNES diverge → dt/mesh guidance; zero solution → `atol` guidance with
   `1e10`/`1e-10` starting point); without the state manager they resolve `ok: false`. The context contribution
   publishes `activeFestimCase` from the state manager project path with in-memory fallback. The OpenMC handoff pair
