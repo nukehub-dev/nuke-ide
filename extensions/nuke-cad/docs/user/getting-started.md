@@ -10,10 +10,10 @@ tube, sphere, cone, or plate with hole), one of the five mechanical starters
 (L bracket, flange, stepped shaft, pipe with bore, or bolt-circle plate), one of
 the three nuclear starters (hex cell, control-rod guide tube, or assembly grid
 plate), or one of the **Example projects** (the
-pincell demo, a tokamak, the full W7-X stellarator via its
-external STEP, the parametric W7-X generator, or the native W7-X coil shape
-study); each saves an editable copy you can modify. The external W7-X cards
-download the MIT-licensed STEP (or take a local copy) and store it in a
+pincell demo, a 180° tokamak sector or the full 360° tokamak, the full W7-X
+stellarator via its external STEP, the parametric W7-X generator, or the native
+W7-X coil shape study); each saves an editable copy you can modify. The external
+W7-X cards download the MIT-licensed STEP (or take a local copy) and store it in a
 `.parts` folder beside the saved document so the project folder stays
 self-contained. The generator builds 15 imported bodies and 55 assembly
 instances in the validated five-module/50-coil layout (about 25 s); see

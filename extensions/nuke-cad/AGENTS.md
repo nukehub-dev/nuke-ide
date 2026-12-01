@@ -255,9 +255,10 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   and skip. A surface-less model gets one `exterior` sideset, never mixed with named ones.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
-  pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored fixture
-  with drift/toponaming/perf coverage, and opt-in W7X suites with a conda/pip netgen
-  env split. Import/generator coverage: `tests/python/test_import_feature.py` (units,
+  pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored
+  sector + full-360 fixtures with drift/toponaming/perf/full-model coverage, and
+  opt-in W7X suites with a conda/pip netgen env split. Import/generator coverage:
+  `tests/python/test_import_feature.py` (units, selection/signatures, hash/cache,
   selection/signatures, hash/cache, assembly dirs, inspect CLI) and
   `tests/e2e/test_w7x_generator.py` (`NUKE_E2E_W7X_STEP`: 55 solids / 55 selector keys,
   plus 45/65-solid 4/6-module studies with simulation export blocked),
