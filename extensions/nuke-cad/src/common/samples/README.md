@@ -23,6 +23,7 @@ shared module object.
 | `gui_control_rod_guide_tube.json` | 5.7 KB  | Generated from `tests/e2e/assets/gui_control_rod_guide_tube.nuke-cad` (nuclear component-template fixture). |
 | `gui_assembly_grid_plate.json`    | 19.0 KB | Generated from `tests/e2e/assets/gui_assembly_grid_plate.nuke-cad` (nuclear component-template fixture).    |
 | `tokamak_with_divertor.json`      | 404 KB  | Generated from `tests/e2e/assets/tokamak_with_divertor.nuke-cad` (in-repo GUI-authored fixture).            |
+| `tokamak_full.json`               | 404 KB  | Generated from `tests/e2e/assets/tokamak_full.nuke-cad` (in-repo GUI-authored full-360° fixture).           |
 | `w7x/w7x_geometry.json`           | 6.5 KB  | Committed W7-X inventory metadata (10 coil shapes, 5 shells, source hash); not generated.                   |
 | `w7x/w7x_study.json`              | 2.5 KB  | Committed measured 4/5/6-module coil-study reports (same source hash); not generated.                       |
 | `w7x/w7x_coils.json`              | 67 KB   | Committed 10 coil centerlines + reference metrics for the native shape study; not generated.                |
@@ -73,11 +74,15 @@ and 50 assembly instances with no external download or `.parts` folder.
   assembly grid plate are authored by
   `src/browser/document/gui-build-nuclear.test.ts`; no external asset is
   included.
-- **Tokamak with divertor** — the document is authored in this repository
-  (`src/browser/document/gui-build-tokamak.test.ts`) by rebuilding the Paramak
-  `tokamak_with_pf_tf_magnets_divertor` reference model as GUI features. Paramak
-  (fusion-energy/paramak, MIT) is the upstream reference for the geometry; only
-  the derived JSON document is shipped here, not the reference STEP.
+- **Tokamak sector (180°) / Tokamak (full 360°)** — both documents are authored
+  in this repository (`src/browser/document/gui-build-tokamak.test.ts`) by
+  rebuilding the Paramak `tokamak_with_pf_tf_magnets_divertor` reference model
+  as GUI features. The sector keeps the 180-degree reference; the full variant
+  turns every revolve and the TF pattern through 360 degrees, drops the
+  symmetry wedge, and patterns the six inner-leg ribbons across the full ring.
+  Paramak (fusion-energy/paramak, MIT) is the upstream reference for the
+  geometry; only the derived JSON documents are shipped here, not the reference
+  STEP.
 - **Full W7-X stellarator / W7-X generator / native coil shape study** — the
   reference STEP is not bundled. The two external cards can download
   `scaled_w7x_stellarator.step` (~47 MB; Proxima Fusion, MIT) from
@@ -103,9 +108,12 @@ and 50 assembly instances with no external download or `.parts` folder.
 The generated pincell JSON is byte-identical to its test fixture;
 `sample-projects.ts` adds display-only body colors (red fuel, grey clad) and a
 `0.22` moderator opacity so the nested cylinders are visible on first open. The
-generated tokamak JSON is byte-identical to its fixture; the sample decorator
-adds four `booleanCut` features that trim the fixture's five known cross-body
-overlaps while keeping both bodies and tool labels. The fixture itself still
-carries the overlaps so the build-warning policy stays covered. The tokamak
-sample's first build is expensive (23 bodies, pattern and boolean clipping);
-the picker labels it **Large model**.
+generated tokamak JSON files are byte-identical to their fixtures; the sample
+decorators add four `booleanCut` features that trim the fixtures' known
+cross-body overlaps while keeping both bodies and tool labels. The fixtures
+themselves still carry the overlaps so the build-warning policy stays covered.
+The sector sample uses `0.015` as its display tolerance; the full 360° sample
+uses `0.04` because the doubled torus would otherwise exceed the viewport read
+budget. The sector's first build is expensive (23 bodies, pattern and boolean
+clipping) and the full model builds 22 bodies (28 solids after the six inner-leg
+patterns) with 12 TF coils; both are labeled **Large model**.

@@ -338,7 +338,7 @@ test.describe('docs screenshots', () => {
         await runCommand(page, 'New Project');
         const dialog = page.locator('.new-project-dialog');
         await expect(dialog).toBeVisible({ timeout: 30_000 });
-        await expect(dialog.getByRole('radio')).toHaveCount(6);
+        await expect(dialog.getByRole('radio')).toHaveCount(8);
         await expect(dialog.getByRole('radio').first()).toHaveAttribute('aria-checked', 'true');
         await dialog.getByRole('radio', { name: /^Pin Cell/ }).click();
         await expect(dialog.locator('.new-project-preview-summary')).toContainText('fuel pin');

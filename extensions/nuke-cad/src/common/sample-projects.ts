@@ -35,9 +35,10 @@
  * @module nuke-cad/common
  */
 
-import { type NukeCadDocument } from './cad-document';
+import { type FeatureDef, type NukeCadDocument } from './cad-document';
 import pincellJson from './samples/gui_pincell.json';
 import tokamakJson from './samples/tokamak_with_divertor.json';
+import tokamakFullJson from './samples/tokamak_full.json';
 
 /** Public download metadata for an external sample source. */
 export interface SampleDownload {
@@ -69,7 +70,7 @@ export interface SampleProject {
     readonly external?: boolean;
     /** Opt-in generator that builds a complete parametric project from the external source or committed metadata. */
     readonly generator?: 'w7x' | 'w7x-shape';
-    /** Display tolerance applied when an external sample creates its document. */
+    /** Display tolerance applied when the sample creates or imports its document. */
     readonly displayTolerance?: number;
     /** Copy the chosen source into `<document>.parts/` for a self-contained project. */
     readonly copySource?: boolean;
@@ -100,19 +101,19 @@ function decoratePincell(document: NukeCadDocument): NukeCadDocument {
 /**
  * Trim the tokamak sample's known cross-body contacts without merging bodies.
  *
- * The e2e fixture intentionally reports five cross-body overlaps (nested
- * first-wall/blanket layers and two TF inner legs clipping the coil pattern).
+ * The e2e fixtures intentionally report cross-body overlaps (nested
+ * first-wall/blanket layers and TF inner legs clipping the coil pattern).
  * For a first-run sample those warnings are noise, so this copy subtracts the
  * smaller overlapping body from its neighbour and keeps both tools. The e2e
- * fixture remains untouched and is still the warning-policy regression.
+ * fixtures remain untouched and are still the warning-policy regression.
+ *
+ * The full 360-degree variant patterns every inner leg, so each of the six
+ * ribbon bodies now has a second instance on the far side of the torus. All
+ * six are tools for the TF trim: subtracting a disjoint body is a no-op, so
+ * one trim covers whichever ribbons touch the 12-coil pattern.
  */
-function decorateTokamak(document: NukeCadDocument): NukeCadDocument {
-    // The four trims keep every body, but their extra cut faces push the
-    // default 0.01 display tessellation past the frontend's file-read budget.
-    // A coarser display-only tolerance keeps the sample at ~105 MB / 1.27M
-    // triangles while all 22 bodies remain and the five overlaps disappear.
-    document.displayTolerance = 0.015;
-    document.features.push(
+function tokamakTrims(tfInnerLegTools: readonly string[], tfDependency: string, innerLegDependencies: readonly string[]): FeatureDef[] {
+    return [
         {
             id: 'sample-trim-inboard-blanket',
             name: 'trim inboard blanket overlap',
@@ -145,16 +146,44 @@ function decorateTokamak(document: NukeCadDocument): NukeCadDocument {
             name: 'trim TF inner-leg contacts',
             type: 'booleanCut',
             body: 'body-1',
-            params: { targetBody: 'body-1', toolBodies: ['body-12', 'body-15'], keepTools: true },
-            dependsOn: ['tf-coil-clip', 'inner-leg-2', 'inner-leg-5'],
+            params: { targetBody: 'body-1', toolBodies: [...tfInnerLegTools], keepTools: true },
+            dependsOn: [tfDependency, ...innerLegDependencies],
             suppressed: false
         }
+    ];
+}
+
+function decorateTokamak(document: NukeCadDocument): NukeCadDocument {
+    // The four trims keep every body, but their extra cut faces push the
+    // default 0.01 display tessellation past the frontend's file-read budget.
+    // A coarser display-only tolerance keeps the sample at ~105 MB / 1.27M
+    // triangles while all 22 bodies remain and the five overlaps disappear.
+    document.displayTolerance = 0.015;
+    document.features.push(...tokamakTrims(['body-12', 'body-15'], 'tf-coil-clip', ['inner-leg-2', 'inner-leg-5']));
+    return document;
+}
+
+function decorateTokamakFull(document: NukeCadDocument): NukeCadDocument {
+    // A full torus doubles the sector's tessellation. 0.04 mm chordal
+    // deflection at 1.8 m scale keeps the display mesh in the same ~1.25M
+    // triangle range as the trimmed sector sample.
+    document.displayTolerance = 0.04;
+    document.features.push(
+        ...tokamakTrims(['body-11', 'body-12', 'body-13', 'body-14', 'body-15', 'body-16'], 'tf-coil-pattern', [
+            'inner-leg-1-pattern',
+            'inner-leg-2-pattern',
+            'inner-leg-3-pattern',
+            'inner-leg-4-pattern',
+            'inner-leg-5-pattern',
+            'inner-leg-6-pattern'
+        ])
     );
     return document;
 }
 
 const PINCELL_DOCUMENT = decoratePincell(pincellJson as unknown as NukeCadDocument);
 const TOKAMAK_DOCUMENT = decorateTokamak(tokamakJson as unknown as NukeCadDocument);
+const TOKAMAK_FULL_DOCUMENT = decorateTokamakFull(tokamakFullJson as unknown as NukeCadDocument);
 
 /**
  * Pinned public reference STEP shared by both external W7-X samples.
@@ -188,11 +217,22 @@ export const SAMPLE_PROJECTS: ReadonlyArray<SampleProject> = [
     },
     {
         id: 'tokamak-divertor',
-        name: 'Tokamak with divertor',
-        description: 'Sector tokamak with PF/TF coils, blankets, first walls, plasma, and a lower divertor.',
+        name: 'Tokamak sector (180°)',
+        description: 'Neutronics-friendly 180° sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.',
         badge: 'Large model',
         warning: 'The first build can take a while: 23 bodies are revolved, patterned, and boolean-clipped.',
         document: TOKAMAK_DOCUMENT
+    },
+    {
+        id: 'tokamak-full',
+        name: 'Tokamak (full 360°)',
+        description:
+            'Full torus with 22 bodies and 12 TF coils: PF coils and cases, blankets, first walls, plasma, divertor, and patterned inner legs.',
+        badge: 'Large model',
+        warning:
+            'The first build takes ~1 min: the full torus doubles the sector geometry and uses a 0.04 display tolerance to stay within the viewport read budget.',
+        document: TOKAMAK_FULL_DOCUMENT,
+        displayTolerance: 0.04
     },
     {
         id: 'w7x-full',
