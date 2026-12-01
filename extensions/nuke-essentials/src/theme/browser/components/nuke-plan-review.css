@@ -1,0 +1,481 @@
+/* ============================================================================
+   Shared plan / change-set review
+   ============================================================================
+   A host-neutral review card for previewed multi-step plans and single change
+   sets. Colors come from Theia tokens. Domain-specific impact is injected by
+   the host into `.nuke-review-domain-section`; this file styles only the
+   neutral shell, the grouped before/after diff, and the confirmation dialog. */
+
+.nuke-plan-review,
+.nuke-change-set-review {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+}
+
+.nuke-review-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.nuke-review-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 8px;
+    min-width: 0;
+}
+
+.nuke-review-title {
+    margin: 0;
+    font-size: var(--theia-ui-font-size2);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-summary {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-counts {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-review-status {
+    flex: 0 0 auto;
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+}
+
+.nuke-review-status.status-applied {
+    background: var(--theia-inputValidation-successBackground);
+}
+
+.nuke-review-status.status-failed,
+.nuke-review-status.status-partial {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-errorForeground);
+}
+
+.nuke-review-status.status-applying,
+.nuke-review-status.status-previewed {
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.nuke-review-domain {
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+
+.nuke-review-provenance {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-review-provenance-source {
+    color: var(--theia-foreground);
+    font-weight: 600;
+}
+
+.nuke-review-provenance-match {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-review-error,
+.nuke-review-status-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 9px;
+    border-left: 3px solid var(--theia-errorForeground);
+    border-radius: 4px;
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-error > .codicon {
+    margin-top: 1px;
+    color: var(--theia-errorForeground);
+}
+
+.nuke-review-status-line {
+    border-left-color: var(--theia-focusBorder);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.nuke-review-status-line.is-applied {
+    border-left-color: var(--theia-inputValidation-successBorder);
+    background: var(--theia-inputValidation-successBackground);
+}
+
+.nuke-review-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.nuke-review-step {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    padding-top: 9px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.nuke-review-step:first-child {
+    padding-top: 0;
+    border-top: none;
+}
+
+.nuke-review-step-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 8px;
+}
+
+.nuke-review-step-title {
+    margin: 0;
+    font-size: var(--theia-ui-font-size1);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-validation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-review-validation-transition {
+    color: var(--theia-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-review-empty,
+.nuke-review-no-fields {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-style: italic;
+}
+
+.nuke-review-path-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 7px 8px;
+    border-radius: 4px;
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-review-path-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px 10px;
+    min-width: 0;
+}
+
+.nuke-review-path-label {
+    font-size: var(--theia-ui-font-size1);
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-path {
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-change-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.nuke-review-change {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--theia-editor-background), transparent 35%);
+}
+
+.nuke-review-change-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nuke-review-kind {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.nuke-review-kind.kind-add {
+    background: var(--theia-inputValidation-successBackground);
+}
+
+.nuke-review-kind.kind-remove {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-errorForeground);
+}
+
+.nuke-review-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0;
+}
+
+.nuke-review-field {
+    display: grid;
+    grid-template-columns: minmax(110px, 0.35fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-review-field dt {
+    color: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family, monospace);
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-field dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+    margin: 0;
+    min-width: 0;
+}
+
+.nuke-review-before {
+    color: var(--theia-descriptionForeground);
+    text-decoration: line-through;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-after {
+    color: var(--theia-foreground);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-arrow {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.nuke-review-warnings,
+.nuke-review-findings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.nuke-review-warnings li,
+.nuke-review-finding {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-warnings .codicon {
+    color: var(--theia-warningForeground);
+}
+
+.nuke-review-severity {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.nuke-review-severity.severity-error {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--theia-errorForeground);
+}
+
+.nuke-review-severity.severity-warning {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--theia-warningForeground);
+}
+
+.nuke-review-finding-message {
+    color: var(--theia-foreground);
+}
+
+.nuke-review-finding-step,
+.nuke-review-finding-capability {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+}
+
+.nuke-review-finding-capability {
+    font-family: var(--theia-code-font-family, monospace);
+}
+
+.nuke-review-domain-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nuke-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 2px;
+}
+
+.nuke-review-actions .theia-button,
+.nuke-review-confirm-footer .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 0;
+}
+
+.nuke-review-actions button:focus-visible,
+.nuke-review-confirm button:focus-visible,
+.nuke-review-confirm-apply:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.nuke-review-undo.is-unavailable {
+    opacity: 0.7;
+}
+
+.nuke-review-confirm-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.nuke-review-confirm-body p {
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.nuke-review-confirm-counts {
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+
+.nuke-review-confirm-destructive {
+    padding: 6px 8px;
+    border-left: 3px solid var(--theia-warningForeground);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.nuke-review-confirm-details {
+    white-space: pre-wrap;
+}
+
+.nuke-review-confirm-note {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-review-confirm-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    width: 100%;
+}
+
+/* Narrow host panels: one column and a scrollable diff. */
+@container (max-width: 640px) {
+    .nuke-review-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+
+    .nuke-review-actions {
+        justify-content: flex-start;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-plan-review,
+    .nuke-change-set-review,
+    .nuke-plan-review *,
+    .nuke-change-set-review * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

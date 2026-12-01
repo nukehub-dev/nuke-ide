@@ -8,14 +8,14 @@ OpenMC Studio uses `.nuke-openmc` JSON project files to bundle your simulation s
 
 ### Method 1: New Project Template
 
-1. Run `OpenMC/Project: New Project` from the Command Palette (or use `Tools → OpenMC Studio → Project → New Project`, or click **New Project** in the dashboard header).
+1. Choose **Browse templates** on the dashboard landing page, click **New Project** in the active project's header, or run `OpenMC/Project: New Project` from the Command Palette.
 2. Pick a template card (see below) and optionally adjust its parameters.
 3. Enter a project name and click **Create Project**.
 4. The dashboard opens on the **Simulation** tab. Use `Tools → OpenMC Studio → Project → Save Project As...` (or `OpenMC/Project: Save Project As...`) to choose a `.nuke-openmc` location.
 
 ### Method 2: Import Existing XML
 
-1. Run `OpenMC/Project: New Project`, create a blank project, then use `Tools → OpenMC Studio → XML Configuration → Import from XML...` (or the CSG Builder's **Import XML** button).
+1. Choose **Import XML** on the dashboard landing page or in the CSG Builder, or use `Tools → OpenMC Studio → XML Configuration → Import from XML...`.
 2. Select the directory containing `geometry.xml`, `materials.xml`, `settings.xml`, `tallies.xml`, and (optionally) `plots.xml`.
 3. The imported state replaces the current model state. Review the dashboard import report (menu import) or the status message (CSG Builder import) for ignored constructs and items that need attention.
 

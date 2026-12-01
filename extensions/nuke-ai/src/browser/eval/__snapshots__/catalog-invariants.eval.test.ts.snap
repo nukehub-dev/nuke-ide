@@ -1,0 +1,33 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`capability catalog invariants > keeps the prompt section headings stable 1`] = `
+{
+  "diagnostics": [
+    "## Active context",
+    "## Read-only boundary",
+    "## Diagnostic tools",
+    "## Read-only support tools",
+    "## Triage rules",
+    "## Evidence rules",
+    "## Response style",
+  ],
+  "system": [
+    "## Active context",
+    "## Grounding rules",
+    "## Untrusted content",
+    "## Read-only tools",
+    "## Write and execute tools",
+    "## Safe OpenMC edits",
+    "## Finding fixes and setup plans",
+    "## Safe CAD edits",
+    "## Topology-impact CAD edits",
+    "## Import CAD as Body",
+    "## Assembly placement",
+    "## Drawing sheet settings",
+    "## Python script authoring",
+    "## Confirmation policy",
+    "## Response style",
+    "## Workflow",
+  ],
+}
+`;

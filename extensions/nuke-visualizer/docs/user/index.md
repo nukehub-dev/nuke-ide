@@ -16,6 +16,8 @@ New to Nuke Visualizer? Start here:
 
 → [**Comparison Workspace**](base-visualizer.md#comparison-workspace) — Browse or pick 2–4 views for linked cameras and shared color ranges, with a 2×2 grid for four panes.
 
+→ [**AI Context and View Recipes**](ai-and-recipes.md) — Ask NukeAI about the active view and replay a reviewed color-by, camera, clip, probe, compare, or capture sequence.
+
 ### OpenMC Plugin
 
 The OpenMC plugin handles Monte Carlo simulation data:

@@ -42,39 +42,47 @@ import { ILogger } from '@theia/core/lib/common/logger';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { ChatAgent, ChatAgentLocation, ChatService } from '@theia/ai-chat/lib/common';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
-import {
-    NukeCapabilityContext,
-    NukeCapabilityContextService,
-    NukeCapabilityRegistry,
-    NukeCapabilityResult
-} from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukeCapabilityContext, NukeCapabilityContextService, NukeCapabilityRegistry } from 'nuke-core/lib/common/nuke-capability-protocol';
+import type {
+    NukePromptCapabilityPrecondition,
+    NukePromptContextField,
+    NukePromptContextPrecondition,
+    NukePromptPrecondition
+} from 'nuke-core/lib/common/nuke-prompt-action-protocol';
+import { isNukePromptContextSatisfied } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { NUKE_CHAT_AGENT_ID } from '../agent/nuke-chat-agent';
 import { NUKE_CONTEXT_VARIABLE } from '../context/nuke-context-variable-contribution';
 
 /** Public Theia command that adds a context variable to the active chat. */
 export const ADD_CONTEXT_VARIABLE_COMMAND = 'add-context-variable';
 
-/** Ambient context field that must be present before a contextual action can run. */
-export type NukeAiContextField = 'activeCadDocument' | 'activeOpenmcProject' | 'activeDataset' | 'hasDagmcViewer';
+/**
+ * Ambient context field that must be present before a contextual action can run.
+ *
+ * @deprecated Use `NukePromptContextField` from nuke-core.
+ */
+export type NukeAiContextField = NukePromptContextField;
 
-/** Require an ambient context field before opening a chat or calling a model. */
-export interface NukeAiContextPrecondition {
-    readonly kind: 'context';
-    readonly field: NukeAiContextField;
-    readonly message: string;
-}
+/**
+ * Require an ambient context field before opening a chat or calling a model.
+ *
+ * @deprecated Use `NukePromptContextPrecondition` from nuke-core.
+ */
+export type NukeAiContextPrecondition = NukePromptContextPrecondition;
 
-/** Require a read-only capability to be enabled and report a ready state. */
-export interface NukeAiCapabilityPrecondition {
-    readonly kind: 'capability';
-    readonly capability: string;
-    readonly message: string;
-    readonly input?: unknown;
-    readonly isReady?: (result: NukeCapabilityResult) => boolean;
-}
+/**
+ * Require a read-only capability to be enabled and report a ready state.
+ *
+ * @deprecated Use `NukePromptCapabilityPrecondition` from nuke-core.
+ */
+export type NukeAiCapabilityPrecondition = NukePromptCapabilityPrecondition;
 
-/** Preflight for a contextual action; failures warn without starting a chat request. */
-export type NukeAiActionPrecondition = NukeAiContextPrecondition | NukeAiCapabilityPrecondition;
+/**
+ * Preflight for a contextual action; failures warn without starting a chat request.
+ *
+ * @deprecated Use `NukePromptPrecondition` from nuke-core.
+ */
+export type NukeAiActionPrecondition = NukePromptPrecondition;
 
 /** Create focused NukeAI sessions and send contextual requests. */
 @injectable()
@@ -123,6 +131,25 @@ export class NukeAiActionService {
     }
 
     /**
+     * Run a domain command after the same read-only preflight as a chat action.
+     * NukeAI never imports the domain extension; the command id is the contract
+     * and a missing command is reported instead of silently doing nothing.
+     */
+    async executeCommand(commandId: string, displayText: string, precondition?: NukeAiActionPrecondition): Promise<void> {
+        try {
+            const unmet = await this.unsatisfiedPrecondition(precondition);
+            if (unmet) {
+                this.messageService.warn(unmet);
+                return;
+            }
+            await this.commandRegistry.executeCommand(commandId);
+        } catch (error) {
+            this.logger.error(`[NukeAI] Failed to run ${commandId} for ${displayText}.`, error);
+            this.messageService.error(`NukeAI could not open ${displayText}: ${errorMessage(error)}`);
+        }
+    }
+
+    /**
      * Ensure a chat session exists and add `#nukeContext` to it through the
      * public Theia command. This keeps the chip behavior identical to the chat
      * toolbar without importing the chat UI implementation.
@@ -156,17 +183,20 @@ export class NukeAiActionService {
             return precondition.message;
         }
         if (precondition.kind === 'context') {
-            const value = context[precondition.field];
-            if (precondition.field === 'hasDagmcViewer') {
-                return value === true ? undefined : precondition.message;
-            }
-            return typeof value === 'string' && value.trim().length > 0 ? undefined : precondition.message;
-        }
-        if (!this.capabilityRegistry.getEnabled(context).some((capability) => capability.id === precondition.capability)) {
-            return precondition.message;
+            return isNukePromptContextSatisfied(context, precondition.field) ? undefined : precondition.message;
         }
         const capability = this.capabilityRegistry.get(precondition.capability);
         if (!capability) {
+            return precondition.message;
+        }
+        if (capability.risk !== 'read' || capability.requiresConfirmation === true) {
+            this.logger.warn(
+                `[NukeAI] Refusing capability ${precondition.capability} as a contextual precondition: ` +
+                    `risk=${capability.risk}, requiresConfirmation=${capability.requiresConfirmation === true}.`
+            );
+            return precondition.message;
+        }
+        if (!this.capabilityRegistry.getEnabled(context).some((entry) => entry.id === precondition.capability)) {
             return precondition.message;
         }
         try {

@@ -1,7 +1,14 @@
 {
   "core": [
     { "name": "h5py", "required": true, "condaSpec": "h5py" },
-    { "name": "openmc", "required": true, "extraIndexUrl": "https://shimwell.github.io/wheels" },
+    {
+      "name": "openmc",
+      "required": true,
+      "pipSpec": "openmc>=0.15.3,<0.17",
+      "minVersion": "0.15.3",
+      "maxVersion": "0.17",
+      "extraIndexUrl": "https://shimwell.github.io/wheels"
+    },
     { "name": "numpy", "required": true, "condaSpec": "numpy" }
   ],
   "dagmc": [
@@ -19,7 +26,14 @@
   ],
   "health": [
     { "name": "h5py", "required": true, "condaSpec": "h5py" },
-    { "name": "openmc", "required": true, "extraIndexUrl": "https://shimwell.github.io/wheels" },
+    {
+      "name": "openmc",
+      "required": true,
+      "pipSpec": "openmc>=0.15.3,<0.17",
+      "minVersion": "0.15.3",
+      "maxVersion": "0.17",
+      "extraIndexUrl": "https://shimwell.github.io/wheels"
+    },
     { "name": "numpy", "required": true, "condaSpec": "numpy" },
     { "name": "mpi4py", "required": false, "condaOnly": true, "condaSpec": "mpi4py" },
     {

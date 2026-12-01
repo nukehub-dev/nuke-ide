@@ -71,8 +71,14 @@ import {
     SandboxedScriptBuildRequest,
     SandboxedScriptBuildResult,
     ScriptSandboxLimits,
-    ScriptSandboxStatus
+    ScriptSandboxStatus,
+    MicrostructureGenerateRequest,
+    MicrostructureGenerateResult,
+    MicrostructureMeshSummary,
+    MicrostructureSkippedGrain,
+    MicrostructureStepSummary
 } from '../common/nuke-cad-protocol';
+import { resolveMicrostructureRequest } from '../common/microstructure';
 import { CAD_HEALTH_PACKAGES } from '../common/packages';
 import type { DrawingBuildRequest, DrawingBuildResult } from '../common/cad-drawing';
 
@@ -104,6 +110,11 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     if (request.exportMesh === false || (sourceType === 'step' && request.exportMesh === undefined)) {
         args.push('--no-mesh');
     }
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.meshEngine) {
         args.push('--mesh-engine', request.meshEngine);
     }
@@ -119,8 +130,14 @@ export function buildGeometryArgs(request: GeometryBuildRequest, scriptPath: str
     if (request.meshOrder !== undefined) {
         args.push('--mesh-order', String(request.meshOrder));
     }
+    if (request.regionMeshSizes !== undefined && Object.keys(request.regionMeshSizes).length > 0) {
+        args.push('--region-mesh-sizes', JSON.stringify(request.regionMeshSizes));
+    }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));
+    }
+    if (request.includeExteriorSideset === true) {
+        args.push('--exterior-sideset');
     }
     return args;
 }
@@ -157,6 +174,11 @@ export function buildDocumentArgs(request: BuildDocumentRequest, scriptPath: str
     if (request.exportMesh === false || request.exportMesh === undefined) {
         args.push('--no-mesh');
     }
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.meshEngine) {
         args.push('--mesh-engine', request.meshEngine);
     }
@@ -172,8 +194,14 @@ export function buildDocumentArgs(request: BuildDocumentRequest, scriptPath: str
     if (request.meshOrder !== undefined) {
         args.push('--mesh-order', String(request.meshOrder));
     }
+    if (request.regionMeshSizes !== undefined && Object.keys(request.regionMeshSizes).length > 0) {
+        args.push('--region-mesh-sizes', JSON.stringify(request.regionMeshSizes));
+    }
     if (request.lengthScale !== undefined) {
         args.push('--length-scale', String(request.lengthScale));
+    }
+    if (request.includeExteriorSideset === true) {
+        args.push('--exterior-sideset');
     }
     return args;
 }
@@ -197,6 +225,11 @@ export function buildFeaturesPartialArgs(request: BuildFeaturesPartialRequest, s
     const args = [scriptPath, request.scriptPath, '--from-document', '--partial-feature-ids', request.featureIds.join(',')];
     // Viewport-only, like document builds: skip expensive DAGMC/mesh export.
     args.push('--no-dagmc', '--no-mesh');
+    if (request.exportXdmf === false) {
+        args.push('--no-export-xdmf');
+    } else if (request.exportXdmf === true) {
+        args.push('--export-xdmf');
+    }
     if (request.cacheDir !== undefined && request.cacheDir.length > 0) {
         args.push('--cache-dir', request.cacheDir);
     }
@@ -877,6 +910,164 @@ export function normalizeInspectImportResult(raw: unknown, fallbackSourcePath: s
 }
 
 /**
+ * Build the argument list for ``python/microstructure_service.py``.
+ *
+ * The resolved request travels through a private JSON file so long paths and
+ * future parameters never have to be encoded into argv. Exported for unit tests;
+ * callers should use {@link NukeCadBackendServiceImpl.generateMicrostructure}.
+ */
+export function buildMicrostructureArgs(scriptPath: string, requestPath: string): string[] {
+    return [scriptPath, '--request', requestPath];
+}
+
+/** Read a finite number from an untrusted record. */
+function asFiniteNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Read a non-negative integer from an untrusted record. */
+function asCount(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Normalize a skipped-grain entry; malformed entries are dropped. */
+function normalizeSkippedGrain(raw: unknown): MicrostructureSkippedGrain | undefined {
+    if (typeof raw !== 'object' || raw === null) {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    if (typeof record.index !== 'number' || !Number.isInteger(record.index) || record.index < 0) {
+        return undefined;
+    }
+    if (typeof record.id !== 'string' || typeof record.reason !== 'string') {
+        return undefined;
+    }
+    return { index: record.index, id: record.id, reason: record.reason };
+}
+
+/** Normalize a tag map; malformed entries are dropped. */
+function normalizeTagMap(raw: unknown): Record<string, number> | undefined {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return undefined;
+    }
+    const tags: Record<string, number> = {};
+    for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (name.trim().length > 0 && typeof value === 'number' && Number.isInteger(value) && value > 0) {
+            tags[name] = value;
+        }
+    }
+    return Object.keys(tags).length > 0 ? tags : undefined;
+}
+
+/** Normalize the mesh summary block. */
+function normalizeMeshSummary(raw: unknown): MicrostructureMeshSummary | undefined {
+    if (typeof raw !== 'object' || raw === null) {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    const elementType = typeof record.elementType === 'string' ? record.elementType : undefined;
+    const facetElementType = typeof record.facetElementType === 'string' ? record.facetElementType : undefined;
+    const triangleCount = asCount(record.triangleCount);
+    const facetCount = asCount(record.facetCount);
+    const nodeCount = asCount(record.nodeCount);
+    const meshSize = asFiniteNumber(record.meshSize);
+    if (
+        elementType === undefined ||
+        facetElementType === undefined ||
+        triangleCount === undefined ||
+        facetCount === undefined ||
+        nodeCount === undefined ||
+        meshSize === undefined
+    ) {
+        return undefined;
+    }
+    return { elementType, facetElementType, triangleCount, facetCount, nodeCount, meshSize };
+}
+
+/** Normalize the STEP summary block. */
+function normalizeStepSummary(raw: unknown): MicrostructureStepSummary | undefined {
+    if (typeof raw !== 'object' || raw === null) {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    const units = typeof record.units === 'string' ? record.units : undefined;
+    const lengthScaleFromModel = asFiniteNumber(record.lengthScaleFromModel);
+    const modelUnits = typeof record.modelUnits === 'string' ? record.modelUnits : undefined;
+    if (units === undefined || lengthScaleFromModel === undefined || modelUnits === undefined) {
+        return undefined;
+    }
+    return { units, lengthScaleFromModel, modelUnits };
+}
+
+/** Normalize the Python `microstructure_service.py` result for the RPC surface. */
+export function normalizeMicrostructureResult(raw: unknown, fallbackOutputDirectory?: string): MicrostructureGenerateResult {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return { success: false, error: 'Microstructure service returned an invalid result.' };
+    }
+    const record = raw as Record<string, unknown>;
+    const success = record.success === true;
+    const error = typeof record.error === 'string' ? record.error : undefined;
+    const missingDependencies = Array.isArray(record.missingDependencies)
+        ? record.missingDependencies.filter((value): value is string => typeof value === 'string')
+        : undefined;
+    const warnings = Array.isArray(record.warnings)
+        ? record.warnings.filter((value): value is string => typeof value === 'string')
+        : undefined;
+    const paths = [
+        'stepPath',
+        'mshPath',
+        'tessPath',
+        'volumeXdmfPath',
+        'volumeH5Path',
+        'facetXdmfPath',
+        'facetH5Path',
+        'regionsPath',
+        'reportPath',
+        'handoffPath'
+    ] as const;
+    const pathFields: Record<string, string> = {};
+    for (const key of paths) {
+        if (typeof record[key] === 'string' && (record[key] as string).length > 0) {
+            pathFields[key] = record[key] as string;
+        }
+    }
+    const skippedRaw = Array.isArray(record.skippedGrains) ? record.skippedGrains : [];
+    const skippedGrains = skippedRaw
+        .map((entry) => normalizeSkippedGrain(entry))
+        .filter((entry): entry is MicrostructureSkippedGrain => entry !== undefined);
+    const name = typeof record.name === 'string' ? record.name : undefined;
+    const outputDirectory = typeof record.outputDirectory === 'string' ? record.outputDirectory : fallbackOutputDirectory;
+    const grainCount = asCount(record.grainCount);
+    const requestedGrainCount = asCount(record.requestedGrainCount);
+    const grainBoundaryCount = asCount(record.grainBoundaryCount);
+    const grainArea = asFiniteNumber(record.grainArea);
+    const grainBoundaryArea = asFiniteNumber(record.grainBoundaryArea);
+    const volumeTags = normalizeTagMap(record.volumeTags);
+    const facetTags = normalizeTagMap(record.facetTags);
+    const mesh = normalizeMeshSummary(record.mesh);
+    const step = normalizeStepSummary(record.step);
+    return {
+        success,
+        ...(error !== undefined ? { error } : success ? {} : { error: 'Microstructure generation failed.' }),
+        ...(missingDependencies !== undefined && missingDependencies.length > 0 ? { missingDependencies } : {}),
+        ...(warnings !== undefined ? { warnings } : {}),
+        ...(name !== undefined ? { name } : {}),
+        ...(outputDirectory !== undefined ? { outputDirectory } : {}),
+        ...pathFields,
+        ...(grainCount !== undefined ? { grainCount } : {}),
+        ...(requestedGrainCount !== undefined ? { requestedGrainCount } : {}),
+        ...(grainBoundaryCount !== undefined ? { grainBoundaryCount } : {}),
+        ...(grainArea !== undefined ? { grainArea } : {}),
+        ...(grainBoundaryArea !== undefined ? { grainBoundaryArea } : {}),
+        ...(skippedGrains.length > 0 ? { skippedGrains } : {}),
+        ...(volumeTags !== undefined ? { volumeTags } : {}),
+        ...(facetTags !== undefined ? { facetTags } : {}),
+        ...(mesh !== undefined ? { mesh } : {}),
+        ...(step !== undefined ? { step } : {})
+    };
+}
+
+/**
  * Why sandboxed script authoring is unavailable on this host, or ``undefined``
  * on Linux. The browser capability and the Python service both fail closed;
  * this guard avoids spawning Python or loading libseccomp on macOS/Windows.
@@ -898,6 +1089,9 @@ export class NukeCadBackendServiceImpl implements NukeCadBackendService {
 
     /** Timeout for import-source inspection (reads and measures every source solid). */
     protected static readonly INSPECT_TIMEOUT_SECONDS = 300;
+
+    /** Timeout for microstructure generation (large grain counts mesh slowly). */
+    protected static readonly MICROSTRUCTURE_TIMEOUT_SECONDS = 900;
 
     /** Timeout for the bubblewrap capability probe. */
     protected static readonly SANDBOX_PROBE_TIMEOUT_SECONDS = 15;
@@ -1230,6 +1424,58 @@ export class NukeCadBackendServiceImpl implements NukeCadBackendService {
         } catch (error) {
             await fs.promises.rm(temp, { force: true }).catch(() => undefined);
             return { success: false, error: error instanceof Error ? error.message : String(error) };
+        }
+    }
+
+    /**
+     * Generate a deterministic 2D Voronoi microstructure by invoking
+     * ``python/microstructure_service.py`` with a private JSON request file.
+     */
+    async generateMicrostructure(request: MicrostructureGenerateRequest): Promise<MicrostructureGenerateResult> {
+        const validation = resolveMicrostructureRequest(request);
+        if (!validation.ok) {
+            return { success: false, error: validation.error };
+        }
+        const resolved = validation.request;
+        const scriptPath = resolvePythonScript({ packageName: 'nuke-cad', scriptName: 'microstructure_service.py' });
+        if (!scriptPath) {
+            return { success: false, error: 'Microstructure service script not found.' };
+        }
+        const pythonCommand = await this.nukeCoreService.getPythonCommand();
+        if (!pythonCommand) {
+            return {
+                success: false,
+                error: 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.'
+            };
+        }
+        const requestPath = path.join(
+            os.tmpdir(),
+            `.nuke-cad-microstructure-${Date.now()}-${NukeCadBackendServiceImpl.tempFileCounter++}.json`
+        );
+        try {
+            fs.mkdirSync(resolved.outputDirectory, { recursive: true });
+            fs.writeFileSync(requestPath, JSON.stringify(resolved), { encoding: 'utf-8', mode: 0o600 });
+        } catch (error) {
+            return {
+                success: false,
+                error: `Could not prepare the microstructure request: ${error instanceof Error ? error.message : String(error)}`
+            };
+        }
+        try {
+            const raw = await this._spawnJsonService<MicrostructureGenerateResult>(
+                pythonCommand,
+                buildMicrostructureArgs(scriptPath, requestPath),
+                resolved.outputDirectory,
+                undefined,
+                { timeoutSeconds: NukeCadBackendServiceImpl.MICROSTRUCTURE_TIMEOUT_SECONDS }
+            );
+            return normalizeMicrostructureResult(raw, resolved.outputDirectory);
+        } finally {
+            try {
+                fs.unlinkSync(requestPath);
+            } catch {
+                // Temporary request file cleanup is best-effort.
+            }
         }
     }
 

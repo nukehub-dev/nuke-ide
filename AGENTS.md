@@ -86,7 +86,7 @@ Default section order:
 2. Update nearest owning docs and any affected parents or children.
 3. Refresh every affected Child NAD Index.
 4. Remove stale or contradictory text.
-5. Scan changed tracked files for `.planning/`, Wave/phase IDs, feature IDs, brief/roadmap citations, and
+5. Scan changed tracked files for `.research/`, Wave/phase IDs, feature IDs, brief/roadmap citations, and
    replace them with the durable technical name (domain notation such as MGXS `P0`, `Q1/Q3`, `F1`, and
    capture phase stays).
 6. Run existing verification when relevant.
@@ -97,9 +97,9 @@ Default section order:
 When the user requests a durable behavior change, record it here or in the relevant child `AGENTS.md`.
 
 - Do not commit or push changes unless the user explicitly asks; leave completed work uncommitted for review.
-- Never reference `.planning/`, Wave/phase IDs, planning briefs, or roadmap labels in tracked source,
-  tests, docs, or comments. Describe the stable technical contract instead; planning material stays local
-  and gitignored.
+- Never reference `.research/`, Wave/phase IDs, planning briefs, or roadmap labels in tracked source,
+  tests, docs, or comments, except the tracked `.research/AGENTS.md` contract. Describe the stable technical
+  contract instead; planning material stays local and gitignored.
 - Use the shared nuke-essentials `Tooltip` for product hover/focus tooltips. Native `title` attributes are
   not the product tooltip and must not be used for UI hints.
 - Keep a domain icon one coherent glyph. Do not compose detached symbols (for example a grid plus bars) into
@@ -141,6 +141,14 @@ Notes:
 - Prerequisites: `yarn build:browser` first (the suite tests the bundled app), and `npx playwright install chromium` once to download the browser (the npm package `@playwright/test` does not include it).
 - Suite conventions: no testing-only hooks in the app — selectors use Theia/lumino ids and widget classes (`#theia-app-shell`, `.simulation-dashboard`, widget root classes); the Command Palette is driven with `Ctrl+Shift+P` plus the `>` command prefix (F1 is a browser help shortcut in headless Chromium and the quick-open searches files without `>`); every spec collects console severity-`error` + pageerror messages and asserts zero. Tiny committed fixtures live in `tests/ui/fixtures/`. Artifacts (`test-results/`, screenshots/traces on failure) are gitignored.
 - `yarn test:mcp` runs the opt-in MCP enable → real-client → disable smoke (`NUKE_MCP_E2E=1`). It changes local IDE user settings, so it is not part of `yarn test:ui`.
+- `NUKE_FESTIM_E2E=1 npx playwright test tests/ui/festim-cad-3d-run.spec.ts` runs the opt-in CAD → FESTIM 3D case: a
+  CAD component is meshed for FESTIM, completed, run, and opened in the field viewer. `tests/ui/festim-cad-named-surfaces.spec.ts`
+  covers the named-surface companion (two facet tags, two surface subdomains, distinct front/back boundary conditions), and
+  `tests/ui/festim-cad-mesh-options.spec.ts` covers the mesh-options dialog (units, per-volume refinement, range validation),
+  the post-build quality review, and the handoff's quality/region annotations.
+  All need a CAD env (default `nuke`, `NUKE_FESTIM_CAD_ENV`); the 3D case also runs in a FESTIM env (default `festim-test`,
+  `NUKE_FESTIM_RUN_ENV`). They switch environments through the UI and restore `.nuke-ide/settings.json` plus run artifacts afterwards.
+  Run the CAD specs with `--workers=1` when combined; they share the CAD tessellation cache.
 - CI runs it weekly via `.github/workflows/ui-smoke.yml` (build → boot → tests → artifact on failure); it is not part of per-PR CI because the browser bundle is heavy.
 
 ## CI/CD
@@ -187,8 +195,9 @@ High-level layout; see the Child NAD Index below for domain-specific details.
 ## Common pitfalls
 
 - **Never edit generated artifacts**: `extensions/*/lib/`, `applications/*/lib/`, `**/src-gen/`, `gen-esbuild*.mjs`, `*.tsbuildinfo`, `plugins/`, `resources/preload.html` (from `resources/preload.template.html`), and `extensions/nuke-cad/src/common/samples/*.json` (from the canonical e2e fixtures; see `extensions/nuke-cad/AGENTS.md`).
+- **Python dependencies are version-pinned per extension**: `packages.json` carries the supported `minVersion`/`maxVersion` line plus a `condaSpec`/`pipSpec` range, mirrored in `applications/docker/environment.yml`. Below the minimum blocks; above the maximum warns so a manually installed newer version stays usable. Bump a pin only with an API audit (see `extensions/AGENTS.md`).
 - **New extensions must be registered** as dependencies in both `applications/browser/package.json` and `applications/electron/package.json`, and in the `REQUIRED`/`OPTIONAL` registry of `scripts/with-extension-set.js` (with their local extension dependencies), or they will not ship.
-- **Optional extensions are selectable at build time**: `NUKE_EXTENSIONS=<allow-list|all>` / `NUKE_EXCLUDE_EXTENSIONS=<deny-list>` prune optional extensions from `yarn build:browser` / `yarn build:electron(:prod)` and the docker image (build args, passed through by `compose.yml`); unset variables bundle everything except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in (`NUKE_EXTENSIONS=all`). `nuke-core`/`nuke-essentials` are always required; local dependency closure is automatic. Preview the resolved set with `yarn ext:list`.
+- **Optional extensions are selectable at build time**: `NUKE_EXTENSIONS=<allow-list|all>` / `NUKE_EXCLUDE_EXTENSIONS=<deny-list>` prune optional extensions from `yarn build:browser` / `yarn build:electron(:prod)` and the docker image (build args, passed through by `compose.yml`); unset variables bundle everything except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in (`NUKE_EXTENSIONS=all`). `nuke-core`/`nuke-essentials` are always required; local dependency closure is automatic. Preview the resolved set with `yarn ext:list`. The build writes `applications/<app>/lib/extension-set.json`; `nuke-docs` hides excluded extension pages from nav/search, while their content still resolves for product cross-links.
 - **Extension Python code is not pip-installed**; tests put `extensions/<name>/python/` on `sys.path` via `tests/python/conftest.py`. Keep imports package-relative to that layout (`nuke_viz.*`, `plugins.*`, top-level service modules).
 - **Do not remove "unused" Python imports blindly**: some top-level imports are deliberate dependency probes that must fail fast (e.g. `import vtk` in `dagmc_viz.py`). These carry `# noqa: F401` comments.
 - **`yarn install` runs `lerna run prepare`** (full extension rebuild) via the root `prepare` script; use `yarn install --ignore-scripts` when only the lockfile/node_modules must change.
@@ -204,6 +213,8 @@ High-level layout; see the Child NAD Index below for domain-specific details.
 - `extensions/AGENTS.md` — shared Theia extension conventions (layout, DI, RPC, build, docs).
   - `extensions/nuke-core/AGENTS.md` — shared services, environment subsystem, and the Nuke Tools sidebar.
   - `extensions/nuke-ai/AGENTS.md` — AI runtime integration and the capability tool bridge.
+  - `extensions/nuke-docs/AGENTS.md` — in-IDE docs widget, docs server, and read-only docs capabilities.
   - `extensions/nuke-visualizer/AGENTS.md` — visualization plugin framework and its Python backend.
   - `extensions/openmc-studio/AGENTS.md` — OpenMC workspace extension and its Python backend.
   - `extensions/nuke-cad/AGENTS.md` — parametric CAD / meshing / FEM extension and its Python backend.
+  - `extensions/festim-studio/AGENTS.md` — FESTIM finite-element transport workbench and its Python backend.

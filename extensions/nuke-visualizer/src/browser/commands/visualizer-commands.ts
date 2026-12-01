@@ -67,3 +67,9 @@ export const StopComparisonCommand = {
     label: 'Stop Comparison',
     category: 'Visualizer'
 };
+
+export const ApplyVisualizerRecipeCommand = {
+    id: 'nuke.viz.applyRecipe',
+    label: 'Apply Visualizer Recipe...',
+    category: 'Visualizer'
+};

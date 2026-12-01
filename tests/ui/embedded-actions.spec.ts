@@ -66,7 +66,7 @@ test('statepoint viewer exposes the statepoint action menu and closes it with Es
     expect(severe(errors), `unexpected severe errors:\n${severe(errors).join('\n')}`).toEqual([]);
 });
 
-test('DAGMC editor action menu keeps actions enabled and the command preflight warns without a viewer', async ({ page }) => {
+test('DAGMC editor groups viewer and volume actions in one menu and preserves command preflight', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto('/');
     await waitForWorkbench(page);
@@ -77,13 +77,20 @@ test('DAGMC editor action menu keeps actions enabled and the command preflight w
 
     const trigger = editor.getByRole('button', { name: 'NukeAI actions' });
     await expect(trigger).toBeVisible();
-    await expect(trigger.locator('.codicon-hubot')).toHaveCount(1);
-    await expect(trigger).toHaveClass(/nuke-action-menu-trigger-icon-only/);
-    await expect(trigger.locator('.nuke-action-menu-label')).toHaveCount(0);
+    await expect(editor.locator('.dagmc-editor-header button .codicon-hubot')).toHaveCount(1);
+    await expect(trigger.locator('.codicon-chevron-down')).toBeVisible();
     await trigger.click();
-    const menu = editor.locator('.nuke-action-menu-popup');
+    const menu = editor.getByRole('menu', { name: 'NukeAI actions' });
     await expect(menu).toBeVisible();
-    await expect(menu.locator('.nuke-action-menu-item-label')).toHaveText(['Capture View', 'Ask About Context']);
+    await expect(menu.getByRole('group', { name: 'DAGMC' }).locator('.nuke-ask-ai-menu-item-label')).toHaveText([
+        'Capture View',
+        'Ask About Context'
+    ]);
+    for (const label of [/Explain a finding/, /Fix a finding with AI/]) {
+        const finding = menu.getByRole('menuitem', { name: label });
+        await expect(finding).toBeDisabled();
+        await expect(finding).toContainText('Select a DAGMC volume first.');
+    }
     await expect(menu.getByRole('menuitem', { name: /Capture View/ })).toBeEnabled();
 
     // The menu stays enabled; the existing command preflight explains the
@@ -100,7 +107,7 @@ test('DAGMC editor action menu keeps actions enabled and the command preflight w
     expect(severe(errors), `unexpected severe errors:\n${severe(errors).join('\n')}`).toEqual([]);
 });
 
-test('simulation dashboard keeps the validation and run action groups visible', async ({ page }) => {
+test('simulation dashboard groups project prompts in one menu and keeps validation and run actions visible', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto('/');
     await waitForWorkbench(page);
@@ -108,7 +115,29 @@ test('simulation dashboard keeps the validation and run action groups visible', 
     await runCommand(page, 'Open Simulation Dashboard');
     const dashboard = page.locator('.simulation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
+
+    const header = dashboard.getByRole('toolbar', { name: 'Project actions' });
+    const trigger = header.getByRole('button', { name: 'Ask AI about this project' });
+    await expect(trigger).toBeVisible();
+    await expect(header.locator('button .codicon-hubot')).toHaveCount(1);
+    await expect(trigger.locator('.codicon-chevron-down')).toBeVisible();
+    await trigger.press('Enter');
+    const projectMenu = header.getByRole('menu', { name: 'Ask AI about this project' });
+    await expect(projectMenu.getByRole('menuitem', { name: /^Ask About Context/ })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(projectMenu).toBeHidden();
     await createBlankProject(page);
+
+    await closeAllEditors(page);
+    await runCommand(page, 'Open Simulation Dashboard');
+    await expect(trigger).toBeVisible();
+    await trigger.press('Enter');
+    await expect(projectMenu.getByRole('menuitem', { name: /^Ask About Context/ })).toBeEnabled();
+    await expect(projectMenu.getByRole('menuitem', { name: /^Create a project with AI/ })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(projectMenu).toBeHidden();
+    await expect(trigger).toBeFocused();
+
     await dashboard.getByRole('button', { name: 'Simulation', exact: true }).click();
 
     const actions = dashboard.locator('.nuke-ai-actions');

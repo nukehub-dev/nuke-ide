@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Generalized particle selector smoke: source presets and a custom PDG with a
@@ -9,7 +9,7 @@ import { collectErrors, runCommand, waitForWorkbench } from './helpers';
 
 /** Open the simulation dashboard and return its root. */
 async function openDashboard(page: Page): Promise<Locator> {
-    await runCommand(page, 'Open Simulation Dashboard');
+    await createBlankProject(page);
     const dashboard = page.locator('.simulation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
     return dashboard;
@@ -31,6 +31,7 @@ test.describe('openmc particle types', () => {
         await waitForWorkbench(page);
         const dashboard = await openDashboard(page);
         await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.locator('button', { hasText: 'Add Source' }).click();
 
         const sourceCard = dashboard.locator('.source-card').first();
         await expect(sourceCard).toBeVisible({ timeout: 30_000 });

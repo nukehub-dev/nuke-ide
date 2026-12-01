@@ -7,6 +7,8 @@ Turns a canonical STEP file into FEM-ready volume meshes:
     <stem>.e                ExodusII (via custom netCDF4 writer)
     <stem>.inp              CalculiX/Abaqus (via meshio)
     <stem>.vtk              VTK unstructured grid (via meshio)
+    <stem>.xdmf + <stem>.h5 volume XDMF (meshio, cell tags from physical groups)
+    <stem>.facet.xdmf + <stem>.facet.h5 facet XDMF (meshio, facet tags)
     <stem>.mesh.report.json mesh quality report
 
 The gmsh backend is the primary engine and uses the HXT 3D tetrahedral
@@ -38,6 +40,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import mesh_repair
+from region_manifest import parse_surface_side
 
 # Optional heavy dependencies. The module must remain importable without them.
 try:
@@ -73,6 +76,14 @@ except ImportError:
     HAS_NETCDF4 = False
 
 try:
+    import h5py
+
+    HAS_H5PY = True
+except ImportError:
+    h5py = None  # type: ignore
+    HAS_H5PY = False
+
+try:
     from netgen.occ import OCCGeometry
 
     HAS_NETGEN = True
@@ -105,6 +116,33 @@ def _require_deps() -> None:
         raise RuntimeError(f"Meshing service requires: {', '.join(missing)}")
 
 
+def _derive_xdmf_paths(
+    step_path: str,
+    output_dir: str | None,
+    output_stem: str | None,
+) -> dict[str, Path]:
+    """Return the XDMF volume/facet artifact paths derived from the STEP input.
+
+    The volume pair is ``<stem>.xdmf`` + ``<stem>.h5`` and the facet pair is
+    ``<stem>.facet.xdmf`` + ``<stem>.facet.h5`` (meshio derives the HDF5
+    companion via ``with_suffix(".h5")``). The mesh and facet tag names inside
+    the files default to ``Grid`` (the meshio spelling ``MeshFromXDMF``
+    expects); the ``dolfinx.io.XDMFFile`` spelling ``mesh`` / ``mesh_tags``
+    is a rename variant exercised in tests.
+    """
+    step_file = Path(step_path).resolve()
+    out_dir = Path(output_dir).resolve() if output_dir else step_file.parent
+    stem = output_stem or step_file.stem
+    volume_xdmf = out_dir / f"{stem}.xdmf"
+    facet_xdmf = out_dir / f"{stem}.facet.xdmf"
+    return {
+        "xdmf": volume_xdmf,
+        "h5": volume_xdmf.with_suffix(".h5"),
+        "facet_xdmf": facet_xdmf,
+        "facet_h5": facet_xdmf.with_suffix(".h5"),
+    }
+
+
 def _derive_output_paths(
     step_path: str,
     output_dir: str | None,
@@ -114,13 +152,47 @@ def _derive_output_paths(
     step_file = Path(step_path).resolve()
     out_dir = Path(output_dir).resolve() if output_dir else step_file.parent
     stem = output_stem or step_file.stem
-    return {
+    paths: dict[str, Path] = {
         "msh": out_dir / f"{stem}.msh",
         "e": out_dir / f"{stem}.e",
         "inp": out_dir / f"{stem}.inp",
         "vtk": out_dir / f"{stem}.vtk",
         "report": out_dir / f"{stem}.mesh.report.json",
     }
+    paths.update(_derive_xdmf_paths(step_path, output_dir, output_stem))
+    return paths
+
+
+def _xdmf_tag_map(
+    blocks: dict[str, np.ndarray],
+    sidesets: dict[str, list[tuple[int, int]]],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Return ``(volumeTags, facetTags)`` name-to-tag maps for XDMF output.
+
+    Tags are 1-based and assigned in sorted-name order so a remesh keeps the
+    same integer for the same region (the CAD region manifest is the solver
+    contract). The integer is the subdomain id ``MeshFromXDMF`` matches
+    against; names survive only through this map (XDMF carries integers).
+    """
+    volume_tags = {name: idx + 1 for idx, name in enumerate(sorted(blocks))}
+    facet_tags = {name: idx + 1 for idx, name in enumerate(sorted(sidesets))}
+    return volume_tags, facet_tags
+
+
+def _rename_xdmf_names(xml_path: Path, grid_name: str, tag_name: str) -> None:
+    """Rename the meshio ``Grid`` grid/attribute names in a written XDMF file.
+
+    meshio always writes ``<Grid Name="Grid">`` and the tag attribute under
+    the meshio cell-data key (``Grid`` by default). For the
+    ``dolfinx.io.XDMFFile`` spelling (``mesh`` / ``mesh_tags``) the XML names
+    are rewritten; meshio readers ignore the names, so round-trips still pass.
+    """
+    if grid_name == "Grid" and tag_name == "Grid":
+        return
+    text = xml_path.read_text(encoding="utf-8")
+    text = text.replace('<Grid Name="Grid">', f'<Grid Name="{grid_name}">')
+    text = text.replace('<Attribute Name="Grid"', f'<Attribute Name="{tag_name}"')
+    xml_path.write_text(text, encoding="utf-8")
 
 
 def _load_step_into_gmsh(step_path: str, remove_duplicates: bool = False) -> None:
@@ -214,6 +286,88 @@ def _apply_size_fields(
             warnings.append(f"Could not apply background size field: {exc}")
 
 
+def _planar_faces_on_side(
+    face_boxes: dict[int, tuple[float, float, float, float, float, float]],
+    axis: int,
+    sign: int,
+    tolerance: float,
+) -> set[int]:
+    """Return face tags lying in the outer plane along one axis.
+
+    ``face_boxes`` maps a face tag to its ``(xmin, ymin, zmin, xmax, ymax,
+    zmax)`` bounding box. A face belongs to a side when it is flat along the
+    axis (zero extent within ``tolerance``) and sits at the extreme coordinate
+    of the supplied face set — the top or bottom cap of a box, not its side
+    walls whose boxes span the full extent.
+    """
+    if not face_boxes:
+        return set()
+    if sign >= 0:
+        extreme = max(box[axis + 3] for box in face_boxes.values())
+    else:
+        extreme = min(box[axis] for box in face_boxes.values())
+    selected: set[int] = set()
+    for tag, box in face_boxes.items():
+        if abs(box[axis + 3] - box[axis]) > tolerance:
+            continue
+        coordinate = box[axis + 3] if sign >= 0 else box[axis]
+        if abs(coordinate - extreme) <= tolerance:
+            selected.add(tag)
+    return selected
+
+
+def _resolve_surface_face_tags(
+    entry: dict[str, Any],
+    selector_map: dict[str, list[int]],
+    warnings: list[str],
+) -> list[int]:
+    """Resolve a manifest surface entry to 1-based gmsh face tags.
+
+    Without ``side`` the selector must already name 2D face tags (script
+    selectors). With ``side`` the selector names a volume and the bound faces
+    are that volume's outer planar faces on the requested axis side, which is
+    how GUI-authored bodies expose front/back boundary targets.
+    """
+    selector = entry.get("selector")
+    name = entry.get("name") or selector
+    tags = list(selector_map.get(selector, []))
+    side = entry.get("side")
+    parsed = parse_surface_side(side)
+    if parsed is None:
+        return tags
+    if gmsh is None:
+        return []
+    if not tags:
+        return []
+    axis, sign = parsed
+    face_boxes: dict[int, tuple[float, float, float, float, float, float]] = {}
+    for solid_tag in tags:
+        try:
+            upward, downward = gmsh.model.getAdjacencies(3, int(solid_tag))
+        except Exception:
+            continue
+        boundary = list(upward) + list(downward)
+        for face_tag in boundary:
+            try:
+                box = gmsh.model.getBoundingBox(2, int(face_tag))
+            except Exception:
+                continue
+            face_boxes[int(face_tag)] = tuple(float(value) for value in box)  # type: ignore[assignment]
+    try:
+        model_box = gmsh.model.getBoundingBox(-1, -1)
+        diagonal = math.dist(model_box[:3], model_box[3:])
+    except Exception:
+        diagonal = 1.0
+    tolerance = max(1e-9, diagonal * 1e-5)
+    selected = sorted(_planar_faces_on_side(face_boxes, axis, sign, tolerance))
+    if not selected:
+        warnings.append(
+            f"Manifest surface '{name}' side '{side}' matched no planar outer faces of "
+            f"selector '{selector}'; sideset '{name}' will be empty."
+        )
+    return selected
+
+
 def _assign_physical_groups(
     manifest: Any | None,
     selector_map: dict[str, list[int]] | None,
@@ -245,8 +399,9 @@ def _assign_physical_groups(
         for entry in manifest.surfaces:
             selector = entry.get("selector")
             name = entry.get("name") or selector
-            tags = selector_map.get(selector, [])
-            if not tags:
+            selector_tags = selector_map.get(selector, [])
+            tags = _resolve_surface_face_tags(entry, selector_map, warnings)
+            if not tags and not selector_tags:
                 warnings.append(
                     f"Manifest surface selector '{selector}' not found in selector map; "
                     f"sideset '{name}' will be skipped."
@@ -384,12 +539,14 @@ def _imprint_and_resolve_coms_via_gmsh(
             for entry in manifest.surfaces:
                 selector = entry.get("selector")
                 name = entry.get("name") or selector
-                tags = selector_map.get(selector, [])
+                selector_tags = selector_map.get(selector, [])
+                tags = _resolve_surface_face_tags(entry, selector_map, warnings)
                 if not tags:
-                    warnings.append(
-                        f"Manifest surface '{name}' selector '{selector}' is not present "
-                        "in the selector map; netgen sideset skipped."
-                    )
+                    if not selector_tags:
+                        warnings.append(
+                            f"Manifest surface '{name}' selector '{selector}' is not present "
+                            "in the selector map; netgen sideset skipped."
+                        )
                     continue
                 for tag in tags:
                     com = tuple(float(c) for c in gmsh.model.occ.getCenterOfMass(2, int(tag)))
@@ -769,6 +926,96 @@ def _extract_sidesets(mesh: Any, tets: np.ndarray) -> dict[str, list[tuple[int, 
     return sidesets
 
 
+def _scale_mesh_points(mesh: Any, length_scale: float) -> Any:
+    """Scale mesh coordinates uniformly into the requested export unit.
+
+    The mesher runs in model units so per-region sizes keep their authored
+    meaning; only the exported FEM mesh is scaled (for example cm → m for a
+    transport solver). Element indices and physical groups are unchanged.
+    """
+    if np is None:
+        raise RuntimeError("numpy is required")
+    if not length_scale > 0 or not np.isfinite(length_scale):
+        raise ValueError(f"length_scale must be a positive finite number, got {length_scale!r}")
+    if length_scale == 1.0:
+        return mesh
+    mesh.points = np.asarray(mesh.points) * length_scale
+    return mesh
+
+
+# SEACAS ExodusII TETRA(4) side convention, 0-based local corner indices.
+_TET_SIDE_CORNERS: tuple[tuple[int, int, int], ...] = (
+    (0, 1, 3),
+    (1, 2, 3),
+    (0, 2, 3),
+    (0, 1, 2),
+)
+
+
+def _exterior_sideset(tets: np.ndarray) -> dict[str, list[tuple[int, int]]]:
+    """Return one sideset over every exterior tetra face.
+
+    Used when a caller needs a boundary-condition surface but the CAD region
+    manifest declares none. A face is exterior when exactly one tetrahedron
+    owns it. The result uses the same ``(tet_index, side_index)`` entries as
+    :func:`_extract_sidesets`, so the XDMF writer and mesh report treat it
+    like any other named sideset.
+    """
+    if np is None:
+        raise RuntimeError("numpy is required")
+
+    owners: dict[tuple[int, int, int], list[tuple[int, int]]] = {}
+    for tet_idx, tet in enumerate(np.asarray(tets, dtype=np.int32)):
+        corners = tet[:4]
+        for side_idx, indices in enumerate(_TET_SIDE_CORNERS):
+            face = tuple(sorted(int(corners[index]) for index in indices))
+            owners.setdefault(face, []).append((tet_idx, side_idx))
+
+    exterior = [entries[0] for entries in owners.values() if len(entries) == 1]
+    return {"exterior": exterior} if exterior else {}
+
+
+def _oriented_facet_triangles(
+    points: np.ndarray,
+    tets: np.ndarray,
+    sidesets: dict[str, list[tuple[int, int]]],
+    facet_tags: dict[str, int],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build outward-oriented triangle cells from tetra side entries.
+
+    Only needed when the mesh carries volume cells but no surface cells (the
+    gmsh path with no surface physical groups). Duplicate internal faces are
+    emitted once; the first tag wins.
+    """
+    if np is None:
+        raise RuntimeError("numpy is required")
+
+    points = np.asarray(points)
+    tets = np.asarray(tets, dtype=np.int32)
+    seen: set[tuple[int, int, int]] = set()
+    triangles: list[list[int]] = []
+    tags: list[int] = []
+    for name in sorted(sidesets):
+        for tet_idx, side_idx in sidesets[name]:
+            tet = tets[tet_idx]
+            tri = [int(tet[index]) for index in _TET_SIDE_CORNERS[side_idx]]
+            key = tuple(sorted(tri))
+            if key in seen:
+                continue
+            seen.add(key)
+            tri_points = points[tri]
+            normal = np.cross(tri_points[1] - tri_points[0], tri_points[2] - tri_points[0])
+            face_center = tri_points.mean(axis=0)
+            tet_center = points[tet[:4]].mean(axis=0)
+            if float(np.dot(normal, face_center - tet_center)) < 0:
+                tri = [tri[0], tri[2], tri[1]]
+            triangles.append(tri)
+            tags.append(facet_tags[name])
+    if not triangles:
+        return np.empty((0, 3), dtype=np.int32), np.empty((0,), dtype=np.int32)
+    return np.asarray(triangles, dtype=np.int32), np.asarray(tags, dtype=np.int32)
+
+
 def _write_string_variable(var: Any, row: int, text: str) -> None:
     """Write a short string into an ExodusII fixed-width char variable."""
     encoded = text.encode("utf-8")[: var.shape[1]]
@@ -876,6 +1123,157 @@ def _write_vtk(mesh: Any, path: Path) -> None:
     meshio.write(str(path), mesh, file_format="vtk")
 
 
+def _write_xdmf_volume_and_facet_files(
+    mesh: Any,
+    tets: np.ndarray,
+    blocks: dict[str, np.ndarray],
+    sidesets: dict[str, list[tuple[int, int]]],
+    volume_xdmf: Path,
+    facet_xdmf: Path,
+    mesh_name: str = "Grid",
+    volume_tag_name: str = "Grid",
+    facet_tag_name: str = "Grid",
+    warnings: list[str] | None = None,
+) -> dict[str, dict[str, int]]:
+    """Write volume and facet XDMF pairs with physical-group integer tags.
+
+    The volume pair is ``volume_xdmf`` + its ``.h5`` companion and holds the
+    tetrahedra with one tag per cell from the volume blocks. The facet pair
+    is ``facet_xdmf`` + its ``.h5`` companion and holds the triangle facets
+    with one tag per facet from the surface sidesets. Tag ids come from
+    ``_xdmf_tag_map`` (sorted names, 1-based) and equal the subdomain ids
+    ``MeshFromXDMF`` matches against. The grid/attribute names default to
+    ``Grid`` (meshio spelling); pass ``mesh`` / ``mesh_tags`` for the
+    ``dolfinx.io.XDMFFile`` spelling.
+
+    Returns ``{"volumeTags": ..., "facetTags": ...}`` (name to tag).
+    """
+    # Cheap validation runs before any heavy-dependency check.
+    if not mesh_name or not volume_tag_name or not facet_tag_name:
+        raise ValueError(
+            "XDMF mesh and tag names must be non-empty "
+            f"(mesh_name={mesh_name!r}, volume_tag_name={volume_tag_name!r}, "
+            f"facet_tag_name={facet_tag_name!r})"
+        )
+    if meshio is None or np is None:
+        raise RuntimeError("meshio and numpy are required for XDMF output")
+    if not HAS_H5PY or h5py is None:
+        raise RuntimeError("h5py is required for XDMF output")
+    if warnings is None:
+        warnings = []
+
+    volume_tags, facet_tags = _xdmf_tag_map(blocks, sidesets)
+    points = np.asarray(mesh.points)
+    tets = np.asarray(tets, dtype=np.int32)
+    # Snapshot the physical groups now: other meshio writers convert
+    # cell_sets into cell_data in place, so a caller that writes XDMF after
+    # Abaqus/VTK would otherwise find the groups gone. The gmsh:physical
+    # fallback below still resolves tags from cell_data in that case.
+    cell_sets_snapshot: dict[str, list[Any]] = {}
+    for name, sets in (mesh.cell_sets or {}).items():
+        cell_sets_snapshot[name] = [s.copy() if hasattr(s, "copy") else s for s in sets]
+
+    # Volume: one combined tetra block, one tag array.
+    tet_type = "tetra10" if tets.shape[1] == 10 else "tetra"
+    volume_tag_values = np.zeros(len(tets), dtype=np.int32)
+    for name, indices in blocks.items():
+        volume_tag_values[np.asarray(indices, dtype=int)] = volume_tags[name]
+    volume_xdmf.parent.mkdir(parents=True, exist_ok=True)
+    volume_mesh = meshio.Mesh(
+        points=points,
+        cells=[(tet_type, tets)],
+        cell_data={volume_tag_name: [volume_tag_values]},
+    )
+    meshio.write(str(volume_xdmf), volume_mesh, file_format="xdmf")
+    _rename_xdmf_names(volume_xdmf, mesh_name, volume_tag_name)
+    assert volume_xdmf.with_suffix(".h5").exists(), (
+        f"meshio did not create the HDF5 companion for {volume_xdmf}"
+    )
+
+    # Facet: one triangle block per source triangle block, one tag array each.
+    facet_cells: list[tuple[str, np.ndarray]] = []
+    facet_tag_arrays: list[np.ndarray] = []
+    for cell_index, block in enumerate(mesh.cells):
+        if not _is_triangle_type(block.type):
+            continue
+        triangles = np.asarray(block.data, dtype=np.int32)
+        cell_type = "triangle6" if block.type == "triangle6" else "triangle"
+        tags = np.zeros(len(triangles), dtype=np.int32)
+        for name in sorted(sidesets):
+            local: Any = None
+            if name in cell_sets_snapshot:
+                sets = cell_sets_snapshot[name]
+                if cell_index < len(sets) and sets[cell_index] is not None:
+                    local = _cell_set_indices(sets[cell_index])
+                    local = local[(local >= 0) & (local < len(triangles))]
+            if local is None or len(local) == 0:
+                # Fallback for callers that already wrote Abaqus/VTK (their
+                # writers consume cell_sets in place): resolve via the
+                # preserved gmsh:physical tags + field_data physical numbers.
+                cell_data = mesh.cell_data or {}
+                field_data = mesh.field_data or {}
+                if "gmsh:physical" in cell_data and name in field_data:
+                    datasets = cell_data["gmsh:physical"]
+                    if cell_index < len(datasets):
+                        physical = np.asarray(datasets[cell_index])
+                        local = np.nonzero(physical == int(field_data[name][0]))[0]
+            if local is None or len(local) == 0:
+                continue
+            tags[local] = facet_tags[name]
+        facet_cells.append((cell_type, triangles))
+        facet_tag_arrays.append(tags)
+
+    # A gmsh volume mesh with no surface physical groups carries no triangle
+    # cells; build them from the tetra side sets so MeshFromXDMF still gets a
+    # readable facet grid (FESTIM requires one even for zero-flux surfaces).
+    if not facet_cells and sidesets:
+        fallback_triangles, fallback_tags = _oriented_facet_triangles(
+            points, tets, sidesets, facet_tags
+        )
+        if len(fallback_triangles) > 0:
+            facet_cells.append(("triangle", fallback_triangles))
+            facet_tag_arrays.append(fallback_tags)
+
+    facet_xdmf.parent.mkdir(parents=True, exist_ok=True)
+    if facet_cells:
+        # meshio writes multiple cell blocks as XDMF ``Mixed`` even when every
+        # block is a triangle. FESTIM/DOLFINx only read a homogeneous facet
+        # topology, so combine identical triangle blocks before writing.
+        facet_types = {cell_type for cell_type, _ in facet_cells}
+        if len(facet_types) == 1:
+            cell_type = next(iter(facet_types))
+            combined = np.concatenate(
+                [np.asarray(data, dtype=np.int32) for _, data in facet_cells], axis=0
+            )
+            combined_tags = np.concatenate(
+                [np.asarray(tags, dtype=np.int32) for tags in facet_tag_arrays]
+            )
+            facet_mesh = meshio.Mesh(
+                points=points,
+                cells=[(cell_type, combined)],
+                cell_data={facet_tag_name: [combined_tags]},
+            )
+        else:
+            warnings.append(
+                "XDMF facet blocks use mixed triangle orders; FESTIM may not read the facet topology."
+            )
+            facet_mesh = meshio.Mesh(
+                points=points,
+                cells=facet_cells,
+                cell_data={facet_tag_name: facet_tag_arrays},
+            )
+    else:
+        warnings.append("XDMF output: no triangular faces found; facet file carries points only.")
+        facet_mesh = meshio.Mesh(points=points, cells=[])
+    meshio.write(str(facet_xdmf), facet_mesh, file_format="xdmf")
+    _rename_xdmf_names(facet_xdmf, mesh_name, facet_tag_name)
+    assert facet_xdmf.with_suffix(".h5").exists(), (
+        f"meshio did not create the HDF5 companion for {facet_xdmf}"
+    )
+
+    return {"volumeTags": volume_tags, "facetTags": facet_tags}
+
+
 def _tet_dihedral_angles(points: np.ndarray, tet: np.ndarray) -> tuple[float, float]:
     """Return ``(min_interior_dihedral_deg, max_interior_dihedral_deg)`` for one tet."""
     if np is None:
@@ -978,12 +1376,15 @@ def _compute_mesh_report(
         )
 
     element_type = "tetra10" if tets.shape[1] == 10 else "tetra"
+    volume_tags, facet_tags = _xdmf_tag_map(blocks, sidesets or {})
     return {
         "elementCount": int(len(tets)),
         "nodeCount": int(len(points)),
         "elementTypes": {element_type: int(len(tets))},
         "blocks": block_reports,
         "sidesets": sideset_reports,
+        "volumeTags": volume_tags,
+        "facetTags": facet_tags,
         "quality": {
             "minDihedralDeg": float(min_dihedral),
             "maxDihedralDeg": float(max_dihedral),
@@ -1008,7 +1409,12 @@ def mesh_step(
     write_exodus: bool = True,
     write_inp: bool = True,
     write_vtk: bool = True,
+    write_xdmf: bool = True,
+    xdmf_mesh_name: str = "Grid",
+    xdmf_tag_name: str = "Grid",
     repairs: list[str] | None = None,
+    include_exterior_sideset: bool = False,
+    length_scale: float = 1.0,
 ) -> dict[str, Any]:
     """Generate FEM volume meshes from a canonical STEP file.
 
@@ -1026,12 +1432,25 @@ def mesh_step(
         write_exodus: Whether to write ``<stem>.e``.
         write_inp: Whether to write ``<stem>.inp``.
         write_vtk: Whether to write ``<stem>.vtk``.
+        write_xdmf: Whether to write the volume/facet XDMF pairs.
+        xdmf_mesh_name: XDMF grid name (default ``Grid``; ``mesh`` for the
+            ``dolfinx.io.XDMFFile`` spelling).
+        xdmf_tag_name: XDMF tag attribute name (default ``Grid``; ``mesh_tags``
+            for the ``dolfinx.io.XDMFFile`` spelling).
         repairs: Optional ordered mesh repair ops (see ``mesh_repair``)
             applied to the generated mesh before conversion and reporting;
             per-op counts are recorded under ``report["repairs"]``.
+        include_exterior_sideset: Add an ``exterior`` sideset over every
+            boundary face when the region manifest declares no surfaces. Used
+            by the FESTIM handoff so ``MeshFromXDMF`` always receives a
+            readable facet grid.
+        length_scale: Uniform factor applied to exported mesh coordinates
+            after meshing (default 1.0; use 0.01 to convert cm to m).
 
     Returns:
         Dict with ``success``, ``paths``, ``warnings``, ``error``, ``report``.
+        ``paths`` carries ``msh``, ``e``, ``inp``, ``vtk``, ``xdmf``, ``h5``,
+        ``facet_xdmf``, ``facet_h5``, and ``report``.
     """
     result: dict[str, Any] = {
         "success": False,
@@ -1054,15 +1473,22 @@ def mesh_step(
         result["error"] = f"STEP file not found: {step_path}"
         return result
 
+    # Cheap validation runs before the heavy-dependency gate below, so a
+    # missing STEP file or a bad XDMF name reports the same error in every
+    # profile (minimal and full) instead of a dependency error.
+    if write_xdmf and (not xdmf_mesh_name or not xdmf_tag_name):
+        result["error"] = (
+            "XDMF mesh and tag names must be non-empty "
+            f"(xdmf_mesh_name={xdmf_mesh_name!r}, xdmf_tag_name={xdmf_tag_name!r})"
+        )
+        return result
+
     try:
         _require_deps()
     except RuntimeError as exc:
         result["error"] = str(exc)
         return result
 
-    # Cheap input validation runs before the heavy-dependency gate above,
-    # so a missing STEP file reports "not found" in every profile (minimal
-    # and full) instead of a dependency error.
     paths = _derive_output_paths(step_path, output_dir, output_stem)
     result["paths"] = {key: str(path) for key, path in paths.items()}
 
@@ -1072,6 +1498,10 @@ def mesh_step(
             "packages (conda install -c conda-forge ngsolve preferred, or pip install "
             "ngsolve) to use it."
         )
+        return result
+
+    if write_xdmf and not HAS_H5PY:
+        result["error"] = "XDMF output requires h5py, which is not available"
         return result
 
     if selector_map is None:
@@ -1138,12 +1568,53 @@ def mesh_step(
                 warnings.append(f"mesh repair: {note}")
             repair_report = repair_stats
 
+        if length_scale != 1.0:
+            _print_progress(f"Scaling mesh to export units (x{length_scale:g})")
+            mesh = _scale_mesh_points(mesh, length_scale)
+
         tets, blocks = _extract_tetra_blocks(mesh)
         sidesets = _extract_sidesets(mesh, tets)
+        if include_exterior_sideset and not sidesets:
+            sidesets = _exterior_sideset(tets)
+            declared_surfaces = [
+                str(entry.get("name") or entry.get("selector"))
+                for entry in (manifest.surfaces if manifest is not None else [])
+                if entry.get("name") or entry.get("selector")
+            ]
+            if declared_surfaces:
+                warnings.append(
+                    "The region manifest declares surface(s) "
+                    + ", ".join(f"'{name}'" for name in declared_surfaces)
+                    + ", but the mesh emitted no sidesets; the exterior fallback covers every "
+                    "boundary face. Check the surface selectors (and any 'side') before "
+                    "assigning boundary conditions."
+                )
+            if not sidesets:
+                warnings.append(
+                    "Exterior sideset requested, but the volume mesh has no boundary faces."
+                )
 
         if write_exodus:
             _print_progress(f"Writing ExodusII: {paths['e']}")
             _write_exodus(mesh.points, tets, blocks, sidesets, paths["e"])
+
+        # XDMF runs before the meshio Abaqus/VTK writers, which convert
+        # cell_sets into cell_data in place; the facet tags read cell_sets, so
+        # they must be written while the physical groups are still intact.
+        if write_xdmf:
+            _print_progress(f"Writing XDMF: {paths['xdmf']}, {paths['facet_xdmf']}")
+            _write_xdmf_volume_and_facet_files(
+                mesh,
+                tets,
+                blocks,
+                sidesets,
+                paths["xdmf"],
+                paths["facet_xdmf"],
+                mesh_name=xdmf_mesh_name,
+                volume_tag_name=xdmf_tag_name,
+                facet_tag_name=xdmf_tag_name,
+                warnings=warnings,
+            )
 
         if write_inp:
             _print_progress(f"Writing CalculiX/Abaqus: {paths['inp']}")
@@ -1156,6 +1627,16 @@ def mesh_step(
         report = _compute_mesh_report(mesh.points, tets, blocks, sidesets)
         if repair_report is not None:
             report["repairs"] = repair_report
+        if write_xdmf:
+            report["xdmf"] = {
+                "meshName": xdmf_mesh_name,
+                "volumeTagName": xdmf_tag_name,
+                "facetTagName": xdmf_tag_name,
+                "volumeXdmf": str(paths["xdmf"]),
+                "volumeH5": str(paths["h5"]),
+                "facetXdmf": str(paths["facet_xdmf"]),
+                "facetH5": str(paths["facet_h5"]),
+            }
         paths["report"].write_text(json.dumps(report, indent=2), encoding="utf-8")
         result["report"] = report
 
@@ -1213,6 +1694,7 @@ def main() -> None:
     parser.add_argument("--no-exodus", action="store_true", help="Skip ExodusII output")
     parser.add_argument("--no-inp", action="store_true", help="Skip CalculiX/Abaqus output")
     parser.add_argument("--no-vtk", action="store_true", help="Skip VTK output")
+    parser.add_argument("--no-xdmf", action="store_true", help="Skip XDMF output")
     args = parser.parse_args()
 
     repair_ops: list[str] | None = None
@@ -1246,6 +1728,7 @@ def main() -> None:
         write_exodus=not args.no_exodus,
         write_inp=not args.no_inp,
         write_vtk=not args.no_vtk,
+        write_xdmf=not args.no_xdmf,
         repairs=repair_ops,
     )
     print(json.dumps(result))

@@ -38,6 +38,7 @@
 
 import * as React from '@theia/core/shared/react';
 import { NukeAiCommands } from '../actions/nuke-ai-commands';
+import { NUKE_AI_DOMAIN_COMMANDS, NukeAiDomain } from '../actions/nuke-ai-domain-commands';
 import './welcome-quick-actions.css';
 
 /** One quick action shown on the NukeAI welcome screen. */
@@ -47,6 +48,8 @@ export interface WelcomeQuickAction {
     readonly label: string;
     readonly description: string;
     readonly icon: string;
+    /** Optional domain extension that must be installed for the action to appear. */
+    readonly domain?: NukeAiDomain;
 }
 
 /** The quick actions in display order. */
@@ -56,35 +59,47 @@ export const WELCOME_QUICK_ACTIONS: readonly WelcomeQuickAction[] = [
         commandId: NukeAiCommands.ASK.id,
         label: 'Ask About Active Context',
         description: 'Summarize the active CAD model, OpenMC project, and dataset without changing anything.',
-        icon: 'comment-discussion'
+        icon: 'nuke-ai-torus'
     },
     {
         id: 'check-cad',
         commandId: NukeAiCommands.CHECK_CAD.id,
         label: 'Check Active CAD Model',
         description: 'Report build status, counts, selection, and warnings for the active CAD document.',
-        icon: 'beaker'
+        icon: 'beaker',
+        domain: 'cad'
     },
     {
         id: 'diagnose-openmc',
         commandId: NukeAiCommands.DIAGNOSE_OPENMC.id,
         label: 'Diagnose OpenMC Project',
         description: 'Triage project validation, environment readiness, and cross-section state.',
-        icon: 'checklist'
+        icon: 'checklist',
+        domain: 'openmc'
+    },
+    {
+        id: 'diagnose-festim',
+        commandId: NukeAiCommands.DIAGNOSE_FESTIM.id,
+        label: 'Diagnose FESTIM Case',
+        description: 'Triage the loaded .nuke-festim inventory, validation findings, and next steps.',
+        icon: 'checklist',
+        domain: 'festim'
     },
     {
         id: 'preview-settings',
         commandId: NukeAiCommands.PREVIEW_SETTINGS.id,
         label: 'Review OpenMC Settings',
         description: 'Review the active run settings and preview a change before anything is applied.',
-        icon: 'settings-gear'
+        icon: 'settings-gear',
+        domain: 'openmc'
     },
     {
         id: 'diagnose-statepoint',
         commandId: NukeAiCommands.DIAGNOSE_STATEPOINT.id,
         label: 'Diagnose Active Statepoint',
         description: 'Check k-effective uncertainty, batches, and tally coverage for the loaded statepoint.',
-        icon: 'graph'
+        icon: 'graph',
+        domain: 'visualizer'
     }
 ];
 
@@ -96,10 +111,20 @@ export interface WelcomeQuickActionsProps {
     readonly hasReadyModel: boolean;
     /** Command that opens the AI configuration view or AI preferences. */
     readonly modelSettingsCommandId: string;
+    /** Optional command-availability check; hides actions owned by absent extensions. */
+    readonly isCommandAvailable?: (commandId: string) => boolean;
 }
 
 /** Render the NukeAI quick-start section of the chat welcome screen. */
-export function WelcomeQuickActions({ onRun, hasReadyModel, modelSettingsCommandId }: WelcomeQuickActionsProps): React.ReactElement {
+export function WelcomeQuickActions({
+    onRun,
+    hasReadyModel,
+    modelSettingsCommandId,
+    isCommandAvailable
+}: WelcomeQuickActionsProps): React.ReactElement {
+    const actions = WELCOME_QUICK_ACTIONS.filter(
+        (action) => action.domain === undefined || (isCommandAvailable?.(NUKE_AI_DOMAIN_COMMANDS[action.domain]) ?? true)
+    );
     return (
         <div className="nuke-welcome-quick-actions-frame">
             <section
@@ -135,7 +160,7 @@ export function WelcomeQuickActions({ onRun, hasReadyModel, modelSettingsCommand
                     </div>
                 )}
                 <ul className="nuke-welcome-quick-actions-grid">
-                    {WELCOME_QUICK_ACTIONS.map((action) => (
+                    {actions.map((action) => (
                         <li key={action.id} className="nuke-welcome-quick-actions-item">
                             <button
                                 type="button"

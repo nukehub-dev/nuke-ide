@@ -36,12 +36,15 @@ reports them as required or optional:
 | `cadquery`                                                          | optional | CadQuery script support (not bundled; install separately)               |
 | `meshio`                                                            | optional | CalculiX/VTK mesh export                                                |
 | `netCDF4`                                                           | optional | ExodusII mesh export                                                    |
+| `scipy`                                                             | optional | Voronoi seeds for the 2D microstructure generator                       |
+| `shapely >= 2.0,<3`                                                 | optional | Polygon clipping/shrinking for the 2D microstructure generator          |
 | `moab` + `h5py`                                                     | optional | DAGMC `.h5m` export (`moab` wheels are on the index below)              |
 | `netgen` / `ngsolve`                                                | optional | Alternative meshing engine (conda-forge `ngsolve` preferred; see below) |
 
 ```bash
 conda install -c conda-forge "ocp=7.9.3.1" python-gmsh meshio netcdf4 \
-    svgpathtools svgelements anytree ezdxf trianglesolver "ipython<9"
+    svgpathtools svgelements anytree ezdxf trianglesolver "ipython<9" \
+    scipy "shapely>=2.0,<3"
 pip install --no-deps "build123d==0.9.1" "ocpsvg==0.6.0"
 pip install py-lib3mf
 pip install moab --extra-index-url https://shimwell.github.io/wheels
@@ -51,7 +54,8 @@ In a plain pip/venv environment:
 
 ```bash
 pip install "cadquery-ocp<7.9" gmsh meshio netCDF4 h5py \
-    svgpathtools svgelements anytree ezdxf trianglesolver "ipython<9" py-lib3mf
+    svgpathtools svgelements anytree ezdxf trianglesolver "ipython<9" py-lib3mf \
+    scipy "shapely>=2.0,<3"
 pip install --no-deps "build123d==0.9.1" "ocpsvg==0.6.0"
 ```
 
@@ -63,6 +67,21 @@ optional and is not bundled; install it separately if you need CadQuery
 scripts. The FEM analysis panel additionally needs the external `ccx` (CalculiX)
 executable on `PATH` or pointed to with `NUKE_CCX` — it is not a Python
 package.
+
+### FESTIM Studio Python toolchain
+
+FESTIM Studio uses the FESTIM 2.2 line, DOLFINx, and h5py from the selected
+environment; the extension's `packages.json` and the [FESTIM user guide](../extensions/festim-studio/docs/user/simulation-dashboard.md)
+document the supported ranges and checks. Optional extras:
+
+| Package                 | Install                                                                | Purpose                               |
+| ----------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
+| `scipy`                 | conda/pip                                                              | TDS fitting (`Results → Fit…`)        |
+| `h-transport-materials` | `python -m pip install "h-transport-materials>=0.18,<0.19"` (pip only) | Browse/import upstream material cards |
+
+The Docker image includes both. A local environment can omit them; the UI
+reports the missing optional package without failing the core FESTIM health
+check.
 
 ### Dedicated dev/test environment
 

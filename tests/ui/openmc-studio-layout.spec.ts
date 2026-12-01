@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { runCommand, waitForWorkbench } from './helpers';
+import { createBlankProject, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Layout regressions in the OpenMC Studio chrome: full-width gallery cards,
@@ -41,24 +41,41 @@ test.describe('openmc studio layout', () => {
         expect(Math.abs(stateCenter - iconCenter)).toBeLessThanOrEqual(2);
     });
 
-    test('dashboard header uses the theme-aware OpenMC mark', async ({ page }) => {
+    test('dashboard header uses the official colored OpenMC mark', async ({ page }) => {
         await page.goto('/');
         await waitForWorkbench(page);
         await runCommand(page, 'Open Simulation Dashboard');
 
-        const mark = page.locator('.simulation-dashboard .project-info h2 .openmc-brand-openmc');
+        const mark = page.locator('.simulation-dashboard .project-info .dashboard-eyebrow .openmc-brand-color');
         await expect(mark).toBeVisible({ timeout: 30_000 });
         const styles = await mark.evaluate((element) => {
             const computed = getComputedStyle(element);
             return {
                 mask: computed.maskImage || (computed as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage,
-                backgroundImage: computed.backgroundImage,
-                background: computed.backgroundColor
+                backgroundImage: computed.backgroundImage
             };
         });
-        expect(styles.mask).toMatch(/data:image\/svg\+xml/);
-        expect(styles.backgroundImage).toBe('none');
-        expect(styles.background).not.toBe('rgba(0, 0, 0, 0)');
+        expect(styles.mask).toBe('none');
+        expect(styles.backgroundImage).toMatch(/data:image\/svg\+xml/);
+    });
+
+    test('rename tooltip anchors to the pencil', async ({ page }) => {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await createBlankProject(page);
+
+        const pencil = page.locator('.simulation-dashboard .project-info h2 .edit-icon');
+        await expect(pencil).toBeVisible({ timeout: 30_000 });
+        await pencil.hover();
+        const tooltip = page.locator('.nuke-tooltip');
+        await expect(tooltip).toBeVisible();
+        await expect(tooltip).toHaveText('Rename project');
+        const pencilBox = await pencil.boundingBox();
+        const tooltipBox = await tooltip.boundingBox();
+        expect(pencilBox).not.toBeNull();
+        expect(tooltipBox).not.toBeNull();
+        // The tooltip sits beside the pencil, not below the project description.
+        expect(Math.abs(tooltipBox!.y + tooltipBox!.height / 2 - (pencilBox!.y + pencilBox!.height / 2))).toBeLessThanOrEqual(24);
     });
 
     test('DAGMC editor keeps the theme-aware mesh icon', async ({ page }) => {
@@ -75,7 +92,7 @@ test.describe('openmc studio layout', () => {
         await page.setViewportSize({ width: 420, height: 900 });
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const materials = page.locator('.simulation-dashboard').getByRole('button', { name: 'Materials' });
         await expect(materials).toBeVisible({ timeout: 30_000 });
@@ -85,11 +102,27 @@ test.describe('openmc studio layout', () => {
         await expect(page.locator('.nuke-tooltip')).toHaveText('Materials');
     });
 
+    test('simulation tab shows the environment card', async ({ page }) => {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await createBlankProject(page);
+
+        const dashboard = page.locator('.simulation-dashboard');
+        await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        await dashboard.getByRole('button', { name: 'Simulation' }).click();
+
+        const card = dashboard.locator('.openmc-environment-panel');
+        await expect(card).toBeVisible();
+        await expect(card).toContainText('Environment');
+        await expect(card.getByRole('button', { name: 'Change environment' })).toBeVisible();
+        await expect(card.getByRole('button', { name: 'Install packages' })).toBeVisible();
+    });
+
     test('simulation action buttons never clip their labels', async ({ page }) => {
         await page.setViewportSize({ width: 900, height: 900 });
         await page.goto('/');
         await waitForWorkbench(page);
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
 
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });

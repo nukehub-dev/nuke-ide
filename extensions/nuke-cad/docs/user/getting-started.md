@@ -121,6 +121,25 @@ Assign materials and names by creating a sidecar file named
 The manifest is validated when the geometry rebuilds. Unknown selectors and
 missing materials are reported as warnings.
 
+Surface entries accept an optional `side` (`+x`, `-x`, `+y`, `-y`, `+z`,
+`-z`) that turns the selector into a body selector and binds that body's outer
+planar faces on the requested side. Use it to expose front/back boundary
+targets from a GUI-authored document, which has no face-level selectors:
+
+```json
+{
+  "version": 1,
+  "volumes": [{ "selector": "tile", "name": "first_wall_tile" }],
+  "surfaces": [
+    { "selector": "tile", "side": "+z", "name": "front" },
+    { "selector": "tile", "side": "-z", "name": "back" }
+  ]
+}
+```
+
+See [Named surfaces for boundary conditions](#named-surfaces-for-boundary-conditions)
+for the FESTIM handoff behavior.
+
 ### Material property cards
 
 A volume's `material` is just a name. The property payload behind the name
@@ -218,6 +237,74 @@ When the geometry service runs a script build it writes several files beside
 | `model.inp` / `model.vtk` | CalculiX/Abaqus and VTK mesh exports               |
 | `model.regions.json`      | Named volumes, materials, surfaces, and mesh sizes |
 | `model.mesh.report.json`  | Mesh quality metrics                               |
+
+### Mesh for FESTIM
+
+**Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
+
+NukeAI's **Mesh this CAD for FESTIM** and **Create a FESTIM case from this CAD** actions run the same export as the explicit first step and stop at the handoff. Importing the handoff into a FESTIM project remains a separate confirmed step in FESTIM Studio; the two writes are never one atomic action. See [AI Workflows](../../../../docs/ai-workflows.md) for the shared review and confirmation rules.
+
+![Mesh for FESTIM options dialog with document units, global and per-volume sizes, and the element-order picker](images/mesh-for-festim.png)
+
+The dialog fields are:
+
+- **Target size** — global characteristic element length. Leave blank for the backend default.
+- **Minimum size** / **Maximum size** — optional bounds; when set, the target must sit between them and the minimum must not exceed the maximum.
+- **Element order** — `1 (linear)` or `2 (quadratic)`. Quadratic elements produce tetra10 cells and resolve curved boundaries with more nodes.
+- **Per-volume refinement** — one optional size per region-manifest volume (name shown, authored `meshSize` prefilled). Blank keeps the global size or the region's authored size. The section is hidden when the manifest declares no volumes.
+
+All sizes are in the CAD document's model units (the document unit is shown beside each field); FESTIM receives the mesh in metres through the existing length scale, so a `cm` document is converted automatically. The last values are kept for the rest of the viewport session, not saved into the document.
+
+After the build, a **Mesh Quality** dialog reports element and node counts, block and sideset counts, and min/max dihedral plus min/max/mean aspect ratio. Quality is advisory: minimum dihedral below 10° or maximum aspect ratio above 50 adds a warning and the primary action becomes **Mesh anyway**, because a coarse but valid mesh may still converge. A mesh with zero volume elements cannot be handed off. The handoff manifest carries the same quality summary and its `<stem>.mesh.report.json` path, plus CAD material tags and surface roles keyed by the emitted tag names.
+
+![Mesh Quality dialog with element and node counts, blocks, sidesets, and element metrics](images/mesh-quality.png)
+
+The handoff carries the mesh/tag dataset names and the 1-based volume/surface tag maps (sorted block/sideset names). FESTIM creates the `MeshFromXDMF` source, one volume and surface subdomain per tag, and region links; assign materials and boundary conditions before running. Manifest surfaces with `role: "interface"` become FESTIM `Interface` couplings instead of boundary surfaces (see below). The manifest can be imported later from **FESTIM Studio → Mesh → Import CAD mesh…**. Name the surfaces you need in the CAD region manifest before meshing; declared boundary groups become separate surface subdomains. When the manifest declares no surfaces, the FESTIM export writes one `exterior` group covering every boundary face, so a boundary condition is always authorable (untagged outer faces stay no-flux). A FESTIM domain is a component volume (monoblock, blanket module, first-wall tile); do not mesh a whole tokamak or stellarator assembly, its coils, or its plasma.
+
+#### Named surfaces for boundary conditions
+
+Give each boundary a manifest entry before meshing. A GUI-authored body has no
+face-level selector map, so name the body in `selector` and pick the outer side
+with `side` (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`). The mesher binds that body's
+planar outer faces on the requested side:
+
+```json
+{
+  "version": 1,
+  "volumes": [{ "selector": "tile", "name": "first_wall_tile", "material": "tungsten" }],
+  "surfaces": [
+    { "selector": "tile", "side": "+z", "name": "front", "role": "boundary" },
+    { "selector": "tile", "side": "-z", "name": "back", "role": "boundary" }
+  ]
+}
+```
+
+`front` and `back` become two sidesets in the mesh and two surface subdomains
+in FESTIM, so the plasma-facing side can take a fixed concentration while the
+coolant side takes a particle flux or a Sievert condition. Script models can
+keep using a face selector directly (no `side`); the optional field is
+backward compatible and the manifest version does not change. A declared
+surface that the mesher cannot resolve is reported as a warning instead of
+silently widening the boundary to `exterior`; `exterior` is only written when
+the facet map would otherwise be empty.
+
+#### Internal interfaces
+
+A surface between two volumes inside one component can be handed to FESTIM as
+an interface instead of a boundary. Set `role` to `interface` and list the two
+volumes it joins:
+
+```json
+{ "selector": "w_cu|cu", "name": "w_cu", "role": "interface", "volumes": ["w_cu", "cu"] }
+```
+
+Each entry in `volumes` may be a region-manifest volume `name` or its
+`selector`; both must resolve to an emitted volume tag. The interface keeps
+its facet tag in the mesh, but FESTIM couples the two volumes with an
+`Interface` rather than treating the tag as a boundary surface. Script models
+can name the shared internal faces with a face selector; the `side` shortcut
+binds a GUI body's outer faces only. An interface whose facet tag or either
+volume was not emitted is reported as a warning and skipped.
 
 ### Meshing engines
 
@@ -332,3 +419,6 @@ patch geometry and run with the selected OpenFOAM solver.
   meshio, netCDF4, MOAB, h5py, and netgen are optional.
 - Refine mesh size per region with the optional `meshSize` field in the
   manifest.
+- Generate a 2D grain / grain-boundary mesh for transport work with the
+  [Voronoi microstructure generator](microstructure.md); it needs the optional
+  `scipy` and `shapely` packages.

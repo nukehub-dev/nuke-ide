@@ -11,6 +11,7 @@ All files under `docs/`.
 ## Local Contracts
 
 - `docs/*.md` holds product-level docs; `extensions/*/docs/` is the **source of truth** for extension-specific docs (`README.md` landing page, `user/`, `dev/`).
+- The docs server filters nav/search by `applications/<app>/lib/extension-set.json`, written by `scripts/with-extension-set.js`; excluded extension docs are hidden from nav/search while their content routes stay served so product cross-links resolve. A missing manifest (plain source checkout) shows every docs folder.
 - Both locations are read directly in-IDE by the native docs widget (`extensions/nuke-docs`, opened via Help → Documentation). There is no docs build step and no external docs site.
 - Write standard Markdown; cross-link with relative paths. The widget strips YAML frontmatter and VitePress-style containers.
 - Link across docs boundaries with page-relative paths. From `docs/`, use `../extensions/<name>/docs/user/<page>.md`;
@@ -20,6 +21,9 @@ All files under `docs/`.
 - Every PNG under `docs/` or `extensions/*/docs/` is declared in `docs/screenshots.json`, captured by
   `tests/ui/docs-screenshots.spec.ts` from committed `tests/ui/fixtures/` in one fixed light theme, and
   regenerated with `yarn docs:screenshots` (or `--skip-build` after `yarn build:browser`); never hand-edit images.
+  Regeneration is manual: CI runs `docs:screenshots:check`, not the capture. A full run re-captures every image,
+  so target the affected group with `NUKE_DOCS_SCREENSHOTS_FILTER=<test title>` and/or
+  `NUKE_DOCS_SCREENSHOTS_ONLY=<ids>` to avoid unrelated image churn.
 - The pipeline quantizes fresh captures to 256-color indexed PNGs; `yarn docs:screenshots:optimize` skips
   already-indexed images, so repeated compression cannot degrade them. Keep the manifest curated and remove
   screenshots that no longer document a workflow.
@@ -55,7 +59,7 @@ Link, image, and manifest checks prove targets exist, not that the prose is stil
 - Cross-extension links use portable relative paths; the widget maps them to its served routes. Root-absolute routes 404 on GitHub.
 - Adding a product doc: create `docs/<topic>.md` and add it to `docs/index.md`.
 - Keep `docs/architecture.md` (repo layout, extension list) and `docs/extensions.md` (extension catalogue) in sync when extensions are added, removed, or renamed.
-- Tracked docs never cite `.planning/`, Wave/phase IDs, feature IDs, briefs, or roadmaps; describe the stable
+- Tracked docs never cite `.research/`, Wave/phase IDs, feature IDs, briefs, or roadmaps; describe the stable
   technical contract instead.
 - Markdown is formatted by prettier (`yarn format`); run `yarn format:check` before committing.
 

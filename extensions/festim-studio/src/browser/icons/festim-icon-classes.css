@@ -1,0 +1,235 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * FESTIM project mark.
+ *
+ * Official FESTIM logo (festim-dev/FESTIM docs favicon, Apache-2.0). The
+ * dashboard uses the colored mark; Nuke Tools and dense chrome use the
+ * monochrome mask so they inherit the surrounding icon color. Utility action
+ * icons remain codicons.
+ */
+
+.nuke-domain-icon-festim,
+.festim-brand-color {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    flex-shrink: 0;
+    vertical-align: -0.125em;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: contain;
+}
+
+/* Monochrome mark for FESTIM widget chrome and Nuke Tools. */
+.nuke-domain-icon-festim {
+    background-color: currentColor;
+    -webkit-mask-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20494%20480%22%3E%3Cg%20fill%3D%22%23000000%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M2115%204643%20c-60%20-8%20-114%20-19%20-120%20-24%20-6%20-6%20-10%20-57%20-9%20-117%201%20-134%0A27%20-240%2094%20-380%2083%20-173%20174%20-301%20455%20-637%20290%20-347%20416%20-525%20521%20-740%2076%0A-155%20113%20-265%20151%20-440%2025%20-122%2027%20-146%2027%20-375%201%20-230%20-1%20-253%20-27%20-373%20-100%0A-465%20-358%20-886%20-731%20-1192%20l-85%20-70%2082%20-3%20c175%20-7%20487%2052%20702%20133%20666%20249%0A1179%20819%201351%201500%2049%20197%2067%20341%2067%20550%200%20209%20-18%20353%20-67%20550%20-193%20766%20-806%0A1375%20-1581%201570%20-71%2018%20-186%2040%20-253%2049%20-153%2020%20-426%2019%20-577%20-1z%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23000000%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M1515%204608%20c-300%20-249%20-446%20-440%20-529%20-689%20-50%20-149%20-59%20-218%20-53%0A-388%205%20-174%2029%20-265%20111%20-436%2085%20-177%20149%20-267%20516%20-730%20266%20-336%20385%20-559%0A446%20-840%2026%20-122%2024%20-360%20-5%20-489%20-59%20-258%20-176%20-489%20-356%20-699%20-37%20-43%20-65%0A-80%20-63%20-83%207%20-7%20125%2044%20248%20107%20714%20364%201124%201033%201051%201714%20-45%20417%20-161%0A638%20-626%201195%20-361%20432%20-493%20638%20-573%20890%20-44%20138%20-55%20226%20-51%20394%203%2080%202%20146%0A-1%20146%20-3%20-1%20-54%20-42%20-115%20-92z%22%2F%3E%3Cpath%20d%3D%22M550%203219%20c-101%20-201%20-177%20-423%20-210%20-617%20-24%20-140%20-27%20-367%20-5%20-497%0A44%20-267%20129%20-462%20420%20-960%2087%20-148%20190%20-333%20230%20-410%2080%20-153%20165%20-343%20165%0A-369%200%20-45%2094%208%20186%20105%20117%20124%20252%20324%20295%20438%2037%2099%2059%20203%2065%20312%2019%20314%0A-103%20595%20-446%201024%20-295%20369%20-410%20533%20-490%20700%20-51%20106%20-97%20241%20-107%20312%20-5%0A39%20-8%2043%20-34%2043%20-26%200%20-33%20-8%20-69%20-81z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E');
+    mask-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20494%20480%22%3E%3Cg%20fill%3D%22%23000000%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M2115%204643%20c-60%20-8%20-114%20-19%20-120%20-24%20-6%20-6%20-10%20-57%20-9%20-117%201%20-134%0A27%20-240%2094%20-380%2083%20-173%20174%20-301%20455%20-637%20290%20-347%20416%20-525%20521%20-740%2076%0A-155%20113%20-265%20151%20-440%2025%20-122%2027%20-146%2027%20-375%201%20-230%20-1%20-253%20-27%20-373%20-100%0A-465%20-358%20-886%20-731%20-1192%20l-85%20-70%2082%20-3%20c175%20-7%20487%2052%20702%20133%20666%20249%0A1179%20819%201351%201500%2049%20197%2067%20341%2067%20550%200%20209%20-18%20353%20-67%20550%20-193%20766%20-806%0A1375%20-1581%201570%20-71%2018%20-186%2040%20-253%2049%20-153%2020%20-426%2019%20-577%20-1z%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23000000%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M1515%204608%20c-300%20-249%20-446%20-440%20-529%20-689%20-50%20-149%20-59%20-218%20-53%0A-388%205%20-174%2029%20-265%20111%20-436%2085%20-177%20149%20-267%20516%20-730%20266%20-336%20385%20-559%0A446%20-840%2026%20-122%2024%20-360%20-5%20-489%20-59%20-258%20-176%20-489%20-356%20-699%20-37%20-43%20-65%0A-80%20-63%20-83%207%20-7%20125%2044%20248%20107%20714%20364%201124%201033%201051%201714%20-45%20417%20-161%0A638%20-626%201195%20-361%20432%20-493%20638%20-573%20890%20-44%20138%20-55%20226%20-51%20394%203%2080%202%20146%0A-1%20146%20-3%20-1%20-54%20-42%20-115%20-92z%22%2F%3E%3Cpath%20d%3D%22M550%203219%20c-101%20-201%20-177%20-423%20-210%20-617%20-24%20-140%20-27%20-367%20-5%20-497%0A44%20-267%20129%20-462%20420%20-960%2087%20-148%20190%20-333%20230%20-410%2080%20-153%20165%20-343%20165%0A-369%200%20-45%2094%208%20186%20105%20117%20124%20252%20324%20295%20438%2037%2099%2059%20203%2065%20312%2019%20314%0A-103%20595%20-446%201024%20-295%20369%20-410%20533%20-490%20700%20-51%20106%20-97%20241%20-107%20312%20-5%0A39%20-8%2043%20-34%2043%20-26%200%20-33%20-8%20-69%20-81z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E');
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+}
+
+/* Colored mark for dashboard identity. */
+.festim-brand-color {
+    background-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20494%20480%22%3E%3Cg%20fill%3D%22%231A4848%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M2115%204643%20c-60%20-8%20-114%20-19%20-120%20-24%20-6%20-6%20-10%20-57%20-9%20-117%201%20-134%0A27%20-240%2094%20-380%2083%20-173%20174%20-301%20455%20-637%20290%20-347%20416%20-525%20521%20-740%2076%0A-155%20113%20-265%20151%20-440%2025%20-122%2027%20-146%2027%20-375%201%20-230%20-1%20-253%20-27%20-373%20-100%0A-465%20-358%20-886%20-731%20-1192%20l-85%20-70%2082%20-3%20c175%20-7%20487%2052%20702%20133%20666%20249%0A1179%20819%201351%201500%2049%20197%2067%20341%2067%20550%200%20209%20-18%20353%20-67%20550%20-193%20766%20-806%0A1375%20-1581%201570%20-71%2018%20-186%2040%20-253%2049%20-153%2020%20-426%2019%20-577%20-1z%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23F7B000%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M1515%204608%20c-300%20-249%20-446%20-440%20-529%20-689%20-50%20-149%20-59%20-218%20-53%0A-388%205%20-174%2029%20-265%20111%20-436%2085%20-177%20149%20-267%20516%20-730%20266%20-336%20385%20-559%0A446%20-840%2026%20-122%2024%20-360%20-5%20-489%20-59%20-258%20-176%20-489%20-356%20-699%20-37%20-43%20-65%0A-80%20-63%20-83%207%20-7%20125%2044%20248%20107%20714%20364%201124%201033%201051%201714%20-45%20417%20-161%0A638%20-626%201195%20-361%20432%20-493%20638%20-573%20890%20-44%20138%20-55%20226%20-51%20394%203%2080%202%20146%0A-1%20146%20-3%20-1%20-54%20-42%20-115%20-92z%22%2F%3E%3Cpath%20d%3D%22M550%203219%20c-101%20-201%20-177%20-423%20-210%20-617%20-24%20-140%20-27%20-367%20-5%20-497%0A44%20-267%20129%20-462%20420%20-960%2087%20-148%20190%20-333%20230%20-410%2080%20-153%20165%20-343%20165%0A-369%200%20-45%2094%208%20186%20105%20117%20124%20252%20324%20295%20438%2037%2099%2059%20203%2065%20312%2019%20314%0A-103%20595%20-446%201024%20-295%20369%20-410%20533%20-490%20700%20-51%20106%20-97%20241%20-107%20312%20-5%0A39%20-8%2043%20-34%2043%20-26%200%20-33%20-8%20-69%20-81z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E');
+}
+
+body.theia-dark .festim-brand-color {
+    background-image: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20494%20480%22%3E%3Cg%20fill%3D%22%23FFFFFF%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M2115%204643%20c-60%20-8%20-114%20-19%20-120%20-24%20-6%20-6%20-10%20-57%20-9%20-117%201%20-134%0A27%20-240%2094%20-380%2083%20-173%20174%20-301%20455%20-637%20290%20-347%20416%20-525%20521%20-740%2076%0A-155%20113%20-265%20151%20-440%2025%20-122%2027%20-146%2027%20-375%201%20-230%20-1%20-253%20-27%20-373%20-100%0A-465%20-358%20-886%20-731%20-1192%20l-85%20-70%2082%20-3%20c175%20-7%20487%2052%20702%20133%20666%20249%0A1179%20819%201351%201500%2049%20197%2067%20341%2067%20550%200%20209%20-18%20353%20-67%20550%20-193%20766%20-806%0A1375%20-1581%201570%20-71%2018%20-186%2040%20-253%2049%20-153%2020%20-426%2019%20-577%20-1z%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23FFFFFF%22%20transform%3D%22translate(0%2C480)%20scale(0.1%2C-0.1)%22%3E%3Cpath%20d%3D%22M1515%204608%20c-300%20-249%20-446%20-440%20-529%20-689%20-50%20-149%20-59%20-218%20-53%0A-388%205%20-174%2029%20-265%20111%20-436%2085%20-177%20149%20-267%20516%20-730%20266%20-336%20385%20-559%0A446%20-840%2026%20-122%2024%20-360%20-5%20-489%20-59%20-258%20-176%20-489%20-356%20-699%20-37%20-43%20-65%0A-80%20-63%20-83%207%20-7%20125%2044%20248%20107%20714%20364%201124%201033%201051%201714%20-45%20417%20-161%0A638%20-626%201195%20-361%20432%20-493%20638%20-573%20890%20-44%20138%20-55%20226%20-51%20394%203%2080%202%20146%0A-1%20146%20-3%20-1%20-54%20-42%20-115%20-92z%22%2F%3E%3Cpath%20d%3D%22M550%203219%20c-101%20-201%20-177%20-423%20-210%20-617%20-24%20-140%20-27%20-367%20-5%20-497%0A44%20-267%20129%20-462%20420%20-960%2087%20-148%20190%20-333%20230%20-410%2080%20-153%20165%20-343%20165%0A-369%200%20-45%2094%208%20186%20105%20117%20124%20252%20324%20295%20438%2037%2099%2059%20203%2065%20312%2019%20314%0A-103%20595%20-446%201024%20-295%20369%20-410%20533%20-490%20700%20-51%20106%20-97%20241%20-107%20312%20-5%0A39%20-8%2043%20-34%2043%20-26%200%20-33%20-8%20-69%20-81z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E');
+}
+
+/* Official FESTIM mark in the empty-state badge. */
+.festim-dashboard .festim-empty-logo {
+    width: 48px;
+    height: 48px;
+}
+
+/* Centered empty-state icon: mask glyphs are fixed-width blocks. */
+.nuke-empty-state > .nuke-domain-icon-festim {
+    margin-inline: auto;
+}
+
+/* ============================================================================
+   FESTIM domain icons (mask glyphs, one coherent shape per domain)
+   ============================================================================
+   Same contract as the OpenMC domain icons: 16x16 stroke `currentColor`,
+   `mask-image` data-URI SVG with the `-webkit-mask-` copy, `1em` sizing so
+   the parent font-size controls the glyph, and generic utility actions stay
+   codicons. Use `codicon-festim-<name>` directly or `icon: 'festim-<name>'`
+   in tab metadata and Nuke Tools items.
+*/
+
+.codicon-festim-mesh,
+.codicon-festim-material,
+.codicon-festim-species,
+.codicon-festim-trap,
+.codicon-festim-reaction,
+.codicon-festim-source,
+.codicon-festim-sievert,
+.codicon-festim-flux,
+.codicon-festim-temperature,
+.codicon-festim-heat,
+.codicon-festim-drift,
+.codicon-festim-enclosure,
+.codicon-festim-interface,
+.codicon-festim-manifold,
+.codicon-festim-settings,
+.codicon-festim-export,
+.codicon-festim-run,
+.codicon-festim-bc {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    flex-shrink: 0;
+    vertical-align: -0.125em;
+    background-color: currentColor;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+}
+
+/* Centered empty-state icons: mask glyphs are fixed-width blocks. */
+.nuke-empty-state > i[class*='codicon-festim-'] {
+    margin-inline: auto;
+}
+
+/* 3D wireframe cell — finite-element mesh. */
+.codicon-festim-mesh {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 5.2 8 2.4l5 2.8v5.6L8 13.6l-5-2.8Z'/%3E%3Cpath d='M3 5.2 8 8l5-2.8M8 8v5.6'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3 5.2 8 2.4l5 2.8v5.6L8 13.6l-5-2.8Z'/%3E%3Cpath d='M3 5.2 8 8l5-2.8M8 8v5.6'/%3E%3C/svg%3E");
+}
+
+/* Flask with a solution line — materials. */
+.codicon-festim-material {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6.8 1.8h2.4M7.5 1.8v3.6L3.6 12.2a1.4 1.4 0 0 0 1.2 2.2h6.4a1.4 1.4 0 0 0 1.2-2.2L8.5 5.4V1.8'/%3E%3Cpath d='M5.6 10.2h4.8'/%3E%3Ccircle cx='8' cy='12.3' r='.8' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6.8 1.8h2.4M7.5 1.8v3.6L3.6 12.2a1.4 1.4 0 0 0 1.2 2.2h6.4a1.4 1.4 0 0 0 1.2-2.2L8.5 5.4V1.8'/%3E%3Cpath d='M5.6 10.2h4.8'/%3E%3Ccircle cx='8' cy='12.3' r='.8' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Atom in a flask — species. */
+.codicon-festim-species {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6.6 1.8h2.8M7.3 1.8v3.4L3.8 12.4a1.3 1.3 0 0 0 1.2 1.9h6a1.3 1.3 0 0 0 1.2-1.9L8.7 5.2V1.8'/%3E%3Cellipse cx='8' cy='9.7' rx='3.4' ry='1.5'/%3E%3Ccircle cx='8' cy='9.7' r='.9' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6.6 1.8h2.8M7.3 1.8v3.4L3.8 12.4a1.3 1.3 0 0 0 1.2 1.9h6a1.3 1.3 0 0 0 1.2-1.9L8.7 5.2V1.8'/%3E%3Cellipse cx='8' cy='9.7' rx='3.4' ry='1.5'/%3E%3Ccircle cx='8' cy='9.7' r='.9' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Capture ring with an incoming particle — trap. */
+.codicon-festim-trap {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='9.5' r='4.3'/%3E%3Ccircle cx='8' cy='9.5' r='1.1' fill='black' stroke='none'/%3E%3Cpath d='M11.5 2.5 9.2 4.8'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='9.5' r='4.3'/%3E%3Ccircle cx='8' cy='9.5' r='1.1' fill='black' stroke='none'/%3E%3Cpath d='M11.5 2.5 9.2 4.8'/%3E%3C/svg%3E");
+}
+
+/* Opposing exchange arrows — reactions. */
+.codicon-festim-reaction {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6h9M9 3.5 11.5 6 9 8.5M13.5 10H4.5M7 7.5 4.5 10 7 12.5'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6h9M9 3.5 11.5 6 9 8.5M13.5 10H4.5M7 7.5 4.5 10 7 12.5'/%3E%3C/svg%3E");
+}
+
+/* Radiating point — particle source. */
+.codicon-festim-source {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='1.6'/%3E%3Cpath d='M8 1.8v1.9M8 12.3v1.9M1.8 8h1.9M12.3 8h1.9M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='1.6'/%3E%3Cpath d='M8 1.8v1.9M8 12.3v1.9M1.8 8h1.9M12.3 8h1.9M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4'/%3E%3C/svg%3E");
+}
+
+/* Square-root curve — Sievert law. */
+.codicon-festim-sievert {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 13.5h12'/%3E%3Cpath d='M2.5 12.5c3 0 4.5-8 11-10.5'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 13.5h12'/%3E%3Cpath d='M2.5 12.5c3 0 4.5-8 11-10.5'/%3E%3C/svg%3E");
+}
+
+/* Arrow crossing a membrane — particle flux. */
+.codicon-festim-flux {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 1.8v12.4'/%3E%3Cpath d='M2 8h9M9.2 5.8 11.4 8l-2.2 2.2'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 1.8v12.4'/%3E%3Cpath d='M2 8h9M9.2 5.8 11.4 8l-2.2 2.2'/%3E%3C/svg%3E");
+}
+
+/* Thermometer — temperature. */
+.codicon-festim-temperature {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 1.5a1.7 1.7 0 0 0-1.7 1.7v6a3.6 3.6 0 1 0 3.4 0v-6A1.7 1.7 0 0 0 8 1.5Z'/%3E%3Cpath d='M8 5.5v5'/%3E%3Ccircle cx='8' cy='12.2' r='1.4' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 1.5a1.7 1.7 0 0 0-1.7 1.7v6a3.6 3.6 0 1 0 3.4 0v-6A1.7 1.7 0 0 0 8 1.5Z'/%3E%3Cpath d='M8 5.5v5'/%3E%3Ccircle cx='8' cy='12.2' r='1.4' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Flame — heat. */
+.codicon-festim-heat {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 1.5c.8 1.8 3 2.6 3 5.2a3 3 0 0 1-6 0c0-1.2.5-2.3 1.2-3.2.1 1 .6 1.7 1.3 2.1C7.3 4 7.5 2.7 8 1.5Z'/%3E%3Cpath d='M4.5 14h7'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 1.5c.8 1.8 3 2.6 3 5.2a3 3 0 0 1-6 0c0-1.2.5-2.3 1.2-3.2.1 1 .6 1.7 1.3 2.1C7.3 4 7.5 2.7 8 1.5Z'/%3E%3Cpath d='M4.5 14h7'/%3E%3C/svg%3E");
+}
+
+/* Diagonal trajectory with an arrowhead — drift. */
+.codicon-festim-drift {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12.5 10.5 5'/%3E%3Cpath d='M8 5h2.5v2.5'/%3E%3Ccircle cx='3.2' cy='12.3' r='.8' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12.5 10.5 5'/%3E%3Cpath d='M8 5h2.5v2.5'/%3E%3Ccircle cx='3.2' cy='12.3' r='.8' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Box with a diatomic molecule — enclosure. */
+.codicon-festim-enclosure {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Crect x='2.6' y='2.6' width='10.8' height='10.8' rx='2'/%3E%3Cpath d='M6.5 8h3'/%3E%3Ccircle cx='5.2' cy='8' r='1.2' fill='black' stroke='none'/%3E%3Ccircle cx='10.8' cy='8' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'%3E%3Crect x='2.6' y='2.6' width='10.8' height='10.8' rx='2'/%3E%3Cpath d='M6.5 8h3'/%3E%3Ccircle cx='5.2' cy='8' r='1.2' fill='black' stroke='none'/%3E%3Ccircle cx='10.8' cy='8' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Two blocks sharing a dashed edge — interface. */
+.codicon-festim-interface {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Crect x='1.6' y='4' width='5.6' height='8' rx='1'/%3E%3Crect x='8.8' y='4' width='5.6' height='8' rx='1'/%3E%3Cpath d='M8 3v10' stroke-dasharray='2 2'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Crect x='1.6' y='4' width='5.6' height='8' rx='1'/%3E%3Crect x='8.8' y='4' width='5.6' height='8' rx='1'/%3E%3Cpath d='M8 3v10' stroke-dasharray='2 2'/%3E%3C/svg%3E");
+}
+
+/* Ribbon on a surface with nodes — manifold. */
+.codicon-festim-manifold {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M2 9.5c2-3.5 4-3.5 6 0s4-3.5 6 0'/%3E%3Ccircle cx='5' cy='8.1' r='1.2' fill='black' stroke='none'/%3E%3Ccircle cx='11' cy='8.1' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M2 9.5c2-3.5 4-3.5 6 0s4-3.5 6 0'/%3E%3Ccircle cx='5' cy='8.1' r='1.2' fill='black' stroke='none'/%3E%3Ccircle cx='11' cy='8.1' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Cog — settings. */
+.codicon-festim-settings {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='2.6'/%3E%3Cpath d='M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M12.4 3.6l-1.3 1.3M4.9 11.1l-1.3 1.3'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='2.6'/%3E%3Cpath d='M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M12.4 3.6l-1.3 1.3M4.9 11.1l-1.3 1.3'/%3E%3C/svg%3E");
+}
+
+/* Tray with an upward arrow — export. */
+.codicon-festim-export {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.2v7M5.8 4.4 8 2.2l2.2 2.2'/%3E%3Cpath d='M2.5 9.5v3.5h11V9.5'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.2v7M5.8 4.4 8 2.2l2.2 2.2'/%3E%3Cpath d='M2.5 9.5v3.5h11V9.5'/%3E%3C/svg%3E");
+}
+
+/* Play mark in a circle — run. */
+.codicon-festim-run {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5.8'/%3E%3Cpath d='M6.8 5.4 10.6 8l-3.8 2.6Z' fill='black' stroke='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5.8'/%3E%3Cpath d='M6.8 5.4 10.6 8l-3.8 2.6Z' fill='black' stroke='none'/%3E%3C/svg%3E");
+}
+
+/* Hatched boundary line — fixed boundary condition. */
+.codicon-festim-bc {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 11h12'/%3E%3Cpath d='M5 11l-1.5-4M8 11l-1.5-4M11 11l-1.5-4'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 11h12'/%3E%3Cpath d='M5 11l-1.5-4M8 11l-1.5-4M11 11l-1.5-4'/%3E%3C/svg%3E");
+}

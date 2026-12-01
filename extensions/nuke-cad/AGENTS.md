@@ -178,10 +178,9 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   a saved document from cache) in `onAfterAttach`; the empty-document card must never
   cover an active document. The same hook re-reveals Feature Tree + Model Outline, and
   New Document clears the old model/tokens before installing (no background restore).
-- The viewport context menu appends the neutral `cad.viewport` context-action group; existing
-  rows/separators stay fixed and missing commands are omitted. The document toolbar also renders the same
-  command-backed rows through the shared `NukeActionMenu`; it stays additive and keeps actions enabled so the
-  command's preflight owns missing-state warnings. See `nuke-core/docs/dev/context-actions.md`.
+- The viewport context menu appends the neutral `cad.viewport` context-action group. The same commands sit with CAD prompts in
+  one `NukeAskAiMenu` beside Search. Missing commands are omitted and command preflights own missing-state warnings.
+  See `nuke-core/docs/dev/context-actions.md`.
 - Document opens are generation-guarded: a slower file read, rebuild, or cached-fast-path
   parse is discarded after a newer `.nuke-cad` open, and the Drawing Sheet clears per-document
   linework/results via `CadDocumentStore.documentEpoch` before refreshing the new document.
@@ -213,9 +212,47 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   See `docs/dev/drawings-assemblies.md`.
 - Manifest materials (`meshSize`, `materialId`/`parentId` links, `materials` cards,
   `BodyDef.material` tags → `<stem>.regions.json`), gmsh/netgen mesh parity (imprinted
-  BREP, tetra10 remap), CalculiX FEM (`fem_service.py`, manifest-first cards),
-  OpenFOAM scaffolding + per-solid STL (`foam_service.py`), and the `job_service.py`
-  run-layer with `cancelJob` RPC. See `docs/dev/fem-mesh-foam.md`.
+  BREP, tetra10 remap), gmsh → XDMF volume+facet exports (meshio + `h5py` companions,
+  cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
+  (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
+  (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
+- Microstructure generator (`nuke.cad.generateMicrostructure`, `python/microstructure_service.py`): deterministic
+  scipy Voronoi + shapely grains, planar gmsh faces, STEP/tess/2D XDMF/regions/handoff. Volume `grain`=1/`grain_boundary`=2,
+  facets `left`=1/`right`=2, `Grid` names; scipy/shapely optional reference packages. See `docs/dev/microstructure.md`.
+- **Mesh for FESTIM** (`nuke.cad.meshForFestim`) shares `FestimMeshExportService` (`src/browser/mesh/`): the no-argument command opens
+  the options dialog (target/min/max size, element order 1/2, optional per-volume refinement in model units), builds FEM + XDMF,
+  reviews element/node/block/sideset counts and quality, writes `<stem>.festim-mesh.json`, and invokes FESTIM's neutral handoff command.
+  With an argument object `{ uri?, options?, saveDirty? }` the same command runs headless, returns `{ success, handoff?, manifestPath?,
+volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invokes FESTIM. Headless export requires a saved document
+  (or explicit saved script), refuses dirty state unless `saveDirty: true` saves it first, and resolves an explicit `uri` through the
+  CAD open handler. Quality is advisory (`minDihedralDeg < 10` or `maxAspectRatio > 50` warns; only zero elements blocks). See
+  `docs/dev/fem-mesh-foam.md`.
+- CAD AI context (`src/browser/capabilities/nuke-cad-ui-context-service.ts`): `NukeCadUiContextService` publishes the active
+  document (saved GUI path or script model; unsaved GUI documents omit the path), active tab/path, bounded selection (20),
+  build status, and solid/face/region counts; `NukeCadContextContribution` adds `activeExtension: 'nuke-cad'` and the neutral
+  fields only while a CAD widget is focused, mapping build status to `runState`. See `docs/dev/ai-capabilities.md`.
+- CAD prompt actions (`src/browser/capabilities/nuke-cad-prompt-actions.ts`): `askSelection`, `changeFeature`, `createFromTemplate`,
+  `meshForFestim`, and `createFestimCase` carry context preconditions and no capability/command target; `NukeCadAskAiService`
+  resolves only `nuke.cad.*` actions and executes `nuke.ai.askWithPrompt` with `{ prompt, displayText }`. The viewport Search
+  launcher shows the shared `NukeAskAiMenu` when nuke-ai is present. See `docs/dev/ai-capabilities.md`.
+- `nuke.cad.meshForFestim` is also a confirmed write capability (`src/browser/capabilities/nuke-cad-mesh-capabilities.ts`,
+  not undoable, never MCP) over the same `FestimMeshExportService`: it returns the handoff, manifest, XDMF paths, and warnings and
+  points to `nuke.festim.importCadMesh` without importing FESTIM. The flow stays two explicit steps (mesh, then confirmed import);
+  FESTIM's `nuke.festim.createProjectFromCad` may call the headless command and then save the scaffold, reporting both steps separately.
+- Internal `nuke.cad.selectRegions` (`NukeCadCommands.SELECT_REGIONS`, hidden from menus/palette) accepts
+  `{ selectors: string[]; uri?: string }`: opens a non-active URI through the CAD open handler, maps selectors through `selectorMap`
+  (a manifest surface may resolve through the parent volume its selector names), unions/dedupes solids, calls `setSelection`, reveals
+  the outline, and returns `{ success, selected }` or a clear `no active document` / `selector not found` /
+  `mapped solids unavailable` error. It selects bodies, never faces; a facet-only selector with no body mapping returns
+  `selector not found`, and it imports no physics extension.
+- Handoff tags are sorted 1-based block/sideset maps; the payload carries optional `warnings`, `quality`/`qualityReportPath`,
+  `regionMaterials`/`surfaceRoles`, and `interfaces` keyed by emitted tag names. FESTIM Studio turns them into name-only
+  materials bound to volumes and boundary/interface targets; it never invents Arrhenius values. The contract lives in nuke-core;
+  the command/menu row hides when FESTIM Studio (the receiving command) is absent. Export-time `regionMeshSizes` override
+  manifest `meshSize` without rewriting the sidecar; unmatched keys warn.
+- Named manifest surfaces become sidesets; `side` (`+x`…`-z`) binds a GUI body's outer planar faces. A surface with
+  `role: "interface"` + two `volumes` becomes a FESTIM `Interface` facet target, not a boundary; unresolved references warn
+  and skip. A surface-less model gets one `exterior` sideset, never mixed with named ones.
 - Tests: minimal profile (`pytest` + `numpy`, guarded heavies, forced-absence guards),
   `.coveragerc` ratchet over the nuke-cad logic modules with the OCC/gmsh/pymoab
   pipeline omitted, `@pytest.mark.e2e` env-gated suites, tokamak GUI-authored fixture
@@ -226,7 +263,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   plus 45/65-solid 4/6-module studies with simulation export blocked),
   `tests/e2e/test_w7x_shape_study.py` (50 native solids, no STEP),
   `tests/e2e/test_component_templates.py` / `_mechanical.py` / `_nuclear.py`
-  (fourteen templates, one solid each), and `tests/python/test_coil_sweep.py`.
+  (fourteen templates, one solid each), `tests/python/test_coil_sweep.py`, and
+  `tests/python/test_microstructure_service.py` (determinism, skipped grains, 2D XDMF).
   See `docs/dev/testing-e2e.md`.
 
 ## Work Guidance
@@ -235,6 +273,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - New source files carry the BSD-2-Clause header.
 - BOM panel empty state is one card; rows use the shared `Tooltip` and support Enter/Space selection. It is bound through
   `CadBomPanelWidget` + `nuke.cad.openBomPanel` (right area), the CAD Studio menu, and the Nuke Tools sidebar.
+- `NukeCadToolsContribution` owns shortcuts for the selected CAD surface in the Nuke Tools Launcher.
+  See `../nuke-core/docs/dev/tools-sidebar.md`.
 - Geometry scripts must define a top-level `model` variable holding a
   build123d Part/Compound, CadQuery Workplane (when installed), or OCP TopoDS_Shape.
 - Heavy Python imports must be guarded so modules stay importable in the
@@ -247,6 +287,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 ```bash
 npx lerna run build --scope nuke-cad
 npx vitest run extensions/nuke-cad/src/common/cad-feature-edit.test.ts \
+  extensions/nuke-cad/src/common/festim-mesh-handoff.test.ts \
+  extensions/nuke-cad/src/common/festim-mesh-quality.test.ts \
   extensions/nuke-cad/src/common/cad-topology-edit.test.ts \
   extensions/nuke-cad/src/common/topology-impact.test.ts \
   extensions/nuke-cad/src/common/cad-assembly-edit.test.ts \

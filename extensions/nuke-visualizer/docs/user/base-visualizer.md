@@ -6,19 +6,26 @@ The Base Visualizer renders 3D geometry and scientific datasets with **native in
 
 ## Supported File Formats
 
-| Format           | Extension                                                | Notes                                                 |
-| ---------------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| VTK legacy       | `.vtk`                                                   | Structured and unstructured grids                     |
-| VTK XML          | `.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`, `.pvtu`, `.pvtp` | Parallel and serial XML formats, including image data |
-| DAGMC            | `.h5m`                                                   | Nuclear CAD geometry; auto-converted to VTK           |
-| DAGMC multiblock | `.vtm`                                                   | Converted volume manifest; opens in the DAGMC viewer  |
-| STEP             | `.step`, `.stp`                                          | CAD exchange format; auto-converted to VTK            |
-| BREP             | `.brep`                                                  | OpenCASCADE native; auto-converted to VTK             |
-| Gmsh mesh        | `.msh`                                                   | Imported as-is; auto-converted to ASCII VTK           |
-| STL              | `.stl`                                                   | Stereolithography meshes                              |
-| PLY              | `.ply`                                                   | Polygon file format                                   |
-| OBJ              | `.obj`                                                   | Wavefront OBJ                                         |
-| ExodusII         | `.e`, `.exo*`                                            | Time series; opens in the time-slider viewer          |
+| Format              | Extension                                                | Notes                                                                     |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| VTK legacy          | `.vtk`                                                   | Structured and unstructured grids                                         |
+| VTK XML             | `.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`, `.pvtu`, `.pvtp` | Parallel and serial XML formats, including image data                     |
+| DAGMC               | `.h5m`                                                   | Nuclear CAD geometry; auto-converted to VTK                               |
+| DAGMC multiblock    | `.vtm`                                                   | Converted volume manifest; opens in the DAGMC viewer                      |
+| STEP                | `.step`, `.stp`                                          | CAD exchange format; auto-converted to VTK                                |
+| BREP                | `.brep`                                                  | OpenCASCADE native; auto-converted to VTK                                 |
+| Gmsh mesh           | `.msh`                                                   | Imported as-is; auto-converted to ASCII VTK                               |
+| STL                 | `.stl`                                                   | Stereolithography meshes                                                  |
+| PLY                 | `.ply`                                                   | Polygon file format                                                       |
+| OBJ                 | `.obj`                                                   | Wavefront OBJ                                                             |
+| ExodusII            | `.e`, `.exo*`                                            | Time series; opens in the time-slider viewer                              |
+| XDMF field export   | `.xdmf`, `.xmf`                                          | Mesh + field data with an HDF5 companion; auto-converted to VTK           |
+| VTKHDF field export | `.vtkhdf`                                                | Multi-block field export (one block per subdomain); auto-converted to VTK |
+| VTX field export    | `.bp`                                                    | ADIOS2 field export directory; auto-converted to VTK                      |
+
+Temporal field exports additionally offer **Playback** in the field viewer
+header, and every field export offers **Probe**; see
+[XDMF, VTKHDF, and VTX Field Exports](#xdmf-vtkhdf-and-vtx-field-exports).
 
 > **Priority:** `.h5m` files open with the highest priority. If a statepoint exists in the same folder, NukeIDE may offer to overlay tally results instead.
 >
@@ -35,7 +42,7 @@ Click any supported file in the workspace Explorer. A new **Visualizer** tab ope
 ### From the Menu
 
 1. Go to `Tools → Visualizer → Open Visualizer`.
-2. Use the **Browse Files** button in the empty state to pick a file.
+2. Choose **Browse files** to pick a file. Expand **Supported file formats** to see the extensions you can open here.
 
 ### Multiple Files
 
@@ -245,7 +252,10 @@ Find Data card:
 
 Probe state is view-only and cleared when the dataset reloads. `vtk` must be
 installed in the active Python environment for line profiles; point probing is
-client-side.
+client-side. For full-resolution values across **every exported time** on a
+field file, use the header **Field probe** described under
+[Field probes](#field-probes) instead; the bottom-bar Probe samples the
+currently displayed dataset.
 
 ### Mesh quality
 
@@ -314,7 +324,9 @@ labeled, clickable **ViewCube**, and a faint XZ grid for scale and
 orientation, plus an instant per-step array switch (no reload), with the same
 Color by / Map / legend / background controls as the other viewers and the
 step in the Viewer Settings Playback section. Extraction needs `netCDF4` (or
-`meshio` for the single-step fallback) in the Python environment.
+`meshio` for the single-step fallback) in the Python environment. XDMF,
+VTKHDF, and VTX field exports use the same viewer through **Playback** in the
+field viewer header; see below.
 
 ### Animation Export
 
@@ -379,6 +391,71 @@ conda install -c conda-forge gmsh
 
 ---
 
+## XDMF, VTKHDF, and VTX Field Exports
+
+Opening a `.xdmf`, `.xmf`, `.vtkhdf`, or `.bp` file opens the native VTK viewer
+after a headless conversion (`base.convert-xdmf`, cached). Species scalars keep
+their field names, so **Color by → Point: `\<species\>`** colors by
+concentration directly; the viewer selects the first point (or cell) array and
+opens the **Viewer Settings** sidebar on load. The sidebar shows a loading state
+while the field is prepared and switches to the display controls once the
+dataset lands. Temporal files render the latest step in this full-resolution
+viewer (the viewer shows that step’s values, with the step times reported in
+the conversion log). When the file carries more than one exported time, the
+field viewer header also shows **Playback** (**Time series**): it
+opens the shared time-series viewer with every step sorted by simulation
+time, the same first/prev/slider/next/last controls, species color-by, and
+WebM animation export as the Exodus viewer. Playback uses the decimated series
+payload, so keep the native latest-step viewer open for clip/slice work and
+full-resolution values. Static files never show the action; if the series
+probe fails, the native viewer stays open and the header names the reason.
+
+### Field probes
+
+The field viewer header shows **Field probe** whenever a dataset is open. It
+samples the **full-resolution** point arrays (not the decimated playback
+series) and keeps those values across every exported time. This is separate
+from the bottom-bar **Probe**, which samples the currently displayed dataset
+interactively:
+
+- **Point** enters X/Y/Z; **Line** enters start and end as `x, y, z` plus a
+  sample count (2–256, default 20). Pick one array or **All point arrays**.
+- Each point resolves to its nearest mesh node once and keeps that node for
+  every step, so a line is a grid of nearest-node samples, not an interpolated
+  profile. The results table lists one row per point and one column per
+  exported time; long series switch to a step selector, and the tabs above the
+  table switch arrays when more than one was probed.
+- **Export CSV** writes `probe_<file>.csv` with point coordinates, time,
+  array, and value; **Clear** drops the result and **Cancel** closes the
+  dialog. Probe errors stay inside the dialog and never replace the 3D view.
+- Cell-centered arrays are skipped with a note (this probe samples nodes),
+  multi-component arrays probe their first component, and VTX (`*.bp`) files
+  report their single latest step instead of inventing times.
+
+![Field probe dialog sampling a temporal XDMF node with values across the exported times](images/field-probe.png)
+
+Probing needs the same **meshio** or **h5py** (XDMF/VTKHDF) or ADIOS2-capable
+**vtk** (VTX) environment as the conversion below.
+
+VTKHDF multi-block files merge their subdomains into one grid. DOLFINx- and
+FESTIM-written multi-grid XDMF files (a geometry grid plus a temporal
+collection) are read through the manual fallback instead of being rejected by
+meshio. This path needs **meshio** or **h5py** (XDMF/VTKHDF) or an
+ADIOS2-capable **vtk** (VTX), plus **vtk** for the VTK write, in the active
+Python environment:
+
+```bash
+conda install -c conda-forge meshio h5py vtk
+# VTX (.bp) files additionally need a VTK build with the ADIOS2 VTX reader.
+```
+
+Checkpoint files (`.bp`/`.h5` restart inputs) are not visualization formats:
+`.h5` checkpoints are refused by the converter with the restart-input
+explanation, and VTX checkpoints share the `.bp` suffix — use them through the
+checkpoint restart path, not the viewer.
+
+---
+
 ## DAGMC Specifics
 
 ### Auto-Conversion
@@ -408,6 +485,9 @@ appears after a statepoint is loaded. The same rows remain in the NukeAI
 sidebar. Rows stay enabled: if no DAGMC viewer or statepoint is available, the
 command's existing preflight warning explains what to open first and no chat
 starts.
+
+For a reviewed sequence of color-by, camera, clip, probe, compare, or capture
+steps, see [AI Context and View Recipes](ai-and-recipes.md).
 
 ### Color by Material, Volume, and Group
 
@@ -486,6 +566,9 @@ python server.py base.mesh-quality --file model.vtk --output quality.vtu --metri
 python server.py base.export --file model.vtk --format csv --output model.csv
 python server.py base.probe --file model.vti --array cell:flux --path "0.5,0.5,0.5;3.5,0.5,0.5" --samples 100
 python server.py base.convert-gmsh --file mesh.msh
+python server.py base.convert-xdmf --file fields.xdmf
+python server.py base.xdmf-series --file fields.xdmf --max-steps 50 --max-points 5000
+python server.py base.xdmf-probe --file fields.xdmf --points "[[0.5,0.5,0.5],[1,0,0]]" --arrays H,T
 ```
 
 - `base.describe` returns min/Q1/median/Q3/max/mean/std/count for one point or
@@ -502,6 +585,18 @@ python server.py base.convert-gmsh --file mesh.msh
   polyline (`--samples N`); it returns values plus a `dataRange`.
 - `base.convert-gmsh` imports an existing Gmsh `.msh` mesh and writes ASCII
   VTK without remeshing; the result path and node/element counts are JSON.
+- `base.convert-xdmf` converts an XDMF/VTKHDF/VTX field export to legacy
+  ASCII VTK (latest step); the result path, format, blocks, species scalars,
+  and step times are JSON.
+- `base.xdmf-series` extracts the same field export as a time series (all
+  steps by default, sorted by simulation time); `--max-steps` and
+  `--max-points` bound the payload. The JSON matches the Exodus series shape
+  the time-slider viewer consumes.
+- `base.xdmf-probe` samples full-resolution point-data arrays at `--points`
+  (a JSON array of up to 256 `[x, y, z]` triples) for every step; `--arrays`
+  narrows the selection. Each point reads its nearest mesh node, the payload
+  reports `findings` (skipped cell arrays, VTX latest-step limitation), and
+  step values stay `null` when a sample is missing or non-finite.
 
 All print one JSON object and exit non-zero with `{"error": …}` on bad input;
 heavy VTK imports are lazy, so the commands fail cleanly when `vtk` is not

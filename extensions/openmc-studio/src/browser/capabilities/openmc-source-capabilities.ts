@@ -958,7 +958,7 @@ export class OpenMCSourceCapabilities implements NukeCapabilityContribution {
      * still the snapshot the preview was built from, then register a session
      * undo that restores the previous list.
      */
-    protected async applySourceChange(input: unknown): Promise<NukeCapabilityResult> {
+    public async applySourceChange(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };

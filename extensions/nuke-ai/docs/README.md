@@ -12,6 +12,10 @@ The AI chat and capability tools become useful as domain extensions publish capa
 
 → Read [**NukeAI Actions**](user/actions.md) for the dedicated agent, the context-aware sidebar and domain-menu actions, and the `#nukeContext` chip.
 
+→ Read [**AI Workflows**](../../../docs/ai-workflows.md) for the shared Ask AI, grouped review, confirmation, undo, docs-help, and MCP boundaries across CAD, OpenMC, FESTIM, the visualizer, and the docs widget.
+
+→ Read [**Documentation Help**](../../nuke-docs/docs/user/docs-help.md) for docs-aware chat answers and page citations.
+
 → Read [**Nuke Diagnostics**](user/diagnostics.md) for the read-only diagnostics agent and the CAD, OpenMC project/run, and statepoint diagnostic actions.
 
 → Read [**Safe Edits**](user/safe-edits.md) for previewing settings, material, tally, CSG, DAGMC, and CAD feature diffs, applying them with confirmation, and undoing them in-session.
@@ -44,6 +48,10 @@ rotation, privacy rules, and the undo persistence decision.
 
 → Read [**Adding a Capability**](dev/adding-a-capability.md) to make a domain action available to the AI chat.
 
+→ Read [**No-Model Evals**](dev/evals.md) for the deterministic harness, its fakes, and the rule that CI never calls a provider.
+
+→ Read [**Optionality and Security Matrix**](dev/optionality-matrix.md) for the optional-build rows, static import scans, and the MCP read-only boundary.
+
 → Read [**Integrating a New Domain Extension**](dev/domain-extension-integration.md) for the end-to-end contract, catalog, context, UI, and verification checklist.
 
 → Read [**CAD Authoring Design**](dev/cad-authoring-design.md) for the shipped eight-slice authoring contract, its
@@ -69,7 +77,7 @@ threat model, and the security boundaries that remain out of scope.
 | Local audit        | Local metrics and applied-edit journals under `.nuke-ide/ai`; nothing is uploaded                                                                                                                                                                                                              |
 | Refresh            | Rebuilds the tool set when capabilities or ambient context change                                                                                                                                                                                                                              |
 | Skills             | Ships domain guidance as plugin-tier `SKILL.md` slash commands                                                                                                                                                                                                                                 |
-| Context            | `#nukeContext` carries the active CAD document, OpenMC project, dataset, and roots                                                                                                                                                                                                             |
+| Context            | `#nukeContext` carries the active domain surface (extension, document, tab, path, selection, run state, validation) plus legacy paths and roots                                                                                                                                                |
 | Resources          | Read-only `nuke://` summaries backed by the capability registry                                                                                                                                                                                                                                |
 | External MCP       | Opt-in, token-protected, loopback-only read-only endpoint on the external API                                                                                                                                                                                                                  |
 | Transport          | In-process for the chat; external MCP is a separate opt-in surface                                                                                                                                                                                                                             |

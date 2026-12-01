@@ -54,7 +54,9 @@ import {
     CadBoundingBox,
     SandboxedScriptBuildRequest,
     SandboxedScriptBuildResult,
-    ScriptSandboxStatus
+    ScriptSandboxStatus,
+    MicrostructureGenerateRequest,
+    MicrostructureGenerateResult
 } from '../common/nuke-cad-protocol';
 import { DrawingBuildRequest, DrawingBuildResult } from '../common/cad-drawing';
 import { NukeCadPreferences } from './nuke-cad-preferences';
@@ -94,6 +96,10 @@ export class NukeCadFrontendService implements NukeCadBackendService {
 
     getScriptSandboxStatus(): Promise<ScriptSandboxStatus> {
         return this.proxy.getScriptSandboxStatus();
+    }
+
+    generateMicrostructure(request: MicrostructureGenerateRequest): Promise<MicrostructureGenerateResult> {
+        return this.proxy.generateMicrostructure(request);
     }
 
     buildSandboxedScript(request: SandboxedScriptBuildRequest): Promise<SandboxedScriptBuildResult> {

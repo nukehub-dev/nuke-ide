@@ -161,6 +161,19 @@ export interface ProbeLineResult {
     readonly dataRange?: readonly [number, number];
 }
 
+/**
+ * Bounded probe state for ambient visualizer context.
+ *
+ * Counts, the newest sample's array/value, and the line-profile value span
+ * only. No sample positions, tuples, or full series cross the context
+ * boundary; panels keep their own arrays.
+ */
+export interface ProbeSummary {
+    readonly pointCount: number;
+    readonly lastPoint?: { readonly array?: string; readonly value?: number };
+    readonly line?: { readonly array: string; readonly samples: number; readonly min?: number; readonly max?: number };
+}
+
 // ============================================================================
 // Tuple resolution
 // ============================================================================
@@ -485,5 +498,52 @@ export function defaultProbeEndpoints(
     return {
         start: [bounds.min[0], midY, midZ],
         end: [bounds.max[0], midY, midZ]
+    };
+}
+
+/**
+ * Summarize probe viewport state for context consumers.
+ *
+ * `samples` is the newest-first point history; `line` is the latest finished
+ * line profile. Empty state yields `undefined` so callers omit the field
+ * instead of publishing zeroes that look like a completed sample.
+ */
+export function summarizeProbeState(samples: readonly ProbeSample[], line: ProbeLineResult | undefined): ProbeSummary | undefined {
+    const pointCount = Math.min(samples.length, PROBE_SAMPLE_ROW_CAP);
+    if (pointCount === 0 && line === undefined) {
+        return undefined;
+    }
+    const newest = samples[0];
+    const newestValue = newest && typeof newest.value === 'number' && Number.isFinite(newest.value) ? newest.value : undefined;
+    const newestArray = newest !== undefined && typeof newest.array === 'string' && newest.array.length > 0 ? newest.array : undefined;
+    const lastPoint =
+        newestArray === undefined && newestValue === undefined
+            ? undefined
+            : {
+                  array: newestArray,
+                  value: newestValue
+              };
+    let lineSummary: ProbeSummary['line'];
+    if (line !== undefined) {
+        let min: number | undefined;
+        let max: number | undefined;
+        for (const point of line.series) {
+            if (!point.valid || typeof point.value !== 'number' || !Number.isFinite(point.value)) {
+                continue;
+            }
+            min = min === undefined || point.value < min ? point.value : min;
+            max = max === undefined || point.value > max ? point.value : max;
+        }
+        lineSummary = {
+            array: line.array,
+            samples: Math.min(line.series.length, PROBE_MAX_SAMPLES),
+            min,
+            max
+        };
+    }
+    return {
+        pointCount,
+        lastPoint,
+        line: lineSummary
     };
 }

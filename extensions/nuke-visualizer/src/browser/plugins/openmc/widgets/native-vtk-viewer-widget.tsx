@@ -130,12 +130,14 @@ import {
     probeSamplesToCsv,
     resolveProbeTuple,
     sampleProbeValue,
+    summarizeProbeState,
     type ProbeArray,
     type ProbeAssociation,
     type ProbeHit,
     type ProbeLinePoint,
     type ProbeLineResult,
     type ProbeSample,
+    type ProbeSummary,
     type ProbeTopology
 } from '../../../viewer-core/probe-model';
 import { buildSelectionOverlay } from '../../../viewer-core/selection-overlay';
@@ -1222,6 +1224,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             widgetId: this.id,
             title: this.title.label,
             hasDataset: this.model !== undefined,
+            isLoading: this.isLoading,
             colorBy: { value: this.colorBy, options: this.colorByOptions() },
             colormap: {
                 value: this.colormap,
@@ -1702,6 +1705,18 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     // ride the existing headless `base.probe` seam. Every bit of this state
     // is viewport-transient (reset on rebuild, never documents).
     // ------------------------------------------------------------------
+
+    /** Open the probe tool for a recipe step; an already-open dialog stays open. */
+    openProbeTool(): void {
+        if (!this.probeDialogOpen) {
+            this.toggleProbe();
+        }
+    }
+
+    /** Bounded probe state for ambient visualizer context (counts and statistics only). */
+    getProbeSummary(): ProbeSummary | undefined {
+        return summarizeProbeState(this.probeSamples, this.probeProfileResult);
+    }
 
     /** Open/close the probe dialog from the nav trigger; closing disarms picking. */
     private toggleProbe(): void {

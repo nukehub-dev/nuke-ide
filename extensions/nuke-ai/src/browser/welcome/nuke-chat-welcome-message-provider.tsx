@@ -31,6 +31,8 @@ import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { codicon, CommonCommands, LocalizedMarkdown, MarkdownRenderer } from '@theia/core/lib/browser';
 import { CommandRegistry, DisposableCollection, Emitter, Event, PreferenceScope } from '@theia/core';
+import { ColorApplicationContribution } from '@theia/core/lib/browser/color-application-contribution';
+import { SecondaryWindowHandler } from '@theia/core/lib/browser/secondary-window-handler';
 import { AgentService, FrontendLanguageModelRegistry } from '@theia/ai-core/lib/common';
 import { PreferenceService } from '@theia/core/lib/common';
 import { ILogger } from '@theia/core/lib/common/logger';
@@ -40,7 +42,7 @@ import { OPEN_AI_CONFIG_VIEW } from '@theia/ai-ide/lib/browser/ai-configuration/
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { NUKE_CHAT_AGENT_ID } from '../agent/nuke-chat-agent';
 import { WelcomeQuickActions } from './welcome-quick-actions';
-import { NukeAiBot } from './nuke-ai-bot';
+import { NukeAiWelcomeMark } from './nuke-ai-welcome-mark';
 import { mergeRecommendedAgents, NUKE_RECOMMENDED_AGENTS } from './nuke-agent-recommendations';
 import './nuke-chat-welcome.css';
 
@@ -69,6 +71,12 @@ export class NukeChatWelcomeMessageProvider implements ChatWelcomeMessageProvide
     @inject(AgentService)
     protected agentService: AgentService;
 
+    @inject(ColorApplicationContribution)
+    protected readonly colors: ColorApplicationContribution;
+
+    @inject(SecondaryWindowHandler)
+    protected readonly secondaryWindows: SecondaryWindowHandler;
+
     @inject(ILogger)
     protected readonly logger: ILogger;
 
@@ -79,6 +87,7 @@ export class NukeChatWelcomeMessageProvider implements ChatWelcomeMessageProvide
     protected modelConfig: { hasModels: boolean; errorMessages: string[] } | undefined;
 
     protected readonly onStateChangedEmitter = new Emitter<void>();
+    protected onWindowChanged: Event<void>;
 
     get onStateChanged(): Event<void> {
         return this.onStateChangedEmitter.event;
@@ -86,6 +95,10 @@ export class NukeChatWelcomeMessageProvider implements ChatWelcomeMessageProvide
 
     @postConstruct()
     protected init(): void {
+        this.onWindowChanged = Event.map(
+            Event.any(this.secondaryWindows.onDidAddWidget, this.secondaryWindows.onDidRemoveWidget),
+            () => undefined
+        );
         this.refreshLanguageModelStatus();
         this.toDispose.push(
             this.languageModelRegistry.onChange(() => {
@@ -194,9 +207,7 @@ export class NukeChatWelcomeMessageProvider implements ChatWelcomeMessageProvide
     protected renderWelcomeScreen(): React.ReactNode {
         return (
             <div className={'theia-WelcomeMessage theia-WelcomeMessage-Main'} key="normal-welcome" data-provider="nuke">
-                <div className="nuke-welcome-logo-frame">
-                    <NukeAiBot className="nuke-ai-bot-welcome" />
-                </div>
+                <NukeAiWelcomeMark onColorsChanged={this.colors.onDidChange} onWindowChanged={this.onWindowChanged} />
                 <LocalizedMarkdown
                     localizationKey="theia/ai/ide/chatWelcomeMessage"
                     defaultMarkdown={`
@@ -215,6 +226,7 @@ Attach context with *#{3}*, *#{4}*, *#{5}*, or the attach button.
                 <WelcomeQuickActions
                     hasReadyModel={this._hasReadyModels}
                     modelSettingsCommandId={OPEN_AI_CONFIG_VIEW.id}
+                    isCommandAvailable={(commandId) => this.commandRegistry.getCommand(commandId) !== undefined}
                     onRun={(commandId) => void this.runWelcomeCommand(commandId)}
                 />
             </div>
@@ -287,9 +299,7 @@ This typically happens in custom IDE distributions where NukeAI language model p
 
         return (
             <div className={'theia-WelcomeMessage theia-WelcomeMessage-Main nuke-welcome-configuration'} key="setup-state">
-                <div className="nuke-welcome-logo-frame">
-                    <NukeAiBot className="nuke-ai-bot-welcome" />
-                </div>
+                <NukeAiWelcomeMark onColorsChanged={this.colors.onDidChange} onWindowChanged={this.onWindowChanged} />
                 <LocalizedMarkdown
                     key="configure-provider-hasmodels"
                     localizationKey="theia/ai/ide/configureProvider"
@@ -342,6 +352,7 @@ Some agents (e.g. Claude Code) work without a provider.
                 <WelcomeQuickActions
                     hasReadyModel={this._hasReadyModels}
                     modelSettingsCommandId={OPEN_AI_CONFIG_VIEW.id}
+                    isCommandAvailable={(commandId) => this.commandRegistry.getCommand(commandId) !== undefined}
                     onRun={(commandId) => void this.runWelcomeCommand(commandId)}
                 />
             </div>
@@ -357,9 +368,7 @@ Some agents (e.g. Claude Code) work without a provider.
 
         return (
             <div className={'theia-WelcomeMessage theia-WelcomeMessage-Main theia-WelcomeMessage-AgentSelection'} key="agent-selection">
-                <div className="nuke-welcome-logo-frame">
-                    <NukeAiBot className="nuke-ai-bot-welcome" />
-                </div>
+                <NukeAiWelcomeMark onColorsChanged={this.colors.onDidChange} onWindowChanged={this.onWindowChanged} />
                 <LocalizedMarkdown
                     localizationKey="theia/ai/ide/selectDefaultAgent"
                     defaultMarkdown={`
@@ -414,9 +423,7 @@ Choose the agent to use by default. You can always override this by mentioning *
 
         return (
             <div className={'theia-WelcomeMessage theia-WelcomeMessage-Main theia-WelcomeMessage-Disabled'} key="disabled-message">
-                <div className="nuke-welcome-logo-frame">
-                    <NukeAiBot className="nuke-ai-bot-welcome" />
-                </div>
+                <NukeAiWelcomeMark onColorsChanged={this.colors.onDidChange} onWindowChanged={this.onWindowChanged} />
                 <div className="theia-WelcomeMessage-Content">
                     <h2>{nls.localize('theia/ai/ide/chatDisabledMessage/title', 'AI Features are Disabled')}</h2>
                 </div>

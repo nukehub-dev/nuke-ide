@@ -299,6 +299,8 @@ export interface ViewerSettingsSnapshot {
     readonly widgetId: string;
     readonly title: string;
     readonly hasDataset: boolean;
+    /** True while the viewer is still reading/converting its file. */
+    readonly isLoading?: boolean;
     /**
      * Optional short status note under the panel header for modes that
      * change how every control is interpreted (e.g. DAGMC `Color by
@@ -433,6 +435,7 @@ export const VIEWER_SETTINGS_WIDGET_IDS: readonly string[] = [
     'tally-native-viewer-widget',
     'dagmc-viewer-widget',
     'geometry-native-viewer-widget',
+    'xdmf-viewer-widget',
     'exodus-time-slider-widget',
     'nuke-visualizer.widget'
 ];

@@ -1,0 +1,195 @@
+/* ============================================================================
+   Shared "Ask AI" button and grouped menu
+   ============================================================================
+   Host-neutral controls for declarative prompt actions. Colors come from
+   Theia tokens; the popup uses the shared widget surface. Hosts resolve the
+   actions, so an exclusion build renders no control at all. */
+
+.nuke-ask-ai-button,
+.nuke-ask-ai-menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    margin-left: 0;
+    padding: 5px 10px;
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.nuke-ask-ai-button:focus-visible,
+.nuke-ask-ai-menu-trigger:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.nuke-ask-ai-button-icon,
+.nuke-ask-ai-menu-trigger-icon-only {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
+}
+
+.nuke-ask-ai-icon {
+    flex: 0 0 auto;
+    font-size: 14px;
+}
+
+.nuke-ask-ai-label,
+.nuke-ask-ai-menu-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nuke-ask-ai-menu {
+    position: relative;
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.nuke-ask-ai-menu-popup {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    min-width: 220px;
+    max-width: min(360px, calc(100vw - 24px));
+    max-height: min(420px, calc(100vh - 24px));
+    padding: 4px;
+    overflow-y: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    box-shadow: var(--nuke-shadow-lg);
+}
+
+.nuke-ask-ai-menu-group {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.nuke-ask-ai-menu-popup-top {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+
+.nuke-ask-ai-menu-popup-start {
+    right: auto;
+    left: 0;
+}
+
+.nuke-ask-ai-menu-group + .nuke-ask-ai-menu-group {
+    margin-top: 2px;
+    padding-top: 3px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.nuke-ask-ai-menu-group-label {
+    padding: 4px 10px 2px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.nuke-ask-ai-menu-item {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.nuke-ask-ai-menu-item:hover,
+.nuke-ask-ai-menu-item:focus-visible {
+    background: var(--theia-list-hoverBackground);
+}
+
+.nuke-ask-ai-menu-item:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.nuke-ask-ai-menu-item.is-disabled {
+    cursor: default;
+    opacity: 0.62;
+}
+
+.nuke-ask-ai-menu-item.is-disabled:hover,
+.nuke-ask-ai-menu-item.is-disabled:focus-visible {
+    background: transparent;
+}
+
+.nuke-ask-ai-menu-item-icon {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    font-size: 14px;
+}
+
+.nuke-ask-ai-menu-item-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.nuke-ask-ai-menu-item-label {
+    font-size: var(--theia-ui-font-size1);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.nuke-ask-ai-menu-item-description,
+.nuke-ask-ai-menu-item-disabled-reason {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+/* Container-query collapse: narrow host toolbars keep the assistant icon and
+   accessible name while hiding the caption. */
+@container (max-width: 560px) {
+    .nuke-ask-ai-label,
+    .nuke-ask-ai-menu-label {
+        display: none;
+    }
+
+    .nuke-ask-ai-button,
+    .nuke-ask-ai-menu-trigger {
+        width: 28px;
+        min-width: 28px;
+        padding: 0 6px;
+    }
+}
+
+.nuke-ask-ai-menu-trigger.nuke-ask-ai-menu-trigger-with-chevron {
+    width: auto;
+    padding-inline: 6px;
+}
+
+.nuke-ask-ai-menu-chevron {
+    flex-shrink: 0;
+    font-size: 12px;
+}

@@ -38,10 +38,14 @@ import {
     VisualizerClient,
     DagmcModelInfo,
     ExodusSeries,
+    FieldProbePoint,
+    FieldProbeResult,
+    FieldSeries,
     BASE_VISUALIZER_REQUIREMENTS,
     EXODUS_REQUIREMENTS,
     GMSH_REQUIREMENTS,
-    STEP_REQUIREMENTS
+    STEP_REQUIREMENTS,
+    XDMF_REQUIREMENTS
 } from '../common/base-visualizer-protocol';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface } from 'nuke-core/lib/common';
 import { PythonCommandHelper } from './services/python-command-helper';
@@ -50,9 +54,9 @@ import { PythonCommandHelper } from './services/python-command-helper';
  * Node.js backend implementation of the base visualizer RPC service.
  *
  * Runs headless `server.py` conversion/info commands (DAGMC/STEP to VTK,
- * DAGMC model info, Exodus series) and manages visualization server
- * lifecycle. All viewers render natively in the frontend (three.js) —
- * no trame/ParaView server is spawned here.
+ * DAGMC model info, Exodus and XDMF/VTKHDF/VTX series) and manages
+ * visualization server lifecycle. All viewers render natively in the
+ * frontend (three.js) — no trame/ParaView server is spawned here.
  *
  * @see src/common/base-visualizer-protocol.ts for the RPC interface
  * @see src/browser/visualizer-widget.tsx for the frontend consumer
@@ -343,6 +347,54 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         throw new Error(`Gmsh conversion completed but could not find output VTK file: ${vtkPath}`);
     }
 
+    /**
+     * Convert an XDMF/VTKHDF/VTX field export to legacy ASCII VTK for the
+     * native viewer. Mirrors {@link convertGmsh}: detect a Python with the
+     * XDMF requirements, run `base.convert-xdmf`, and return the verified
+     * converted file path.
+     */
+    async convertXdmf(filePath: string): Promise<string> {
+        this.log(`Starting XDMF conversion: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+
+        // XDMF reads need meshio/h5py (or vtk for VTX) plus vtk for the write
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[XDMF Converter] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.convert-xdmf', '--file', filePath];
+
+        this.log(`[XDMF Converter] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
+        if (execResult.status !== 0) {
+            const errorOutput = (execResult.stdout || '') + (execResult.stderr || '');
+            this.errorLog(`[XDMF Converter] FAILED with status ${execResult.status}. Output: ${errorOutput}`);
+            throw new Error(errorOutput || `XDMF conversion failed with status ${execResult.status}`);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as {
+            vtk_path: string;
+            from_cache: boolean;
+            num_nodes?: number;
+            num_elements?: number;
+            error?: string;
+        };
+
+        if (result.error) {
+            this.errorLog(`[XDMF Converter] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        const vtkPath = result.vtk_path;
+        if (vtkPath && fs.existsSync(vtkPath)) {
+            this.log(`[XDMF Converter] Success: ${vtkPath}`);
+            return vtkPath;
+        }
+
+        throw new Error(`XDMF conversion completed but could not find output VTK file: ${vtkPath}`);
+    }
+
     async getDagmcInfo(filePath: string): Promise<DagmcModelInfo> {
         this.log(`Getting DAGMC info: ${filePath}`);
 
@@ -413,7 +465,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         if (execResult.status !== 0) {
             // Base-plugin commands report errors as a single JSON object on
             // stderr (never a traceback); surface that message when present.
-            const message = this.exodusErrorMessage(execResult.stdout, execResult.stderr, execResult.status);
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Exodus');
             this.errorLog(`[Exodus Series] FAILED with status ${execResult.status}. Output: ${message}`);
             throw new Error(message);
         }
@@ -429,11 +481,89 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
     }
 
     /**
-     * Best-effort error text for a failed `base.exodus-series` run: the
-     * stderr JSON payload's `error` when the command honored the base-plugin
-     * contract, else the combined output, else a bare status line.
+     * Extract an XDMF/VTKHDF/VTX field-export time series to headless JSON.
+     * Mirrors {@link getExodusSeries}: detect a Python with the XDMF
+     * requirements, run `base.xdmf-series`, and return the shared payload.
      */
-    private exodusErrorMessage(stdout: string, stderr: string, status: number | null): string {
+    async getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries> {
+        this.log(`Extracting field series: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[Field Series] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.xdmf-series', '--file', filePath];
+        if (maxSteps !== undefined) {
+            args.push('--max-steps', String(maxSteps));
+        }
+        if (maxPoints !== undefined) {
+            args.push('--max-points', String(maxPoints));
+        }
+        this.log(`[Field Series] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
+        if (execResult.status !== 0) {
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field');
+            this.errorLog(`[Field Series] FAILED with status ${execResult.status}. Output: ${message}`);
+            throw new Error(message);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as FieldSeries & { error?: string };
+
+        if (result.error) {
+            this.errorLog(`[Field Series] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        return result;
+    }
+
+    /**
+     * Probe full-resolution point-data arrays at explicit 3D points across
+     * every exported time. Mirrors {@link getFieldSeries}: same Python
+     * detection/requirements and stdout-first JSON contract, but the command
+     * samples the full-resolution arrays instead of the decimated playback
+     * series.
+     */
+    async getFieldProbe(filePath: string, points: FieldProbePoint[], arrays?: string[]): Promise<FieldProbeResult> {
+        this.log(`Probing field values: ${filePath}`);
+
+        const serverScript = this.pythonHelper.findScript('server.py');
+        const pythonInfo = await this.pythonHelper.detectPython(XDMF_REQUIREMENTS);
+        this.log(`[Field Probe] Using Python: ${pythonInfo.command}`);
+
+        const args = ['base.xdmf-probe', '--file', filePath, '--points', JSON.stringify(points)];
+        if (arrays !== undefined && arrays.length > 0) {
+            args.push('--arrays', arrays.join(','));
+        }
+        this.log(`[Field Probe] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
+
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, {
+            requirements: XDMF_REQUIREMENTS,
+            maxBuffer: 64 * 1024 * 1024
+        });
+        if (execResult.status !== 0) {
+            const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field probe');
+            this.errorLog(`[Field Probe] FAILED with status ${execResult.status}. Output: ${message}`);
+            throw new Error(message);
+        }
+
+        const result = this.parseJsonFromMixedOutput(execResult.stdout) as FieldProbeResult & { error?: string };
+
+        if (result.error) {
+            this.errorLog(`[Field Probe] FAILED: ${result.error}`);
+            throw new Error(result.error);
+        }
+
+        return result;
+    }
+
+    /**
+     * Best-effort error text for a failed headless command: the stderr JSON
+     * payload's `error` when the command honored the base-plugin contract,
+     * else the combined output, else a bare status line.
+     */
+    private commandErrorMessage(stdout: string, stderr: string, status: number | null, label: string): string {
         for (const output of [stderr, stdout]) {
             try {
                 const payload = this.parseJsonFromMixedOutput(output) as { error?: unknown };
@@ -445,7 +575,7 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
             }
         }
         const combined = `${stdout || ''}${stderr || ''}`.trim();
-        return combined || `Exodus series extraction failed with status ${status}`;
+        return combined || `${label} extraction failed with status ${status}`;
     }
 
     async checkEnvironment(config?: PythonConfig): Promise<EnvironmentInfo> {

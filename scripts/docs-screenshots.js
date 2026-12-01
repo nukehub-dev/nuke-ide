@@ -13,6 +13,11 @@
  *   yarn docs:screenshots
  *   yarn docs:screenshots --skip-build
  *   NUKE_DOCS_SCREENSHOTS_SKIP_BUILD=1 yarn docs:screenshots
+ *   NUKE_DOCS_SCREENSHOTS_FILTER="FESTIM Studio" yarn docs:screenshots --skip-build
+ *
+ * A full run re-captures every declared image. Prefer the filter (and the
+ * capture spec's `NUKE_DOCS_SCREENSHOTS_ONLY`) when only one surface changed;
+ * CI runs the manifest check, never this regeneration.
  */
 
 const fs = require('fs');
@@ -96,13 +101,21 @@ function main() {
         return;
     }
 
+    const filter = (process.env.NUKE_DOCS_SCREENSHOTS_FILTER ?? '').trim();
+    const captureArgs = ['playwright', 'test', CAPTURE_SPEC];
+    if (filter) {
+        captureArgs.push('-g', filter);
+    }
     const captureStatus = run(
-        `capturing screenshots (npx playwright test ${CAPTURE_SPEC})`,
+        `capturing screenshots (npx playwright test ${CAPTURE_SPEC}${filter ? ` -g ${filter}` : ''})`,
         tool('npx'),
-        ['playwright', 'test', CAPTURE_SPEC],
+        captureArgs,
         {
             shell: IS_WINDOWS,
-            env: { NUKE_DOCS_SCREENSHOTS: '1' }
+            env: {
+                NUKE_DOCS_SCREENSHOTS: '1',
+                ...(filter ? { NUKE_DOCS_SCREENSHOTS_PARTIAL: '1' } : {})
+            }
         }
     );
     if (captureStatus !== 0) {

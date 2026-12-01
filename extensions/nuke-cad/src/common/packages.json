@@ -30,6 +30,22 @@
       "condaSpec": "python-gmsh"
     },
     {
+      "name": "scipy",
+      "required": false,
+      "condaSpec": "scipy",
+      "pipSpec": "scipy",
+      "minVersion": "1.9",
+      "maxVersion": "2"
+    },
+    {
+      "name": "shapely",
+      "required": false,
+      "condaSpec": "shapely>=2.0,<3",
+      "pipSpec": "shapely>=2.0,<3",
+      "minVersion": "2.0",
+      "maxVersion": "3"
+    },
+    {
       "name": "meshio",
       "required": false,
       "condaSpec": "meshio"
@@ -131,6 +147,22 @@
       "name": "gmsh",
       "required": true,
       "condaSpec": "python-gmsh"
+    },
+    {
+      "name": "scipy",
+      "required": false,
+      "condaSpec": "scipy",
+      "pipSpec": "scipy",
+      "minVersion": "1.9",
+      "maxVersion": "2"
+    },
+    {
+      "name": "shapely",
+      "required": false,
+      "condaSpec": "shapely>=2.0,<3",
+      "pipSpec": "shapely>=2.0,<3",
+      "minVersion": "2.0",
+      "maxVersion": "3"
     },
     {
       "name": "meshio",

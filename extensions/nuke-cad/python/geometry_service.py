@@ -1695,6 +1695,8 @@ def _load_manifest(script_path: Path) -> tuple[RegionManifest | None, list[str]]
 
 def _artifact_paths(out_dir: Path, stem: str) -> dict[str, Path]:
     """Return canonical artifact paths for a given output directory and stem."""
+    volume_xdmf = out_dir / f"{stem}.xdmf"
+    facet_xdmf = out_dir / f"{stem}.facet.xdmf"
     return {
         "step": out_dir / f"{stem}.step",
         "tess": out_dir / f"{stem}.tess.json",
@@ -1703,6 +1705,10 @@ def _artifact_paths(out_dir: Path, stem: str) -> dict[str, Path]:
         "exodus": out_dir / f"{stem}.e",
         "inp": out_dir / f"{stem}.inp",
         "vtk": out_dir / f"{stem}.vtk",
+        "xdmf": volume_xdmf,
+        "xdmf_h5": volume_xdmf.with_suffix(".h5"),
+        "facet_xdmf": facet_xdmf,
+        "facet_xdmf_h5": facet_xdmf.with_suffix(".h5"),
         "mesh_report": out_dir / f"{stem}.mesh.report.json",
     }
 
@@ -1906,6 +1912,7 @@ def _process_shape(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -1922,6 +1929,7 @@ def _process_shape(
     tess_size_cap_bytes: int | None = None,
     tess_cache: Any | None = None,
     step_names: list[str | None] | None = None,
+    include_exterior_sideset: bool = False,
 ) -> dict:
     """Tessellate ``shape`` and write canonical artifacts.
 
@@ -1972,6 +1980,10 @@ def _process_shape(
         "exodusPath": str(paths["exodus"]),
         "inpPath": str(paths["inp"]),
         "vtkPath": str(paths["vtk"]),
+        "xdmfPath": str(paths["xdmf"]),
+        "xdmfH5Path": str(paths["xdmf_h5"]),
+        "facetXdmfPath": str(paths["facet_xdmf"]),
+        "facetXdmfH5Path": str(paths["facet_xdmf_h5"]),
         "meshReportPath": str(paths["mesh_report"]),
         "meshSuccess": False,
         "meshWarnings": [],
@@ -2194,6 +2206,9 @@ def _process_shape(
                     min_size=mesh_min_size,
                     max_size=mesh_max_size,
                     order=mesh_order,
+                    write_xdmf=export_xdmf,
+                    include_exterior_sideset=include_exterior_sideset,
+                    length_scale=length_scale,
                 )
                 result["meshSuccess"] = mesh_result.get("success", False)
                 result["meshWarnings"] = mesh_result.get("warnings", [])
@@ -2228,6 +2243,7 @@ def build_geometry(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -2236,6 +2252,8 @@ def build_geometry(
     script_timeout: float = DEFAULT_SCRIPT_TIMEOUT,
     length_scale: float = 1.0,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
+    region_mesh_sizes: dict[str, float] | None = None,
 ) -> dict:
     """Execute ``script_path`` and write canonical artifacts.
 
@@ -2264,6 +2282,7 @@ def build_geometry(
     # 2. Load manifest and process shape.
     # ------------------------------------------------------------------
     manifest, manifest_warnings = _load_manifest(script_file)
+    manifest = _apply_region_mesh_sizes(manifest, region_mesh_sizes, manifest_warnings)
     result = _process_shape(
         shape,
         script_file,
@@ -2273,6 +2292,7 @@ def build_geometry(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -2282,6 +2302,7 @@ def build_geometry(
         manifest=manifest,
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["warnings"] = (result.get("warnings") or []) + manifest_warnings
     return result
@@ -2294,6 +2315,7 @@ def import_step_file(
     export_dagmc: bool = False,
     add_graveyard: bool = True,
     export_mesh: bool = False,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -2305,6 +2327,8 @@ def import_step_file(
     one_object_per_solid: bool = True,
     target_units: str | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
+    region_mesh_sizes: dict[str, float] | None = None,
 ) -> dict:
     """Import an existing STEP file and write canonical artifacts.
 
@@ -2385,6 +2409,14 @@ def import_step_file(
     except Exception:
         selector_map = {}
 
+    manifest: RegionManifest | None = None
+    manifest_warnings: list[str] = []
+    if region_mesh_sizes:
+        # A STEP import has no manifest unless a sibling sidecar exists; only
+        # load it when refinement was requested so plain imports stay untouched.
+        manifest, manifest_warnings = _load_manifest(step_file)
+        manifest = _apply_region_mesh_sizes(manifest, region_mesh_sizes, manifest_warnings)
+
     result = _process_shape(
         shape,
         step_file,
@@ -2394,19 +2426,23 @@ def import_step_file(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
         mesh_max_size=mesh_max_size,
         mesh_order=mesh_order,
         selector_map=selector_map,
-        manifest=None,
+        manifest=manifest,
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result.update(unit_fields)
     if warnings:
         result["warnings"] = (result.get("warnings") or []) + warnings
+    if manifest_warnings:
+        result["warnings"] = (result.get("warnings") or []) + manifest_warnings
     return result
 
 
@@ -3105,6 +3141,79 @@ def _write_merged_sidecar(document_file: Path, manifest: RegionManifest | None) 
     sidecar.write_text(json.dumps(manifest.to_dict(), indent=2) + "\n", encoding="utf-8")
 
 
+def _apply_region_mesh_sizes(
+    manifest: RegionManifest | None,
+    region_mesh_sizes: dict[str, float] | None,
+    warnings: list[str],
+) -> RegionManifest | None:
+    """Override volume ``meshSize`` entries for one export build.
+
+    Keys match a manifest volume by ``name`` first, then ``selector``, so an
+    export-time refinement never rewrites the authored sidecar. Unknown keys
+    and invalid sizes are reported as warnings instead of silently falling
+    back to the global size.
+    """
+    if not region_mesh_sizes:
+        return manifest
+    volumes = manifest.to_dict().get("volumes", []) if manifest is not None else []
+    if not volumes:
+        warnings.append(
+            "Per-region mesh sizes were requested, but the region manifest has no volumes; "
+            "the global size applies."
+        )
+        return manifest
+    by_name = {entry.get("name"): entry for entry in volumes if entry.get("name")}
+    by_selector = {entry.get("selector"): entry for entry in volumes if entry.get("selector")}
+    for key in sorted(region_mesh_sizes):
+        size = region_mesh_sizes[key]
+        if (
+            isinstance(size, bool)
+            or not isinstance(size, (int, float))
+            or not math.isfinite(float(size))
+            or float(size) <= 0
+        ):
+            warnings.append(
+                f"Per-region mesh size for '{key}' is not a positive number; the global size applies."
+            )
+            continue
+        entry = by_name.get(key) or by_selector.get(key)
+        if entry is None:
+            warnings.append(
+                f"Per-region mesh size for '{key}' does not match any region-manifest volume; "
+                "the global size applies to it."
+            )
+            continue
+        entry["meshSize"] = float(size)
+    merged = manifest.to_dict()
+    merged["volumes"] = volumes
+    return RegionManifest(merged)
+
+
+def _parse_region_mesh_sizes(value: str | None) -> dict[str, float] | None:
+    """Parse the ``--region-mesh-sizes`` JSON object from the CLI."""
+    if value is None:
+        return None
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"--region-mesh-sizes is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("--region-mesh-sizes must be a JSON object of region name to size")
+    sizes: dict[str, float] = {}
+    for key, item in parsed.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("--region-mesh-sizes keys must be non-empty region names")
+        if (
+            isinstance(item, bool)
+            or not isinstance(item, (int, float))
+            or not math.isfinite(float(item))
+            or float(item) <= 0
+        ):
+            raise ValueError(f"--region-mesh-sizes['{key}'] must be a positive number")
+        sizes[key.strip()] = float(item)
+    return sizes or None
+
+
 DESIGN_STUDY_EXPORT_ERROR = (
     "Design study document: simulation export is disabled. "
     "Use the valid 5-module W7-X generator for simulation-ready geometry."
@@ -3143,6 +3252,7 @@ def build_document(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -3152,6 +3262,8 @@ def build_document(
     cache_dir: str | None = None,
     size_cap_mb: float | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
+    region_mesh_sizes: dict[str, float] | None = None,
 ) -> dict:
     """Build geometry from a ``.nuke-cad`` document and write canonical artifacts.
 
@@ -3252,6 +3364,7 @@ def build_document(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3261,6 +3374,8 @@ def build_document(
             cache_dir=cache_dir,
             size_cap_mb=size_cap_mb,
             auto_adjust_tolerance=auto_adjust_tolerance,
+            include_exterior_sideset=include_exterior_sideset,
+            region_mesh_sizes=region_mesh_sizes,
         )
 
     curves = document.get("curves", [])
@@ -3390,6 +3505,7 @@ def build_document(
     manifest, _derived_material_volumes = _manifest_with_document_materials(document, manifest)
     if _derived_material_volumes:
         _write_merged_sidecar(document_file, manifest)
+    manifest = _apply_region_mesh_sizes(manifest, region_mesh_sizes, manifest_warnings)
     # tess_cache_path is resolved before the build so the feature priming batch
     # can share it; the tess blob itself is written by _process_shape below.
     tess_doc_hash = (
@@ -3404,6 +3520,7 @@ def build_document(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -3418,6 +3535,7 @@ def build_document(
         tess_cache_path=tess_cache_path,
         tess_doc_hash=tess_doc_hash,
         tess_size_cap_bytes=_size_cap_bytes(size_cap_mb),
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["featureResults"] = build_result.get("featureResults", [])
     result["referenceResults"] = build_result.get("referenceResults", [])
@@ -3435,6 +3553,7 @@ def build_assembly(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
@@ -3444,6 +3563,8 @@ def build_assembly(
     cache_dir: str | None = None,
     size_cap_mb: float | None = None,
     auto_adjust_tolerance: bool = True,
+    include_exterior_sideset: bool = False,
+    region_mesh_sizes: dict[str, float] | None = None,
 ) -> dict:
     """Build geometry from a ``.nuke-cad`` document's assembly section.
 
@@ -3524,6 +3645,7 @@ def build_assembly(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3533,6 +3655,7 @@ def build_assembly(
             cache_dir=cache_dir,
             size_cap_mb=size_cap_mb,
             auto_adjust_tolerance=auto_adjust_tolerance,
+            include_exterior_sideset=include_exterior_sideset,
         )
 
     if output_dir is None:
@@ -3573,6 +3696,7 @@ def build_assembly(
     manifest, _derived_material_volumes = _manifest_with_document_materials(document, manifest)
     if _derived_material_volumes:
         _write_merged_sidecar(document_file, manifest)
+    manifest = _apply_region_mesh_sizes(manifest, region_mesh_sizes, manifest_warnings)
     selector_map = assembly_result.get("selectorMap", {})
     try:
         solid_total = len(_solids_in_explorer_order(shape))
@@ -3591,6 +3715,7 @@ def build_assembly(
         export_dagmc=export_dagmc,
         add_graveyard=add_graveyard,
         export_mesh=export_mesh,
+        export_xdmf=export_xdmf,
         mesh_engine=mesh_engine,
         mesh_size=mesh_size,
         mesh_min_size=mesh_min_size,
@@ -3601,6 +3726,7 @@ def build_assembly(
         length_scale=length_scale,
         auto_adjust_tolerance=auto_adjust_tolerance,
         step_names=step_names,
+        include_exterior_sideset=include_exterior_sideset,
     )
     result["placements"] = assembly_result.get("placements", {})
     result["solidInstanceIds"] = assembly_result.get("solidInstanceIds", [])
@@ -3639,12 +3765,14 @@ def build_document_partial(
     export_dagmc: bool = True,
     add_graveyard: bool = True,
     export_mesh: bool = True,
+    export_xdmf: bool = True,
     mesh_engine: str = "gmsh",
     mesh_size: float | None = None,
     mesh_min_size: float | None = None,
     mesh_max_size: float | None = None,
     mesh_order: int = 1,
     length_scale: float = 1.0,
+    region_mesh_sizes: dict[str, float] | None = None,
 ) -> dict:
     """Rebuild only ``feature_ids`` of a ``.nuke-cad`` document via the result cache.
 
@@ -3740,6 +3868,7 @@ def build_document_partial(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -3748,6 +3877,7 @@ def build_document_partial(
             length_scale=length_scale,
             cache_dir=cache_dir,
             size_cap_mb=size_cap_mb,
+            region_mesh_sizes=region_mesh_sizes,
         )
 
     curves = document.get("curves", [])
@@ -3851,6 +3981,7 @@ def build_document_partial(
         manifest, _derived_material_volumes = _manifest_with_document_materials(document, manifest)
         if _derived_material_volumes:
             _write_merged_sidecar(document_file, manifest)
+        manifest = _apply_region_mesh_sizes(manifest, region_mesh_sizes, manifest_warnings)
         tess_doc_hash = (
             _tess_doc_hash_for(document, tolerance, length_scale) if cache_path else None
         )
@@ -3863,6 +3994,7 @@ def build_document_partial(
             export_dagmc=export_dagmc,
             add_graveyard=add_graveyard,
             export_mesh=export_mesh,
+            export_xdmf=export_xdmf,
             mesh_engine=mesh_engine,
             mesh_size=mesh_size,
             mesh_min_size=mesh_min_size,
@@ -4038,6 +4170,16 @@ def main() -> None:
         help="Skip FEM volume mesh export",
     )
     parser.add_argument(
+        "--export-xdmf",
+        action="store_true",
+        help="Enable XDMF volume/facet export alongside the FEM mesh (default on when mesh is on)",
+    )
+    parser.add_argument(
+        "--no-export-xdmf",
+        action="store_true",
+        help="Skip XDMF volume/facet export",
+    )
+    parser.add_argument(
         "--mesh-engine",
         default="gmsh",
         choices=["gmsh", "netgen"],
@@ -4047,6 +4189,19 @@ def main() -> None:
     parser.add_argument("--mesh-min-size", type=float, default=None, help="Minimum element size")
     parser.add_argument("--mesh-max-size", type=float, default=None, help="Maximum element size")
     parser.add_argument("--mesh-order", type=int, default=1, help="Element order (1 or 2)")
+    parser.add_argument(
+        "--region-mesh-sizes",
+        default=None,
+        help=(
+            "JSON object mapping a region-manifest volume name (or selector) to a target "
+            "element size in model units; unmatched keys warn and use the global size"
+        ),
+    )
+    parser.add_argument(
+        "--exterior-sideset",
+        action="store_true",
+        help="Add an 'exterior' side set over all boundary faces when the region manifest declares none",
+    )
     parser.add_argument(
         "--length-scale",
         type=float,
@@ -4068,6 +4223,11 @@ def main() -> None:
         help=f"User script execution timeout in seconds (default: {DEFAULT_SCRIPT_TIMEOUT:g})",
     )
     args = parser.parse_args()
+
+    try:
+        region_mesh_sizes = _parse_region_mesh_sizes(args.region_mesh_sizes)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.exec_script is not None:
         # Child-process mode: emit the protocol payload and exit.
@@ -4094,6 +4254,7 @@ def main() -> None:
             export_dagmc=args.dagmc and not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=args.mesh and not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4102,6 +4263,8 @@ def main() -> None:
             length_scale=args.length_scale,
             target_units=args.target_units,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
+            region_mesh_sizes=region_mesh_sizes,
         )
     elif args.from_assembly:
         result = build_assembly(
@@ -4111,6 +4274,7 @@ def main() -> None:
             export_dagmc=not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4120,6 +4284,8 @@ def main() -> None:
             cache_dir=args.cache_dir,
             size_cap_mb=args.size_cap_mb,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
+            region_mesh_sizes=region_mesh_sizes,
         )
     elif args.from_drawing:
         result = build_drawing(
@@ -4139,12 +4305,14 @@ def main() -> None:
                 export_dagmc=not args.no_dagmc,
                 add_graveyard=not args.no_graveyard,
                 export_mesh=not args.no_mesh,
+                export_xdmf=not args.no_export_xdmf,
                 mesh_engine=args.mesh_engine,
                 mesh_size=args.mesh_size,
                 mesh_min_size=args.mesh_min_size,
                 mesh_max_size=args.mesh_max_size,
                 mesh_order=args.mesh_order,
                 length_scale=args.length_scale,
+                region_mesh_sizes=region_mesh_sizes,
             )
         else:
             result = build_document(
@@ -4155,6 +4323,7 @@ def main() -> None:
                 export_dagmc=not args.no_dagmc,
                 add_graveyard=not args.no_graveyard,
                 export_mesh=not args.no_mesh,
+                export_xdmf=not args.no_export_xdmf,
                 mesh_engine=args.mesh_engine,
                 mesh_size=args.mesh_size,
                 mesh_min_size=args.mesh_min_size,
@@ -4163,6 +4332,8 @@ def main() -> None:
                 length_scale=args.length_scale,
                 cache_dir=args.cache_dir,
                 auto_adjust_tolerance=not args.no_auto_tolerance,
+                include_exterior_sideset=args.exterior_sideset,
+                region_mesh_sizes=region_mesh_sizes,
             )
     else:
         result = build_geometry(
@@ -4172,6 +4343,7 @@ def main() -> None:
             export_dagmc=not args.no_dagmc,
             add_graveyard=not args.no_graveyard,
             export_mesh=not args.no_mesh,
+            export_xdmf=not args.no_export_xdmf,
             mesh_engine=args.mesh_engine,
             mesh_size=args.mesh_size,
             mesh_min_size=args.mesh_min_size,
@@ -4180,6 +4352,8 @@ def main() -> None:
             script_timeout=args.script_timeout,
             length_scale=args.length_scale,
             auto_adjust_tolerance=not args.no_auto_tolerance,
+            include_exterior_sideset=args.exterior_sideset,
+            region_mesh_sizes=region_mesh_sizes,
         )
     _emit_result(result)
     sys.exit(0 if result.get("success") else 1)

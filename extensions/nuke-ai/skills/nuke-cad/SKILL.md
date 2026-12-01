@@ -1,6 +1,6 @@
 ---
 name: nuke-cad
-description: Inspect, summarize, export, create, and author the active NukeCAD document. Use before an OpenMC import to confirm solid counts, selection, manifest links, and export artifacts, to create a document from a shipped template, or to preview feature, sketch, topology, import, assembly, drawing, or sandboxed Python script changes.
+description: Inspect, summarize, export, create, mesh for FESTIM, and author the active NukeCAD document. Use before an OpenMC import to confirm solid counts, selection, manifest links, and export artifacts, to create a document from a shipped template, to mesh a saved document for FESTIM, or to preview feature, sketch, topology, import, assembly, drawing, or sandboxed Python script changes.
 ---
 
 # NukeCAD
@@ -32,6 +32,15 @@ and triangle counts, the bounding box, warnings, the current selection, and the 
 
 Use `nuke_cad_inspectSelection` when the user refers to "the selected body" or "this face". It returns the primary
 solid, every highlighted solid, and the hidden solid ids. Pass no arguments.
+
+## Context and prompt actions
+
+`#nukeContext` carries the active CAD document or script model (an unsaved GUI document omits the path), the active
+tab/path, bounded selection, build status, and solid/face/region counts. Read it before asking for a path.
+
+The **NukeAI actions** menu beside **Search** exposes **Ask about this selection**, **Change this feature parameter**,
+**Create from template**, **Mesh this CAD for FESTIM**, and **Create a FESTIM case from this CAD**. Use only a registered action; a
+hidden action means nuke-ai or the required capability is absent. Never invent a menu label.
 
 ## Create a document from a template
 
@@ -315,6 +324,20 @@ switch is off. Never suggest editing a `.py` file through a raw file write.
 If the preview reports a stale hash, timeout, failed build, or zero solids, inspect again and propose a corrected full
 body. Never reuse an old `baseScriptHash` or claim a failed preview is safe.
 
+## Mesh for FESTIM
+
+`nuke.cad.meshForFestim` is the explicit mesh step of the CAD to FESTIM handoff. Call `nuke_cad_meshForFestim` with
+optional `{ "uri"?, "options"?, "saveDirty"? }` after explicit confirmation. It builds the saved document or script
+model into a FEM volume/facet XDMF pair, writes `<stem>.festim-mesh.json` next to the CAD source, and returns the
+`handoff`, `manifestPath`, `volumeFile`, `facetFile`, and warnings. It is a confirmed write that is not undoable and
+never imports or invokes FESTIM.
+
+- A dirty saved document is refused unless `saveDirty: true`; an unsaved document is always refused.
+- `options` accepts `meshSize`, `meshMinSize`, `meshMaxSize`, `meshOrder` (1 linear or 2 quadratic), and
+  `regionMeshSizes` keyed by region name or selector, all in model units.
+- The flow is two explicit steps: mesh here, then the separate confirmed `nuke_festim_importCadMesh` in FESTIM.
+  Never claim one atomic cross-extension apply, and report a failed mesh as a failed step.
+
 ## Inspect before export
 
 Always summarize the active document before calling `nuke_cad_exportDagmc`. The summary confirms that the model
@@ -379,6 +402,8 @@ import, validate the project with `nuke_openmc_validateProject` before starting 
 - Do not apply a feature, sketch, topology, import, assembly, drawing, or script change without an explicit
   confirmation, and never send CAD authoring tools through MCP. Script apply is panel-only, so direct the user there
   instead of calling `nuke_cad_applyScriptChange` from chat.
+- Meshing for FESTIM is a confirmed write that is not undoable; it does not create or modify a FESTIM project. The
+  FESTIM import is a separate confirmed step.
 - Do not claim the script sandbox has no residual risk; its libseccomp filter is a denylist, and preview, apply,
   rebuilds, and undo stay Linux+bubblewrap only.
 - Do not claim a model is simulation-ready from a summary alone; export and import are separate verified steps.

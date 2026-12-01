@@ -34,23 +34,53 @@
  */
 
 import { injectable, inject } from '@theia/core/shared/inversify';
-import { NukeToolsContribution, NukeToolsRegistry, NukeToolsItem } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { Event } from '@theia/core/lib/common/event';
+import { NukeToolsContribution, NukeToolsRegistry, NukeToolsItem, NukeToolsWorkbench } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { OpenMCProjectCommands, OpenMCSimulationCommands, OpenMCViewCommands, OpenMCEnvironmentCommands } from '../commands';
 import { OpenMCStateManager } from '../openmc-state-manager';
+import { OPENMC_UI_SURFACE_BY_WIDGET_ID } from '../capabilities/openmc-ui-context-service';
 
 @injectable()
 export class OpenMCToolsContribution implements NukeToolsContribution {
     @inject(OpenMCStateManager)
     protected readonly stateManager: OpenMCStateManager;
 
+    protected get hasModel(): boolean {
+        return this.stateManager.hasProject;
+    }
+
+    getWorkbenchContext(widget: { id: string; label: string }): NukeToolsWorkbench | undefined {
+        const surface = OPENMC_UI_SURFACE_BY_WIDGET_ID[widget.id];
+        if (!surface) {
+            return undefined;
+        }
+        return {
+            section: 'OpenMC Studio',
+            detail: this.hasModel ? widget.label : 'No project open',
+            commandIds: this.hasModel
+                ? [OpenMCViewCommands.OPEN_SIMULATION_DASHBOARD.id, OpenMCSimulationCommands.VALIDATE_MODEL.id]
+                : [OpenMCProjectCommands.OPEN_PROJECT.id, OpenMCProjectCommands.NEW_PROJECT.id]
+        };
+    }
+
     registerTools(registry: NukeToolsRegistry): void {
         const projectEnabled = () => this.stateManager.projectPath !== undefined;
+        const modelChanged = Event.any<unknown>(this.stateManager.onProjectPathChange, this.stateManager.onDirtyChange);
 
-        const item = (def: Omit<NukeToolsItem, 'enabled' | 'onDidChangeEnabled'> & { requiresProject?: boolean }): void => {
+        const item = ({
+            requiresProject,
+            requiresModel,
+            ...def
+        }: NukeToolsItem & { requiresProject?: boolean; requiresModel?: boolean }): void => {
             registry.registerItem({
                 ...def,
-                enabled: def.requiresProject ? projectEnabled : undefined,
-                onDidChangeEnabled: def.requiresProject ? this.stateManager.onProjectPathChange : undefined
+                enabled: requiresModel ? () => this.hasModel : requiresProject ? projectEnabled : undefined,
+                disabledReason: requiresModel
+                    ? 'Create or open an OpenMC project first.'
+                    : requiresProject
+                      ? 'Save or open an OpenMC project first.'
+                      : undefined,
+                onDidChangeEnabled: requiresModel ? modelChanged : requiresProject ? this.stateManager.onProjectPathChange : undefined
             });
         };
 
@@ -89,7 +119,7 @@ export class OpenMCToolsContribution implements NukeToolsContribution {
             order: 'c',
             icon: 'save',
             description: 'Save the current OpenMC Studio project.',
-            requiresProject: true
+            requiresModel: true
         });
 
         item({
@@ -102,7 +132,7 @@ export class OpenMCToolsContribution implements NukeToolsContribution {
             order: 'd',
             icon: 'save-as',
             description: 'Save the current project under a new name.',
-            requiresProject: true
+            requiresModel: true
         });
 
         // Geometry
@@ -153,7 +183,7 @@ export class OpenMCToolsContribution implements NukeToolsContribution {
             order: 'b',
             icon: 'openmc-validate',
             description: 'Validate the current OpenMC model.',
-            requiresProject: true
+            requiresModel: true
         });
 
         // XML Configuration

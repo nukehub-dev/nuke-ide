@@ -18,6 +18,10 @@ Click any `.nuke-openmc` file in the Explorer.
 
 `Ctrl+Shift+P` → **`OpenMC/View: Open Simulation Dashboard`**
 
+When no project is active, the dashboard offers **Browse templates** to start a
+project, **Open project** to load a `.nuke-openmc` file, and **Import XML** to
+start from an existing OpenMC input directory. The tabs appear once you have a project.
+
 ### New Project Templates
 
 **New Project** opens a template picker. **Blank Project** is selected by default; other cards provide runnable starting points:
@@ -39,7 +43,7 @@ Templates are ordinary project states: you can edit every surface, material, tal
 
 ## Dashboard Layout
 
-The dashboard is a single tab with a toolbar at the top and a tabbed panel below.
+With a project active, the dashboard has a toolbar at the top and a tabbed panel below.
 
 ### Toolbar Actions
 
@@ -50,7 +54,7 @@ The dashboard is a single tab with a toolbar at the top and a tabbed panel below
 | **Save Project**       | Save the current project to its `.nuke-openmc` file                                                    |
 | **Generate XML Files** | Export the current configuration to `geometry.xml`, `materials.xml`, `settings.xml`, and `tallies.xml` |
 
-Click the project name in the header to edit its name and optional description.
+Click the project name in the header (or hover it and click the pencil) to edit its name and optional description. The header shows the OpenMC Studio eyebrow, the project identity, and grouped actions: New/Open/Save in one group and Generate XML in the next.
 
 ### Tabs
 
@@ -417,9 +421,13 @@ For DAGMC models, constraining the source to the plasma **material** or **volume
 
 Execute OpenMC and monitor progress in real time.
 
-![OpenMC Studio Simulation Dashboard Simulation tab showing the setup checklist, run controls, and run summary](images/dashboard-simulation.png)
+![OpenMC Studio Simulation Dashboard Simulation tab showing the environment card, setup checklist, run controls, and run summary](images/dashboard-simulation.png)
 
-_The Simulation tab turns the model into a run: the setup checklist names missing inputs and links to their editors, Run Controls validate or start the run, and the Run Summary mirrors the launch configuration before and after execution._
+_The Simulation tab turns the model into a run: the Environment card shows the selected interpreter and OpenMC version, the setup checklist names missing inputs and links to their editors, Run Controls validate or start the run, and the Run Summary mirrors the launch configuration before and after execution._
+
+### Environment
+
+The **Environment** card checks the Nuke Core–selected interpreter. It shows the environment name, interpreter path, and OpenMC version, and lists any required packages that are missing. **Change environment** opens the Nuke Core environment quick pick; **Install packages** launches the shared install flow. The card refreshes after a switch and keeps Run disabled until OpenMC is importable.
 
 ### Setup Checklist
 
@@ -447,6 +455,32 @@ Palette entry. The buttons stay enabled; when a project or run is missing, the
 command's preflight warning names the prerequisite and no model request starts.
 If NukeAI is excluded from the build, the commands are absent and the groups
 disappear.
+
+Open **Ask AI about this project** from the robot and chevron in the dashboard header.
+**Ask About Context** is available even on the landing page. Depending on the project and workspace, the menu also
+offers **Create a project with AI**, finding fixes, a multi-object **Preview a setup plan**, tally,
+source, and material creation, CAD import, readiness
+diagnosis, settings summaries, and statepoint comparison. Each validation row
+adds **Explain** (read-only) and **Fix with AI** (preview only). Previews open in
+the **AI review** panel below the validation list: **Apply** asks for
+confirmation, **Cancel** never writes, and recent applies keep an in-session
+**Undo** while the token is valid. Equivalent controls appear in the CSG
+validation banner, DAGMC editor, tally configurator, and Simulation Comparison.
+All of these controls disappear when NukeAI is not part of the build.
+Project creation is disabled while a simulation is running.
+
+![OpenMC Studio dashboard header with the Ask AI about this project menu open and grouped prompt actions](images/ai-menu.png)
+
+_The dashboard header's **Ask AI about this project** menu groups the prompts available for the project; the menu scrolls for the remaining groups, and choosing an entry opens a prepared chat request without changing the project._
+
+A **Preview a setup plan** groups settings, sources, materials, and tallies into
+one review with one step per scope. The preview validates the full candidate
+once and lists every step, the merged before/after diff, and the validation
+counts. **Apply** confirms once, applies the steps in order, and rolls completed
+steps back if a later step fails; the result reports whether rollback was
+complete or partial. One plan-level **Undo** is offered only after every step
+succeeds. Geometry, DAGMC, metadata, project creation, CAD import, and runs stay
+outside a setup plan and use their own tools.
 
 If you reload the browser tab or window while a simulation is running, the dashboard automatically re-attaches to the in-flight backend run: **Stop** keeps working and live progress and the log resume where they left off.
 

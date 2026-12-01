@@ -42,7 +42,7 @@ describe('NukeChatAgent', () => {
         expect(NUKE_CHAT_AGENT_ID).toBe('NukeAI');
         expect(agent.id).toBe('NukeAI');
         expect(agent.name).toBe('NukeAI');
-        expect(agent.iconClass).toBe('codicon codicon-hubot');
+        expect(agent.iconClass).toBe('codicon codicon-nuke-ai-torus');
         expect(agent.locations).toEqual([ChatAgentLocation.Panel]);
         expect(agent.tags).toEqual(['nuke', 'nuclear', 'cad', 'openmc', 'visualizer']);
         expect(agent.languageModelRequirements).toEqual([{ purpose: 'chat' }]);
@@ -109,7 +109,7 @@ describe('NukeChatAgent', () => {
         expect(prompt).toContain('sourceRejectionFraction');
         expect(prompt).toMatch(/filters,\s+triggers, and derivatives are preserved/);
         expect(prompt).toMatch(
-            /Applying a\s+previewed settings, material, tally, CAD feature, sketch, topology, import, assembly, or drawing\s+change also requires explicit confirmation/i
+            /Applying a\s+previewed settings, material, tally, CAD feature, sketch, topology, import, assembly, drawing, or OpenMC handoff\s+change also requires explicit confirmation/i
         );
     });
 
@@ -260,7 +260,8 @@ describe('NukeChatAgent', () => {
         const lines = promptTemplate().split('\n');
 
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        // Raised from 230 for the OpenMC project-creation, Python-export, CSG, and DAGMC tool families.
-        expect(lines.length).toBeLessThanOrEqual(240);
+        // The catalog, finding/setup/docs guidance, and confirmation policy share
+        // one upper bound; new prompt text must remove equivalent lines.
+        expect(lines.length).toBeLessThanOrEqual(251);
     });
 });

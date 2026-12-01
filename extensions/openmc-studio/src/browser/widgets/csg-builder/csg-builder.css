@@ -2396,6 +2396,33 @@
     font-family: inherit;
 }
 
+.csg-builder .csg-validation-issue-row {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.csg-builder .csg-validation-issue-row .csg-validation-issue {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.csg-builder .csg-validation-issue-actions {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 4px;
+    flex-wrap: nowrap;
+    padding-top: 2px;
+}
+
+.csg-builder .csg-validation-issue-actions .theia-button {
+    margin: 0;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .csg-builder .csg-validation-issue:hover {
     background: var(--theia-list-hoverBackground);
 }

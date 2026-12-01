@@ -1051,6 +1051,14 @@
     border-bottom: 1px solid var(--border-color);
 }
 
+.simulation-comparison .tally-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
 .simulation-comparison .tally-detail h4 {
     margin: 0;
     font-size: 18px;
@@ -2314,6 +2322,20 @@
     color: var(--theia-foreground);
 }
 
+.simulation-comparison .action-btn.festim {
+    width: auto;
+    min-width: 28px;
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.simulation-comparison .action-btn.festim:hover {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+}
+
 .simulation-comparison .action-btn.remove:hover {
     background: var(--error-color);
     color: white;
@@ -2480,5 +2502,9 @@
     .simulation-comparison .start-card {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .simulation-comparison .action-btn.festim span {
+        display: none;
     }
 }

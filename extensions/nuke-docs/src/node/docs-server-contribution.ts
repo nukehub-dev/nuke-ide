@@ -3,6 +3,8 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as express from '@theia/core/shared/express';
 import * as fs from 'fs';
 import * as path from 'path';
+import { DocsAiService } from './docs-ai-service';
+import { filterDocsPaths, readDocsExtensionSet } from './docs-nav';
 
 export interface DocsNavItem {
     title: string;
@@ -19,6 +21,8 @@ export interface SearchResult {
 @injectable()
 export class DocsServerContribution implements BackendApplicationContribution {
     protected searchIndex: SearchResult[] = [];
+    /** Read-only AI search/read over the same build-visible roots as nav. */
+    protected aiService: DocsAiService = new DocsAiService({});
 
     configure(app: express.Application): void {
         const appProjectPath = process.env.THEIA_APP_PROJECT_PATH || process.cwd();
@@ -66,12 +70,20 @@ export class DocsServerContribution implements BackendApplicationContribution {
             }
         }
 
-        // Build search index at startup
-        this.searchIndex = this.buildSearchIndex(rawPaths);
+        // The build writes the selected extension set beside the app bundle.
+        // Excluded extensions disappear from nav/search, but their content
+        // routes stay registered so product cross-links still resolve. A
+        // missing manifest (plain source checkout) shows every docs folder.
+        const included = readDocsExtensionSet(path.resolve(appProjectPath, 'lib', 'extension-set.json'));
+        const navPaths = filterDocsPaths(rawPaths, included);
+
+        // Build search indexes at startup from the build-visible roots.
+        this.searchIndex = this.buildSearchIndex(navPaths);
+        this.aiService = new DocsAiService(navPaths);
 
         app.get('/docs-api/nav', (_req, res) => {
             try {
-                res.json(this.buildNav(rawPaths));
+                res.json(this.buildNav(navPaths));
             } catch (e) {
                 res.status(500).json({ error: String(e) });
             }
@@ -102,6 +114,31 @@ export class DocsServerContribution implements BackendApplicationContribution {
                 .filter((item) => item.title.toLowerCase().includes(q) || item.snippet.toLowerCase().includes(q))
                 .slice(0, 20);
             res.json(results);
+        });
+
+        app.get('/docs-api/ai/search', (req, res) => {
+            try {
+                const result = this.aiService.search({
+                    query: req.query.query,
+                    domain: req.query.domain,
+                    limit: req.query.limit
+                });
+                res.status(result.ok ? 200 : result.status).json(result);
+            } catch (e) {
+                res.status(500).json({ error: String(e) });
+            }
+        });
+
+        app.get('/docs-api/ai/read', (req, res) => {
+            try {
+                const result = this.aiService.read({
+                    path: req.query.path,
+                    section: req.query.section
+                });
+                res.status(result.ok ? 200 : result.status).json(result);
+            } catch (e) {
+                res.status(500).json({ error: String(e) });
+            }
         });
     }
 

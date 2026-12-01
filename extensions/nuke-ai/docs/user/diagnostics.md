@@ -1,12 +1,12 @@
 # Nuke Diagnostics
 
 Nuke Diagnostics is a dedicated, read-only chat agent for triaging the active workspace. It reports severity-coded
-findings for the active CAD model, OpenMC project or run, statepoints, and tally series, backed by tool evidence, and
-closes with a short list of safe next steps. It never repairs anything.
+findings for the active CAD model, OpenMC project or run, FESTIM case or run, statepoints, and tally series, backed by
+tool evidence, and closes with a short list of safe next steps. It never repairs anything.
 
 ## Open the diagnostics actions
 
-Open the **Nuke Tools** view, expand the **NukeAI** section, and use the **Diagnostics** subsection. Every action is
+Open **NukeAI** in the **Nuke Tools** sidebar and use the **Diagnostics** group. Every action is
 also available in the Command Palette under the `NukeAI:` prefix.
 
 | Action                     | Agent            | Tool                                                          |
@@ -16,13 +16,15 @@ also available in the Command Palette under the `NukeAI:` prefix.
 | Diagnose CSG Geometry      | Nuke Diagnostics | `nuke_openmc_validateProject` + `nuke_openmc_diagnoseProject` |
 | Diagnose DAGMC Model       | Nuke Diagnostics | `nuke_openmc_diagnoseProject`                                 |
 | Diagnose OpenMC Run        | Nuke Diagnostics | `nuke_openmc_diagnoseRun`                                     |
+| Diagnose FESTIM Case       | Nuke Diagnostics | `nuke_festim_summarizeCase` + `nuke_festim_validateCase`      |
+| Diagnose FESTIM Run        | Nuke Diagnostics | `nuke_festim_diagnoseRun`                                     |
 | Diagnose Active Statepoint | Nuke Diagnostics | `nuke_viz_diagnoseStatepoint`                                 |
 
-Each action first checks its required context. If the active CAD document, OpenMC project, run, or statepoint is
-missing, NukeAI shows a notification with the missing prerequisite instead of opening a chat or calling a model. When
-the context is present, the action opens a focused chat pinned to **Nuke Diagnostics** and sends the matching request
-with `#nukeContext` attached. If the diagnostics agent is unavailable, the request falls back to the **NukeAI** agent
-instead of failing.
+Each action first checks its required context. If the active CAD document, OpenMC project, FESTIM case, run, or
+statepoint is missing, NukeAI shows a notification with the missing prerequisite instead of opening a chat or calling a
+model. When the context is present, the action opens a focused chat pinned to **Nuke Diagnostics** and sends the matching
+request with `#nukeContext` attached. If the diagnostics agent is unavailable, the request falls back to the **NukeAI**
+agent instead of failing.
 
 ## What each diagnosis reports
 
@@ -40,6 +42,15 @@ instead of failing.
   lost particles, overlapping cells, missing cross sections, error lines, warnings, convergence problems, and MPI
   failures. When more than one run is active, the request asks which working directory to diagnose instead of
   guessing.
+- **FESTIM case** — mesh, material, species, boundary-condition, and export inventory, plus every validation finding
+  with its severity, message, and fix. Findings cover missing sections, invalid ids, incompatible element or solver
+  settings, and incomplete enclosure or manifold configuration.
+- **FESTIM run** — the working directory, written artifacts, and recent log tail, with findings for solver divergence,
+  missing environment packages, and export failures.
+- **FESTIM finding and run insight** — explain a specific validation or run-log finding with its cause, suggestion, and
+  state slice; summarize recorded runs with the latest export summary and log tail; compare two recorded runs per
+  export with deltas, relative change, missing rows, and the 5% tolerance flag. All three are read-only and never start,
+  change, or cancel a run.
 - **Statepoint** — batches, generations per batch, k-effective and its uncertainty, tally coverage, and findings
   such as high k-effective uncertainty, few batches, missing tallies, tallies without scores, mesh tallies, and a
   large tally count.
@@ -129,6 +140,7 @@ require explicit confirmation in the conversation. A diagnostic answer never per
 - **Diagnose OpenMC Project** needs an active OpenMC Studio project and reports the selected Python environment and
   cross-section configuration it finds.
 - **Diagnose OpenMC Run** needs exactly one active run, or a matching absolute working directory.
+- **Diagnose FESTIM Case** and **Diagnose FESTIM Run** need an active `.nuke-festim` case (including an unsaved template).
 - **Diagnose Active Statepoint** needs a statepoint already loaded in the visualizer.
 - **Compare statepoints** needs two absolute statepoint paths inside the workspace.
 - **Analyze a tally series** needs one to fifty absolute statepoint paths inside the workspace and the tally id; the

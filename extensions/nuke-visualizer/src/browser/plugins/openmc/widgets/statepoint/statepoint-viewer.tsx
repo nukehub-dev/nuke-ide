@@ -54,6 +54,7 @@ import { aggregateDerivedResult, buildDerivedChart, derivedBinRows, derivedTally
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { seriesCandidatePaths } from './tally-series-model';
 import { URI } from '@theia/core/lib/common/uri';
+import { VisualizerUiContextService, type VisualizerUiSelection } from '../../../../services/visualizer-ui-context-service';
 import { SimpleLoadingSpinner, LoadingAnimations } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
 import {
     availableNukeActionDescriptors,
@@ -89,6 +90,9 @@ export class OpenMCStatepointViewerWidget extends ReactWidget {
 
     @inject(QuickInputService)
     protected readonly quickInput!: QuickInputService;
+
+    @inject(VisualizerUiContextService)
+    protected readonly uiContext!: VisualizerUiContextService;
 
     @inject(WidgetManager)
     protected readonly widgetManager!: WidgetManager;
@@ -155,6 +159,20 @@ export class OpenMCStatepointViewerWidget extends ReactWidget {
     }
 
     private fireTallySelected(selection: StatepointTallySelection): void {
+        const entries: VisualizerUiSelection[] = [
+            {
+                kind: 'tally',
+                id: selection.tallyId,
+                label: selection.score === undefined ? `Tally ${selection.tallyId}` : `Tally ${selection.tallyId} (${selection.score})`
+            }
+        ];
+        if (selection.score !== undefined) {
+            entries.push({ kind: 'score', id: selection.score });
+        }
+        if (selection.nuclide !== undefined) {
+            entries.push({ kind: 'nuclide', id: selection.nuclide });
+        }
+        this.uiContext.setSelection(entries);
         this._onTallySelected.fire(selection);
         if (this.onTallySelectedHandler) {
             this.onTallySelectedHandler(selection);
@@ -274,6 +292,7 @@ export class OpenMCStatepointViewerWidget extends ReactWidget {
     }
 
     setStatepoint(uri: URI, info: OpenMCStatepointFullInfo, tallies: OpenMCTallyInfo[], kData?: OpenMCKGenerationData): void {
+        this.uiContext.clear(['selection']);
         this.statepointUri = uri;
         this.statepointInfo = info;
         this.tallies = tallies;
@@ -286,6 +305,7 @@ export class OpenMCStatepointViewerWidget extends ReactWidget {
     }
 
     clearStatepoint(): void {
+        this.uiContext.clear(['selection']);
         this.statepointUri = null;
         this.statepointInfo = null;
         this.tallies = [];

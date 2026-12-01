@@ -82,6 +82,9 @@ export const NukeSelect: React.FC<NukeSelectProps> = ({
     const listId = React.useId();
 
     const selectedOption = options.find((option) => option.value === value);
+    // A combobox has no accessible name from its selected value; callers pass
+    // an explicit label and the placeholder is a safe generic fallback.
+    const accessibleLabel = ariaLabel ?? placeholder;
     // Every option renders as a pickable row (native-select parity): an
     // empty-valued option is a real choice (e.g. "All", "Toggle material…"),
     // and `placeholder` is only the trigger fallback when nothing matches.
@@ -241,6 +244,7 @@ export const NukeSelect: React.FC<NukeSelectProps> = ({
                 className="nuke-select-native"
                 tabIndex={-1}
                 aria-hidden="true"
+                aria-label={accessibleLabel}
             >
                 {!hasEmptyOption && (
                     <option value="" disabled>
@@ -260,9 +264,9 @@ export const NukeSelect: React.FC<NukeSelectProps> = ({
                 role="combobox"
                 aria-expanded={open}
                 aria-haspopup="listbox"
-                aria-controls={listId}
+                aria-controls={open ? listId : undefined}
                 aria-activedescendant={open && highlightedIndex >= 0 ? `${listId}-option-${highlightedIndex}` : undefined}
-                aria-label={ariaLabel}
+                aria-label={accessibleLabel}
                 disabled={disabled}
                 onClick={() => !disabled && setOpen(!open)}
                 onKeyDown={handleKeyDown}

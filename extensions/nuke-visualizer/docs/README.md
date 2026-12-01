@@ -42,6 +42,7 @@ docs/
 │   ├── index.md
 │   ├── getting-started.md
 │   ├── base-visualizer.md
+│   ├── ai-and-recipes.md
 │   ├── openmc/
 │   │   ├── index.md
 │   │   ├── statepoint-viewer.md

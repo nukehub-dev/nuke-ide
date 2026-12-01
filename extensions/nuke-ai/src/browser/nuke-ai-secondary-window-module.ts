@@ -37,9 +37,10 @@
  */
 
 import { ContainerModule } from '@theia/core/shared/inversify';
+import 'nuke-essentials/lib/theme/browser/components/nuke-domain-icons.css';
 import './capabilities/nuke-tool-call.css';
 import './preview/nuke-preview-gallery.css';
-import './welcome/nuke-ai-bot.css';
+import './welcome/nuke-ai-welcome-mark.css';
 import './welcome/nuke-chat-welcome.css';
 import './welcome/welcome-quick-actions.css';
 

@@ -16,6 +16,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   `detect_graveyard` / `create_graveyard_box` (preferred) / `tag_graveyard`, and `refacet` re-creates it. See `docs/dev/python-backends.md`.
 - Depletion DAGMC sync + volumes: `run_depletion.py` syncs DAGMC universes (`init_lib` → `sync_dagmc_universes` → `finalize_lib`)
   before `CoupledOperator`, and depletable materials must carry `VOLUMES`. See `docs/dev/python-backends.md`.
+- Python requirements live in `src/common/packages.json`; the supported OpenMC line is `>=0.15.3,<0.17` with
+  `minVersion`/`maxVersion` (newer manual installs warn but remain usable). Mirror the range in
+  `applications/docker/environment.yml` and bump it with the OpenMC API audit.
 - `openmc` binary resolution is 4-step: `$OPENMC_ROOT/bin/openmc`, `PATH` (with env dirs prepended), beside the selected Python,
   sibling `bin/`/`Scripts`. See `src/node/openmc-runner-service.ts` and `docs/dev/architecture.md`.
 - Runner output: 1 MB in-memory tail cap, batched client streaming (200 ms / 256 KB), and a 3 s mover shifting `tracks*.h5` /
@@ -48,7 +51,8 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   take JSON + generated XML, stream `@@NUKE_PROGRESS@@`, and write `r2s_summary.json`/`d1s_summary.json`. `cell.volume` is the only
   model field it needs and round-trips through geometry.xml. See `docs/dev/shutdown-dose.md`.
 - Project templates live in `src/common/project-templates.ts` (one pure `buildProjectTemplate` builder returning `OpenMCState`);
-  the New Project picker, backend `getTemplates`/`applyTemplate`, and tests share it. New projects open the dashboard on the
+  the New Project picker, backend `getTemplates`/`applyTemplate`, and tests share it. The picker fixes its height
+  and scrolls the card gallery internally so Parameters, Preview, and Create stay visible. New projects open the dashboard on the
   Simulation tab. See `docs/user/project-management.md` and `docs/dev/state-model.md`.
 - XML import returns an `XMLImportReport` (`imported` counts, `ignored`, `needsAttention`) and every parse warning is classified
   into it; unsupported constructs are reported, never silently dropped. DAGMC `<dagmc_universe>` preserves the filename only;
@@ -58,14 +62,16 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   `openmc-material-capabilities.ts`, tally edits in `openmc-tally-capabilities.ts`, project creation and metadata
   preview/apply in `openmc-project-capabilities.ts`, Python export in `openmc-script-capabilities.ts`, DAGMC volume-material edits in
   `openmc-dagmc-capabilities.ts`, CSG authoring in `openmc-geometry-capabilities.ts` (pure reducer in
-  `src/common/geometry-edit.ts`), and read inventories in `openmc-catalog-capabilities.ts`; they orchestrate existing
-  state, XML, environment, and runner services instead of reimplementing XML or run logic. The material, tally, and
-  geometry summaries are the read side of the edit flows: they expose the ids, DAGMC volume assignments, and CSG issues
-  and never call the backend. See `docs/dev/ai-capabilities.md`.
+  `src/common/geometry-edit.ts`), finding fixes in `openmc-finding-capabilities.ts`, and read inventories in
+  `openmc-catalog-capabilities.ts`; they orchestrate existing state, XML, environment, and runner services instead of
+  reimplementing XML or run logic. The material, tally, and geometry summaries are the read side of the edit flows:
+  they expose the ids, DAGMC volume assignments, and CSG issues and never call the backend. See `docs/dev/ai-capabilities.md`.
 - `OpenMCChangeProposalService` (`src/browser/capabilities/openmc-change-proposal-service.ts`) stores scoped in-memory proposals
-  (`settings`, `materials`, `tallies`, `project`, `geometry`, `dagmc`); apply capabilities reject a proposal from another scope.
-  (max 20, 10-minute TTL, cloned snapshots); `previewSettings`/`applySettings` use the `settings` scope, and apply registers a
-  session undo that restores only the changed paths. `previewProjectMetadata`/`applyProjectMetadata` edit only
+  (`settings`, `materials`, `tallies`, `project`, `geometry`, `dagmc`, `sources`); apply capabilities reject a proposal from another
+  scope. Proposals carry a `kind` (`scoped-change` or `finding-fix`) plus a bounded finding snapshot and validation provenance; the
+  service exposes `all()` newest-first and `onDidChange`, with max 20, a 10-minute TTL, and cloned snapshots.
+  `previewSettings`/`applySettings` use the `settings` scope, and apply registers a session undo that restores only the changed paths.
+  `previewProjectMetadata`/`applyProjectMetadata` edit only
   `metadata.name`/`description`/`author` through a `project` proposal; version, created, modified, and `mgBackup` are
   read-only, and undo restores only the changed fields. `nuke.openmc.summarizeSettings` is the read side of the settings
   flow: it returns the run mode and every supported path value (`null` when unset). Edits cover run controls, `output.*`,
@@ -79,11 +85,38 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
 - `nuke.openmc.previewTallyChange`/`applyTallyChange` add, update, or remove tallies through a `tallies` proposal; scores must be
   catalog names or numeric MT values, and filters/triggers/derivatives are preserved and not editable.
 - `nuke.openmc.diagnoseProject` / `diagnoseRun` are read-only: project diagnosis aggregates validation, environment, cross-section,
-  and DAGMC findings; run diagnosis triages an active run's log tail. Findings cap at 20 with `findings-truncated`.
+  and DAGMC findings; run diagnosis triages an active run's log tail. Findings cap at 20 with `findings-truncated`, and validation
+  issue paths are preserved when the source issue carries one.
+- `nuke.openmc.explainFinding` re-reads project diagnostics or the active run log and matches by code, path, then exact message; it
+  reports bounded cause/suggestion/scope/affected and available codes when unmatched. `suggestFindingFix` maps a project finding to
+  materials/tallies/settings/sources/geometry/DAGMC/metadata, derives only deterministic edits, validates the full candidate, and
+  stores a `finding-fix` proposal. `applyFindingFix` is confirmed, undoable, never MCP, and delegates to the scope apply capability;
+  run-log, depletion, environment/log, and `dagmc-missing` findings are unsupported.
+- `OpenMCUiContextService` holds bounded per-surface UI context (tab, `openmc://` path, at most 20 id/label selections, run state,
+  validation counts, saved document); the dashboard publishes run/validation, the CSG/DAGMC/tally surfaces publish tab/selection, and the
+  comparison publishes its loaded statepoint paths. `OpenMCContextContribution` always publishes `activeOpenmcProject` and adds the neutral
+  fields only for the active OpenMC widget.
+- `nuke.openmc.previewSetupPlan`/`applySetupPlan` plan settings/sources/materials/tallies through `NukePlanService`; one section per scope,
+  never geometry/DAGMC/project/run/creation/import/export. Preview validates the full candidate; apply re-checks drift/validation, delegates
+  to scoped applies, and returns one plan-level undo only on full success.
+  Apply is confirmed, undoable, never MCP; partial/rollback is explicit.
+- Prompt actions (`src/browser/capabilities/openmc-prompt-actions.ts`) register fix/explain/setup/create/run actions with read-only
+  capability and context preconditions and no command target; `OpenMCAiAskService` resolves them, executes only `NUKE_AI_PROMPT_COMMAND`,
+  and starts finding-specific chats. `OpenMCAiReviewService` maps the shared proposal/plan stores onto `NukeChangeSetReview`/
+  `NukePlanReview`: confirmation-gated apply through the matching capability, non-writing cancel, plan applies already in `NukeChangeHistory`,
+  and proposal applies recorded with domain `openmc`. See `docs/dev/ai-capabilities.md`.
+- The dashboard header, simulation validation rows, CSG banner, DAGMC editor, tally configurator, and comparison header render shared
+  `NukeAskAiButton`/`NukeAskAiMenu` controls; the Simulation tab hosts the AI review panel and per-finding Explain/Fix with AI actions.
+  Every control hides without the generic prompt command, and the review panel is the shared surface for finding fixes and setup plans.
+- The Simulation tab starts with an Environment card backed by `OpenMCEnvironmentService`: it shows the Nuke Core–selected
+  interpreter and OpenMC version, opens the environment quick pick, and installs missing packages. The Simulation tab's
+  Run button stays disabled until the environment probe passes. See `docs/user/simulation-dashboard.md`.
 - The Simulation dashboard validation/run toolbar renders `openmc.validation` / `openmc.run` actions from nuke-core's neutral
   context-action registry; missing commands are omitted. The DAGMC Editor header renders `visualizer.dagmc` actions through
   the shared `NukeActionMenu` (Diagnose Statepoint only after a statepoint loads); both surfaces keep the commands enabled
-  and let their existing preflight warnings explain missing state. See `nuke-core/docs/dev/context-actions.md`.
+  and let their existing preflight warnings explain missing state. Simulation Comparison statepoint cards and the tally detail header show
+  **Send to FESTIM** only when the `nuke.festim.openMcHandoff` command is registered; `contributions/festim-handoff.ts` owns the command id
+  and argument builder, never a FESTIM import. See `nuke-core/docs/dev/context-actions.md`.
 
 ## Work Guidance
 
@@ -112,11 +145,17 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   `.tally-configurator-container` because that widget does not opt into `.openmc-widget`; keep that scope when reusing
   them. Dashboard tabs are `DashboardTabContribution`s; new scalar settings belong in the Advanced section
   (`advanced-section.tsx`). See `docs/dev/widget-patterns.md` and `docs/dev/adding-a-widget.md`.
-- Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`; generic codicons stay for
-  utility actions. Project identity uses the theme-aware `openmc-brand-openmc` mask; DAGMC keeps the mesh icon because
-  upstream has no theme-safe standalone mark. Hover labels use the shared nuke-essentials `Tooltip`, never native
+- Domain chrome uses `codicon-openmc-*` masks from `src/browser/icons/openmc-icon-classes.css`. Nuke Tools uses the
+  official monochrome OpenMC mark at reduced opacity. See `docs/dev/widget-patterns.md`.
+- The Simulation Dashboard and DAGMC Editor each use one header NukeAI menu for their actions. See `docs/dev/ai-capabilities.md`.
+- The dashboard menu keeps **Ask About Context** available when NukeAI is installed, including without an active project.
+- The Simulation Dashboard shows templates, project open, and XML import on its landing page until a project is active.
+  See `docs/dev/widget-patterns.md`.
+- Hover labels use the shared nuke-essentials `Tooltip`, never native
   `title` attributes. Widget roots set `container-type: inline-size`, narrow layouts use `@container` (tab labels collapse
   to icon-only, headers wrap, tables scroll), never viewport-only breakpoints.
+- `OpenMCToolsContribution` owns Nuke Tools shortcuts for the selected OpenMC surface and switches them when a model is loaded.
+  Saving and validation support unsaved models. See `../nuke-core/docs/dev/tools-sidebar.md`.
 - Tally model: extend `scores-catalog.ts` / `filters-catalog.ts`, not the components; per-tally `triggers` auto-emit run-level
   `<trigger><active>true</active>`; `derivative` perturbs a material only (top-level `<derivative>`, tally references by ID).
   See `docs/dev/xml-generation.md`.

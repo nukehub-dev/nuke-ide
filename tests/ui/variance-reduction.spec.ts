@@ -1,5 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, createBlankProject, runCommand, waitForWorkbench } from './helpers';
 
 /**
  * Variance-reduction smoke: multiple weight-window sets, checkpoints, a
@@ -30,7 +30,7 @@ test.describe('openmc variance reduction', () => {
         await tallyWidget.locator('.mesh-list-panel .add-button').click();
         await expect(tallyWidget.locator('.mesh-card')).toHaveCount(1);
 
-        await runCommand(page, 'Open Simulation Dashboard');
+        await createBlankProject(page);
         const dashboard = page.locator('.simulation-dashboard');
         await expect(dashboard).toBeVisible({ timeout: 30_000 });
         await dashboard.getByRole('button', { name: 'Variance Reduction' }).click();

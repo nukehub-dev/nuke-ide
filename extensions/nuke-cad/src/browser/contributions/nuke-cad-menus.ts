@@ -27,16 +27,16 @@
 
 import { NukeMenus } from 'nuke-core/lib/browser/nuke-core-menus';
 
-/** Menu path constants for the CAD Studio hierarchy under Tools. */
+/** Menu path constants for the CAD hierarchy under Tools. */
 export namespace NukeCadMenus {
-    /** Root CAD Studio menu under Tools */
+    /** Root CAD menu under Tools */
     export const CAD = [...NukeMenus.TOOLS, '3_cad'];
-    /** Geometry submenu under CAD Studio. */
+    /** Geometry submenu under CAD. */
     export const CAD_GEOMETRY = [...CAD, '1_geometry'];
-    /** Panels submenu under CAD Studio. */
+    /** Panels submenu under CAD. */
     export const CAD_PANELS = [...CAD, '2_panels'];
-    /** Analysis submenu under CAD Studio. */
+    /** Analysis submenu under CAD. */
     export const CAD_ANALYSIS = [...CAD, '3_analysis'];
-    /** Environment submenu under CAD Studio. */
+    /** Environment submenu under CAD. */
     export const CAD_ENVIRONMENT = [...CAD, 'z_environment'];
 }

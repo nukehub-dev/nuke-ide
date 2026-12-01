@@ -44,6 +44,13 @@
     { "name": "meshio", "required": false, "condaSpec": "meshio" },
     { "name": "netCDF4", "required": false, "condaSpec": "netcdf4" }
   ],
+  "xdmf": [
+    { "name": "meshio", "required": false, "condaSpec": "meshio" },
+    { "name": "netCDF4", "required": false, "condaSpec": "netcdf4" },
+    { "name": "h5py", "required": false, "condaSpec": "h5py" },
+    { "name": "numpy", "required": true, "condaSpec": "numpy" },
+    { "name": "vtk", "required": true, "condaSpec": "vtk" }
+  ],
   "openmc": [
     {
       "name": "h5py",
@@ -53,6 +60,9 @@
     {
       "name": "openmc",
       "required": true,
+      "pipSpec": "openmc>=0.15.3,<0.17",
+      "minVersion": "0.15.3",
+      "maxVersion": "0.17",
       "extraIndexUrl": "https://shimwell.github.io/wheels"
     },
     {

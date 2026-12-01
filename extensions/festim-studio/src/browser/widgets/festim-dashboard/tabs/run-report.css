@@ -1,0 +1,225 @@
+/* ============================================================================
+   FESTIM Conservation and run-report surfaces
+   Scoped to the dashboard so the shared tokens stay the single source.
+   ============================================================================ */
+
+.festim-dashboard .festim-conservation-card {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--theia-panel-border);
+    border-left: 4px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-dashboard .festim-conservation-card.status-checked {
+    border-left-color: var(--theia-inputValidation-infoBorder);
+}
+
+.festim-dashboard .festim-conservation-card.status-partial {
+    border-left-color: var(--theia-inputValidation-warningBorder);
+}
+
+.festim-dashboard .festim-conservation-card.status-unavailable {
+    border-left-color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-conservation-card.is-warning {
+    border-left-color: var(--theia-inputValidation-warningBorder);
+}
+
+.festim-dashboard .festim-conservation-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-conservation-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.festim-dashboard .festim-conservation-status.status-checked {
+    color: var(--festim-info-text);
+    border-color: var(--theia-inputValidation-infoBorder);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.festim-dashboard .festim-conservation-status.status-partial {
+    color: var(--festim-warning-text);
+    border-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-dashboard .festim-conservation-status.status-unavailable {
+    color: var(--theia-foreground);
+    background: var(--theia-list-hoverBackground);
+}
+
+.festim-dashboard .festim-conservation-status.is-warning {
+    color: var(--festim-warning-text);
+    border-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-dashboard .festim-conservation-meta {
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-conservation-meta strong {
+    color: var(--theia-foreground);
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-conservation-exports {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.festim-dashboard .festim-conservation-formula {
+    margin: 0;
+    padding: 8px 10px;
+    overflow-x: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-textCodeBlock-background, var(--theia-editor-background));
+}
+
+.festim-dashboard .festim-conservation-formula code {
+    padding: 0;
+    background: transparent;
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family);
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-conservation-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px 14px;
+}
+
+.festim-dashboard .festim-conservation-terms {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+    gap: 8px;
+}
+
+.festim-dashboard .festim-conservation-term {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-conservation-term.is-warning {
+    border-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+}
+
+.festim-dashboard .festim-conservation-term-label {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.festim-dashboard .festim-conservation-term-value {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--theia-foreground);
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-conservation-term-value em {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 500;
+}
+
+.festim-dashboard .festim-conservation-term-note {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-conservation-findings {
+    padding-top: 8px;
+    border-top: 1px dashed var(--theia-panel-border);
+}
+
+.festim-dashboard .festim-conservation-findings > strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--festim-warning-text);
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-conservation-findings.is-data > strong {
+    color: var(--festim-error-text);
+}
+
+.festim-dashboard .festim-conservation-findings.is-note > strong {
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-conservation-list {
+    margin: 4px 0 0 18px;
+    padding: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-conservation-list li {
+    margin: 2px 0;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-conservation-warning {
+    margin: 0;
+}
+
+.festim-dashboard .festim-conservation-note code {
+    font-family: var(--theia-code-font-family);
+}
+
+.festim-dashboard .festim-run-report-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+@container (max-width: 560px) {
+    .festim-dashboard .festim-conservation-controls {
+        grid-template-columns: 1fr;
+    }
+
+    .festim-dashboard .festim-conservation-exports {
+        margin-left: 0;
+    }
+}

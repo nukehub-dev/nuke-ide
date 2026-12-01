@@ -37,6 +37,11 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
+import {
+    NUKE_AI_FESTIM_PROMPT_COMMAND,
+    NUKE_AI_PROMPT_COMMAND,
+    isNukeAiPromptCommandArgs
+} from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NUKE_DIAGNOSTICS_AGENT_ID } from '../agent/nuke-diagnostics-agent';
 import { NukeAiActionPrecondition, NukeAiActionService } from './nuke-ai-action-service';
 
@@ -75,6 +80,31 @@ export const NukeAiCommands = {
     DIAGNOSE_OPENMC: {
         id: 'nuke.ai.diagnoseOpenMc',
         label: 'NukeAI: Diagnose OpenMC Project',
+        category: 'NukeAI'
+    } as Command,
+    VALIDATE_FESTIM: {
+        id: 'nuke.ai.validateFestim',
+        label: 'NukeAI: Validate FESTIM Case',
+        category: 'NukeAI'
+    } as Command,
+    IMPORT_FESTIM_TALLIES: {
+        id: 'nuke.ai.importFestimTallies',
+        label: 'NukeAI: Import OpenMC Tallies into FESTIM',
+        category: 'NukeAI'
+    } as Command,
+    DIAGNOSE_FESTIM: {
+        id: 'nuke.ai.diagnoseFestim',
+        label: 'NukeAI: Diagnose FESTIM Case',
+        category: 'NukeAI'
+    } as Command,
+    EXPLAIN_FESTIM_RUN: {
+        id: 'nuke.ai.explainFestimRun',
+        label: 'NukeAI: Explain FESTIM Run',
+        category: 'NukeAI'
+    } as Command,
+    DIAGNOSE_FESTIM_RUN: {
+        id: 'nuke.ai.diagnoseFestimRun',
+        label: 'NukeAI: Diagnose FESTIM Run',
         category: 'NukeAI'
     } as Command,
     DIAGNOSE_CSG: {
@@ -136,6 +166,12 @@ const OPENMC_CONTEXT: NukeAiActionPrecondition = {
     message: 'Open or create an OpenMC project before running this NukeAI action.'
 };
 
+const FESTIM_CONTEXT: NukeAiActionPrecondition = {
+    kind: 'context',
+    field: 'hasFestimCase',
+    message: 'Open or create a FESTIM project before running this NukeAI action.'
+};
+
 const STATEPOINT_CONTEXT: NukeAiActionPrecondition = {
     kind: 'context',
     field: 'activeDataset',
@@ -162,18 +198,27 @@ export interface NukeAiActionDefinition {
     displayText: string;
     /** Read-only prompt; undefined for the context-chip action. */
     prompt?: string;
+    /** Domain command opened by the action instead of a chat request. */
+    domainCommand?: Command;
     /** Chat agent that owns the request; defaults to NukeAI when omitted. */
     agentId?: string;
     /** Context required before opening a chat or calling a model. */
     precondition?: NukeAiActionPrecondition;
 }
 
+/** FESTIM command that opens the OpenMC handoff dialog (the cross-extension contract). */
+const FESTIM_OPENMC_HANDOFF_COMMAND: Command = {
+    id: 'nuke.festim.openMcHandoff',
+    category: 'FESTIM/Sources',
+    label: 'Import OpenMC Tallies...'
+};
+
 /** Read-only prompts shown in the chat for each contextual action. */
 export const NukeAiPrompts = {
     ASK: [
         'Using the attached active context, summarize what the user can do next with the active CAD document,',
-        'OpenMC project, and dataset. Prefer the read-only capability tools for live details. This is a read-only',
-        'request: do not write files, export DAGMC, import geometry, open viewers, or start, stop, or cancel runs.'
+        'OpenMC project, FESTIM case, and dataset. Prefer the read-only capability tools for live details. This is a',
+        'read-only request: do not write files, export DAGMC, import geometry, open viewers, or start, stop, or cancel runs.'
     ].join(' '),
     CHECK_CAD: [
         'Call nuke_cad_summarizeDocument for the active CAD document and report the build status, solid, face, and',
@@ -215,6 +260,24 @@ export const NukeAiPrompts = {
         'file presence, volume and material assignments, graveyard state, and DAGMC-related findings. Report every',
         'finding with its evidence, and give at most three safe next steps. This is read-only: do not import, convert,',
         'edit, or export geometry, and do not start a run.'
+    ].join(' '),
+    VALIDATE_FESTIM: [
+        'Call nuke_festim_validateCase for the active .nuke-festim case, group the findings by severity, and suggest',
+        'concrete schema edits. This is read-only: do not run the solver or write model.py.'
+    ].join(' '),
+    DIAGNOSE_FESTIM: [
+        'Call nuke_festim_summarizeCase and nuke_festim_validateCase for the active .nuke-festim case. Report the',
+        'mesh, material, species, boundary, and export inventory, every validation finding with its evidence, and at',
+        'most three safe next steps. This is read-only: do not edit the case, run the solver, or author raw model.py.'
+    ].join(' '),
+    EXPLAIN_FESTIM_RUN: [
+        'Call nuke_festim_getRunStatus for the active FESTIM case, summarize the run directory, artifacts, and recent',
+        'log tail, and explain what the status means. This is read-only: do not start, cancel, or restart the run.'
+    ].join(' '),
+    DIAGNOSE_FESTIM_RUN: [
+        'Call nuke_festim_diagnoseRun for the active FESTIM case. Report every error and warning finding with its',
+        'evidence from the log tail, then give at most three safe next steps. This is read-only: do not start, cancel,',
+        'restart, or modify the run, and do not invent findings.'
     ].join(' '),
     DIAGNOSE_RUN: [
         'Call nuke_openmc_diagnoseRun for the active OpenMC run. Report the run state and every error and warning',
@@ -331,6 +394,38 @@ export const NUKE_AI_ACTIONS: readonly NukeAiActionDefinition[] = [
         precondition: ACTIVE_RUN
     },
     {
+        command: NukeAiCommands.VALIDATE_FESTIM,
+        displayText: 'Validate FESTIM Case',
+        prompt: NukeAiPrompts.VALIDATE_FESTIM,
+        precondition: FESTIM_CONTEXT
+    },
+    {
+        command: NukeAiCommands.IMPORT_FESTIM_TALLIES,
+        displayText: 'Import OpenMC Tallies',
+        domainCommand: FESTIM_OPENMC_HANDOFF_COMMAND,
+        precondition: FESTIM_CONTEXT
+    },
+    {
+        command: NukeAiCommands.DIAGNOSE_FESTIM,
+        displayText: 'Diagnose FESTIM Case',
+        prompt: NukeAiPrompts.DIAGNOSE_FESTIM,
+        agentId: NUKE_DIAGNOSTICS_AGENT_ID,
+        precondition: FESTIM_CONTEXT
+    },
+    {
+        command: NukeAiCommands.EXPLAIN_FESTIM_RUN,
+        displayText: 'Explain FESTIM Run',
+        prompt: NukeAiPrompts.EXPLAIN_FESTIM_RUN,
+        precondition: FESTIM_CONTEXT
+    },
+    {
+        command: NukeAiCommands.DIAGNOSE_FESTIM_RUN,
+        displayText: 'Diagnose FESTIM Run',
+        prompt: NukeAiPrompts.DIAGNOSE_FESTIM_RUN,
+        agentId: NUKE_DIAGNOSTICS_AGENT_ID,
+        precondition: FESTIM_CONTEXT
+    },
+    {
         command: NukeAiCommands.DIAGNOSE_STATEPOINT,
         displayText: 'Diagnose Active Statepoint',
         prompt: NukeAiPrompts.DIAGNOSE_STATEPOINT,
@@ -347,7 +442,12 @@ export class NukeAiCommandContribution implements CommandContribution {
     registerCommands(commands: CommandRegistry): void {
         for (const action of NUKE_AI_ACTIONS) {
             const prompt = action.prompt;
-            if (prompt === undefined) {
+            if (action.domainCommand !== undefined) {
+                const domainCommand = action.domainCommand;
+                commands.registerCommand(action.command, {
+                    execute: () => this.actions.executeCommand(domainCommand.id, action.displayText, action.precondition)
+                });
+            } else if (prompt === undefined) {
                 commands.registerCommand(action.command, { execute: () => this.actions.attachContext() });
             } else {
                 commands.registerCommand(action.command, {
@@ -358,5 +458,35 @@ export class NukeAiCommandContribution implements CommandContribution {
         commands.registerCommand(NukeAiCommands.PREVIEW_SETTINGS, {
             execute: () => this.actions.ask(NukeAiPrompts.PREVIEW_SETTINGS, 'Review OpenMC Settings', undefined, OPENMC_CONTEXT)
         });
+        commands.registerCommand(
+            {
+                id: NUKE_AI_PROMPT_COMMAND,
+                label: 'NukeAI: Ask with a Domain Prompt',
+                category: 'NukeAI'
+            },
+            {
+                execute: (args?: unknown) => {
+                    if (!isNukeAiPromptCommandArgs(args)) {
+                        return this.actions.ask(NukeAiPrompts.ASK, 'Ask About Active Context');
+                    }
+                    return this.actions.ask(args.prompt, args.displayText, args.agentId, args.precondition);
+                }
+            }
+        );
+        commands.registerCommand(
+            {
+                id: NUKE_AI_FESTIM_PROMPT_COMMAND,
+                label: 'NukeAI: Review FESTIM Finding',
+                category: 'NukeAI'
+            },
+            {
+                execute: (args?: unknown) => {
+                    if (!isNukeAiPromptCommandArgs(args)) {
+                        return this.actions.ask(NukeAiPrompts.VALIDATE_FESTIM, 'Review FESTIM Case', undefined, FESTIM_CONTEXT);
+                    }
+                    return this.actions.ask(args.prompt, args.displayText, args.agentId, FESTIM_CONTEXT);
+                }
+            }
+        );
     }
 }

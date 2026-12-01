@@ -44,6 +44,7 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandContribution, CommandRegistry, MessageService } from '@theia/core/lib/common';
 import { ApplicationShell, QuickInputService, QuickPickItem, Widget } from '@theia/core/lib/browser';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
+import URI from '@theia/core/lib/common/uri';
 import { CompareFilesCommand, CompareOpenViewsCommand, StopComparisonCommand } from '../commands/visualizer-commands';
 import { createComparisonSession, isComparisonViewHost, type ComparisonViewHost } from '../viewer-core/comparison-session';
 import { comparisonPanePlacements } from '../viewer-core/comparison-layout';
@@ -61,6 +62,13 @@ type ComparisonPaneWidget = Widget & ComparisonViewHost;
 
 const MIN_COMPARISON_VIEWS = 2;
 const MAX_COMPARISON_VIEWS = 4;
+
+/** Truthful result returned to the recipe executor. */
+export interface VisualizerComparisonRecipeResult {
+    readonly ok: boolean;
+    readonly paneCount: number;
+    readonly message: string;
+}
 
 /** File types the comparison file browser offers (`msh` is Gmsh). */
 const COMPARE_FILE_FILTERS = {
@@ -205,6 +213,95 @@ export class VisualizerComparisonContribution implements CommandContribution {
             await this.startComparison(opened);
         } catch (error) {
             await this.messageService.error(`Compare Files failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /**
+     * Open the requested workspace files and arrange the resulting 3D viewers
+     * as a comparison. Used by the recipe executor after the caller confirms
+     * the write step. Plain statepoints are not renderable panes; the result
+     * explains that instead of claiming a comparison.
+     */
+    async compareRecipeFiles(files: readonly string[], layout?: '2x2' | 'side-by-side'): Promise<VisualizerComparisonRecipeResult> {
+        try {
+            if (files.length < MIN_COMPARISON_VIEWS || files.length > MAX_COMPARISON_VIEWS) {
+                return {
+                    ok: false,
+                    paneCount: 0,
+                    message: `Compare needs between ${MIN_COMPARISON_VIEWS} and ${MAX_COMPARISON_VIEWS} files.`
+                };
+            }
+            const opened: ComparisonPaneWidget[] = [];
+            const seen = new Set<string>();
+            const skipped: string[] = [];
+            for (const file of files) {
+                const uri = new URI(file);
+                const before = new Set(this.getNativeViewers().map((viewer) => viewer.id));
+                let widget: Widget | undefined;
+                try {
+                    widget = await this.openHandler.open(uri);
+                } catch (error) {
+                    skipped.push(`${uri.path.base}: ${error instanceof Error ? error.message : String(error)}`);
+                    continue;
+                }
+                // Specialized output viewers (for example DAGMC `.h5m` files)
+                // open a widget but return undefined; pick the comparison host
+                // they created instead of claiming the file is unrenderable.
+                if (!widget || widget.isDisposed || !isComparisonViewHost(widget)) {
+                    const candidates = this.getNativeViewers().filter((viewer) => !seen.has(viewer.id));
+                    widget =
+                        candidates.find((viewer) => !before.has(viewer.id)) ??
+                        candidates.find(
+                            (viewer) =>
+                                viewer.id.includes(uri.path.toString()) ||
+                                viewer.title.caption === uri.toString() ||
+                                viewer.title.label === uri.path.base
+                        );
+                }
+                if (!widget || widget.isDisposed || !isComparisonViewHost(widget) || seen.has(widget.id)) {
+                    skipped.push(uri.path.base);
+                    continue;
+                }
+                seen.add(widget.id);
+                opened.push(widget);
+            }
+            if (opened.length < MIN_COMPARISON_VIEWS) {
+                return {
+                    ok: false,
+                    paneCount: opened.length,
+                    message:
+                        `Compare needs at least ${MIN_COMPARISON_VIEWS} renderable 3D viewers; opened ${opened.length} of ${files.length}. ` +
+                        'Statepoint metadata is compared with nuke.viz.compareStatepoints instead.'
+                };
+            }
+            if (layout === '2x2' && opened.length !== 4) {
+                return {
+                    ok: false,
+                    paneCount: opened.length,
+                    message: 'The 2x2 layout needs four renderable viewers.'
+                };
+            }
+            if (layout === 'side-by-side' && opened.length > 3) {
+                return {
+                    ok: false,
+                    paneCount: opened.length,
+                    message: 'The side-by-side layout supports two or three viewers; four panes use 2x2.'
+                };
+            }
+
+            await this.startComparison(opened);
+            const skippedNote = skipped.length === 0 ? '' : ` Skipped: ${skipped.join(', ')}.`;
+            return {
+                ok: true,
+                paneCount: opened.length,
+                message: `Comparing ${opened.length} views.${skippedNote}`
+            };
+        } catch (error) {
+            return {
+                ok: false,
+                paneCount: 0,
+                message: error instanceof Error ? error.message : String(error)
+            };
         }
     }
 

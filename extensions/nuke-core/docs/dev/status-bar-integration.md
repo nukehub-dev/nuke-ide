@@ -2,7 +2,7 @@
 
 Nuke Core renders an environment status bar item that shows the current Python environment and provides quick access to the grouped environment picker. When `nuke.showStatusBar` is set to `"auto"`, the status bar hides once an environment is configured to avoid duplication with the MS Python extension.
 
-Your extension can **request temporary visibility** so the status bar appears while your tools are active. This is useful for extensions like `nuke-visualizer` and `openmc-studio` that need to surface environment status to the user.
+Your extension can **request temporary visibility** so the status bar appears while your tools are active. This is useful for extensions like `nuke-visualizer`, `openmc-studio`, and `festim-studio` that need to surface environment status to the user.
 
 ---
 

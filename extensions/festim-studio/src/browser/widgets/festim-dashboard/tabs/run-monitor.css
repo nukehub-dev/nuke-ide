@@ -1,0 +1,319 @@
+/* ============================================================================
+   FESTIM Results run monitor, queue, and scalar sweep surfaces
+   Scoped to the dashboard so the shared tokens stay the single source.
+   ============================================================================ */
+
+.festim-dashboard .festim-run-monitor {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-dashboard .festim-run-monitor-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-run-monitor-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-run-monitor-title .codicon {
+    color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-run-monitor-phase {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 10px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.festim-dashboard .festim-run-monitor-phase.is-active {
+    border-color: var(--theia-inputValidation-warningBorder);
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--festim-warning-text);
+}
+
+.festim-dashboard .festim-run-monitor-cancel {
+    margin-left: auto;
+}
+
+.festim-dashboard .festim-run-monitor-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    gap: 8px 14px;
+    margin-top: 10px;
+}
+
+.festim-dashboard .festim-run-monitor-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    min-height: 34px;
+}
+
+.festim-dashboard .festim-run-monitor-label {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.festim-dashboard .festim-run-monitor-value {
+    color: var(--theia-foreground);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-run-monitor-note {
+    margin: 10px 0 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+/* Jump-to-error highlight in the log console. */
+.festim-dashboard .console-line.is-error-jump {
+    border-left-color: var(--theia-inputValidation-errorBorder);
+    background: var(--theia-inputValidation-errorBackground);
+    outline: 1px solid var(--theia-inputValidation-errorBorder);
+    outline-offset: -1px;
+}
+
+/* Sequential queue panel. */
+.festim-dashboard .festim-run-queue-actions {
+    flex-wrap: wrap;
+}
+
+.festim-dashboard .festim-run-queue {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.festim-dashboard .festim-run-queue-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-run-queue-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.festim-dashboard .festim-run-queue-state.state-running {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--festim-warning-text);
+}
+
+.festim-dashboard .festim-run-queue-state.state-succeeded {
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--festim-info-text);
+}
+
+.festim-dashboard .festim-run-queue-state.state-failed {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--festim-error-text);
+}
+
+.festim-dashboard .festim-run-queue-label {
+    flex: 1 1 140px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-run-queue-plan {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+}
+
+.festim-dashboard .festim-run-queue-directory {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-run-queue-time {
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.festim-dashboard .festim-run-queue-error {
+    flex: 1 1 100%;
+    color: var(--festim-error-text);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-run-queue-remove {
+    margin-left: auto;
+}
+
+.festim-dashboard .festim-run-queue-note {
+    margin-top: 10px;
+}
+
+/* Scalar sweep dialog. */
+.festim-dashboard .festim-sweep-dialog {
+    container-type: inline-size;
+    width: 100%;
+}
+
+.festim-dashboard .festim-sweep-body {
+    gap: 12px;
+}
+
+.festim-dashboard .festim-sweep-values {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0;
+}
+
+.festim-dashboard .festim-sweep-values-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-sweep-value-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.festim-dashboard .festim-sweep-value-index {
+    width: 20px;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    text-align: right;
+}
+
+.festim-dashboard .festim-sweep-value-row .theia-input {
+    flex: 1 1 auto;
+}
+
+.festim-dashboard .festim-sweep-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.festim-dashboard .festim-sweep-preview h4 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 13px;
+}
+
+.festim-dashboard .festim-sweep-errors,
+.festim-dashboard .festim-sweep-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+    font-size: 12px;
+}
+
+.festim-dashboard .festim-sweep-errors li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--festim-error-text);
+}
+
+.festim-dashboard .festim-sweep-warnings li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--festim-warning-text);
+}
+
+.festim-dashboard .festim-sweep-runs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 6px;
+}
+
+.festim-dashboard .festim-sweep-run {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-sweep-run-label {
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-sweep-run-directory {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    overflow-wrap: anywhere;
+}
+
+@container (max-width: 560px) {
+    .festim-dashboard .festim-run-monitor-grid {
+        grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    }
+
+    .festim-dashboard .festim-run-queue-label {
+        flex-basis: 100%;
+    }
+
+    .festim-dashboard .festim-console-error-jump .festim-action-label,
+    .festim-dashboard .festim-console-follow .festim-action-label {
+        display: none;
+    }
+}

@@ -42,6 +42,9 @@ export const GMSH_REQUIREMENTS: PackageDependency[] = packages.gmsh;
 /** Package requirements for the headless Exodus-II series extractor (`base.exodus-series`) */
 export const EXODUS_REQUIREMENTS: PackageDependency[] = packages.exodus;
 
+/** Package requirements for the headless XDMF/VTKHDF/VTX converter (`base.convert-xdmf`) */
+export const XDMF_REQUIREMENTS: PackageDependency[] = packages.xdmf;
+
 export interface PythonConfig {
     pythonPath?: string;
     condaEnv?: string;
@@ -159,6 +162,58 @@ export interface ExodusSeries {
     steps: ExodusSeriesStep[];
 }
 
+/** Shared series array summary aliases (Exodus and XDMF payloads match). */
+export type FieldSeriesArraySummary = ExodusSeriesArraySummary;
+export type FieldSeriesStepMesh = ExodusSeriesStepMesh;
+export type FieldSeriesValueSummary = ExodusSeriesValueSummary;
+export type FieldSeriesStep = ExodusSeriesStep;
+
+/**
+ * Shared time-series payload emitted by both `base.exodus-series` and
+ * `base.xdmf-series`: per-step decimated mesh snapshots plus per-array value
+ * summaries over the shared geometry. The time-slider viewer consumes this
+ * shape regardless of the source format.
+ */
+export interface FieldSeries {
+    sourceFile: string;
+    nSteps: number;
+    arrays: FieldSeriesArraySummary[];
+    steps: FieldSeriesStep[];
+}
+
+/** One probe point as an xyz triple. */
+export type FieldProbePoint = [number, number, number];
+
+/** Request payload for a full-resolution field probe (`base.xdmf-probe`). */
+export interface FieldProbeRequest {
+    /** Field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`). */
+    filePath: string;
+    /** Points to sample (1-256); each maps to its nearest mesh node. */
+    points: FieldProbePoint[];
+    /** Point-data arrays to sample; omitted means every point-data array. */
+    arrays?: string[];
+}
+
+/** One probed time step: values per array, one entry per requested point. */
+export interface FieldProbeStep {
+    time: number;
+    /** Array name → value per point; `null` marks a missing/non-finite sample. */
+    values: Record<string, (number | null)[]>;
+}
+
+/**
+ * Full `base.xdmf-probe` payload: full-resolution node samples at every
+ * exported time. `findings` explains skipped cell-centered arrays, probed
+ * multi-component components, and the VTX latest-step limitation.
+ */
+export interface FieldProbeResult {
+    sourceFile: string;
+    points: FieldProbePoint[];
+    arrays: string[];
+    findings: string[];
+    steps: FieldProbeStep[];
+}
+
 /**
  * Backend RPC service for the base 3D mesh/DAGMC visualizer.
  *
@@ -217,6 +272,18 @@ export interface VisualizerBackendService {
     convertGmsh(filePath: string): Promise<string>;
 
     /**
+     * Convert an XDMF (`.xdmf`/`.xmf`), VTKHDF (`.vtkhdf`), or VTX (`.bp`)
+     * field export to legacy ASCII VTK for the native viewer. Runs
+     * `python server.py base.convert-xdmf` via meshio/h5py and vtk; temporal
+     * files convert their latest step (step times ride in the JSON payload
+     * backend-side) and species scalars keep their field names verbatim.
+     *
+     * @param filePath Path to the XDMF/VTKHDF/VTX input
+     * @returns Path to the generated VTK file
+     */
+    convertXdmf(filePath: string): Promise<string>;
+
+    /**
      * Get DAGMC model metadata (volumes, materials, groups, surfaces).
      * Runs `python server.py dagmc.info` via pydagmc.
      *
@@ -235,6 +302,32 @@ export interface VisualizerBackendService {
      * @returns Series payload (per-step mesh snapshots + variable summaries)
      */
     getExodusSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<ExodusSeries>;
+
+    /**
+     * Extract an XDMF/VTKHDF/VTX field export time series to headless JSON
+     * (no server). Runs `python server.py base.xdmf-series` via meshio/h5py
+     * or the VTK ADIOS2 reader; a static file returns one step.
+     *
+     * @param filePath Path to the field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`)
+     * @param maxSteps Optional cap on extracted time steps (default: all)
+     * @param maxPoints Optional cap on decimated mesh nodes stored per step
+     * @returns Shared series payload (per-step mesh snapshots + value summaries)
+     */
+    getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries>;
+
+    /**
+     * Probe full-resolution point-data arrays at 3D points for every exported
+     * time (no server). Runs `python server.py base.xdmf-probe` via
+     * meshio/h5py or the VTK ADIOS2 reader. Each point maps to its nearest
+     * mesh node once; cell-centered arrays are skipped with a finding. VTX
+     * (`.bp`) reports its single latest step instead of inventing times.
+     *
+     * @param filePath Path to the field export (`.xdmf`/`.xmf`, `.vtkhdf`, `.bp`)
+     * @param points 1-256 `[x, y, z]` probe points
+     * @param arrays Optional point-data array names (default: all)
+     * @returns Probe payload (`sourceFile`, `points`, `arrays`, `findings`, `steps`)
+     */
+    getFieldProbe(filePath: string, points: FieldProbePoint[], arrays?: string[]): Promise<FieldProbeResult>;
 
     /**
      * Run a whitelisted base-plugin headless command (`base.export`,

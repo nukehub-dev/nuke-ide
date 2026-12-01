@@ -1,0 +1,401 @@
+{
+  "version": "0.1.0",
+  "state": {
+    "metadata": {
+      "version": "0.1.0",
+      "name": "Pumped interspace — two 1D membranes",
+      "created": "2026-11-30T11:21:05.146Z",
+      "modified": "2026-11-30T11:21:05.146Z",
+      "description": "Two disconnected 1D tungsten membranes across an H2 gas gap: surface reactions at both inner faces, a live enclosure pressure, and a vacuum pump."
+    },
+    "mesh": [
+      {
+        "id": 1,
+        "kind": "mesh1d",
+        "name": "Two membranes",
+        "coordinateSystem": "cartesian",
+        "meshDimension": 1,
+        "blocks": [
+          [
+            0,
+            0.00001694915254237288,
+            0.00003389830508474576,
+            0.000050847457627118643,
+            0.00006779661016949152,
+            0.00008474576271186441,
+            0.00010169491525423729,
+            0.00011864406779661017,
+            0.00013559322033898305,
+            0.00015254237288135595,
+            0.00016949152542372882,
+            0.00018644067796610167,
+            0.00020338983050847457,
+            0.00022033898305084748,
+            0.00023728813559322035,
+            0.0002542372881355932,
+            0.0002711864406779661,
+            0.000288135593220339,
+            0.0003050847457627119,
+            0.0003220338983050847,
+            0.00033898305084745765,
+            0.0003559322033898305,
+            0.00037288135593220334,
+            0.00038983050847457627,
+            0.00040677966101694915,
+            0.0004237288135593221,
+            0.00044067796610169495,
+            0.00045762711864406777,
+            0.0004745762711864407,
+            0.0004915254237288136,
+            0.0005084745762711864,
+            0.0005254237288135593,
+            0.0005423728813559322,
+            0.0005593220338983051,
+            0.000576271186440678,
+            0.0005932203389830509,
+            0.0006101694915254238,
+            0.0006271186440677966,
+            0.0006440677966101694,
+            0.0006610169491525424,
+            0.0006779661016949153,
+            0.0006949152542372882,
+            0.000711864406779661,
+            0.0007288135593220339,
+            0.0007457627118644067,
+            0.0007627118644067797,
+            0.0007796610169491525,
+            0.0007966101694915254,
+            0.0008135593220338983,
+            0.0008305084745762712,
+            0.0008474576271186442,
+            0.000864406779661017,
+            0.0008813559322033899,
+            0.0008983050847457627,
+            0.0009152542372881355,
+            0.0009322033898305085,
+            0.0009491525423728814,
+            0.0009661016949152543,
+            0.0009830508474576271,
+            0.001
+          ],
+          [
+            0.002,
+            0.002016949152542373,
+            0.002033898305084746,
+            0.0020508474576271187,
+            0.0020677966101694915,
+            0.0020847457627118644,
+            0.0021016949152542373,
+            0.00211864406779661,
+            0.002135593220338983,
+            0.002152542372881356,
+            0.002169491525423729,
+            0.0021864406779661017,
+            0.0022033898305084745,
+            0.0022203389830508474,
+            0.0022372881355932203,
+            0.002254237288135593,
+            0.002271186440677966,
+            0.002288135593220339,
+            0.0023050847457627118,
+            0.0023220338983050847,
+            0.0023389830508474575,
+            0.0023559322033898304,
+            0.0023728813559322033,
+            0.002389830508474576,
+            0.002406779661016949,
+            0.0024237288135593223,
+            0.0024406779661016948,
+            0.0024576271186440676,
+            0.0024745762711864405,
+            0.002491525423728814,
+            0.0025084745762711863,
+            0.0025254237288135596,
+            0.002542372881355932,
+            0.0025593220338983053,
+            0.002576271186440678,
+            0.002593220338983051,
+            0.002610169491525424,
+            0.002627118644067797,
+            0.0026440677966101693,
+            0.0026610169491525426,
+            0.0026779661016949154,
+            0.0026949152542372883,
+            0.002711864406779661,
+            0.002728813559322034,
+            0.0027457627118644065,
+            0.00276271186440678,
+            0.0027796610169491527,
+            0.0027966101694915256,
+            0.0028135593220338984,
+            0.0028305084745762713,
+            0.002847457627118644,
+            0.002864406779661017,
+            0.00288135593220339,
+            0.002898305084745763,
+            0.0029152542372881357,
+            0.0029322033898305086,
+            0.0029491525423728814,
+            0.0029661016949152543,
+            0.002983050847457627,
+            0.003
+          ]
+        ]
+      }
+    ],
+    "subdomains": [
+      {
+        "id": 1,
+        "kind": "volume",
+        "name": "left membrane",
+        "borders": [
+          0,
+          0.001
+        ],
+        "materialId": 1
+      },
+      {
+        "id": 2,
+        "kind": "volume",
+        "name": "right membrane",
+        "borders": [
+          0.002,
+          0.003
+        ],
+        "materialId": 1
+      },
+      {
+        "id": 1,
+        "kind": "surface",
+        "name": "outer_left",
+        "x": 0
+      },
+      {
+        "id": 2,
+        "kind": "surface",
+        "name": "inner_left",
+        "x": 0.001
+      },
+      {
+        "id": 3,
+        "kind": "surface",
+        "name": "inner_right",
+        "x": 0.002
+      },
+      {
+        "id": 4,
+        "kind": "surface",
+        "name": "outer_right",
+        "x": 0.003
+      }
+    ],
+    "materials": [
+      {
+        "id": 1,
+        "name": "Tungsten",
+        "d0": 1e-7,
+        "eD": 0.2
+      }
+    ],
+    "species": [
+      {
+        "id": 1,
+        "name": "H",
+        "mobile": true,
+        "subdomains": [
+          1,
+          2
+        ]
+      }
+    ],
+    "implicitSpecies": [],
+    "traps": [],
+    "reactions": [],
+    "sources": [],
+    "initialConditions": [
+      {
+        "id": 1,
+        "kind": "concentration",
+        "volumeId": 1,
+        "speciesId": 1,
+        "value": 0
+      },
+      {
+        "id": 2,
+        "kind": "concentration",
+        "volumeId": 2,
+        "speciesId": 1,
+        "value": 0
+      }
+    ],
+    "boundaryConditions": [
+      {
+        "id": 1,
+        "kind": "fixed-concentration",
+        "subdomainId": 1,
+        "speciesId": 1,
+        "value": 1e+21
+      },
+      {
+        "id": 2,
+        "kind": "fixed-concentration",
+        "subdomainId": 4,
+        "speciesId": 1,
+        "value": 0
+      },
+      {
+        "id": 3,
+        "kind": "surface-reaction",
+        "subdomainId": 2,
+        "reactantIds": [
+          1,
+          1
+        ],
+        "gasPressure": {
+          "kind": "gasSpecies",
+          "speciesId": 1
+        },
+        "kR0": 1e-26,
+        "eKr": 0,
+        "kD0": 100000000000000,
+        "eKd": 0
+      },
+      {
+        "id": 4,
+        "kind": "surface-reaction",
+        "subdomainId": 3,
+        "reactantIds": [
+          1,
+          1
+        ],
+        "gasPressure": {
+          "kind": "gasSpecies",
+          "speciesId": 1
+        },
+        "kR0": 1e-26,
+        "eKr": 0,
+        "kD0": 100000000000000,
+        "eKd": 0
+      }
+    ],
+    "temperature": [
+      {
+        "id": 1,
+        "kind": "constant",
+        "value": 600
+      }
+    ],
+    "settings": {
+      "atol": 10000000000,
+      "rtol": 1e-10,
+      "maxIterations": 30,
+      "transient": true,
+      "elementDegree": 1,
+      "elementImmobile": "CG",
+      "convergenceCriterion": "residual",
+      "stepsize": {
+        "initialValue": 20
+      },
+      "exportTimeAtol": 0,
+      "exportTimeRtol": 0.00001,
+      "showProgressBar": true,
+      "petscOptions": {
+        "snes_type": "newtonls",
+        "snes_linesearch_type": "none",
+        "snes_stol": 1.4901161193847657e-10,
+        "snes_divergence_tolerance": "PETSC_UNLIMITED",
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "snes_error_if_not_converged": true,
+        "ksp_error_if_not_converged": true
+      },
+      "finalTime": 2000
+    },
+    "run": {
+      "processes": 1
+    },
+    "exports": [
+      {
+        "id": 1,
+        "kind": "GasPressure",
+        "name": "H2",
+        "filename": "gas_pressure.csv"
+      },
+      {
+        "id": 2,
+        "kind": "Profile1D",
+        "speciesId": 1,
+        "subdomainId": 1,
+        "times": [
+          2000
+        ]
+      },
+      {
+        "id": 3,
+        "kind": "Profile1D",
+        "speciesId": 1,
+        "subdomainId": 2,
+        "times": [
+          2000
+        ]
+      },
+      {
+        "id": 4,
+        "kind": "TotalVolume",
+        "speciesId": 1,
+        "volumeId": 1,
+        "filename": "left_membrane_inventory.csv"
+      },
+      {
+        "id": 5,
+        "kind": "TotalVolume",
+        "speciesId": 1,
+        "volumeId": 2,
+        "filename": "right_membrane_inventory.csv"
+      }
+    ],
+    "enclosures": [
+      {
+        "id": 1,
+        "name": "Interspace gas",
+        "volume": 1e-7,
+        "species": [
+          {
+            "id": 1,
+            "name": "H2",
+            "initialPressure": 0
+          }
+        ],
+        "temperature": 600,
+        "surfaces": [
+          {
+            "surfaceId": 2,
+            "area": 0.01
+          },
+          {
+            "surfaceId": 3,
+            "area": 0.01
+          }
+        ],
+        "openings": [
+          {
+            "kind": "pump",
+            "pumpingSpeed": 0.001
+          }
+        ],
+        "gasConstant": "k_B_SI"
+      }
+    ],
+    "interfaces": [],
+    "driftTerms": [],
+    "heatProblem": [],
+    "coupledProblem": [],
+    "problemKind": "discontinuous",
+    "discontinuousProblem": [
+      {
+        "id": 1,
+        "name": "Interspace"
+      }
+    ]
+  }
+}

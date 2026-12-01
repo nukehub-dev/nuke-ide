@@ -32,6 +32,7 @@
  */
 
 import { Command, nls } from '@theia/core/lib/common';
+import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND } from 'nuke-core/lib/common';
 
 export namespace NukeCadCommands {
     export const OPEN_CAD_VIEWPORT: Command = {
@@ -194,6 +195,15 @@ export namespace NukeCadCommands {
         label: nls.localize('nuke/cad/exportPython', 'Export CAD Document as Python')
     };
 
+    export const MESH_FOR_FESTIM: Command = {
+        id: NUKE_CAD_MESH_FOR_FESTIM_COMMAND,
+        label: nls.localize('nuke/cad/meshForFestim', 'Mesh for FESTIM (XDMF)')
+    };
+
+    export const SELECT_REGIONS: Command = {
+        id: 'nuke.cad.selectRegions',
+        label: nls.localize('nuke/cad/selectRegions', 'Select CAD Regions')
+    };
     export const IMPORT_CAD_BODY: Command = {
         id: 'nuke.cad.importCadBody',
         label: nls.localize('nuke/cad/importCadBody', 'Import CAD as Body…')
@@ -217,5 +227,10 @@ export namespace NukeCadCommands {
     export const CREATE_W7X_SHAPE_STUDY: Command = {
         id: 'nuke.cad.createW7xShapeStudy',
         label: nls.localize('nuke/cad/createW7xShapeStudy', 'Create W7-X Coil Shape Study…')
+    };
+
+    export const GENERATE_MICROSTRUCTURE: Command = {
+        id: 'nuke.cad.generateMicrostructure',
+        label: nls.localize('nuke/cad/generateMicrostructure', 'Generate Microstructure…')
     };
 }

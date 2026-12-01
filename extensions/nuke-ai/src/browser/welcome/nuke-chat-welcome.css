@@ -25,26 +25,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  * **************************************************************************** */
 
-.nuke-welcome-logo-frame {
-    container-type: inline-size;
-    display: flex;
-    justify-content: center;
-    width: 100%;
-    margin-bottom: 8px;
-}
-
-.nuke-ai-bot.nuke-ai-bot-welcome {
-    width: 112px;
-    height: 112px;
-}
-
-@container (max-width: 340px) {
-    .nuke-ai-bot.nuke-ai-bot-welcome {
-        width: 88px;
-        height: 88px;
-    }
-}
-
 .nuke-welcome-configuration .theia-WelcomeMessage-Actions {
     display: flex;
     flex-wrap: wrap;
@@ -98,13 +78,6 @@
 @container nuke-chat-welcome (max-width: 200px) {
     .nuke-welcome-guide-button .codicon {
         display: none;
-    }
-}
-
-@container (max-width: 200px) {
-    .nuke-ai-bot.nuke-ai-bot-welcome {
-        width: 64px;
-        height: 64px;
     }
 }
 

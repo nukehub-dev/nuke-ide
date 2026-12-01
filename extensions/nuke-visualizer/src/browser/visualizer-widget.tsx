@@ -29,9 +29,11 @@ import { injectable, postConstruct, inject } from '@theia/core/shared/inversify'
 import * as React from '@theia/core/shared/react';
 import URI from '@theia/core/lib/common/uri';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
+import { NukeEmptyState } from 'nuke-essentials/lib/theme/browser/components';
 import { VisualizerBackendService } from '../common/base-visualizer-protocol';
 import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
 import { parseNativeVtk, readVtkText } from './plugins/openmc/widgets/native-vtk/native-vtk-data';
+import './visualizer-start.css';
 
 /**
  * Generic single-file visualizer (native-only): arbitrary VTK/DAGMC/STEP/Gmsh
@@ -111,87 +113,31 @@ export class VisualizerWidget extends NativeVtkViewerWidget {
         // native canvas, error panel) comes from the base implementation.
         if (!this.currentFileUri && !this.model && !this.isLoading && !this.error) {
             return (
-                <div className="visualizer-container" style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-                    <div
-                        style={{
-                            padding: '24px',
-                            textAlign: 'center',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            height: '100%'
-                        }}
+                <div className="visualizer-start">
+                    <NukeEmptyState
+                        variant="illustration"
+                        icon="graph"
+                        title="No Visualization Loaded"
+                        message="Open a file to inspect geometry and simulation results in 3D."
                     >
-                        <div
-                            style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                padding: '48px 32px',
-                                background: 'var(--theia-editorWidget-background)',
-                                height: '80%',
-                                width: '80%'
-                            }}
-                        >
-                            <div style={{ fontSize: '64px', marginBottom: '24px', color: 'var(--theia-foreground)', opacity: 0.8 }}>
-                                <span className="codicon codicon-symbol-misc" style={{ fontSize: '64px' }} />
-                            </div>
-                            <h3 style={{ margin: '0 0 12px 0', fontSize: '22px', fontWeight: 600, color: 'var(--theia-foreground)' }}>
-                                No Visualization Loaded
-                            </h3>
-                            <p
-                                style={{
-                                    margin: '0 0 24px 0',
-                                    fontSize: '14px',
-                                    color: 'var(--theia-descriptionForeground)',
-                                    textAlign: 'center',
-                                    maxWidth: '320px',
-                                    lineHeight: 1.6
-                                }}
-                            >
-                                Open a VTK, DAGMC, or mesh file to visualize geometry and results in interactive 3D
-                            </p>
-                            <button
-                                className="visualizer-empty-button"
-                                style={{
-                                    padding: '12px 24px',
-                                    backgroundColor: 'var(--theia-button-background)',
-                                    color: 'var(--theia-button-foreground)',
-                                    border: '1px solid var(--theia-button-border)',
-                                    borderRadius: '8px',
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '8px',
-                                    fontSize: '14px',
-                                    fontWeight: 500
-                                }}
-                                onClick={() => this.browseAndOpen()}
-                            >
-                                <span className="codicon codicon-folder-opened" />
-                                Browse Files
-                            </button>
-                            <div
-                                style={{
-                                    marginTop: '32px',
-                                    padding: '16px 20px',
-                                    background: 'rgba(100,100,100,0.05)',
-                                    borderRadius: '8px',
-                                    fontSize: '12px',
-                                    color: 'var(--theia-descriptionForeground)',
-                                    border: '1px solid var(--theia-panel-border)'
-                                }}
-                            >
-                                <div style={{ fontWeight: 500, marginBottom: '6px' }}>Supported formats (native rendering):</div>
-                                <div>VTK XML (.vtp, .vtr, .vti)</div>
-                                <div>H5M (DAGMC — converted)</div>
-                                <div>STEP, STP, BREP (CAD — converted)</div>
-                                <div>MSH (Gmsh — converted)</div>
-                            </div>
-                        </div>
-                    </div>
+                        <button type="button" className="theia-button primary" onClick={() => void this.browseAndOpen()}>
+                            <span className="codicon codicon-folder-opened" aria-hidden="true" />
+                            Browse files
+                        </button>
+                        <details className="visualizer-start-formats">
+                            <summary>Supported file formats</summary>
+                            <dl>
+                                <dt>VTK</dt>
+                                <dd>.vtk (ASCII), .vtp, .vtu, .vts, .vtr, .vti</dd>
+                                <dt>DAGMC</dt>
+                                <dd>.h5m</dd>
+                                <dt>CAD</dt>
+                                <dd>.step, .stp, .brep</dd>
+                                <dt>Gmsh</dt>
+                                <dd>.msh</dd>
+                            </dl>
+                        </details>
+                    </NukeEmptyState>
                 </div>
             );
         }
@@ -227,7 +173,7 @@ export class VisualizerWidget extends NativeVtkViewerWidget {
             canSelectFolders: false,
             canSelectMany: false,
             filters: {
-                'VTK Files': ['vtk', 'vtu', 'vtp', 'vts', 'vtr', 'pvtu', 'pvtp'],
+                'VTK Files': ['vtk', 'vtu', 'vtp', 'vts', 'vtr', 'vti', 'pvtu', 'pvtp'],
                 'DAGMC Files': ['h5m'],
                 'CAD Files': ['step', 'stp', 'brep'],
                 'Gmsh Mesh': ['msh'],

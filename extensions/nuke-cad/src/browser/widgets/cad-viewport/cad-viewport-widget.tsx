@@ -62,16 +62,22 @@ import {
     NukeCadBackendService,
     GeometryBuildResult,
     type InspectImportSourceRequest,
-    type InspectImportSourceResult
+    type InspectImportSourceResult,
+    type RegionManifestVolume
 } from '../../../common/nuke-cad-protocol';
+import type { FestimMeshQualityAssessment } from '../../../common/festim-mesh-quality';
+import { NUKE_FESTIM_MESH_HANDOFF_COMMAND, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { NukeCadStateManager, CadModel, CadSelection, sandboxedGeometryResult } from '../../state/nuke-cad-state-manager';
+import { FestimMeshExportService, type FestimMeshExportOptions } from '../../mesh/festim-mesh-export-service';
 import { buildSolidSummaries } from '../outline-panel/solid-summaries';
 import { addSolidsToSelection, selectionSolidIds, toggleSolidSelection } from '../outline-panel/outline-interactions';
 import { NukeCadCommands } from '../../commands';
 import { LoadingAnimations } from 'nuke-essentials/lib/theme/browser/components/loading-spinner';
-import { NukeDialog, NukeLoadingOverlay } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeDialog, NukeLoadingOverlay, type NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { ViewBadge, ViewerNavBar, ViewCube } from 'nuke-essentials/lib/theme/browser/components';
 import type { ViewCubeHandle, ViewerNavAction } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeCadAskAiService } from '../../capabilities/nuke-cad-ask-ai-service';
+import { NukeCadUiContextService } from '../../capabilities/nuke-cad-ui-context-service';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { SketchModeController } from '../../sketch/sketch-mode-controller';
 import { SKETCH_TOOL_SHORTCUTS } from '../../sketch/sketch-session';
@@ -245,6 +251,12 @@ import {
 import { MateDialog, type MateDraft } from './mate-dialog';
 import { BodyAppearanceDialog, type BodyAppearanceTarget } from './body-appearance-dialog';
 import { ImportBodyDialog } from './import-body-dialog';
+import {
+    DEFAULT_FESTIM_MESH_OPTIONS,
+    FestimMeshOptionsDialog,
+    FestimMeshQualityDialog,
+    type FestimMeshOptions
+} from './mesh-for-festim-dialog';
 import { W7xDesignStudyBanner, W7xStudyDialog } from './w7x-study-dialog';
 import { W7xShapeStudyDialog } from './w7x-shape-study-dialog';
 import { type W7xStudyReportSet } from './w7x-study-model';
@@ -312,6 +324,33 @@ interface ImportBodyDialogState {
     readonly targetUri: URI;
     /** True when no document existed and one must be created on confirm. */
     readonly createDocument: boolean;
+}
+
+/**
+ * Pending “Mesh for FESTIM” options dialog: the manifest volumes offered for
+ * per-volume refinement plus the document unit shown in every size field.
+ */
+interface FestimMeshOptionsDialogState {
+    readonly volumes: readonly RegionManifestVolume[];
+    readonly documentUnits?: DocumentUnits;
+    /** Session defaults from the previous mesh run. */
+    readonly initial: FestimMeshOptions;
+}
+
+/**
+ * Pending mesh-quality review after a successful FESTIM export build.
+ *
+ * `handoff` is absent for a zero-element mesh: the dialog still shows the
+ * counts so the failure is diagnosable, but no action hands it to FESTIM.
+ */
+interface FestimMeshQualityDialogState {
+    readonly assessment: FestimMeshQualityAssessment;
+    readonly documentUnits?: DocumentUnits;
+    readonly handoff?: NukeCadMeshHandoff;
+    readonly result?: GeometryBuildResult;
+    readonly sourcePath?: string;
+    /** Non-fatal build warnings, including unmatched per-region refinement. */
+    readonly warnings?: readonly string[];
 }
 
 /** Save-dialog defaults for the valid-only W7-X generator. */
@@ -432,6 +471,9 @@ export class CadViewportWidget extends ReactWidget {
     @inject(CadDocumentSaveService)
     protected readonly documentSaveService: CadDocumentSaveService;
 
+    @inject(FestimMeshExportService)
+    protected readonly festimMeshExportService: FestimMeshExportService;
+
     @inject(NukeCadGhostPreviewService)
     protected readonly ghostPreviewService: NukeCadGhostPreviewService;
 
@@ -456,10 +498,20 @@ export class CadViewportWidget extends ReactWidget {
     @inject(NukeContextActionRegistry)
     protected readonly contextActions: NukeContextActionRegistry;
 
+    @inject(NukeCadUiContextService)
+    protected readonly uiContext: NukeCadUiContextService;
+
+    @inject(NukeCadAskAiService)
+    protected readonly askAiService: NukeCadAskAiService;
+
     private tessData?: TessData;
     private loading = false;
     private loadingMessage = 'Loading CAD model...';
     private buildError?: string;
+    /** Neutral prompt actions resolved for the document toolbar. */
+    private askAiActions: readonly NukeAskAiActionLike[] = [];
+    /** Drops late prompt-action resolutions after a newer context change. */
+    private askAiGeneration = 0;
     /** Non-fatal warnings from the last build (e.g. cross-body overlap). */
     private buildWarnings: string[] = [];
     /** Monotonically increasing token; stale tessellation loads are dropped. */
@@ -576,6 +628,16 @@ export class CadViewportWidget extends ReactWidget {
     private importBodyDialog?: ImportBodyDialogState;
     /** True while the import confirmation re-inspects or commits a batch. */
     private importBodyBusy = false;
+    /** Pending “Mesh for FESTIM” options dialog; undefined when closed. */
+    private festimMeshDialog?: FestimMeshOptionsDialogState;
+    /** Pending mesh-quality review; undefined when closed. */
+    private festimMeshQualityDialog?: FestimMeshQualityDialogState;
+    /** Last mesh options authored this viewport session (never document state). */
+    private festimMeshOptions: FestimMeshOptions = DEFAULT_FESTIM_MESH_OPTIONS;
+    /** True while the FESTIM mesh build or handoff runs. */
+    private festimMeshBusy = false;
+    /** Invalidates late FESTIM mesh results after a document switch. */
+    private festimMeshGeneration = 0;
     /** Pending “Create W7-X Coil Study” dialog; undefined when closed. */
     private w7xStudyDialog?: W7xStudyDialogState;
     /** True while the study confirmation creates and saves the document. */
@@ -3007,6 +3069,8 @@ export class CadViewportWidget extends ReactWidget {
             })
         );
         this.toDispose.push(this.contextActions.onDidChange(() => this.update()));
+        this.toDispose.push(this.askAiService.onDidChange(() => void this.refreshAskAiActions()));
+        void this.refreshAskAiActions();
         // Display precision is a rendering-only preference: re-render the React
         // chrome (measure popover props) and let the mounted scene refresh its
         // overlay labels through `setMeasurementDecimals`. Ribbon labels/pins,
@@ -3100,6 +3164,11 @@ export class CadViewportWidget extends ReactWidget {
         this.clearSaveRebuildTimer();
         this.ghostPreview = undefined;
         this.ghostPreviewService?.clear();
+        // A FESTIM mesh build belongs to the document that started it.
+        this.festimMeshGeneration++;
+        this.festimMeshDialog = undefined;
+        this.festimMeshQualityDialog = undefined;
+        this.festimMeshBusy = false;
         // Partial test doubles may omit the state manager entirely; the real
         // singleton always provides both methods.
         this.stateManager?.setModel?.(undefined);
@@ -3358,6 +3427,211 @@ export class CadViewportWidget extends ReactWidget {
         await this.fileService.write(uri, script);
         this.messageService.info(`Exported Python script to ${uri.path.base}`);
     }
+
+    /**
+     * Open the **Mesh for FESTIM** options dialog for the active model.
+     *
+     * The command path only preflights and opens the dialog; the build runs
+     * after the user confirms size/order/per-volume refinement so cancelling
+     * never saves or meshes anything. Quality is reviewed before the payload
+     * is written and handed to FESTIM Studio.
+     */
+    async exportFestimMesh(): Promise<void> {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        if (this.stateManager.model?.sandboxed === true) {
+            this.messageService.warn('Sandboxed AI models cannot be meshed for export; open the model as a normal CAD document first.');
+            return;
+        }
+        const doc = this.documentStore.document;
+        if (doc?.designStudy !== undefined) {
+            this.messageService.warn(
+                'Design studies describe coils and support structure, not a FESTIM transport volume. Mesh a component model instead.'
+            );
+            return;
+        }
+        if (doc === undefined && this.stateManager.scriptPath === undefined) {
+            this.messageService.warn('No CAD model is active.');
+            return;
+        }
+        await this.openFestimMeshOptionsDialog();
+    }
+
+    /** Volumes for per-region refinement: last build manifest, else the sidecar. */
+    private async festimMeshVolumes(): Promise<RegionManifestVolume[]> {
+        const built = this.stateManager.model?.manifest?.volumes;
+        if (built !== undefined && built.length > 0) {
+            return built;
+        }
+        const sourcePath = this.documentStore.uri ?? this.stateManager.scriptPath;
+        if (sourcePath === undefined) {
+            return [];
+        }
+        const manifestPath = sourcePath.replace(/\.[^/.]*$/, '') + '.regions.json';
+        try {
+            const uri = new URI(manifestPath);
+            if (!(await this.fileService.exists(uri))) {
+                return [];
+            }
+            const content = await this.fileService.read(uri);
+            const parsed = JSON.parse(content.value.toString()) as { volumes?: unknown };
+            return Array.isArray(parsed.volumes) ? (parsed.volumes as RegionManifestVolume[]) : [];
+        } catch {
+            return [];
+        }
+    }
+
+    /** Open the Mesh for FESTIM options dialog with the current document's volumes. */
+    private async openFestimMeshOptionsDialog(): Promise<void> {
+        const doc = this.documentStore.document;
+        this.festimMeshDialog = {
+            volumes: await this.festimMeshVolumes(),
+            ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
+            initial: this.festimMeshOptions
+        };
+        this.update();
+    }
+
+    /** Options dialog confirmed: remember the session values and build. */
+    protected readonly handleFestimMeshOptions = (options: FestimMeshOptions): void => {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshOptions = options;
+        this.festimMeshDialog = undefined;
+        this.update();
+        void this.runFestimMeshBuild(options);
+    };
+
+    /** Close the options dialog without saving or meshing. */
+    protected readonly handleCancelFestimMeshOptions = (): void => {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshDialog = undefined;
+        this.update();
+    };
+
+    /** Quality review “Back”: reopen the options dialog with the session values. */
+    protected readonly handleFestimMeshQualityBack = (): void => {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshQualityDialog = undefined;
+        void this.openFestimMeshOptionsDialog();
+    };
+
+    /** Quality review cancelled: discard the build without writing a manifest. */
+    protected readonly handleCancelFestimMeshQuality = (): void => {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshQualityDialog = undefined;
+        this.update();
+    };
+
+    /**
+     * Run the full export build with the authored mesh options.
+     *
+     * A failed build or a missing XDMF pair is an error; a completed build
+     * always opens the quality review. Only a zero-element mesh has no
+     * handoff action.
+     */
+    private async runFestimMeshBuild(options: FestimMeshOptions): Promise<void> {
+        if (this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshBusy = true;
+        const generation = ++this.festimMeshGeneration;
+        this.update();
+        try {
+            const doc = this.documentStore.document;
+            if (doc !== undefined && (this.documentStore.dirty || this.documentStore.uri === undefined)) {
+                await this.saveDocument(false);
+                if (this.documentStore.uri === undefined || generation !== this.festimMeshGeneration) {
+                    return;
+                }
+            }
+
+            this.setLoading(true, 'Meshing CAD for FESTIM (FEM + XDMF)...');
+            const outcome = await this.festimMeshExportService.build({
+                options: options satisfies FestimMeshExportOptions,
+                saveDirty: true
+            });
+            if (generation !== this.festimMeshGeneration) {
+                return;
+            }
+            if (!outcome.success) {
+                if (outcome.assessment?.empty === true) {
+                    this.festimMeshQualityDialog = {
+                        assessment: outcome.assessment,
+                        ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
+                        ...(outcome.warnings !== undefined && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {})
+                    };
+                    return;
+                }
+                this.showBuildError(outcome.error ?? 'The FEM mesh export did not produce an XDMF pair.');
+                return;
+            }
+            if (outcome.assessment === undefined || outcome.handoff === undefined || outcome.sourcePath === undefined) {
+                this.showBuildError('The FEM mesh export did not produce a complete handoff.');
+                return;
+            }
+            this.festimMeshQualityDialog = {
+                assessment: outcome.assessment,
+                ...(doc?.units !== undefined ? { documentUnits: doc.units } : {}),
+                ...(outcome.warnings !== undefined && outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
+                handoff: outcome.handoff,
+                ...(outcome.buildResult !== undefined ? { result: outcome.buildResult } : {}),
+                sourcePath: outcome.sourcePath
+            };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Failed to mesh for FESTIM: ${message}`);
+        } finally {
+            if (generation === this.festimMeshGeneration) {
+                this.setLoading(false);
+            }
+            this.festimMeshBusy = false;
+            this.update();
+        }
+    }
+
+    /**
+     * Quality review confirmed: write `<stem>.festim-mesh.json` beside the
+     * volume XDMF, merge the export artifacts into the CAD state, and invoke
+     * FESTIM Studio's neutral handoff command.
+     */
+    protected readonly handleFestimMeshHandoff = async (): Promise<void> => {
+        const dialog = this.festimMeshQualityDialog;
+        if (dialog?.handoff === undefined || dialog.sourcePath === undefined || this.festimMeshBusy) {
+            return;
+        }
+        this.festimMeshBusy = true;
+        this.update();
+        try {
+            const written = await this.festimMeshExportService.writeManifest(dialog.handoff, dialog.result);
+            if (!written.ok) {
+                this.messageService.error(written.error);
+                return;
+            }
+            const volumeName = path.basename(dialog.handoff.volumeFile);
+            this.festimMeshQualityDialog = undefined;
+            this.messageService.info(`FEM mesh ready: ${volumeName}. Opening FESTIM Studio...`, { timeout: 4000 });
+            try {
+                await this.commandRegistry.executeCommand(NUKE_FESTIM_MESH_HANDOFF_COMMAND, dialog.handoff);
+            } catch {
+                this.messageService.info(
+                    `FESTIM Studio is not available; import ${path.basename(written.manifestPath)} from the FESTIM Mesh tab.`,
+                    { timeout: 6000 }
+                );
+            }
+        } finally {
+            this.festimMeshBusy = false;
+            this.update();
+        }
+    };
 
     /**
      * Rebuild the active document through the backend.
@@ -3860,9 +4134,39 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     }
 
+    /** Refresh the toolbar's neutral prompt actions without blocking rendering. */
+    private async refreshAskAiActions(): Promise<void> {
+        const generation = ++this.askAiGeneration;
+        const actions = await this.askAiService.getAskAiActions();
+        if (generation !== this.askAiGeneration) {
+            return;
+        }
+        const changed = JSON.stringify(actions) !== JSON.stringify(this.askAiActions);
+        this.askAiActions = actions;
+        if (changed) {
+            this.update();
+        }
+    }
+
+    /** Open one resolved prompt action through the neutral NukeAI command. */
+    private async executeAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.askAiService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            this.messageService.warn(result.message ?? `NukeAI could not open ${action.title}.`);
+        }
+    }
+
+    /** Publish the viewport build lifecycle to the bounded CAD UI context. */
+    private publishBuildStatus(): void {
+        const result = this.stateManager.model?.result;
+        const status = this.buildError !== undefined ? 'failed' : result === undefined ? 'idle' : result.success ? 'succeeded' : 'failed';
+        this.uiContext?.setBuildStatus(status);
+    }
+
     /** Show a loading indicator over the current geometry while a rebuild runs. */
     setLoading(loading: boolean, message = 'Rebuilding CAD geometry...'): void {
         if (loading) {
+            this.uiContext?.setBuildStatus('building');
             // Invalidate any in-flight tessellation load; a rebuild supersedes it.
             this.tessLoadToken++;
             this.tessLoadInFlight = false;
@@ -3874,6 +4178,9 @@ export class CadViewportWidget extends ReactWidget {
         // viewport stays in the loading state until the requested
         // tessellation is parsed and on screen.
         this.loading = loading || this.tessLoadInFlight;
+        if (!loading) {
+            this.publishBuildStatus();
+        }
         this.update();
     }
 
@@ -3882,6 +4189,7 @@ export class CadViewportWidget extends ReactWidget {
         this.tessLoadInFlight = false;
         this.loading = false;
         this.buildError = message;
+        this.uiContext?.setBuildStatus('failed');
         this.update();
     }
 
@@ -4258,6 +4566,8 @@ export class CadViewportWidget extends ReactWidget {
                         .filter((action) => this.commandRegistry.getCommand(action.commandId) !== undefined)
                 }
                 onExecuteContextAction={(commandId) => void this.commandService.executeCommand(commandId)}
+                askAiActions={this.askAiActions}
+                onExecuteAskAi={(action) => void this.executeAskAiAction(action)}
                 templatePickerOpen={this.templatePickerOpen}
                 sketchAutoDimension={this.preferences['nukeCad.sketchAutoDimension']}
                 ribbonLabels={this.preferences['nukeCad.ribbonLabels']}
@@ -4302,6 +4612,14 @@ export class CadViewportWidget extends ReactWidget {
                 importBodyBusy={this.importBodyBusy}
                 onImportBodyConfirm={(choice) => void this.handleImportBodyConfirm(choice)}
                 onCancelImportBody={this.handleCancelImportBody}
+                festimMeshDialog={this.festimMeshDialog}
+                festimMeshQualityDialog={this.festimMeshQualityDialog}
+                festimMeshBusy={this.festimMeshBusy}
+                onFestimMeshOptions={this.handleFestimMeshOptions}
+                onCancelFestimMeshOptions={this.handleCancelFestimMeshOptions}
+                onFestimMeshHandoff={() => void this.handleFestimMeshHandoff()}
+                onFestimMeshQualityBack={this.handleFestimMeshQualityBack}
+                onCancelFestimMeshQuality={this.handleCancelFestimMeshQuality}
                 w7xStudyDialog={this.w7xStudyDialog}
                 w7xStudyBusy={this.w7xStudyBusy}
                 onW7xStudyConfirm={(moduleCount) => void this.handleW7xStudyConfirm(moduleCount)}
@@ -4426,6 +4744,10 @@ interface CadViewportComponentProps {
     readonly getNukeAiActions: () => readonly NukeContextAction[];
     /** Execute one context action's Theia command. */
     readonly onExecuteContextAction: (commandId: string) => void;
+    /** Neutral CAD prompt actions resolved for the document toolbar. */
+    readonly askAiActions: readonly NukeAskAiActionLike[];
+    /** Open one prompt action through the neutral NukeAI command. */
+    readonly onExecuteAskAi: (action: NukeAskAiActionLike) => void;
     readonly messageService: MessageService;
     readonly templatePickerOpen: boolean;
     readonly sketchAutoDimension: boolean;
@@ -4490,6 +4812,17 @@ interface CadViewportComponentProps {
     readonly importBodyBusy: boolean;
     readonly onImportBodyConfirm: (choice: ImportBodyChoice) => void;
     readonly onCancelImportBody: () => void;
+    /** Pending “Mesh for FESTIM” options dialog, or undefined when closed. */
+    readonly festimMeshDialog?: FestimMeshOptionsDialogState;
+    /** Pending FESTIM mesh-quality review, or undefined when closed. */
+    readonly festimMeshQualityDialog?: FestimMeshQualityDialogState;
+    /** True while the FESTIM mesh build or handoff runs. */
+    readonly festimMeshBusy: boolean;
+    readonly onFestimMeshOptions: (options: FestimMeshOptions) => void;
+    readonly onCancelFestimMeshOptions: () => void;
+    readonly onFestimMeshHandoff: () => void;
+    readonly onFestimMeshQualityBack: () => void;
+    readonly onCancelFestimMeshQuality: () => void;
     /** Pending W7-X coil-study report dialog, or undefined when closed. */
     readonly w7xStudyDialog?: W7xStudyDialogState;
     /** True while the study confirmation creates/saves the document. */
@@ -5472,6 +5805,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             onToggleRibbonPin={props.onToggleRibbonPin}
             getNukeAiActions={props.getNukeAiActions}
             onExecuteContextAction={props.onExecuteContextAction}
+            askAiActions={props.askAiActions}
+            onExecuteAskAi={props.onExecuteAskAi}
             templates={props.templates}
             onEnterSketch={props.onEnterSketch}
             onEnterSketchDraft={props.onEnterSketchDraft}
@@ -5557,6 +5892,32 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 busy={props.importBodyBusy}
                 onConfirm={props.onImportBodyConfirm}
                 onCancel={props.onCancelImportBody}
+            />
+        ) : undefined;
+
+    const festimMeshOptionsDialog =
+        props.festimMeshDialog !== undefined ? (
+            <FestimMeshOptionsDialog
+                key={`${props.festimMeshDialog.volumes.map((volume) => volume.selector).join('|')}:${props.festimMeshDialog.documentUnits ?? ''}`}
+                volumes={props.festimMeshDialog.volumes}
+                documentUnits={props.festimMeshDialog.documentUnits}
+                initial={props.festimMeshDialog.initial}
+                busy={props.festimMeshBusy}
+                onMesh={props.onFestimMeshOptions}
+                onCancel={props.onCancelFestimMeshOptions}
+            />
+        ) : undefined;
+
+    const festimMeshQualityDialog =
+        props.festimMeshQualityDialog !== undefined ? (
+            <FestimMeshQualityDialog
+                assessment={props.festimMeshQualityDialog.assessment}
+                warnings={props.festimMeshQualityDialog.warnings}
+                documentUnits={props.festimMeshQualityDialog.documentUnits}
+                busy={props.festimMeshBusy}
+                onHandoff={props.onFestimMeshHandoff}
+                onBack={props.onFestimMeshQualityBack}
+                onCancel={props.onCancelFestimMeshQuality}
             />
         ) : undefined;
 
@@ -5779,6 +6140,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {templatePicker}
                 {sketchSavePrompt}
                 {importBodyDialog}
+                {festimMeshOptionsDialog}
+                {festimMeshQualityDialog}
                 {w7xStudyDialog}
                 {w7xShapeStudyDialog}
                 {measureListPopover}
@@ -5812,6 +6175,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {templatePicker}
                 {sketchSavePrompt}
                 {importBodyDialog}
+                {festimMeshOptionsDialog}
+                {festimMeshQualityDialog}
                 {w7xStudyDialog}
                 {w7xShapeStudyDialog}
             </div>
@@ -5843,6 +6208,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 {templatePicker}
                 {sketchSavePrompt}
                 {importBodyDialog}
+                {festimMeshOptionsDialog}
+                {festimMeshQualityDialog}
                 {w7xStudyDialog}
                 {w7xShapeStudyDialog}
             </div>
@@ -5862,6 +6229,8 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             {templatePicker}
             {sketchSavePrompt}
             {importBodyDialog}
+            {festimMeshOptionsDialog}
+            {festimMeshQualityDialog}
             {w7xStudyDialog}
             {w7xShapeStudyDialog}
             {props.connectorPickMode !== undefined && (

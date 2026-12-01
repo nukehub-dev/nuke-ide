@@ -342,6 +342,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         chat: true
     },
     {
+        id: 'nuke.cad.meshForFestim',
+        toolName: 'nuke_cad_meshForFestim',
+        title: 'CAD mesh for FESTIM',
+        summary:
+            'Meshes the active saved CAD document or script model into a FEM volume/facet XDMF pair and writes a `.festim-mesh.json` handoff; confirmed write, not undoable, never imports FESTIM or uses MCP.',
+        domain: 'cad',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.openmc.summarizeProject',
         toolName: 'nuke_openmc_summarizeProject',
         title: 'OpenMC project summary',
@@ -635,6 +645,64 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.openmc.explainFinding',
+        toolName: 'nuke_openmc_explainFinding',
+        title: 'OpenMC finding explanation',
+        summary:
+            'Returns the matching project-validation or run-log finding with its cause, scope, affected count, available codes, and suggested fix; it re-reads diagnostics and never changes state.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 26,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.openmc.suggestFindingFix',
+        toolName: 'nuke_openmc_suggestFindingFix',
+        title: 'OpenMC finding-fix preview',
+        summary:
+            'Validates model-proposed schema edits for one OpenMC finding, scoped to its category, and returns a before/after changeSet with validation provenance; run-log, depletion, environment, and `dagmc-missing` findings are refused and it writes nothing.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 27
+    },
+    {
+        id: 'nuke.openmc.applyFindingFix',
+        toolName: 'nuke_openmc_applyFindingFix',
+        title: 'OpenMC finding-fix apply',
+        summary:
+            'Applies a previewed OpenMC finding fix by proposal id, rejects stale and cross-scope proposals, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'openmc',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.openmc.previewSetupPlan',
+        toolName: 'nuke_openmc_previewSetupPlan',
+        title: 'OpenMC setup plan preview',
+        summary:
+            'Plans settings, sources, materials, and tallies as one grouped changeSet, validates the full candidate once, and returns a plan id with per-scope steps; geometry, DAGMC, metadata, runs, creation, import, and export are refused and it writes nothing.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 28,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.openmc.applySetupPlan',
+        toolName: 'nuke_openmc_applySetupPlan',
+        title: 'OpenMC setup plan apply',
+        summary:
+            'Applies a previewed OpenMC setup plan by plan id after confirmation, re-checks drift and validation, delegates each scope to its apply capability, and returns one plan-level undo token only on full success; partial and rolled-back steps are reported.',
+        domain: 'openmc',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.viz.summarizeStatepoint',
         toolName: 'nuke_viz_summarizeStatepoint',
         title: 'Statepoint summary',
@@ -699,6 +767,362 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         domain: 'visualizer',
         risk: 'read',
         chat: false,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.createProject',
+        toolName: 'nuke_festim_createProject',
+        title: 'FESTIM project creation',
+        summary:
+            'Creates a blank or template .nuke-festim project at a workspace path, materializes the bundled 3D mesh, saves it, and adopts it only after the save; confirmed write, not undoable.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.importCadMesh',
+        toolName: 'nuke_festim_importCadMesh',
+        title: 'FESTIM CAD mesh import',
+        summary:
+            'Builds a FESTIM scaffold from a CAD mesh handoff or .festim-mesh.json manifest, saved when projectPath is supplied and otherwise unsaved until Save As; confirmed write.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.createProjectFromCad',
+        toolName: 'nuke_festim_createProjectFromCad',
+        title: 'FESTIM project from CAD',
+        summary:
+            'Meshes a saved CAD document and builds, saves, and adopts a tagged .nuke-festim scaffold in two internal steps; confirmed write, reports partial state, not undoable, and never MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.summarizeCase',
+        toolName: 'nuke_festim_summarizeCase',
+        title: 'FESTIM case summary',
+        summary:
+            'Returns the active .nuke-festim path, input counts, and mesh and solver settings; pass an absolute workspace casePath to use another file.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 17,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.validateCase',
+        toolName: 'nuke_festim_validateCase',
+        title: 'FESTIM case validation',
+        summary: 'Validates the active FESTIM case and reports schema and semantic findings with severity codes and fixes.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 18,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.getRunStatus',
+        toolName: 'nuke_festim_getRunStatus',
+        title: 'FESTIM run status',
+        summary: 'Reports the run state for the case directory and returns a bounded log tail; never starts, cancels, or restarts a run.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 19
+    },
+    {
+        id: 'nuke.festim.diagnoseRun',
+        toolName: 'nuke_festim_diagnoseRun',
+        title: 'FESTIM run diagnosis',
+        summary: 'Triages the active run log tail into read-only, severity-coded findings with evidence.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 20,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.explainFinding',
+        toolName: 'nuke_festim_explainFinding',
+        title: 'FESTIM finding explanation',
+        summary:
+            'Returns the matching validation or run-log finding with its cause, suggested fix, and relevant state slice; never changes the case.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 23,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.summarizeRun',
+        toolName: 'nuke_festim_summarizeRun',
+        title: 'FESTIM run summary',
+        summary:
+            'Returns recorded run history, the latest CSV export summary, and a bounded log tail with triage findings; never starts, cancels, or changes a run.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 24,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.compareRuns',
+        toolName: 'nuke_festim_compareRuns',
+        title: 'FESTIM run comparison',
+        summary:
+            'Compares two recorded runs per export with deltas, relative change, missing rows, and a 5% tolerance flag; never changes state.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 25,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.festim.previewFestimChange',
+        toolName: 'nuke_festim_previewFestimChange',
+        title: 'FESTIM change preview',
+        summary:
+            'Validates proposed materials, species, boundary-condition, or settings edits and returns a changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyFestimChange',
+        toolName: 'nuke_festim_applyFestimChange',
+        title: 'FESTIM change apply',
+        summary: 'Applies a previewed FESTIM change by proposal id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewMaterialChange',
+        toolName: 'nuke_festim_previewMaterialChange',
+        title: 'FESTIM material preview',
+        summary: 'Validates material add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyMaterialChange',
+        toolName: 'nuke_festim_applyMaterialChange',
+        title: 'FESTIM material apply',
+        summary: 'Applies a previewed material proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewSpeciesChange',
+        toolName: 'nuke_festim_previewSpeciesChange',
+        title: 'FESTIM species preview',
+        summary: 'Validates species add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applySpeciesChange',
+        toolName: 'nuke_festim_applySpeciesChange',
+        title: 'FESTIM species apply',
+        summary: 'Applies a previewed species proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewBcChange',
+        toolName: 'nuke_festim_previewBcChange',
+        title: 'FESTIM boundary-condition preview',
+        summary: 'Validates boundary-condition add/update/remove actions and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyBcChange',
+        toolName: 'nuke_festim_applyBcChange',
+        title: 'FESTIM boundary-condition apply',
+        summary: 'Applies a previewed boundary-condition proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewSettingsChange',
+        toolName: 'nuke_festim_previewSettingsChange',
+        title: 'FESTIM settings preview',
+        summary: 'Validates solver settings edits and returns a changeSet diff without writing; preview before every settings change.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applySettingsChange',
+        toolName: 'nuke_festim_applySettingsChange',
+        title: 'FESTIM settings apply',
+        summary: 'Applies a previewed settings proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewMeshChange',
+        toolName: 'nuke_festim_previewMeshChange',
+        title: 'FESTIM mesh preview',
+        summary:
+            'Validates mesh kind, XDMF files, tag names, vertices, graded refinement, and coordinate-system edits and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyMeshChange',
+        toolName: 'nuke_festim_applyMeshChange',
+        title: 'FESTIM mesh apply',
+        summary: 'Applies a previewed mesh proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewEnclosureChange',
+        toolName: 'nuke_festim_previewEnclosureChange',
+        title: 'FESTIM enclosure preview',
+        summary:
+            'Validates enclosure volume, gas species, temperature, surfaces, openings, and gas-constant edits and returns a changeSet diff without writing; summarize first.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyEnclosureChange',
+        toolName: 'nuke_festim_applyEnclosureChange',
+        title: 'FESTIM enclosure apply',
+        summary: 'Applies a previewed enclosure proposal by id and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.suggestFindingFix',
+        toolName: 'nuke_festim_suggestFindingFix',
+        title: 'FESTIM finding-fix preview',
+        summary:
+            'Validates model-proposed schema edits for one validation finding, scoped to the finding category, and returns a before/after changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 22
+    },
+    {
+        id: 'nuke.festim.applyFindingFix',
+        toolName: 'nuke_festim_applyFindingFix',
+        title: 'FESTIM finding-fix apply',
+        summary:
+            'Applies a previewed finding fix by proposal id, rejects stale or cross-domain proposals, and returns an undo token; requires explicit confirmation.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewOpenMcHandoff',
+        toolName: 'nuke_festim_previewOpenMcHandoff',
+        title: 'OpenMC handoff preview',
+        summary:
+            'Maps OpenMC tallies from a workspace .nuke-openmc project or statepoint onto uniform-per-volume FESTIM sources, plans a same-mesh checkpoint temperature, and returns the descriptor table and model.py patch without writing.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 21
+    },
+    {
+        id: 'nuke.festim.applyOpenMcHandoff',
+        toolName: 'nuke_festim_applyOpenMcHandoff',
+        title: 'OpenMC handoff apply',
+        summary:
+            'Applies a previewed OpenMC handoff by proposal id: writes model.py and a patched .nuke-festim copy, adopts the returned case state, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewScopedChange',
+        toolName: 'nuke_festim_previewScopedChange',
+        title: 'FESTIM scoped-change preview',
+        summary:
+            'Validates one scope of sources, initial conditions, temperature, heat/coupled problems, drift, interfaces, manifolds, or exports and returns a before/after changeSet without writing; never authors raw model.py or shell.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyScopedChange',
+        toolName: 'nuke_festim_applyScopedChange',
+        title: 'FESTIM scoped change applied',
+        summary:
+            'Applies a previewed scoped change by proposal id, rejects stale or cross-domain proposals, and returns an undo token; requires explicit confirmation and is never exposed through MCP.',
+        domain: 'festim',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.previewRunPlan',
+        toolName: 'nuke_festim_previewRunPlan',
+        title: 'FESTIM run-plan preview',
+        summary:
+            'Plans one local run or a bounded scalar sweep with processes, hosts, save behavior, environment, guards, and artifacts, returning a changeSet without writing or starting a solver.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.applyRunPlan',
+        toolName: 'nuke_festim_applyRunPlan',
+        title: 'FESTIM run-plan apply',
+        summary:
+            'Re-checks a previewed run or sweep plan and starts it through the existing Results queue after confirmation, where it stays visible and cancellable; confirmed execute, not undoable, never MCP, and refuses when the environment or guards fail.',
+        domain: 'festim',
+        risk: 'execute',
+        chat: true
+    },
+    {
+        id: 'nuke.docs.search',
+        toolName: 'nuke_docs_search',
+        title: 'Documentation search',
+        summary:
+            'Searches the in-IDE docs for the current build and returns ranked title, docs path, bounded snippet, and score; read-only and never opens a page.',
+        domain: 'docs',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 29,
+        diagnostics: true
+    },
+    {
+        id: 'nuke.docs.read',
+        toolName: 'nuke_docs_read',
+        title: 'Documentation read',
+        summary:
+            'Reads one `.md` docs route with an optional section and returns headings and bounded content; rejects paths outside the docs roots and never writes or opens a page.',
+        domain: 'docs',
+        risk: 'read',
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 30,
         diagnostics: true
     }
 ] satisfies readonly NukeCapabilityCatalogEntry[];

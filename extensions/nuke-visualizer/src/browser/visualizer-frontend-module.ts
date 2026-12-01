@@ -49,6 +49,7 @@ import { OpenMCBackendService, OPENMC_BACKEND_PATH } from '../common/openmc-prot
 import { WebSocketConnectionProvider } from '@theia/core/lib/browser';
 import { bindVisualizerPreferences } from './visualizer-preferences';
 import { OutputChannelManager } from '@theia/output/lib/browser/output-channel';
+import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import URI from '@theia/core/lib/common/uri';
 import { OpenMCService } from './plugins/openmc/openmc-service';
 import { OpenMCWidgetFactory } from './plugins/openmc/services/openmc-widget-factory';
@@ -103,6 +104,9 @@ import { OpenMCVoxelPlotViewerContribution } from './plugins/openmc/contribution
 import { OpenMCSummaryViewerContribution } from './plugins/openmc/contributions/openmc-summary-viewer-contribution';
 import { ExodusTimeSliderWidget } from './plugins/openmc/widgets/exodus-series/exodus-time-slider-widget';
 import { OpenMCExodusViewerContribution } from './plugins/openmc/contributions/openmc-exodus-viewer-contribution';
+import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
+import { XdmfViewerWidget } from './output-viewer/xdmf-viewer-widget';
+import { XdmfViewerContribution } from './contributions/xdmf-viewer-contribution';
 import { ViewerSettingsWidget } from './viewer-settings/viewer-settings-widget';
 import { ViewerSettingsContribution } from './viewer-settings/viewer-settings-contribution';
 import { DatasetInspectorWidget } from './dataset-inspector/dataset-inspector-widget';
@@ -111,9 +115,19 @@ import { DagmcOutlineWidget } from './dagmc-outline/dagmc-outline-widget';
 import { DagmcOutlineContribution } from './dagmc-outline/dagmc-outline-contribution';
 import { CsgOutlineWidget } from './csg-outline/csg-outline-widget';
 import { CsgOutlineContribution } from './csg-outline/csg-outline-contribution';
-import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import {
+    NukeCapabilityContribution,
+    NukeCapabilityContextContribution,
+    NukeCapabilityContextService,
+    NukeCapabilityRegistry
+} from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { VisualizerCapabilities, VisualizerContextContribution } from './capabilities/visualizer-capabilities';
 import { VisualizerDiagnosticsCapabilities } from './capabilities/visualizer-diagnostics-capabilities';
+import { VisualizerUiContextService } from './services/visualizer-ui-context-service';
+import { VisualizerPromptActions } from './ai/visualizer-prompt-actions';
+import { VisualizerRecipeExecutor } from './ai/visualizer-recipe-executor';
+import { VisualizerRecipeCommandContribution } from './ai/visualizer-recipe-commands';
 
 export default new ContainerModule((bind: interfaces.Bind) => {
     // Bind Plotly service
@@ -428,16 +442,64 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .inSingletonScope();
     bind(NukeCapabilityContribution).toService(VisualizerDiagnosticsCapabilities);
     bind(VisualizerContextContribution)
+        .toDynamicValue(({ container }) => {
+            const workspaceRoots = (): readonly string[] =>
+                container
+                    .get(WorkspaceService)
+                    .tryGetRoots()
+                    .map((root) => root.resource.path.toString())
+                    .filter((root) => root.length > 0);
+            return new VisualizerContextContribution(
+                container.get(OpenMCService),
+                container.get(ApplicationShell),
+                (widget): widget is DagmcViewerWidget => widget instanceof DagmcViewerWidget,
+                container.get(VisualizerUiContextService),
+                workspaceRoots
+            );
+        })
+        .inSingletonScope();
+    bind(NukeCapabilityContextContribution).toService(VisualizerContextContribution);
+
+    // Bounded visualizer view context (dataset/tab/path/selection/color-by/
+    // camera/probe/comparison). The service reads the active viewer surface on
+    // demand and never publishes matrices or raw arrays.
+    bind(VisualizerUiContextService)
+        .toDynamicValue(({ container }) => {
+            const workspace = container.get(WorkspaceService);
+            const openmc = container.get(OpenMCService);
+            return new VisualizerUiContextService(
+                container.get(ApplicationShell),
+                () =>
+                    workspace
+                        .tryGetRoots()
+                        .map((root) => root.resource.path.toString())
+                        .filter((root) => root.length > 0),
+                () => openmc.getCurrentStatepoint()?.file
+            );
+        })
+        .inSingletonScope();
+
+    // Declarative prompt actions (no nuke-ai import). An optional AI bridge
+    // resolves them through nuke-core; without it the shared menu hides.
+    bind(VisualizerPromptActions).toSelf().inSingletonScope();
+    bind(NukePromptActionContribution).toService(VisualizerPromptActions);
+
+    // Confirmed recipe execution against the active viewer. Read-only view
+    // steps apply through the existing viewer surface; open/compare/capture
+    // delegate to the existing capabilities/comparison workspace.
+    bind(VisualizerRecipeExecutor)
         .toDynamicValue(
             ({ container }) =>
-                new VisualizerContextContribution(
-                    container.get(OpenMCService),
+                new VisualizerRecipeExecutor(
                     container.get(ApplicationShell),
-                    (widget): widget is DagmcViewerWidget => widget instanceof DagmcViewerWidget
+                    container.get(NukeCapabilityRegistry),
+                    container.get(NukeCapabilityContextService),
+                    container.get(VisualizerComparisonContribution)
                 )
         )
         .inSingletonScope();
-    bind(NukeCapabilityContextContribution).toService(VisualizerContextContribution);
+    bind(VisualizerRecipeCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(VisualizerRecipeCommandContribution);
 
     // OpenMC plugin command contributions
     bind(OpenMCStatepointCommands).toSelf().inSingletonScope();
@@ -622,6 +684,40 @@ export default new ContainerModule((bind: interfaces.Bind) => {
         .inSingletonScope();
     bind(OpenMCExodusViewerContribution).toSelf().inSingletonScope();
     bind(OutputViewerContribution).toService(OpenMCExodusViewerContribution);
+
+    // Bind native VTK viewer widget (base factory for programmatic users)
+    bind(NativeVtkViewerWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: NativeVtkViewerWidget.ID,
+            createWidget: (options?: { id?: string }) => {
+                const widget = context.container.get<NativeVtkViewerWidget>(NativeVtkViewerWidget);
+                if (options?.id) {
+                    widget.id = options.id;
+                }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+
+    // XDMF/VTKHDF/VTX field exports: the native viewer subclass probes the
+    // shared time-series extractor and exposes Playback for temporal files
+    // (*.xdmf/*.xmf/*.vtkhdf/*.bp via base.convert-xdmf, no trame server).
+    bind(XdmfViewerWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: XdmfViewerWidget.ID,
+            createWidget: (options?: { id?: string }) => {
+                const widget = context.container.get<XdmfViewerWidget>(XdmfViewerWidget);
+                if (options?.id) {
+                    widget.id = options.id;
+                }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+    bind(XdmfViewerContribution).toSelf().inSingletonScope();
+    bind(OutputViewerContribution).toService(XdmfViewerContribution);
 
     // Bind native tally-series widget (one score across sibling statepoints,
     // opened from a statepoint viewer tally card; no trame server)

@@ -125,7 +125,7 @@ const ACTION_KEYS: Record<OpenMCDagmcAction['action'], readonly string[]> = {
 };
 
 /** Detached snapshot of the editable DAGMC fields pinned by a preview. */
-interface DagmcSnapshot {
+export interface DagmcSnapshot {
     readonly volumes: DAGMCVolume[];
     readonly autoGeomIds?: boolean;
     readonly autoMatIds?: boolean;
@@ -163,7 +163,7 @@ interface DagmcModel {
 type DagmcActionsReadResult = { ok: true; actions: OpenMCDagmcAction[] } | { ok: false; message: string };
 
 /** Result of validating and diffing a preview request. */
-type DagmcPreviewBuildResult =
+export type DagmcPreviewBuildResult =
     { ok: true; before: DagmcSnapshot; after: DagmcSnapshot; changes: NukeChange[]; summary: string } | { ok: false; message: string };
 
 /** Result of deriving an apply/undo plan from a stored proposal. */
@@ -396,7 +396,7 @@ function defaultDagmcSummary(assignments: readonly DagmcAssignment[], flags: rea
  * assignments and flags, and build the before/after snapshots plus the diff.
  * Nothing is written: assignments only change the detached snapshot.
  */
-function buildDagmcPreview(
+export function buildDagmcPreview(
     materials: readonly OpenMCMaterial[],
     info: DAGMCInfo,
     actions: readonly OpenMCDagmcAction[]
@@ -774,7 +774,7 @@ export class OpenMCDagmcCapabilities implements NukeCapabilityContribution {
      * current model, write the .h5m file through the backend, then update the
      * project state and register an undo.
      */
-    protected async applyDagmcChange(input: unknown): Promise<NukeCapabilityResult> {
+    public async applyDagmcChange(input: unknown): Promise<NukeCapabilityResult> {
         const proposalId = readString(readRecord(input), 'proposalId')?.trim();
         if (!proposalId) {
             return { ok: false, message: 'proposalId is required.' };

@@ -171,14 +171,27 @@ it inline in that section) or **Unpin from toolbar** (return it to the menu).
 Pins persist in `nukeCad.ribbonPins`; a section renders at most eight inline
 buttons, defaults included.
 
-The floating **Search** launcher at the bottom-left also carries a compact
-**NukeAI actions** menu beside it (the bot-icon button). It lists **Ask About Context**, **Diagnose CAD
-Model**, **Explain Selection**, and **Check Active CAD Model**; the same rows
-remain in the canvas right-click menu and the NukeAI sidebar. The trigger is an
-icon-only bot button with a tooltip and accessible name. Choose a row to run the
-existing read-only command; if its required CAD state is
-missing, the command's normal warning explains what to open first and no chat
-starts.
+### Ask AI and context
+
+The **NukeAI actions** button beside **Search** at the bottom-left of the
+viewport opens a single menu when NukeAI is installed. Its **Context** group
+lists **Ask About Context**, **Diagnose CAD Model**, **Explain Selection**, and
+**Check Active CAD Model**. These read-only commands are also available in the
+canvas right-click menu. If a command needs more context, it explains what to
+open first.
+
+The other groups offer prepared chat prompts such as **Ask about this
+selection**, **Change this feature parameter**, **Create from template**,
+**Mesh this CAD for FESTIM**, and **Create a FESTIM case from this CAD**.
+Changes requested through chat still require confirmation. Meshing for FESTIM writes the
+FEM/XDMF pair plus the `.festim-mesh.json` handoff; importing that handoff into a
+FESTIM project remains a separate confirmed step in FESTIM Studio. FESTIM
+Studio’s own **Create a 3D case from CAD** prompt instead uses one confirmed
+`nuke.festim.createProjectFromCad` capability that calls this headless mesh step
+and then saves the scaffold; it reports a mesh-only partial result if the FESTIM
+save fails.
+
+![CAD viewport with the NukeAI actions menu open above the Search launcher](images/ai-menu.png)
 
 You can also create a `.nuke-cad` file directly in the Explorer; double-clicking
 it opens it in the CAD viewport by default.

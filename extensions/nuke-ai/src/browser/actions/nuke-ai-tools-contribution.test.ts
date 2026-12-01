@@ -26,6 +26,7 @@
 // *****************************************************************************
 
 import { describe, expect, it, vi } from 'vitest';
+import type { CommandRegistry } from '@theia/core/lib/common/command';
 import { NukeToolsItem, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeMcpCommands } from '../mcp/nuke-mcp-commands';
 import { NukeAiCommands } from './nuke-ai-commands';
@@ -37,6 +38,13 @@ vi.mock('@theia/core/lib/browser/quick-input', () => ({ QuickInputService: Symbo
 vi.mock('@theia/core/lib/browser/clipboard-service', () => ({ ClipboardService: Symbol('ClipboardService') }));
 vi.mock('@theia/filesystem/lib/browser/file-service', () => ({ FileService: Symbol('FileService') }));
 
+const INSTALLED_DOMAINS = new Set([
+    'nuke.cad.openViewport',
+    'openmc.openSimulationDashboard',
+    'nuke.festim.openDashboard',
+    'nuke-visualizer.health-check'
+]);
+
 class FakeToolsRegistry implements NukeToolsRegistry {
     readonly items: NukeToolsItem[] = [];
 
@@ -45,20 +53,27 @@ class FakeToolsRegistry implements NukeToolsRegistry {
     }
 }
 
-function registeredItems(): NukeToolsItem[] {
+function registeredItems(installed: ReadonlySet<string> = INSTALLED_DOMAINS): NukeToolsItem[] {
     const registry = new FakeToolsRegistry();
-    new NukeAiToolsContribution().registerTools(registry);
+    const commands = {
+        getCommand: (id: string) => (installed.has(id) ? { id } : undefined)
+    } as unknown as CommandRegistry;
+    new NukeAiToolsContribution(commands).registerTools(registry);
     return registry.items;
 }
 
+function visibleLabels(items: readonly NukeToolsItem[]): string[] {
+    return items.filter((item) => item.visible === undefined || item.visible()).map((item) => item.label);
+}
+
 describe('NukeAiToolsContribution', () => {
-    it('registers eight contextual actions, one run action, six diagnostics actions, and two external MCP controls', () => {
+    it('registers eleven contextual actions, one run action, eight diagnostics actions, and two external MCP controls', () => {
         const items = registeredItems();
 
-        expect(items).toHaveLength(17);
-        expect(items.filter((item) => item.category.length === 1)).toHaveLength(8);
+        expect(items).toHaveLength(22);
+        expect(items.filter((item) => item.category.length === 1)).toHaveLength(11);
         expect(items.filter((item) => item.category.join('/') === 'NukeAI/Run')).toHaveLength(1);
-        expect(items.filter((item) => item.category.join('/') === 'NukeAI/Diagnostics')).toHaveLength(6);
+        expect(items.filter((item) => item.category.join('/') === 'NukeAI/Diagnostics')).toHaveLength(8);
         expect(items.filter((item) => item.category.join('/') === 'NukeAI/External MCP')).toHaveLength(2);
     });
 
@@ -76,7 +91,7 @@ describe('NukeAiToolsContribution', () => {
         }
     });
 
-    it('maps the eight actions to their NukeAI commands and codicons', () => {
+    it('maps the eleven actions to their NukeAI commands and codicons', () => {
         const items = registeredItems().filter((item) => item.category.length === 1);
 
         expect(items.map((item) => item.commandId)).toEqual([
@@ -85,16 +100,22 @@ describe('NukeAiToolsContribution', () => {
             NukeAiCommands.CHECK_CAD.id,
             NukeAiCommands.EXPLAIN_SELECTION.id,
             NukeAiCommands.VALIDATE_OPENMC.id,
+            NukeAiCommands.VALIDATE_FESTIM.id,
+            NukeAiCommands.IMPORT_FESTIM_TALLIES.id,
             NukeAiCommands.EXPLAIN_RUN.id,
+            NukeAiCommands.EXPLAIN_FESTIM_RUN.id,
             NukeAiCommands.EXPLAIN_STATEPOINT.id,
             NukeAiCommands.CAPTURE_VIEW.id
         ]);
         expect(items.map((item) => item.icon)).toEqual([
-            'comment-discussion',
+            'nuke-ai-torus',
             'link',
             'beaker',
             'selection',
             'checklist',
+            'checklist',
+            'cloud-download',
+            'debug-alt',
             'debug-alt',
             'graph',
             'device-camera'
@@ -109,29 +130,72 @@ describe('NukeAiToolsContribution', () => {
         expect(items.map((item) => item.icon)).toEqual(['refresh']);
     });
 
-    it('maps the six diagnostics actions to their NukeAI commands and codicons', () => {
+    it('maps the eight diagnostics actions to their NukeAI commands and codicons', () => {
         const items = registeredItems().filter((item) => item.category.join('/') === 'NukeAI/Diagnostics');
 
         expect(items.map((item) => item.commandId)).toEqual([
             NukeAiCommands.DIAGNOSE_CAD.id,
             NukeAiCommands.DIAGNOSE_OPENMC.id,
+            NukeAiCommands.DIAGNOSE_FESTIM.id,
             NukeAiCommands.DIAGNOSE_CSG.id,
             NukeAiCommands.DIAGNOSE_DAGMC.id,
             NukeAiCommands.DIAGNOSE_RUN.id,
+            NukeAiCommands.DIAGNOSE_FESTIM_RUN.id,
             NukeAiCommands.DIAGNOSE_STATEPOINT.id
         ]);
-        expect(items.map((item) => item.icon)).toEqual(['checklist', 'checklist', undefined, 'layers', 'debug-alt', 'graph']);
+        expect(items.map((item) => item.icon)).toEqual([
+            'checklist',
+            'checklist',
+            'checklist',
+            undefined,
+            'layers',
+            'debug-alt',
+            'debug-alt',
+            'graph'
+        ]);
         const csg = items.find((item) => item.commandId === NukeAiCommands.DIAGNOSE_CSG.id);
         expect(csg?.iconClass).toBe('nuke-domain-icon nuke-domain-icon-csg');
-        expect(items.map((item) => item.order)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+        expect(items.map((item) => item.order)).toEqual(['a', 'b', 'b1', 'c', 'd', 'e', 'e1', 'f']);
         expect(items.map((item) => item.label)).toEqual([
             'Diagnose Active CAD Model',
             'Diagnose OpenMC Project',
+            'Diagnose FESTIM Case',
             'Diagnose CSG Geometry',
             'Diagnose DAGMC Model',
             'Diagnose OpenMC Run',
+            'Diagnose FESTIM Run',
             'Diagnose Active Statepoint'
         ]);
+    });
+
+    it('hides domain actions when the owning extension is not installed', () => {
+        const labels = visibleLabels(registeredItems(new Set()));
+
+        expect(labels).toEqual(['Ask About Active Context', 'Attach Active Context', 'Enable MCP Endpoint', 'Disable MCP Endpoint']);
+    });
+
+    it('keeps only FESTIM actions when FESTIM Studio is the installed domain', () => {
+        const labels = visibleLabels(registeredItems(new Set(['nuke.festim.openDashboard'])));
+
+        expect(labels).toEqual(
+            expect.arrayContaining([
+                'Ask About Active Context',
+                'Validate FESTIM Case',
+                'Import OpenMC Tallies',
+                'Explain FESTIM Run',
+                'Diagnose FESTIM Case',
+                'Diagnose FESTIM Run'
+            ])
+        );
+        expect(labels).not.toContain('Validate OpenMC Project');
+        expect(labels).not.toContain('Check Active CAD Model');
+        expect(labels).not.toContain('Explain Active Statepoint');
+    });
+
+    it('shows every action when all domain extensions are installed', () => {
+        const items = registeredItems();
+
+        expect(visibleLabels(items)).toHaveLength(items.length);
     });
 
     it('maps the external MCP entries to the enable and disable commands', () => {

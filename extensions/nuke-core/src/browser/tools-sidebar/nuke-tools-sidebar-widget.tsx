@@ -25,35 +25,58 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
-/**
- * Nuke Tools Sidebar Widget
- *
- * A left-panel view that collects {@link NukeToolsContribution}s and renders
- * them as a searchable, categorized list of commands. Clicking an item executes
- * its associated Theia command.
- *
- * @module nuke-core/browser/tools-sidebar
- */
-
 import * as React from '@theia/core/shared/react';
-import { injectable, inject, named, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
-import { CommandService } from '@theia/core/lib/common/command';
+import { codicon, Message } from '@theia/core/lib/browser/widgets/widget';
+import { CommandRegistry } from '@theia/core/lib/common/command';
 import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
-import { DisposableCollection } from '@theia/core/lib/common/disposable';
-import { codicon } from '@theia/core/lib/browser/widgets/widget';
-import { Message } from '@theia/core/lib/browser/widgets/widget';
-import { NukeToolsContribution, NukeToolsItem, NukeToolsRegistry } from '../../common/nuke-tools-protocol';
-import { CategoryKey, groupItems, NukeToolsCategory, sortItems } from './nuke-tools-sidebar-model';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeToolsContribution, NukeToolsItem, NukeToolsRegistry, NukeToolsWorkbench } from '../../common/nuke-tools-protocol';
+import { CategoryKey, groupItems, NukeToolsCategory, searchItems, sortItems } from './nuke-tools-sidebar-model';
 import './nuke-tools-sidebar.css';
 
-/** Storage key for persisted section expansion state. */
+export const NUKE_TOOLS_LAYOUT_LABELS = {
+    launcher: 'Launcher',
+    compact: 'Compact list'
+} as const;
+
+export type NukeToolsLayout = keyof typeof NUKE_TOOLS_LAYOUT_LABELS;
+
+const LAYOUT_STORAGE_KEY = 'nuke-tools-sidebar:layout';
+const PINNED_STORAGE_KEY = 'nuke-tools-sidebar:pinned';
 const EXPANDED_STORAGE_KEY = 'nuke-tools-sidebar:expanded';
 
-interface NukeToolsSidebarState {
-    items: NukeToolsItem[];
-    query: string;
-    expanded: Set<CategoryKey>;
+const SECTION_ICONS = new Map([
+    ['nukeai', codicon('nuke-ai-torus')],
+    ['cad', codicon('nuke-cad-cube')],
+    ['openmc studio', 'openmc-brand openmc-brand-openmc'],
+    ['festim studio', 'nuke-domain-icon-festim'],
+    ['visualizer', codicon('graph')],
+    ['environment', codicon('terminal')],
+    ['health & diagnostics', codicon('pulse')]
+]);
+
+const toolKey = (item: NukeToolsItem): string => `${item.commandId}:${item.id}`;
+
+function loadKeys(key: string): string[] | undefined {
+    try {
+        const items: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+        return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string') : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function store(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        // The controls also work when browser storage is unavailable.
+    }
 }
 
 @injectable()
@@ -61,20 +84,34 @@ export class NukeToolsSidebarWidget extends ReactWidget {
     static readonly ID = 'nuke-tools-sidebar';
     static readonly LABEL = 'Nuke Tools';
 
-    @inject(CommandService)
-    protected readonly commandService: CommandService;
+    @inject(CommandRegistry)
+    protected readonly commands: CommandRegistry;
+
+    @inject(MessageService)
+    protected readonly messages: MessageService;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     @inject(ContributionProvider)
     @named(NukeToolsContribution)
     protected readonly contributionProvider: ContributionProvider<NukeToolsContribution>;
 
-    protected readonly state: NukeToolsSidebarState;
-    protected searchDebounce: ReturnType<typeof setTimeout> | undefined;
-    protected readonly enabledListeners = new DisposableCollection();
+    protected items: NukeToolsItem[] = [];
+    protected contributions: readonly NukeToolsContribution[] = [];
+    protected loadingStarted = false;
+    protected query = '';
+    protected viewMode: NukeToolsLayout = 'launcher';
+    protected pinned = new Set<string>();
+    protected expanded = new Set<CategoryKey>();
+    protected launcherSection?: CategoryKey;
+    protected pendingFocus?: string;
+
+    protected readonly searchInput = React.createRef<HTMLInputElement>();
+    protected readonly content = React.createRef<HTMLDivElement>();
 
     constructor() {
         super();
-        // Sidebar panels scroll natively (see the sidebar CSS) — no PerfectScrollbar thumb overlay.
         this.scrollOptions = undefined;
         this.id = NukeToolsSidebarWidget.ID;
         this.title.label = NukeToolsSidebarWidget.LABEL;
@@ -82,209 +119,427 @@ export class NukeToolsSidebarWidget extends ReactWidget {
         this.title.closable = true;
         this.title.iconClass = codicon('tools');
         this.node.classList.add('nuke-tools-sidebar');
-
-        this.state = {
-            items: [],
-            query: '',
-            expanded: new Set()
-        };
     }
 
     @postConstruct()
     protected init(): void {
-        this.loadExpandedState();
+        try {
+            if (localStorage.getItem(LAYOUT_STORAGE_KEY) === 'compact') {
+                this.viewMode = 'compact';
+            }
+        } catch {
+            // Use Launcher when browser storage is unavailable.
+        }
+        this.expanded = new Set(loadKeys(EXPANDED_STORAGE_KEY));
+        const topLevel = [...this.expanded].filter((key) => !key.includes('/'));
+        topLevel.slice(0, -1).forEach((key) => this.expanded.delete(key));
+        this.pinned = new Set(loadKeys(PINNED_STORAGE_KEY) ?? ['nuke.ai.ask:nuke.ai.ask', 'nuke-visualizer.widget:nuke-visualizer.open']);
     }
 
-    protected onAfterAttach(msg: Message): void {
+    protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
-        this.loadItems();
+        const mainPanel = this.shell.mainPanel;
+        let title = mainPanel.currentTitle;
+        const refresh = (): void => this.update();
+        title?.changed.connect(refresh);
+        this.toDisposeOnDetach.pushAll([
+            mainPanel.onDidChangeCurrent((next) => {
+                title?.changed.disconnect(refresh);
+                title = next;
+                title?.changed.connect(refresh);
+                this.update();
+            }),
+            Disposable.create(() => title?.changed.disconnect(refresh)),
+            this.shell.onDidChangeCurrentWidget(refresh)
+        ]);
+
+        if (!this.loadingStarted) {
+            this.loadingStarted = true;
+            void this.loadItems();
+        }
     }
 
-    /**
-     * Collect tool items from every registered contribution.
-     */
     protected async loadItems(): Promise<void> {
-        this.enabledListeners.dispose();
-        const registry: NukeToolsRegistry = {
-            registerItem: (item: NukeToolsItem) => {
-                this.state.items.push(item);
-                if (item.onDidChangeEnabled) {
-                    this.enabledListeners.push(item.onDidChangeEnabled(() => this.update()));
+        this.contributions = this.contributionProvider.getContributions();
+        const items: NukeToolsItem[] = [];
+        const registry: NukeToolsRegistry = { registerItem: (item) => items.push(item) };
+        for (const contribution of this.contributions) {
+            try {
+                await contribution.registerTools(registry);
+            } catch (error) {
+                console.warn('Failed to register Nuke Tools commands', error);
+            }
+        }
+        if (this.isDisposed) {
+            return;
+        }
+        sortItems(items);
+        this.items = items;
+        const events = new Set(items.flatMap((item) => (item.onDidChangeEnabled ? [item.onDidChangeEnabled] : [])));
+        for (const event of events) {
+            this.toDispose.push(event(() => this.update()));
+        }
+        this.update();
+    }
+
+    get currentLayout(): NukeToolsLayout {
+        return this.viewMode;
+    }
+
+    setLayout(layout: NukeToolsLayout): void {
+        this.viewMode = layout;
+        store(LAYOUT_STORAGE_KEY, layout);
+        if (this.content.current) {
+            this.content.current.scrollTop = 0;
+        }
+        this.update();
+    }
+
+    protected toggleCategory(key: CategoryKey): void {
+        if (this.expanded.delete(key) === false) {
+            if (!key.includes('/')) {
+                for (const open of this.expanded) {
+                    if (!open.includes('/')) {
+                        this.expanded.delete(open);
+                    }
                 }
             }
-        };
-
-        for (const contribution of this.contributionProvider.getContributions()) {
-            await contribution.registerTools(registry);
+            this.expanded.add(key);
         }
-
-        this.sortItems();
+        store(EXPANDED_STORAGE_KEY, JSON.stringify([...this.expanded]));
         this.update();
     }
 
-    /**
-     * Sort items by category path then by order/label.
-     */
-    protected sortItems(): void {
-        sortItems(this.state.items);
+    protected togglePin(item: NukeToolsItem): void {
+        const key = toolKey(item);
+        if (!this.pinned.delete(key)) {
+            this.pinned.add(key);
+        }
+        store(PINNED_STORAGE_KEY, JSON.stringify([...this.pinned]));
+        this.update();
     }
 
-    /**
-     * Execute the command associated with a tool item.
-     */
+    protected showSection(section?: CategoryKey, focus = 'back'): void {
+        this.launcherSection = section;
+        this.pendingFocus = focus;
+        if (this.content.current) {
+            this.content.current.scrollTop = 0;
+        }
+        this.update();
+    }
+
+    protected restoreFocus = (key: string, element: HTMLElement | null): void => {
+        if (element && this.pendingFocus === key) {
+            this.pendingFocus = undefined;
+            element.focus();
+        }
+    };
+
+    protected get visibleItems(): NukeToolsItem[] {
+        return this.items.filter((item) => item.visible?.() !== false);
+    }
+
+    protected canExecute(item: NukeToolsItem): boolean {
+        return item.enabled?.() !== false && this.commands.isEnabled(item.commandId);
+    }
+
     protected executeItem(item: NukeToolsItem): void {
-        this.commandService.executeCommand(item.commandId);
-    }
-
-    /**
-     * Update the search query, debounced for performance.
-     */
-    protected setQuery(query: string): void {
-        if (this.searchDebounce) {
-            clearTimeout(this.searchDebounce);
+        if (item.visible?.() !== false && this.canExecute(item)) {
+            void this.commands.executeCommand(item.commandId).catch((error: unknown) => {
+                void this.messages.error(`Could not run ${item.label}. ${error instanceof Error ? error.message : String(error)}`);
+            });
         }
-        this.searchDebounce = setTimeout(() => {
-            this.state.query = query.trim().toLowerCase();
-            this.update();
-        }, 150);
     }
 
-    /**
-     * Toggle expansion of a category section.
-     */
-    protected toggleCategory(key: CategoryKey): void {
-        if (this.state.expanded.has(key)) {
-            this.state.expanded.delete(key);
-        } else {
-            this.state.expanded.add(key);
+    protected handleSearchKeys = (event: React.KeyboardEvent): void => {
+        const target = event.target;
+        const input = this.searchInput.current;
+        if (
+            event.nativeEvent.isComposing ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey ||
+            !this.query.trim() ||
+            !(target instanceof HTMLElement) ||
+            (target !== input && !target.matches('.nuke-tools-result .nuke-tools-item'))
+        ) {
+            return;
         }
-        this.saveExpandedState();
-        this.update();
-    }
 
-    /**
-     * Build a nested tree of categories to their visible items.
-     */
-    protected getGroupedItems(): Map<CategoryKey, NukeToolsCategory> {
-        return groupItems(this.state.items, this.state.query);
-    }
-
-    protected loadExpandedState(): void {
-        try {
-            const raw = localStorage.getItem(EXPANDED_STORAGE_KEY);
-            if (raw) {
-                const parsed = JSON.parse(raw) as string[];
-                this.state.expanded = new Set(parsed);
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            this.query = '';
+            if (input) {
+                input.value = '';
             }
-        } catch {
-            this.state.expanded = new Set();
+            this.update();
+            input?.focus();
+        } else if (event.key === 'Enter' && target === input) {
+            event.preventDefault();
+            const item = searchItems(this.visibleItems, this.query).find((candidate) => this.canExecute(candidate));
+            if (item) {
+                this.executeItem(item);
+            }
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            const results = Array.from(
+                this.node.querySelectorAll<HTMLButtonElement>('.nuke-tools-result .nuke-tools-item[aria-disabled="false"]')
+            );
+            const index = results.findIndex((result) => result === target);
+            const next = event.key === 'ArrowDown' ? results[index + 1] : target === input ? results.at(-1) : results[index - 1];
+            (next ?? input)?.focus();
         }
-    }
-
-    protected saveExpandedState(): void {
-        try {
-            localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(Array.from(this.state.expanded)));
-        } catch {
-            // Ignore storage errors (e.g. private browsing).
-        }
-    }
-
-    protected sortCategoryKeys(map: Map<CategoryKey, NukeToolsCategory>): CategoryKey[] {
-        return Array.from(map.keys()).sort((a, b) => {
-            const catA = map.get(a)!;
-            const catB = map.get(b)!;
-            const orderA = catA.order ?? catA.label;
-            const orderB = catB.order ?? catB.label;
-            return orderA.localeCompare(orderB);
-        });
-    }
+    };
 
     protected render(): React.ReactNode {
-        const groups = this.getGroupedItems();
-        const groupKeys = this.sortCategoryKeys(groups);
-
+        const items = this.visibleItems;
         return (
-            <div className="nuke-tools-sidebar-container">
-                <div className="nuke-tools-search">
-                    <span className={codicon('search')} />
+            <div className="nuke-tools-sidebar-container" onKeyDown={this.handleSearchKeys}>
+                <label className="nuke-tools-search">
+                    <span className={codicon('search')} aria-hidden="true" />
                     <input
-                        type="text"
+                        ref={this.searchInput}
+                        type="search"
                         placeholder="Search Nuke tools..."
-                        onChange={(e) => this.setQuery(e.currentTarget.value)}
                         aria-label="Search Nuke tools"
+                        onChange={(event) => {
+                            this.query = event.currentTarget.value;
+                            this.update();
+                        }}
                     />
-                </div>
-                <div className="nuke-tools-content" role="tree">
-                    {groupKeys.length === 0 ? (
-                        <div className="nuke-tools-empty">No tools found.</div>
-                    ) : (
-                        groupKeys.map((key) => this.renderCategory([key], groups.get(key)!))
-                    )}
+                </label>
+                <div className="nuke-tools-content" ref={this.content}>
+                    {this.query.trim() ? this.renderResults(items) : this.renderBrowse(items)}
                 </div>
             </div>
         );
     }
 
-    protected renderCategory(path: CategoryKey[], group: NukeToolsCategory): React.ReactNode {
-        const key = path.join('/');
-        const expanded = this.state.expanded.has(key);
-        const toggleIcon = expanded ? codicon('chevron-down') : codicon('chevron-right');
-        const subcategoryKeys = this.sortCategoryKeys(group.subcategories);
-
+    protected renderResults(items: readonly NukeToolsItem[]): React.ReactNode {
+        const results = searchItems(items, this.query);
+        const first = results.find((item) => this.canExecute(item));
         return (
-            <div key={key} className="nuke-tools-category" role="group" aria-expanded={expanded}>
-                <div
-                    className="nuke-tools-category-header"
-                    onClick={() => this.toggleCategory(key)}
-                    tabIndex={0}
-                    role="button"
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            this.toggleCategory(key);
-                        }
-                    }}
-                >
-                    <span className={`nuke-tools-category-toggle ${toggleIcon}`} />
-                    <span className="nuke-tools-category-label">{group.label}</span>
+            <>
+                <div className="nuke-tools-results-heading">
+                    <h3 className="nuke-tools-caption">Search results</h3>
+                    {first && <span aria-hidden="true">↑ ↓ &nbsp; Enter</span>}
                 </div>
+                <div className="nuke-tools-sr-only" role="status">
+                    {results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No tools found.'}
+                </div>
+                {results.length ? (
+                    results.map((item) => this.renderItem(item, { search: true, first: item === first }))
+                ) : (
+                    <div className="nuke-tools-empty">No tools found.</div>
+                )}
+            </>
+        );
+    }
+
+    protected renderBrowse(items: NukeToolsItem[]): React.ReactNode {
+        const groups = groupItems(items);
+        if (!groups.size) {
+            return null;
+        }
+        const entries = this.sortCategories(groups);
+        if (this.viewMode === 'compact') {
+            return entries.map(([key, group]) => this.renderCategory([key], group));
+        }
+
+        const selected = this.launcherSection && groups.get(this.launcherSection);
+        if (selected) {
+            const key = this.launcherSection!;
+            return (
+                <>
+                    <button
+                        ref={(el) => this.restoreFocus('back', el)}
+                        type="button"
+                        className="nuke-tools-back"
+                        onClick={() => this.showSection(undefined, key)}
+                    >
+                        <span className={codicon('arrow-left')} aria-hidden="true" />
+                        All tools
+                    </button>
+                    <h3 className="nuke-tools-section-title">
+                        {this.renderSectionIcon(key)}
+                        {selected.label}
+                    </h3>
+                    {selected.items.map((item) => this.renderItem(item))}
+                    {this.sortCategories(selected.subcategories).map(([childKey, group]) =>
+                        this.renderCategory([key, childKey], group, true)
+                    )}
+                </>
+            );
+        }
+
+        const byKey = new Map(items.map((item) => [toolKey(item), item]));
+        const pinned = [...this.pinned].flatMap((key) => byKey.get(key) ?? []);
+        return (
+            <>
+                {this.renderWorkbench(items)}
+                {!!pinned.length && (
+                    <section className="nuke-tools-pinned" aria-label="Pinned">
+                        <h3 className="nuke-tools-caption">Pinned</h3>
+                        {pinned.map((item) => this.renderItem(item, { showPath: true }))}
+                    </section>
+                )}
+                <h3 className="nuke-tools-caption">Browse tools</h3>
+                <div className="nuke-tools-tiles">
+                    {entries.map(([key, group]) => (
+                        <button
+                            key={key}
+                            ref={(el) => this.restoreFocus(key, el)}
+                            type="button"
+                            className="nuke-tools-tile"
+                            onClick={() => this.showSection(key)}
+                        >
+                            <span className="nuke-tools-tile-icon">{this.renderSectionIcon(key)}</span>
+                            <span>{group.label}</span>
+                        </button>
+                    ))}
+                </div>
+            </>
+        );
+    }
+
+    protected renderWorkbench(items: readonly NukeToolsItem[]): React.ReactNode {
+        const widget = this.shell.getCurrentWidget('main');
+        if (!widget) {
+            return null;
+        }
+        let workbench: NukeToolsWorkbench | undefined;
+        for (const contribution of this.contributions) {
+            workbench = contribution.getWorkbenchContext?.({ id: widget.id, label: widget.title.label });
+            if (workbench) {
+                break;
+            }
+        }
+        if (!workbench) {
+            return null;
+        }
+        const actions = workbench.commandIds.flatMap((id) => items.find((item) => item.commandId === id && this.canExecute(item)) ?? []);
+        if (!actions.length) {
+            return null;
+        }
+        return (
+            <section className="nuke-tools-workbench" aria-label="Active workbench">
+                <h3 className="nuke-tools-caption">Active workbench</h3>
+                <div className="nuke-tools-workbench-title">
+                    {this.renderSectionIcon(workbench.section.toLowerCase())}
+                    {workbench.section}
+                </div>
+                {workbench.detail && <div className="nuke-tools-detail">{workbench.detail}</div>}
+                <div className="nuke-tools-workbench-actions">
+                    {actions.map((item) => (
+                        <button
+                            key={toolKey(item)}
+                            type="button"
+                            className="nuke-tools-quick-action"
+                            onClick={() => this.executeItem(item)}
+                        >
+                            <span className={this.itemIcon(item)} aria-hidden="true" />
+                            {item.label}
+                        </button>
+                    ))}
+                </div>
+            </section>
+        );
+    }
+
+    protected sortCategories(map: Map<CategoryKey, NukeToolsCategory>): [CategoryKey, NukeToolsCategory][] {
+        return [...map].sort(([, a], [, b]) => (a.order ?? a.label).localeCompare(b.order ?? b.label));
+    }
+
+    protected renderSectionIcon(key: CategoryKey): React.ReactNode {
+        return <span className={`nuke-tools-section-icon ${SECTION_ICONS.get(key) ?? codicon('tools')}`} aria-hidden="true" />;
+    }
+
+    protected renderCategory(path: CategoryKey[], group: NukeToolsCategory, showAll = false): React.ReactNode {
+        const key = path.join('/');
+        const expanded = showAll || this.expanded.has(key);
+        return (
+            <section className={`nuke-tools-category${showAll ? ' nuke-tools-category-open' : ''}`} key={key}>
+                {showAll ? (
+                    <h4 className="nuke-tools-caption">{group.label}</h4>
+                ) : (
+                    <button
+                        type="button"
+                        className="nuke-tools-category-header"
+                        aria-expanded={expanded}
+                        onClick={() => this.toggleCategory(key)}
+                    >
+                        {path.length === 1 && this.renderSectionIcon(key)}
+                        <span className="nuke-tools-category-label">{group.label}</span>
+                        <span className={codicon(expanded ? 'chevron-down' : 'chevron-right')} aria-hidden="true" />
+                    </button>
+                )}
                 {expanded && (
                     <div className="nuke-tools-category-items">
                         {group.items.map((item) => this.renderItem(item))}
-                        {subcategoryKeys.map((subKey) => this.renderCategory([...path, subKey], group.subcategories.get(subKey)!))}
+                        {this.sortCategories(group.subcategories).map(([subKey, category]) =>
+                            this.renderCategory([...path, subKey], category, showAll)
+                        )}
                     </div>
                 )}
-            </div>
+            </section>
         );
     }
 
-    protected renderItem(item: NukeToolsItem): React.ReactNode {
-        const iconClass = item.iconClass ?? (item.icon ? codicon(item.icon) : codicon('circle-small'));
-        const disabled = item.enabled ? !item.enabled() : false;
-        const className = `nuke-tools-item${disabled ? ' nuke-tools-item-disabled' : ''}`;
+    protected itemIcon(item: NukeToolsItem): string {
+        return item.iconClass ?? codicon(item.icon ?? 'circle-small');
+    }
 
+    protected renderItem(item: NukeToolsItem, options: { search?: boolean; first?: boolean; showPath?: boolean } = {}): React.ReactNode {
+        const disabled = !this.canExecute(item);
+        const reason = disabled
+            ? ((item.enabled?.() === false ? item.disabledReason : undefined) ?? 'Command unavailable in the current context.')
+            : undefined;
+        const pinned = this.pinned.has(toolKey(item));
+        const pinLabel = `${pinned ? 'Unpin' : 'Pin'} ${item.label}`;
         return (
-            <div
-                key={`${item.commandId}:${item.id}`}
-                className={className}
-                role="treeitem"
-                aria-disabled={disabled}
-                title={item.description ?? item.label}
-                onClick={() => {
-                    if (!disabled) {
-                        this.executeItem(item);
-                    }
-                }}
-                tabIndex={disabled ? -1 : 0}
-                onKeyDown={(e) => {
-                    if (!disabled && (e.key === 'Enter' || e.key === ' ')) {
-                        e.preventDefault();
-                        this.executeItem(item);
-                    }
-                }}
-            >
-                <span className={`nuke-tools-item-icon ${iconClass}`} />
-                <span className="nuke-tools-item-label">{item.label}</span>
+            <div key={toolKey(item)} className={`nuke-tools-row${options.search ? ' nuke-tools-result' : ''}`}>
+                <div className="nuke-tools-row-main">
+                    <Tooltip content={reason ?? item.description ?? item.label} position="right" stretch>
+                        <button
+                            type="button"
+                            className={`nuke-tools-item${options.first ? ' nuke-tools-item-first' : ''}`}
+                            aria-disabled={disabled}
+                            tabIndex={disabled ? -1 : undefined}
+                            onClick={() => this.executeItem(item)}
+                        >
+                            <span className={`nuke-tools-item-icon ${this.itemIcon(item)}`} aria-hidden="true" />
+                            <span className="nuke-tools-item-text">
+                                <span className="nuke-tools-item-label">{item.label}</span>
+                                {(options.search || options.showPath) && (
+                                    <span className="nuke-tools-detail">{item.category.join(' / ') || 'Other'}</span>
+                                )}
+                                {reason && (options.search || this.viewMode === 'launcher') && (
+                                    <span className="nuke-tools-detail">{reason}</span>
+                                )}
+                            </span>
+                        </button>
+                    </Tooltip>
+                </div>
+                {this.viewMode === 'launcher' && (
+                    <Tooltip content={pinLabel} position="right">
+                        <button
+                            type="button"
+                            className="nuke-tools-pin"
+                            aria-label={pinLabel}
+                            aria-pressed={pinned}
+                            onClick={() => {
+                                this.togglePin(item);
+                                if (options.showPath && pinned) {
+                                    this.searchInput.current?.focus();
+                                }
+                            }}
+                        >
+                            <span className={codicon(pinned ? 'pinned' : 'pin')} aria-hidden="true" />
+                        </button>
+                    </Tooltip>
+                )}
             </div>
         );
     }

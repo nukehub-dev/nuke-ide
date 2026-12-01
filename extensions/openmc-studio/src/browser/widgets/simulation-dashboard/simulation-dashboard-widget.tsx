@@ -41,12 +41,14 @@ import * as path from 'path';
 
 import { OpenMCStateManager } from '../../openmc-state-manager';
 import { OpenMCStudioService } from '../../openmc-studio-service';
+import { OpenMCEnvironmentService } from '../../services/openmc-environment-service';
 import { OpenMCHealthService } from '../../services/openmc-health-service';
 import { OpenMCXMLGenerationService } from '../../xml-generator/xml-generation-service';
 import { OpenMCSimulationRunner } from './simulation-runner';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeAskAiMenu, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCSettings, OpenMCRunSettings } from '../../../common/openmc-state-schema';
 import { SimulationProgress, SimulationStatusEvent, ValidationIssue, XMLImportReport } from '../../../common/openmc-studio-protocol';
 import { buildProjectTemplate } from '../../../common/project-templates';
@@ -57,6 +59,13 @@ import { CSGBuilderWidget } from '../csg-builder/csg-builder-widget';
 import { OptimizationWidget } from '../optimization/optimization-widget';
 import { NewProjectDialog, NewProjectRequest } from '../new-project/new-project-dialog';
 import { DashboardTabContribution, DashboardTabRegistry } from './tabs/tab-registry';
+import {
+    OpenMCUiContextService,
+    runStateForSimulationStatus,
+    summarizeValidationIssues
+} from '../../capabilities/openmc-ui-context-service';
+import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
+import { OPENMC_CREATE_PROJECT_PROMPT_ACTION } from '../../capabilities/openmc-prompt-actions';
 
 /**
  * Active tab identifier for the Simulation Dashboard.
@@ -91,6 +100,9 @@ export class SimulationDashboardWidget extends ReactWidget {
 
     @inject(OpenMCHealthService)
     protected readonly healthService!: OpenMCHealthService;
+
+    @inject(OpenMCEnvironmentService)
+    public readonly environmentService!: OpenMCEnvironmentService;
 
     @inject(OpenMCXMLGenerationService)
     public readonly xmlService!: OpenMCXMLGenerationService;
@@ -131,9 +143,19 @@ export class SimulationDashboardWidget extends ReactWidget {
     @inject(NukeContextActionRegistry)
     protected readonly contextActions!: NukeContextActionRegistry;
 
+    @inject(OpenMCUiContextService)
+    protected readonly uiContext!: OpenMCUiContextService;
+
+    @inject(OpenMCAiAskService)
+    protected readonly aiAskService!: OpenMCAiAskService;
+
     private activeTab: string = 'settings';
     private visibilityHandle?: { dispose: () => void };
     private contextActionsHandle?: { dispose: () => void };
+    /** Last status pushed by the runner, kept to publish a terminal run state after the run ends. */
+    private lastSimulationStatus?: SimulationStatusEvent['status'];
+    /** True after the dashboard ran model validation, so a clean result publishes valid counts. */
+    private validationRan = false;
     public isRunning = false;
     public simulationProgress?: SimulationProgress;
     public validationIssues: ValidationIssue[] = [];
@@ -177,8 +199,32 @@ export class SimulationDashboardWidget extends ReactWidget {
 
         // Listen to state changes
         this.stateManager.onStateChange(() => this.update());
-        this.stateManager.onStateReload(() => this.update());
-        this.stateManager.onDirtyChange(() => this.updateTitle());
+        this.stateManager.onStateReload(() => {
+            this.lastSimulationStatus = undefined;
+            this.validationRan = false;
+            this.uiContext.setValidationSummary('dashboard', undefined);
+            this.updateTitle();
+            this.publishUiContext();
+            this.update();
+        });
+        this.toDispose.push(
+            this.stateManager.onDirtyChange(() => {
+                this.updateTitle();
+                this.publishUiContext();
+                this.update();
+            })
+        );
+        this.toDispose.push(
+            this.stateManager.onProjectPathChange(() => {
+                this.updateTitle();
+                this.publishUiContext();
+                this.update();
+            })
+        );
+
+        // Environment card: initialize Nuke Core detection and refresh on switches.
+        void this.environmentService.initialize();
+        this.environmentService.onEnvironmentChanged(() => this.update());
 
         // Listen to simulation progress
         this.simulationRunner.onProgress((progress) => {
@@ -189,6 +235,7 @@ export class SimulationDashboardWidget extends ReactWidget {
         this.simulationRunner.onStatusChange((event) => {
             const wasRunning = this.isRunning;
             this.isRunning = event.status === 'running' || event.status === 'starting';
+            this.lastSimulationStatus = event.status;
 
             // Track processId for file-based logs
             if (event.processId) {
@@ -224,6 +271,7 @@ export class SimulationDashboardWidget extends ReactWidget {
                 this.isRunning = false;
             }
 
+            this.publishUiContext();
             // Force immediate re-render
             this.update();
         });
@@ -248,6 +296,7 @@ export class SimulationDashboardWidget extends ReactWidget {
         window.addEventListener('openmc-simulation-status', ((evt: CustomEvent) => {
             const event = evt.detail as SimulationStatusEvent;
             console.log('[Simulation] Status event:', event.status, 'processId:', event.processId);
+            this.lastSimulationStatus = event.status;
 
             // Update running state based on status
             if (event.status === 'completed' || event.status === 'failed' || event.status === 'cancelled') {
@@ -272,11 +321,16 @@ export class SimulationDashboardWidget extends ReactWidget {
                 this.isRunning = true;
             }
 
+            this.publishUiContext();
             this.update();
         }) as EventListener);
 
         this.contextActionsHandle = this.contextActions.onDidChange(() => this.update());
 
+        this.toDispose.push(this.aiAskService.onDidChangeAskAiActions(() => this.update()));
+        void this.aiAskService.refreshAskAiActions();
+
+        this.publishUiContext();
         this.updateTitle();
         this.update();
 
@@ -349,6 +403,8 @@ export class SimulationDashboardWidget extends ReactWidget {
     protected onAfterShow(msg: any): void {
         super.onAfterShow(msg);
         this.visibilityHandle = this.statusBarVisibility.requestVisibility('openmc-studio');
+        this.publishUiContext();
+        void this.aiAskService.refreshAskAiActions();
     }
 
     /**
@@ -365,6 +421,10 @@ export class SimulationDashboardWidget extends ReactWidget {
      * Update the widget title with dirty indicator and project name.
      */
     private updateTitle(): void {
+        if (!this.stateManager.hasProject) {
+            this.title.label = SimulationDashboardWidget.LABEL;
+            return;
+        }
         const state = this.stateManager.getState();
         const dirtyIndicator = this.stateManager.isDirty ? '● ' : '';
         this.title.label = `${dirtyIndicator}${state.metadata.name}`;
@@ -376,7 +436,27 @@ export class SimulationDashboardWidget extends ReactWidget {
      */
     public setActiveTab(tabId: string): void {
         this.activeTab = tabId;
+        this.publishUiContext();
         this.update();
+    }
+
+    /** Publish the active dashboard tab, run lifecycle, and validation counts. */
+    protected publishUiContext(): void {
+        const tabs = this.stateManager.hasProject ? this.tabRegistry.getTabs(this.stateManager.getState()) : [];
+        const active = tabs.find((tab) => tab.id === this.activeTab) ?? tabs[0];
+        this.uiContext.setActiveTab('dashboard', active && { id: active.id, label: active.label });
+        this.uiContext.setRunState('dashboard', runStateForSimulationStatus(this.lastSimulationStatus));
+        if (this.validationRan) {
+            this.uiContext.setValidationSummary('dashboard', summarizeValidationIssues(this.validationIssues));
+        }
+    }
+
+    /** Execute one resolved prompt action; the neutral command opens the chat. */
+    private async runAskAiAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
+        }
     }
 
     /**
@@ -385,21 +465,53 @@ export class SimulationDashboardWidget extends ReactWidget {
      */
     protected render(): React.ReactNode {
         const state = this.stateManager.getState();
-        const tabs = this.tabRegistry.getTabs(state);
+        const hasProject = this.stateManager.hasProject;
+        const tabs = hasProject ? this.tabRegistry.getTabs(state) : [];
         const activeTab = tabs.find((tab) => tab.id === this.activeTab) ?? tabs[0];
 
         return (
             <div className="simulation-dashboard">
-                {this.renderHeader(state)}
+                {this.renderHeader(state, hasProject)}
                 {this.renderImportReport()}
-                {this.renderTabs(tabs)}
-                <div className="dashboard-content">{activeTab?.render(this, state)}</div>
+                {hasProject ? (
+                    <>
+                        {this.renderTabs(tabs)}
+                        <div className="dashboard-content">{activeTab?.render(this, state)}</div>
+                    </>
+                ) : (
+                    this.renderProjectLanding()
+                )}
                 {this.showNewProjectDialog && (
                     <NewProjectDialog
                         onCancel={() => this.closeNewProjectDialog()}
                         onCreate={(request) => this.createProjectFromTemplate(request)}
                     />
                 )}
+            </div>
+        );
+    }
+
+    private renderProjectLanding(): React.ReactNode {
+        return (
+            <div className="dashboard-content openmc-project-landing">
+                <NukeEmptyState
+                    iconNode={<span className="openmc-brand openmc-brand-openmc openmc-brand-color openmc-empty-logo" />}
+                    title="No OpenMC project"
+                    message="Start with a blank model or a runnable example for particle transport."
+                >
+                    <button type="button" className="theia-button primary" onClick={() => this.openNewProjectDialog()}>
+                        <i className="codicon codicon-library" aria-hidden="true" />
+                        Browse templates
+                    </button>
+                    <button type="button" className="theia-button secondary" onClick={() => void this.openProject()}>
+                        <i className="codicon codicon-folder-opened" aria-hidden="true" />
+                        Open project
+                    </button>
+                    <button type="button" className="theia-button secondary" onClick={() => void this.importXML()}>
+                        <i className="codicon codicon-file-code" aria-hidden="true" />
+                        Import XML
+                    </button>
+                </NukeEmptyState>
             </div>
         );
     }
@@ -480,84 +592,132 @@ export class SimulationDashboardWidget extends ReactWidget {
      * @param state - Current OpenMC simulation state.
      * @returns Header React node.
      */
-    private renderHeader(state: OpenMCState): React.ReactNode {
+    private renderHeader(state: OpenMCState, hasProject: boolean): React.ReactNode {
+        const contextActions = this.contextActions
+            .getActions('openmc.dashboard')
+            .filter(({ commandId }) => this.commands.getCommand(commandId) !== undefined);
+        const promptActions = this.aiAskService
+            .getResolvedActions()
+            .map((action) =>
+                this.isRunning && action.id === OPENMC_CREATE_PROJECT_PROMPT_ACTION
+                    ? { ...action, disabledReason: 'Stop the simulation before creating a project.' }
+                    : action
+            );
+        const askAiActions = [
+            ...contextActions.map(({ id, label, description }, order) => ({ id, title: label, description, group: 'Context', order })),
+            ...promptActions
+        ];
         return (
             <div className="dashboard-header">
                 <div className="project-info">
-                    {this.editingProjectName ? (
-                        <div className="project-name-edit">
-                            <input
-                                type="text"
-                                className="project-name-input"
-                                value={this.newProjectName}
-                                onChange={(e) => {
-                                    this.newProjectName = e.target.value;
-                                    this.update();
-                                }}
-                                placeholder="Project name"
-                                autoFocus
-                            />
-                            <input
-                                type="text"
-                                className="project-desc-input"
-                                value={this.newProjectDescription}
-                                onChange={(e) => {
-                                    this.newProjectDescription = e.target.value;
-                                    this.update();
-                                }}
-                                placeholder="Description (optional)"
-                            />
-                            <Tooltip content="Save" position="top">
-                                <button className="theia-button primary small" onClick={() => this.saveProjectName()}>
-                                    <i className="codicon codicon-check"></i>
-                                </button>
-                            </Tooltip>
-                            <Tooltip content="Cancel" position="top">
-                                <button
-                                    className="theia-button secondary small"
-                                    onClick={() => {
-                                        this.editingProjectName = false;
+                    <span className="dashboard-eyebrow">
+                        <span
+                            className="openmc-brand openmc-brand-openmc openmc-brand-color dashboard-eyebrow-icon"
+                            aria-hidden="true"
+                        ></span>
+                        OpenMC Studio
+                    </span>
+                    {hasProject &&
+                        (this.editingProjectName ? (
+                            <div className="project-name-edit">
+                                <input
+                                    type="text"
+                                    className="project-name-input"
+                                    value={this.newProjectName}
+                                    onChange={(e) => {
+                                        this.newProjectName = e.target.value;
                                         this.update();
                                     }}
-                                >
-                                    <i className="codicon codicon-close"></i>
-                                </button>
-                            </Tooltip>
-                        </div>
-                    ) : (
-                        <Tooltip content="Click to rename" position="bottom">
+                                    placeholder="Project name"
+                                    autoFocus
+                                />
+                                <input
+                                    type="text"
+                                    className="project-desc-input"
+                                    value={this.newProjectDescription}
+                                    onChange={(e) => {
+                                        this.newProjectDescription = e.target.value;
+                                        this.update();
+                                    }}
+                                    placeholder="Description (optional)"
+                                />
+                                <Tooltip content="Save" position="top">
+                                    <button className="theia-button primary small" onClick={() => this.saveProjectName()}>
+                                        <i className="codicon codicon-check"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Cancel" position="top">
+                                    <button
+                                        className="theia-button secondary small"
+                                        onClick={() => {
+                                            this.editingProjectName = false;
+                                            this.update();
+                                        }}
+                                    >
+                                        <i className="codicon codicon-close"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        ) : (
                             <h2 onClick={() => this.startEditProjectName()}>
-                                <span className="openmc-brand openmc-brand-openmc openmc-brand-header" aria-hidden="true"></span>
                                 {state.metadata.name}
-                                <i className="codicon codicon-edit edit-icon"></i>
+                                <Tooltip content="Rename project" position="right">
+                                    <i className="codicon codicon-edit edit-icon"></i>
+                                </Tooltip>
                             </h2>
-                        </Tooltip>
-                    )}
-                    {state.metadata.description && !this.editingProjectName && (
+                        ))}
+                    {hasProject && state.metadata.description && !this.editingProjectName && (
                         <p className="project-description">{state.metadata.description}</p>
                     )}
                 </div>
-                <div className="project-actions">
-                    <Tooltip content="New Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.newProject()}>
-                            <i className="codicon codicon-new-file"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Open Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.openProject()}>
-                            <i className="codicon codicon-folder-opened"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Save Project" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.saveProject()}>
-                            <i className="codicon codicon-save"></i>
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Generate XML Files" position="bottom">
-                        <button className="theia-button secondary" onClick={() => this.generateXML()}>
-                            <i className="codicon codicon-file-code"></i>
-                        </button>
-                    </Tooltip>
+                <div className="project-actions" role="toolbar" aria-label="Project actions">
+                    {hasProject && (
+                        <>
+                            <div className="project-actions-group">
+                                <Tooltip content="New Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="New project" onClick={() => this.newProject()}>
+                                        <i className="codicon codicon-new-file"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Open Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="Open project" onClick={() => this.openProject()}>
+                                        <i className="codicon codicon-folder-opened"></i>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Save Project" position="bottom">
+                                    <button className="theia-button secondary" aria-label="Save project" onClick={() => this.saveProject()}>
+                                        <i className="codicon codicon-save"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                            <span className="project-actions-divider" aria-hidden="true"></span>
+                            <div className="project-actions-group">
+                                <Tooltip content="Generate XML Files" position="bottom">
+                                    <button
+                                        className="theia-button secondary"
+                                        aria-label="Generate XML files"
+                                        onClick={() => this.generateXML()}
+                                    >
+                                        <i className="codicon codicon-file-code"></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </>
+                    )}
+                    <NukeAskAiMenu
+                        actions={askAiActions}
+                        label="Ask AI about this project"
+                        showLabel={false}
+                        showChevron
+                        onExecute={(action) => {
+                            const contextAction = contextActions.find(({ id }) => id === action.id);
+                            if (contextAction) {
+                                void this.commands.executeCommand(contextAction.commandId);
+                            } else {
+                                void this.runAskAiAction(action);
+                            }
+                        }}
+                    />
                 </div>
             </div>
         );
@@ -578,6 +738,7 @@ export class SimulationDashboardWidget extends ReactWidget {
                             aria-label={tab.label}
                             onClick={() => {
                                 this.activeTab = tab.id;
+                                this.publishUiContext();
                                 this.update();
                             }}
                         >
@@ -797,6 +958,11 @@ export class SimulationDashboardWidget extends ReactWidget {
         this.showNewProjectDialog = false;
         this.importReport = undefined;
         this.activeTab = 'simulation';
+        this.validationRan = false;
+        this.validationIssues = [];
+        this.lastSimulationStatus = undefined;
+        this.uiContext.setValidationSummary('dashboard', undefined);
+        this.publishUiContext();
         this.update();
         this.messageService.info(`Created ${request.name} from the ${request.templateId} template`);
     }
@@ -1044,6 +1210,18 @@ export class SimulationDashboardWidget extends ReactWidget {
             this.messageService.error(`Error importing XML: ${msg}`);
             this.logToConsole(`Import error: ${msg}`, 'error');
         }
+    }
+
+    /** Pick a Nuke Core environment for OpenMC and refresh the Environment card. */
+    public async changeEnvironment(): Promise<void> {
+        await this.environmentService.selectEnvironment();
+        this.update();
+    }
+
+    /** Install the required OpenMC packages in the selected environment. */
+    public async installPackages(): Promise<void> {
+        await this.environmentService.ensureOpenMC();
+        this.update();
     }
 
     /**
@@ -1315,7 +1493,9 @@ export class SimulationDashboardWidget extends ReactWidget {
         this.logToConsole('Validating model...');
         const result = await this.stateManager.validate();
         this.validationIssues = result.issues;
+        this.validationRan = true;
         this.activeTab = 'simulation';
+        this.publishUiContext();
 
         const errorCount = result.issues.filter((i) => i.severity === 'error').length;
         const warnCount = result.issues.filter((i) => i.severity === 'warning').length;

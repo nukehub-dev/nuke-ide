@@ -18,6 +18,11 @@ extensions/*/lib/
 *.log
 **/.electron-cache
 
+# Local research workspace (plans, studies, media, captures, clones)
+# Track only the local contract; all research material stays local.
+/.research/*
+!/.research/AGENTS.md
+
 # Generated files
 resources/preload.html
 coverage.xml

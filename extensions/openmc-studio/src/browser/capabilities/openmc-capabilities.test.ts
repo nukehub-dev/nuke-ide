@@ -72,6 +72,7 @@ import type { OpenMCSimulationRunner } from '../widgets/simulation-dashboard/sim
 import type { OpenMCXMLGenerationService } from '../xml-generator/xml-generation-service';
 import { OpenMCCapabilities, OpenMCContextContribution } from './openmc-capabilities';
 import { OpenMCChangeProposalService } from './openmc-change-proposal-service';
+import { OpenMCActiveWidgetProvider, OpenMCUiContextService } from './openmc-ui-context-service';
 import { SUPPORTED_SETTINGS_PATHS } from './openmc-settings-edit';
 
 const WORKSPACE = '/workspace';
@@ -137,8 +138,10 @@ class FakeStateManager {
     addedMaterials: OpenMCMaterial[] = [];
     settingsUpdates: Array<Partial<OpenMCSettings>> = [];
     protected readonly projectPathEmitter = new Emitter<string | undefined>();
+    protected readonly dirtyEmitter = new Emitter<boolean>();
 
     readonly onProjectPathChange = this.projectPathEmitter.event;
+    readonly onDirtyChange = this.dirtyEmitter.event;
 
     constructor(
         public state: OpenMCState,
@@ -672,6 +675,20 @@ describe('OpenMC capabilities', () => {
         expect(data.logTail.length).toBeLessThanOrEqual(16 * 1024);
         expect(data.logTail).toBe('last');
     });
+
+    it('rejects a supplied relative or outside-workspace directory before listing runs', async () => {
+        const harness = createHarness();
+        harness.backend.active = [{ processId: 'p1', workingDirectory: '/workspace/a', logFilePath: '/workspace/a/log', startTime: 't1' }];
+
+        const relative = await harness.invoke('nuke.openmc.getRunStatus', { workingDirectory: 'runs/a' });
+        expect(relative.ok).toBe(false);
+        expect(relative.message).toContain('absolute path inside the workspace');
+
+        const outside = await harness.invoke('nuke.openmc.getRunStatus', { workingDirectory: '/other/runs' });
+        expect(outside.ok).toBe(false);
+        expect(outside.message).toContain('absolute path inside the workspace');
+        expect(harness.backend.getActiveSimulations).not.toHaveBeenCalled();
+    });
 });
 
 describe('OpenMC project diagnostics', () => {
@@ -718,7 +735,7 @@ describe('OpenMC project diagnostics', () => {
         expect(harness.fileService.exists).toHaveBeenCalledWith(expect.objectContaining({ path: expect.anything() }));
     });
 
-    it('maps backend validation issues, preserving severity, category, code, and suggestion', async () => {
+    it('maps backend validation issues, preserving severity, category, code, path, and suggestion', async () => {
         const harness = createHarness();
         const state = buildState();
         state.materials = [];
@@ -752,6 +769,7 @@ describe('OpenMC project diagnostics', () => {
                 code: 'validation-geometry',
                 category: 'geometry',
                 message: 'Cell 1 is empty.',
+                path: 'geometry.cells[0]',
                 suggestion: 'Fill cell 1.'
             },
             {
@@ -1583,6 +1601,7 @@ describe('OpenMC settings capabilities', () => {
         expect(apply.when!({ workspaceRoots: [WORKSPACE] })).toBe(true);
         expect(apply.risk).toBe('write');
         expect(apply.requiresConfirmation).toBe(true);
+        expect(apply.undoable).toBe(true);
         expect(apply.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
         expect(apply.inputSchema).toEqual({
             type: 'object',
@@ -1597,7 +1616,9 @@ describe('OpenMC settings capabilities', () => {
 describe('OpenMC context contribution', () => {
     it('publishes the project path and fires on project changes', () => {
         const stateManager = new FakeStateManager(buildState(), '/workspace/pincell.nuke-openmc');
-        const contribution = new OpenMCContextContribution(stateManager as unknown as OpenMCStateManager);
+        const uiContext = new OpenMCUiContextService(stateManager as unknown as OpenMCStateManager);
+        const shell = { activeWidget: undefined, onDidChangeActiveWidget: Event.None } as unknown as OpenMCActiveWidgetProvider;
+        const contribution = new OpenMCContextContribution(stateManager as unknown as OpenMCStateManager, uiContext, shell);
 
         expect(contribution.getContext()).toEqual({ activeOpenmcProject: '/workspace/pincell.nuke-openmc' });
 

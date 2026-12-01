@@ -1,0 +1,37 @@
+{
+  "generator": "extensions/nuke-cad/python/microstructure_service.py",
+  "provenance": "Deterministic 2D Voronoi generator following the FESTIM workshop microstructure example (festim-dev/FESTIM-workshop, 04_applications/09_microstructure.md, Apache-2.0); original NukeIDE code, no workshop files copied.",
+  "parameters": {
+    "domainSize": 1.0,
+    "grainCount": 6,
+    "grainBoundaryThickness": 0.01,
+    "meshSize": 0.01,
+    "seed": 7
+  },
+  "geometry": "square [0,1] x [0,1] in metres, six Voronoi grains with a 0.01 m grain-boundary channel",
+  "coordinates": "2D XY, metres",
+  "nodeCount": 12350,
+  "elementCount": 24298,
+  "facetElementCount": 200,
+  "volumeTags": {
+    "grain": 1,
+    "grain_boundary": 2
+  },
+  "volumeElementCounts": {
+    "grain": 22774,
+    "grain_boundary": 1524
+  },
+  "volumeAreas": {
+    "grain": 0.9510064594144123,
+    "grain_boundary": 0.048993540585587685
+  },
+  "facetTags": {
+    "left": 1,
+    "right": 2
+  },
+  "facetElementCounts": {
+    "left": 100,
+    "right": 100
+  },
+  "skippedGrains": []
+}

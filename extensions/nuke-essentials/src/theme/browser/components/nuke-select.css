@@ -45,8 +45,8 @@
 }
 
 .nuke-select-trigger:focus-visible {
-    outline: 1px solid var(--theia-focusBorder);
-    outline-offset: -1px;
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
 }
 
 .nuke-select-trigger:disabled {
@@ -64,7 +64,7 @@
 }
 
 .nuke-select-placeholder {
-    color: var(--theia-input-placeholderForeground);
+    color: color-mix(in srgb, var(--theia-input-foreground) 70%, transparent);
 }
 
 .nuke-select-chevron {
@@ -128,7 +128,8 @@
 }
 
 .nuke-select-option.is-selected:not(.is-highlighted) {
-    color: var(--theia-focusBorder);
+    color: var(--theia-list-activeSelectionForeground, var(--theia-foreground));
+    font-weight: 600;
 }
 
 .nuke-select-option.is-disabled {
@@ -152,4 +153,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nuke-select-list {
+        animation: none;
+    }
+
+    .nuke-select-chevron {
+        transition: none;
+    }
 }

@@ -126,6 +126,69 @@ Input: optional `format` (`png` default, `jpeg`, `webp`), `scale` (`1` default, 
 The viewer search prefers the active widget when it is a DAGMC viewer, then the first DAGMC viewer in the main area. If no DAGMC viewer is open, the
 capability returns `Open a DAGMC viewer before capturing the view.`.
 
+## View recipes
+
+A visualizer recipe is a sequence of UI actions, not a schema change. The pure model lives in
+`src/browser/ai/visualizer-recipes.ts`; it validates and previews steps without applying anything:
+
+| Step      | Risk            | Applies                                                                       |
+| --------- | --------------- | ----------------------------------------------------------------------------- |
+| `open`    | confirmed write | `nuke.viz.openStatepoint`                                                     |
+| `colorBy` | read            | Active viewer color-by (+ optional palette)                                   |
+| `camera`  | read            | Standard preset and/or fit through the orbit handle                           |
+| `clip`    | read            | One axis at a 0..1 fraction of the active dataset bounds                      |
+| `probe`   | read            | Opens the probe tool; programmatic point/line samples are unsupported         |
+| `compare` | confirmed write | Comparison workspace over 2-4 renderable 3D files                             |
+| `capture` | confirmed write | `nuke.viz.captureView` image preview                                          |
+| `analyze` | read            | Statepoint diagnosis, or series analysis from the loaded statepoint/selection |
+
+Validation rejects empty recipes, more than 24 steps, relative or outside-workspace paths, 1/5+ file comparisons, duplicate comparison
+files, layout/file-count mismatches, unknown axes/presets/formats/modes, non-finite clip fractions outside 0..1, control characters, and
+oversized names/paths/captions. A recipe preview reports target files/fields and truthful limitations; it never claims a step ran.
+
+`src/browser/ai/visualizer-recipe-executor.ts` applies the recipe. Read steps use the active viewer's existing `ViewerSettingsHost`
+surface (`applyViewerSettings`, `fitView`, `snapViewerTo`, `openProbeTool`). `open`, `compare`, and `capture` require a caller-supplied
+confirmation callback; without it they report `needs-confirmation` and nothing runs. `nuke.viz.applyRecipe` (Command Palette:
+**Apply Visualizer Recipe...**) accepts `{ recipe }`, prompts for JSON when invoked without arguments, previews the step list, and shows one
+confirmation dialog when any write step is present. Missing viewers, fields, datasets, or APIs return `unsupported`/`failed` with a
+specific message. The executor never mutates a statepoint, starts a solver, or returns raw tally arrays; capture results carry the
+existing truthful image preview only. `analyze` in `series` mode reuses `nuke.viz.analyzeTallySeries` with an explicit
+`seriesAnalysis` request, or from the loaded statepoint plus the selected tally/score when the recipe carries only `metric`.
+
+## Visualizer UI context
+
+`src/browser/services/visualizer-ui-context-service.ts` owns the bounded view context used by prompt actions and recipe callers:
+
+- active dataset path (workspace-bounded when roots are known),
+- active tab (`id`, `label`) and stable view path (`viz://viewer/...` or `viz://statepoint/...`),
+- selection (at most 20 tally/score/field entries; ids and labels only),
+- active color-by field, camera position/target (rounded finite numbers; no matrices),
+- probe summary (point count, newest array/value, line sample count and value span),
+- comparison pane count and active pane label.
+
+`VisualizerContextContribution` publishes only `activeExtension`, `activeDocument`, `activeTab`, `activePath`, and `selection` while a
+visualizer surface is active. `activeDataset` and `hasDagmcViewer` remain the existing visualizer-owned keys; no CAD/FESTIM/OpenMC key is
+overwritten when another surface is active. View state stays imperative and transient: the service reads the active viewer on demand,
+never persists it, and never copies arrays, matrices, or file contents.
+
+## Prompt actions
+
+`src/browser/ai/visualizer-prompt-actions.ts` registers seven declarative actions through nuke-core's neutral registry:
+
+| Action id                           | Required context              | Read-only preflight             |
+| ----------------------------------- | ----------------------------- | ------------------------------- |
+| `nuke.viz.colorByField`             | `selection`                   | none                            |
+| `nuke.viz.cutawayOnX`               | `activeTab`                   | none                            |
+| `nuke.viz.probeView`                | `activeTab`                   | none                            |
+| `nuke.viz.compareStatepointsView`   | `activeDataset`               | `nuke.viz.compareStatepoints`   |
+| `nuke.viz.captureViewPrompt`        | `activeTab`, `hasDagmcViewer` | `nuke.viz.captureView`          |
+| `nuke.viz.explainStatepoint`        | `activeDataset`               | summarize + diagnose statepoint |
+| `nuke.viz.analyzeTallySeriesPrompt` | `activeDataset`               | `nuke.viz.analyzeTallySeries`   |
+
+They carry no `capability` or `command` target, so they cannot execute anything. `resolveVisualizerPromptActions` hides every action when
+`nuke.ai.askWithPrompt` is not registered (a build without the optional AI extension), filters required context and enabled read-only
+capabilities, and returns registry order for a host `NukeAskAiMenu`. The native viewer header menu entry is deferred to the docs/eval lane.
+
 ## Why DAGMC only
 
 This slice captures the native DAGMC viewer because it already exposes a stable viewport capture path (`DagmcViewerWidget.captureScreenshot`, built on

@@ -19,6 +19,7 @@ and OpenFOAM cases.
 - [Features and patterns](features-patterns.md) — feature types and pattern/transform semantics
 - [Drawings and assemblies](drawings-assemblies.md) — drawing sheets, dimensions, BOM, and assembly constraints
 - [FEM, meshing, and OpenFOAM](fem-mesh-foam.md) — mesh generation, CalculiX, and case export
+- [Microstructure generator](microstructure.md) — deterministic 2D Voronoi grains, tags, XDMF, and the FESTIM handoff
 - [Viewport outline](viewport-outline.md) — display tolerance, picking, and render-performance budget
 
 ## Verification

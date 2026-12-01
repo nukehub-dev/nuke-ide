@@ -28,9 +28,8 @@
 /**
  * Contract for contributing items to the Nuke Tools sidebar.
  *
- * Extensions register a {@link NukeToolsContribution} to declare categorized,
-// searchable tool entries. The sidebar widget collects every contribution and
-// renders them in a single, consistent panel.
+ * Extensions register a {@link NukeToolsContribution} to declare searchable,
+ * categorized tool entries and optional active-workbench shortcuts.
  *
  * @module nuke-core/common
  */
@@ -76,10 +75,20 @@ export interface NukeToolsItem {
     keywords?: string[];
 
     /**
+     * Optional predicate that returns whether the item is currently visible.
+     * Invisible items are omitted from the sidebar; use {@link enabled} to dim
+     * a row that still needs to be discoverable.
+     */
+    visible?: () => boolean;
+
+    /**
      * Optional predicate that returns whether the item is currently enabled.
      * Disabled items are visually dimmed and do not execute their command.
      */
     enabled?: () => boolean;
+
+    /** Short prerequisite to display when the item's own enablement predicate is false. */
+    disabledReason?: string;
 
     /**
      * Optional event that fires when the result of {@link enabled} may have changed.
@@ -101,6 +110,15 @@ export interface NukeToolsRegistry {
     registerItem(item: NukeToolsItem): void;
 }
 
+/** Shortcuts for a workbench visible in the main editor area. */
+export interface NukeToolsWorkbench {
+    /** The top-level category that owns these shortcuts. */
+    section: string;
+    detail?: string;
+    /** Existing sidebar command IDs in display order. */
+    commandIds: readonly string[];
+}
+
 /**
  * Contribution point for adding entries to the Nuke Tools sidebar.
  *
@@ -116,6 +134,9 @@ export interface NukeToolsContribution {
      * @returns A promise or void.
      */
     registerTools(registry: NukeToolsRegistry): MaybePromise<void>;
+
+    /** Return shortcuts when this contribution owns the selected editor widget. */
+    getWorkbenchContext?(widget: { id: string; label: string }): NukeToolsWorkbench | undefined;
 }
 
 /**

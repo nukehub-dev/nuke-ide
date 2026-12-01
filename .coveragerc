@@ -13,7 +13,7 @@ source =
     extensions/openmc-studio/python
     extensions/nuke-cad/python
     # nuke-cad's OCC/gmsh/pymoab-bound pipeline modules (geometry_service,
-    # dagmc_export, mesh_service, fem_service, foam_service, ocp_compat) stay
+    # dagmc_export, mesh_service, microstructure_service, fem_service, foam_service, ocp_compat) stay
     # out of the ratchet via `omit` below: they are only exercised in the
     # full-dependency profile (docker in-image pytest step, NUKE_TEST_PYTHON)
     # and including them would drag the total below the gate.
@@ -36,6 +36,7 @@ omit =
     extensions/nuke-cad/python/geometry_service.py
     extensions/nuke-cad/python/dagmc_export.py
     extensions/nuke-cad/python/mesh_service.py
+    extensions/nuke-cad/python/microstructure_service.py
     extensions/nuke-cad/python/fem_service.py
     extensions/nuke-cad/python/foam_service.py
     extensions/nuke-cad/python/ocp_compat.py

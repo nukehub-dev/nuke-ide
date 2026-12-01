@@ -31,6 +31,10 @@ sheet/view/dimension rows, apply with the matching apply tool (including `nuke_c
 `nuke_cad_applySketchChange`, `nuke_cad_applyTopologyChange`, `nuke_cad_applyImportBodies`,
 `nuke_cad_applyAssemblyChange`, or `nuke_cad_applyDrawingChange`) only after explicit confirmation, and report undo
 availability from the apply result.
+OpenMC finding fixes preview with `nuke_openmc_suggestFindingFix` and apply with `nuke_openmc_applyFindingFix`; grouped
+setup plans preview with `nuke_openmc_previewSetupPlan` and apply with `nuke_openmc_applySetupPlan`, with one grouped
+diff, one confirmation, and plan-level undo only on full success. CAD-to-FESTIM meshing uses the confirmed, non-undoable
+`nuke_cad_meshForFestim` followed by the separate `nuke_festim_importCadMesh`.
 Material, tally, CSG, and DAGMC edits first resolve every id with `nuke_openmc_summarizeMaterials`,
 `nuke_openmc_summarizeTallies`, or `nuke_openmc_summarizeGeometry`; never guess an id.
 Sketch edits start with the read-only `nuke_cad_listSketchDimensions`, accept one to eight driving-dimension or
@@ -112,11 +116,12 @@ confirmation flow for those actions.
 
 `src/browser/actions/nuke-ai-commands.ts` registers the Command Palette entries and
 `src/browser/actions/nuke-ai-tools-contribution.ts` places them in the first Nuke Tools sidebar section, with the
-six diagnostic commands under a `Diagnostics` subgroup. Each command carries an optional `NukeAiActionPrecondition`:
-CAD, OpenMC project, and statepoint actions require the matching ambient context, while run actions probe the read-only
-`nuke.openmc.getRunStatus` capability. The preflight runs before a session is created, so a missing prerequisite shows a
-warning instead of calling a model. The actions are read-only, never import a domain extension, and report failures
-through `MessageService` instead of failing silently.
+six diagnostic commands under a `Diagnostics` subgroup. Each command carries an optional `NukePromptPrecondition`
+(the compatible `NukeAiActionPrecondition` alias): CAD, OpenMC project, and statepoint actions require the matching ambient
+context, while run actions probe the read-only `nuke.openmc.getRunStatus` capability. A capability preflight must be `read`
+and not `requiresConfirmation`; anything else is refused before `invoke`. The preflight runs before a session is created,
+so a missing prerequisite shows a warning instead of calling a model. The actions are read-only, never import a domain
+extension, and report failures through `MessageService` instead of failing silently.
 
 ## Tool result pipeline
 

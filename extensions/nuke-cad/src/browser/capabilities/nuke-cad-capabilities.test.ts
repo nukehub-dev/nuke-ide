@@ -41,7 +41,7 @@ import type { BuildDocumentRequest, GeometryBuildRequest, GeometryBuildResult, R
 import type { NukeCadFrontendService } from '../nuke-cad-frontend-service';
 import type { CadModel, CadSelection, NukeCadStateManager, SolidSummary } from '../state/nuke-cad-state-manager';
 import type { NukeDiagnosticIssue } from './nuke-cad-capabilities';
-import { NukeCadCapabilities, NukeCadContextContribution } from './nuke-cad-capabilities';
+import { NukeCadCapabilities } from './nuke-cad-capabilities';
 
 const WORKSPACE = '/workspace/project';
 const DOCUMENT_PATH = `${WORKSPACE}/pincell.nuke-cad`;
@@ -844,13 +844,5 @@ describe('NukeCadCapabilities', () => {
 
         setModel(undefined);
         expect(capability.when!(CONTEXT)).toBe(false);
-    });
-
-    it('publishes the active CAD document as capability context', async () => {
-        const { stateManager } = createStateManager({ model: cadModel() });
-        const contribution = new NukeCadContextContribution(stateManager);
-
-        expect(await contribution.getContext()).toEqual({ activeCadDocument: DOCUMENT_PATH });
-        expect(contribution.onDidChangeContext).toBe(stateManager.onModelChange);
     });
 });

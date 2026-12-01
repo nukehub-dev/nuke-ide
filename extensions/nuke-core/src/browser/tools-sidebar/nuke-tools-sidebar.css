@@ -1,154 +1,341 @@
+.nuke-tools-layout-button,
+.nuke-tools-sidebar-container button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.nuke-tools-layout-button {
+    gap: 5px;
+    min-height: 24px;
+    margin: 0 4px 0 2px;
+    padding: 2px 6px;
+    color: var(--theia-sideBar-foreground);
+    border-color: var(--theia-sideBarSectionHeader-border, transparent);
+    font-size: var(--theia-ui-font-size0);
+    white-space: nowrap;
+}
+
+.theia-sidepanel-toolbar:has(.nuke-tools-layout-button) .theia-sidepanel-title {
+    margin-inline-start: 12px;
+}
+
+.nuke-tools-layout-button .codicon {
+    font-size: 13px;
+}
+
+.nuke-tools-layout-button:hover,
+.nuke-tools-layout-button[aria-expanded='true'],
+.nuke-tools-sidebar-container button:not([aria-disabled='true']):hover {
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-list-hoverForeground, inherit);
+}
+
+.nuke-tools-layout-button:focus-visible,
+.nuke-tools-sidebar-container button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
 .nuke-tools-sidebar-container {
     display: flex;
     flex-direction: column;
     height: 100%;
     overflow: hidden;
+    container-type: inline-size;
     background: var(--theia-sideBar-background);
     color: var(--theia-sideBar-foreground);
+    --nuke-tools-outline: var(--theia-sideBarSectionHeader-border, var(--theia-input-border, transparent));
 }
 
 .nuke-tools-search {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--theia-sideBarSectionHeader-border);
-    background: var(--theia-sideBarSectionHeader-background);
+    gap: 8px;
+    padding: 7px 9px;
+    margin: 9px 12px 2px;
+    border: 1px solid var(--theia-input-border, var(--nuke-tools-outline));
+    border-radius: 4px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
 }
 
-.nuke-tools-search > span {
-    font-size: 14px;
+.nuke-tools-search:focus-within {
+    border-color: var(--theia-focusBorder);
+}
+
+.nuke-tools-search > span,
+.nuke-tools-search input::placeholder {
     color: var(--theia-input-placeholder-foreground);
 }
 
 .nuke-tools-search input {
     flex: 1;
-    background: var(--theia-input-background);
-    color: var(--theia-input-foreground);
-    border: 1px solid var(--theia-input-border);
-    border-radius: 3px;
-    padding: 4px 8px;
-    font-size: 13px;
+    min-width: 0;
+    border: 0;
+    padding: 0;
     outline: none;
-}
-
-.nuke-tools-search input:focus {
-    border-color: var(--theia-focusBorder);
-}
-
-.nuke-tools-search input::placeholder {
-    color: var(--theia-input-placeholder-foreground);
+    background: transparent;
+    color: inherit;
+    font: inherit;
 }
 
 .nuke-tools-content {
     flex: 1;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 4px 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px 14px;
 }
 
-.nuke-tools-category {
-    margin-bottom: 2px;
+.nuke-tools-caption {
+    margin: 0 0 6px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+    font-weight: 600;
 }
 
-.nuke-tools-category-header {
+.nuke-tools-workbench,
+.nuke-tools-tiles .nuke-tools-tile {
+    border: 1px solid var(--nuke-tools-outline);
+    background: var(--theia-sideBarSectionHeader-background);
+}
+
+.nuke-tools-workbench {
+    padding: 10px;
+    margin-bottom: 14px;
+    border-radius: 5px;
+}
+
+.nuke-tools-workbench-title,
+.nuke-tools-section-title {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 6px 12px;
-    font-size: 12px;
+    gap: 7px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-    color: var(--theia-sideBarSectionHeader-foreground);
+}
+
+.nuke-tools-workbench-title + .nuke-tools-detail {
+    margin-top: 2px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-tools-workbench-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+}
+
+.nuke-tools-sidebar-container .nuke-tools-quick-action {
+    gap: 6px;
+    min-height: 28px;
+    padding: 3px 7px;
+    border-color: var(--nuke-tools-outline);
+    overflow-wrap: anywhere;
+}
+
+.nuke-tools-workbench-actions .nuke-tools-quick-action:first-child {
+    color: var(--theia-secondaryButton-foreground);
+    background: var(--theia-secondaryButton-background);
+}
+
+.nuke-tools-workbench-actions .nuke-tools-quick-action:first-child:hover {
+    background: var(--theia-secondaryButton-hoverBackground);
+}
+
+.nuke-tools-pinned {
+    margin-bottom: 14px;
+}
+
+.nuke-tools-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.nuke-tools-tiles .nuke-tools-tile {
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 8px;
+    overflow-wrap: anywhere;
+}
+
+.nuke-tools-tile-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 21px;
+    width: 21px;
+    height: 21px;
+}
+
+.nuke-tools-section-icon {
+    flex-shrink: 0;
+    font-size: 16px;
+    color: var(--theia-icon-foreground);
+}
+
+.nuke-tools-sidebar-container :is(.openmc-brand-openmc, .nuke-domain-icon-festim) {
+    opacity: 0.7;
+}
+
+.nuke-tools-sidebar-container .nuke-tools-back {
+    min-height: 28px;
+    margin: -3px 0 5px;
+    padding: 2px 5px;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-tools-section-title {
+    margin: 0 0 12px;
+    font-size: var(--theia-ui-font-size2);
+}
+
+.nuke-tools-category:not(.nuke-tools-category-open) {
+    border-bottom: 1px solid var(--nuke-tools-outline);
+}
+
+.nuke-tools-category-open {
+    margin-top: 10px;
+}
+
+.nuke-tools-sidebar-container .nuke-tools-category-header {
+    width: 100%;
+    min-height: 31px;
+    padding: 4px 7px;
+    font-weight: 600;
+}
+
+.nuke-tools-category-header[aria-expanded='true'] {
     background: var(--theia-sideBarSectionHeader-background);
-    cursor: pointer;
-    user-select: none;
-}
-
-.nuke-tools-category-header:hover {
-    background: var(--theia-list-hoverBackground);
-    color: var(--theia-list-hoverForeground);
-}
-
-.nuke-tools-category-header:focus {
-    outline: 1px solid var(--theia-focusBorder);
-    outline-offset: -1px;
-}
-
-.nuke-tools-category-toggle {
-    font-size: 14px;
 }
 
 .nuke-tools-category-label {
     flex: 1;
+    overflow-wrap: anywhere;
 }
 
-.nuke-tools-category-items {
-    display: flex;
-    flex-direction: column;
+.nuke-tools-category-items .nuke-tools-category:not(.nuke-tools-category-open) {
+    border-bottom: 0;
+    padding-inline-start: 10px;
 }
 
-.nuke-tools-category-items > .nuke-tools-category > .nuke-tools-category-header {
-    padding-left: 24px;
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 500;
-    background: transparent;
+.nuke-tools-category-open .nuke-tools-category-open {
+    padding-inline-start: 10px;
 }
 
-.nuke-tools-category-items > .nuke-tools-category > .nuke-tools-category-items > .nuke-tools-item {
-    padding-left: 40px;
-}
-
-.nuke-tools-item {
+.nuke-tools-row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 12px 5px 28px;
-    font-size: 13px;
-    cursor: pointer;
-    color: var(--theia-foreground);
+    gap: 3px;
 }
 
-.nuke-tools-item:hover {
-    background: var(--theia-list-hoverBackground);
-    color: var(--theia-list-hoverForeground);
+.nuke-tools-row-main {
+    flex: 1;
+    min-width: 0;
 }
 
-.nuke-tools-item:focus {
-    outline: 1px solid var(--theia-focusBorder);
-    outline-offset: -1px;
-    background: var(--theia-list-focusBackground);
-    color: var(--theia-list-focusForeground);
+.nuke-tools-sidebar-container .nuke-tools-item {
+    width: 100%;
+    min-height: 29px;
+    padding: 3px 6px;
 }
 
 .nuke-tools-item-icon {
-    font-size: 14px;
-    color: var(--theia-icon-foreground);
     flex-shrink: 0;
+    color: var(--theia-icon-foreground);
 }
 
-.nuke-tools-item-disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+.nuke-tools-item-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.nuke-tools-item-disabled:hover,
-.nuke-tools-item-disabled:focus {
-    background: transparent;
-    color: var(--theia-foreground);
+.nuke-tools-item[aria-disabled='true'],
+.nuke-tools-item[aria-disabled='true'] .nuke-tools-item-icon {
+    color: var(--theia-disabledForeground, var(--theia-descriptionForeground));
+    cursor: default;
 }
 
-.nuke-tools-item-label {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.nuke-tools-detail {
+    display: block;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-tools-sidebar-container .nuke-tools-pin {
+    justify-content: center;
+    width: 27px;
+    height: 27px;
+    padding: 0;
+    color: var(--theia-descriptionForeground);
+}
+
+.nuke-tools-sidebar-container .nuke-tools-pin[aria-pressed='true'] {
+    color: var(--theia-icon-foreground);
+}
+
+.nuke-tools-results-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size0);
+}
+
+.nuke-tools-result .nuke-tools-item {
+    min-height: 38px;
+}
+
+.nuke-tools-sidebar-container:has(.nuke-tools-search input:focus) .nuke-tools-item-first {
+    background: var(--theia-list-inactiveSelectionBackground);
+    color: var(--theia-list-inactiveSelectionForeground, inherit);
 }
 
 .nuke-tools-empty {
-    padding: 20px;
+    padding: 16px;
     text-align: center;
-    font-size: 13px;
     color: var(--theia-descriptionForeground);
+}
+
+.nuke-tools-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@container (max-width: 255px) {
+    .nuke-tools-tiles {
+        grid-template-columns: 1fr;
+    }
+
+    .nuke-tools-tiles .nuke-tools-tile {
+        min-height: 34px;
+    }
+}
+
+@media (pointer: coarse) {
+    .nuke-tools-layout-button,
+    .nuke-tools-sidebar-container
+        :is(.nuke-tools-quick-action, .nuke-tools-tile, .nuke-tools-back, .nuke-tools-category-header, .nuke-tools-item, .nuke-tools-pin) {
+        min-height: 44px;
+    }
+
+    .nuke-tools-sidebar-container .nuke-tools-pin {
+        width: 44px;
+    }
+
+    .nuke-tools-results-heading > span {
+        display: none;
+    }
 }

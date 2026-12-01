@@ -62,8 +62,12 @@ const MCP_UTF8_DECODER = new TextDecoder();
 /** MCP tool names must satisfy the MCP SDK's portable identifier rules. */
 export const MCP_TOOL_NAME_PATTERN = /^[a-z0-9_]{1,128}$/;
 
-/** Maximum number of tools advertised by one MCP session. */
-export const MCP_MAX_TOOLS = 24;
+/**
+ * Maximum number of tools advertised by one MCP session. The read-only
+ * allowlist currently holds 30 entries; keep this bound at or above that count
+ * so a new allowlisted tool is never silently skipped.
+ */
+export const MCP_MAX_TOOLS = 30;
 
 /** Maximum number of resources advertised by one MCP session. */
 export const MCP_MAX_RESOURCES = 64;

@@ -31,14 +31,14 @@ import { NukeCadMenus } from './nuke-cad-menus';
 import { NukeCadCommands } from '../commands';
 
 /**
- * Registers the CAD Studio menu hierarchy under Tools, mirroring the Nuke
+ * Registers the CAD menu hierarchy under Tools, mirroring the Nuke
  * Tools sidebar entries (`NukeCadToolsContribution`) so the main menu and
  * the sidebar offer the same commands.
  */
 @injectable()
 export class NukeCadMenuContribution implements MenuContribution {
     registerMenus(menus: MenuModelRegistry): void {
-        menus.registerSubmenu(NukeCadMenus.CAD, 'CAD Studio');
+        menus.registerSubmenu(NukeCadMenus.CAD, 'CAD');
         menus.registerSubmenu(NukeCadMenus.CAD_GEOMETRY, 'Geometry');
         menus.registerSubmenu(NukeCadMenus.CAD_PANELS, 'Panels');
         menus.registerSubmenu(NukeCadMenus.CAD_ANALYSIS, 'Analysis');
@@ -84,6 +84,11 @@ export class NukeCadMenuContribution implements MenuContribution {
             label: 'Create W7-X Coil Shape Study…',
             order: 'h'
         });
+        menus.registerMenuAction(NukeCadMenus.CAD_GEOMETRY, {
+            commandId: NukeCadCommands.GENERATE_MICROSTRUCTURE.id,
+            label: 'Generate Microstructure…',
+            order: 'i'
+        });
 
         menus.registerMenuAction(NukeCadMenus.CAD_PANELS, {
             commandId: NukeCadCommands.OPEN_OUTLINE_PANEL.id,
@@ -125,6 +130,11 @@ export class NukeCadMenuContribution implements MenuContribution {
             commandId: NukeCadCommands.OPEN_FOAM_PANEL.id,
             label: 'OpenFOAM Case',
             order: 'b'
+        });
+        menus.registerMenuAction(NukeCadMenus.CAD_ANALYSIS, {
+            commandId: NukeCadCommands.MESH_FOR_FESTIM.id,
+            label: 'Mesh for FESTIM (XDMF)',
+            order: 'c'
         });
 
         menus.registerMenuAction(NukeCadMenus.CAD_ENVIRONMENT, {

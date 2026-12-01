@@ -1,4 +1,4 @@
-import { Page, expect } from '@playwright/test';
+import { Page, expect, test } from '@playwright/test';
 
 /**
  * Shared helpers for the GUI smoke suite: console/page-error collection and
@@ -21,9 +21,9 @@ export function collectErrors(page: Page): string[] {
 }
 
 /** Wait for the Theia workbench shell to be attached and visible. */
-export async function waitForWorkbench(page: Page): Promise<void> {
+export async function waitForWorkbench(page: Page, timeout = 60_000): Promise<void> {
     const shell = page.locator('#theia-app-shell');
-    await expect(shell).toBeVisible({ timeout: 60_000 });
+    await expect(shell).toBeVisible({ timeout });
     // The preload splash can still sit above the shell after it becomes
     // visible; clicks would be intercepted until it clears (startup flake).
     const preload = page.locator('.theia-preload');
@@ -116,7 +116,45 @@ export async function dismissNotifications(page: Page): Promise<void> {
 }
 
 /**
- * Run the New Project command and accept the default Blank template.
+ * Confirm the “Mesh for FESTIM” options dialog with optional overrides.
+ *
+ * The dialog always opens before the export build; callers that only need the
+ * defaults can omit `options`. `Element order` is a shared NukeSelect, so the
+ * option is picked from its portal list.
+ */
+export async function confirmMeshForFestimOptions(
+    page: Page,
+    options: { targetSize?: string; order?: '1 (linear)' | '2 (quadratic)' } = {}
+): Promise<void> {
+    const dialog = page.locator('.cad-mesh-for-festim-dialog');
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    if (options.targetSize !== undefined) {
+        await dialog.getByLabel('Target size', { exact: true }).fill(options.targetSize);
+    }
+    if (options.order !== undefined) {
+        await dialog.getByRole('combobox', { name: 'Element order' }).click();
+        const list = page.locator('.nuke-select-list');
+        await expect(list).toBeVisible();
+        await list.getByRole('option', { name: options.order }).click();
+    }
+    await dialog.getByRole('button', { name: 'Mesh', exact: true }).click();
+    await expect(dialog).toBeHidden();
+}
+
+/**
+ * Accept the post-build mesh-quality review, whether the primary action is
+ * “Hand to FESTIM” or the poor-quality override “Mesh anyway”. A zero-element
+ * mesh has no primary action, so the caller's timeout owns that failure.
+ */
+export async function acceptFestimMeshQuality(page: Page, timeout = 240_000): Promise<void> {
+    const dialog = page.locator('.cad-mesh-quality-dialog');
+    await expect(dialog).toBeVisible({ timeout });
+    await dialog.getByRole('button', { name: /^(Hand to FESTIM|Mesh anyway)$/ }).click();
+    await expect(dialog).toBeHidden();
+}
+
+/**
+ * Run New Project command and accept the default Blank template.
  * The template picker is the New Project entry point; specs that only need an
  * empty project use this helper instead of clicking through the cards.
  */
@@ -126,4 +164,30 @@ export async function createBlankProject(page: Page): Promise<void> {
     await expect(dialog).toBeVisible({ timeout: 30_000 });
     await dialog.getByRole('button', { name: 'Create Project' }).click();
     await expect(dialog).toBeHidden();
+}
+
+/**
+ * Pick a Nuke Core environment from the status bar (no-op when already
+ * active). The FESTIM dashboard claims the status-bar entry, so specs that
+ * need a CAD interpreter must open the dashboard first or use another
+ * environment picker.
+ */
+export async function selectEnvironmentFromStatusBar(page: Page, name: string): Promise<void> {
+    const status = page.locator('[id="status-bar-nuke-core.environment"]');
+    await expect(status).toBeVisible({ timeout: 30_000 });
+    if (((await status.textContent()) ?? '').includes(name)) {
+        return;
+    }
+    await status.click();
+    const row = page.locator('.quick-input-widget .monaco-list-row', { hasText: name }).first();
+    try {
+        // The first environment listing scans conda and the workspace on a cold
+        // server; give it room before deciding the environment is absent.
+        await expect(row).toBeVisible({ timeout: 180_000 });
+    } catch {
+        const rows = await page.locator('.quick-input-widget .monaco-list-row').allTextContents();
+        test.skip(true, `CAD environment '${name}' is not available. Picker rows: ${rows.join(' | ')}`);
+    }
+    await row.click();
+    await expect(status).toContainText(name, { timeout: 60_000 });
 }

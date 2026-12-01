@@ -56,6 +56,11 @@ export interface VisualizerBackendService {
   convertDagmc(filePath: string, volumeId?: number): Promise<string>;
   convertStep(filePath: string): Promise<string>;
   convertGmsh(filePath: string): Promise<string>;
+  convertXdmf(filePath: string): Promise<string>;
+
+  // Headless time series (shared `{ sourceFile, nSteps, arrays, steps }` shape)
+  getExodusSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<ExodusSeries>;
+  getFieldSeries(filePath: string, maxSteps?: number, maxPoints?: number): Promise<FieldSeries>;
 
   // Environment
   checkEnvironment(config?: PythonConfig): Promise<EnvironmentInfo>;
@@ -83,10 +88,11 @@ export interface VisualizerClient {
 
 ### Key Types
 
-| Type                | Description                                |
-| ------------------- | ------------------------------------------ |
-| `ScreenshotOptions` | Format, resolution, transparent background |
-| `PlotlyFigure`      | Generic figure for PlotlyService           |
+| Type                | Description                                                  |
+| ------------------- | ------------------------------------------------------------ |
+| `ScreenshotOptions` | Format, resolution, transparent background                   |
+| `PlotlyFigure`      | Generic figure for PlotlyService                             |
+| `FieldSeries`       | Shared per-step decimated series payload for Exodus and XDMF |
 
 ---
 

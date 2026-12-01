@@ -42,6 +42,8 @@ import './components/searchable-multi-select.css';
 import './components/nuke-dialog.css';
 import './components/nuke-toolbar.css';
 import './components/nuke-action-menu.css';
+import './components/nuke-ask-ai.css';
+import './components/nuke-plan-review.css';
 import './components/nuke-ribbon.css';
 import './components/nuke-empty-state.css';
 import './components/nuke-domain-icons.css';

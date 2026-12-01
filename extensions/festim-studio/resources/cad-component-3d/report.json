@@ -1,0 +1,14 @@
+{
+  "nodes": 326,
+  "tetrahedra": 1092,
+  "triangles": 516,
+  "volumeTags": {
+    "armour": 1,
+    "substrate": 2
+  },
+  "facetTags": {
+    "front": 1,
+    "back": 2
+  },
+  "extent": [0.02, 0.02, 0.002]
+}

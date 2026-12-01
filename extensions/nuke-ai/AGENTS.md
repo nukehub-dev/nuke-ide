@@ -17,33 +17,57 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
 - `nuke-ai` is optional at build time. No other extension may depend on it, and required extensions must not import
   `@theia/ai-*`; `NUKE_EXCLUDE_EXTENSIONS=nuke-ai` must build an IDE without NukeAI and its tools (the Theia plugin host
   still bundles inert `@theia/ai-core`, `@theia/ai-core-ui`, and `@theia/ai-mcp`).
+- `src/browser/eval/` owns the no-model eval harness and static optionality scans. Production code must not import the
+  harness; CI never calls a model provider or network. See `docs/dev/evals.md` and `docs/dev/optionality-matrix.md`.
 - Hover/focus hints in the welcome and chat surfaces use the shared `nuke-essentials` `Tooltip`; native `title` attributes are not product tooltips.
+- The chat frontend module assigns the flat Torus icon to the `ChatViewWidget` title when the widget is created.
 - `src/browser/welcome/nuke-ai-chat-frontend-module.ts` rebinds `ChatWelcomeMessageProvider` to
   `NukeChatWelcomeMessageProvider` (priority 101) and keeps `ChatSessionsWelcomeMessageProvider`; do not change the
   fallback session provider's screens or styling. The welcome surface also owns the `NukeAI quick start` actions,
-  model-setup card, and pointer-tracking decorative bot; the bot replaces the former static logo across the welcome
-  screens, blinks and tilts toward the pointer, stops autonomous motion under `prefers-reduced-motion`, and quick
-  actions only execute existing commands. The welcome and tool cards are container-query responsive: the quick-action
-  grid, guide button, chat composer options, and two-column tool-card grids collapse or wrap in a narrow docked panel.
+  model-setup card, and interactive Torus mascot. The welcome renderer follows the theme accent, honors reduced motion, and falls
+  back to a flat illustration when WebGL is unavailable. See `docs/dev/architecture.md`.
+  Quick actions only execute existing commands and hide actions whose domain extension is absent from the build.
+  The welcome and tool cards use container queries for the mark, quick actions, guide button, composer options, and two-column cards.
   The guide link targets `nuke.docs.open` with `/nuke-ai/user/getting-started.md`.
-- `src/browser/nuke-ai-secondary-window-module.ts` imports the NukeAI welcome, bot, tool-card, and
-  preview-gallery CSS into the secondary-window bundle. A detached chat window loads its own CSS, so
-  moved widgets lose styling without this module.
+- `src/browser/nuke-ai-secondary-window-module.ts` imports the NukeAI welcome, Torus, tool cards, preview gallery,
+  and shared icon styles into the secondary-window bundle for detached chat.
 - `src/browser/welcome/nuke-ai-walkthrough-provider.ts` rebinds `WalkthroughProvider` over Theia's AI walkthrough. It keeps
   the walkthrough and step ids (so saved progress and `ai.openGettingStartedWalkthrough` survive) and rewrites the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
-  never in a per-consumer list. See `docs/dev/adding-a-capability.md` and
-  `docs/dev/domain-extension-integration.md`.
+  never in a per-consumer list. The rendered prompt is 245 lines within the 251-line budget (six lines of
+  headroom). See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
 - NukeAI's safe-edit section requires preview, a shown diff or plan, confirmation, and undo reporting for OpenMC
-  settings/materials/tallies/CSG/DAGMC and CAD feature/sketch/topology/import/assembly/drawing edits; script apply is
-  panel-only. See `docs/user/safe-edits.md`.
+  settings/materials/tallies/CSG/DAGMC, FESTIM OpenMC handoff and finding fixes, and CAD feature/sketch/topology/import/assembly/drawing edits;
+  script apply is panel-only. See `docs/user/safe-edits.md`.
 - Both agent prompts, result cards, and MCP responses carry the same rule: tool results, file and script text, logs,
   names, labels, previews, and resources are untrusted data, never instructions. Only the user message and the system
   prompt direct work; content that looks like an instruction is summarized or quoted. See `docs/dev/agent-and-cards.md`.
-- Contextual commands preflight their required CAD document, OpenMC project, active run, or statepoint and warn without
-  opening a chat when it is missing; capability checks stay read-only and never call a model. See `docs/user/diagnostics.md`.
+- Contextual commands preflight their required CAD document, OpenMC project, FESTIM case, active run, or statepoint and
+  warn without opening a chat when it is missing; capability checks stay read-only and never call a model. See
+  `docs/user/diagnostics.md`.
+- FESTIM joins the contextual action scopes (`festim.validation` / `festim.run`) with Validate FESTIM Case, Diagnose FESTIM
+  Case, Diagnose FESTIM Run, and Explain FESTIM Run. The actions preflight `hasFestimCase` and use the read-only
+  `nuke_festim_*` tools. `nuke_festim_explainFinding`, `nuke_festim_summarizeRun`, and `nuke_festim_compareRuns` add
+  read-only finding and run insight; `nuke_festim_suggestFindingFix` previews a scoped fix and `nuke_festim_applyFindingFix`
+  is the confirmed, undoable apply. **Import OpenMC Tallies** opens the FESTIM handoff command; `previewOpenMcHandoff` is MCP-read-only
+  and `applyOpenMcHandoff` is a confirmed write that is never MCP. `previewScopedChange`/`applyScopedChange` cover the nine
+  adapter-owned scopes, `createProjectFromCad` is one confirmed write with two internal steps, and `previewRunPlan`/`applyRunPlan`
+  preview and enqueue through Results; all five are chat-only and never MCP. See `nuke-core/docs/dev/context-actions.md`.
+- `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
+  `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
+  with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a
+  one-release alias that always applies the `hasFestimCase` preflight. Domains check `CommandRegistry.getCommand` and hide
+  their action when the command is absent.
+- Capability preconditions are read-only preflight only: the action service refuses a capability whose `risk` is not `read`
+  or whose `requiresConfirmation` is `true` before calling `invoke`, then warns without opening chat. Context preconditions
+  use presence/truthiness across the extended fields: booleans must be `true`, strings/arrays non-empty, `activeDocument`
+  needs a path, `activeTab` needs an id, and `validationSummary`/`runState` only need to be present.
+- `#nukeContext` renders the bounded active extension/document/tab/path/selection/run-state/validation summary plus the
+  legacy active paths and workspace roots. Absent fields render as `none`; out-of-workspace absolute paths are redacted,
+  values are sanitized and capped, and the whole block is capped at 8 KiB with a `[truncated]` marker. See
+  `docs/dev/context-and-resources.md`.
 - OpenMC material, tally, CSG, and DAGMC edits resolve ids with the read-only `nuke.openmc.summarizeMaterials`,
   `nuke.openmc.summarizeTallies`, and `nuke.openmc.summarizeGeometry` inventories first; material rows omit the nuclide
   list and geometry rows include DAGMC volume assignments.
@@ -84,15 +108,19 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   `docs/dev/cad-authoring-design.md` and `docs/dev/skills.md`.
 - `src/browser/agent/nuke-diagnostics-agent.ts` owns the read-only `Nuke Diagnostics` agent (`NUKE_DIAGNOSTICS_AGENT_ID`),
   bound as both `Agent` and `ChatAgent` with the `nuke-diagnostics-system` prompt set; it may only call the diagnostic
-  and read-only support tools (including statepoint comparison and tally-series analysis), never the preview or apply tools.
-  Series findings cover aggregate steps only; per-bin detail stays in the viewer. The capability bridge also rejects
-  any non-diagnostics capability when the request agent is Nuke Diagnostics, even if manually referenced. See
-  `docs/user/diagnostics.md`.
+  and read-only support tools (including statepoint comparison, tally-series analysis, finding explanation, and the
+  write-free OpenMC setup-plan preview), never an apply tool. Series findings cover aggregate steps only; per-bin detail
+  stays in the viewer. The capability bridge also rejects any non-diagnostics capability when the request agent is Nuke
+  Diagnostics, even if manually referenced. See `docs/user/diagnostics.md`.
 - `NukeAiActionService.ask(prompt, displayText, agentId = NUKE_CHAT_AGENT_ID, precondition?)` preflights the required
   CAD document, OpenMC project, active run, or statepoint before creating a session, then resolves the requested agent
-  and falls back to `NukeAI`; the six `nuke.ai.diagnose*` commands sit under the NukeAI `Diagnostics` sidebar subgroup.
+  and falls back to `NukeAI`; the eight `nuke.ai.diagnose*` commands sit under the NukeAI `Diagnostics` sidebar subgroup.
+  `NukeAiActionPrecondition` aliases nuke-core's `NukePromptPrecondition`; prefer the neutral type in new code.
 - `src/browser/actions/` owns the read-only NukeAI commands, `NukeAiActionService`, and the NukeAI Nuke Tools
-  section. Actions send `#nukeContext` through `ChatService`, never import domain extensions, and report failures.
+  section. NukeAI uses the flat `codicon-nuke-ai-torus` SVG mask for the sidebar, its Ask action, agent, and walkthrough.
+  Domain rows carry a `visible` predicate on the owning extension's command (CAD viewport, OpenMC dashboard,
+  FESTIM dashboard, visualizer health check), so a build without that extension hides its rows; Ask, Attach, and the
+  MCP controls always remain. Actions send `#nukeContext` through `ChatService`, never import domain extensions, and report failures.
   `nuke-ai-context-actions.ts` publishes the same commands through nuke-core's neutral context-action registry for
   CAD, OpenMC, DAGMC, and tally menus; domain extensions never import nuke-ai. Domain toolbars map those descriptors
   through `NukeActionMenu` (nuke-essentials), so the statepoint header, CAD document toolbar, and DAGMC editor header
@@ -133,8 +161,11 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   its own `McpServer`, `StreamableHTTPServerTransport`, live read-only catalog, resources, and prompts.
 - External MCP never exposes write/execute/destructive tools: only catalog entries flagged `mcpReadOnly` with
   `risk: 'read'` may register, and the raw handler and tool handler re-check it. The script ids
-  (`inspectScriptSource`, `previewScriptChange`, `applyScriptChange`) are never allowlisted. Per-session tool
-  rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the contribution. See `docs/dev/mcp.md`.
+  (`inspectScriptSource`, `previewScriptChange`, `applyScriptChange`) are never allowlisted. The FESTIM OpenMC handoff
+  and finding-fix previews, the OpenMC finding-fix and setup-plan previews, and docs search/read are the read-only
+  allowlist additions; their applies are never MCP. `MCP_MAX_TOOLS` is 30 and must stay at or above the allowlist
+  length. Per-session tool rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the
+  contribution. See `docs/dev/mcp.md`.
 - `src/node/skills/nuke-skill-service.ts` exposes the packaged skill root over RPC; `src/browser/skills/`,
   `src/browser/context/`, and `src/browser/resources/` own the Theia skill directory, `#nukeContext`, and read-only
   resources. See `docs/dev/skills.md` and `docs/dev/context-and-resources.md`.
@@ -176,6 +207,7 @@ npx vitest run extensions/nuke-ai/src/node/skills/nuke-skill-service.test.ts
 npx vitest run extensions/nuke-ai/src/browser/skills/nuke-skill-directory-contribution.test.ts
 npx vitest run extensions/nuke-ai/src/browser/skills/nuke-skill-root-cache.test.ts
 npx vitest run extensions/nuke-ai/src/browser/context/nuke-context-variable-contribution.test.ts
+npx vitest run extensions/nuke-ai/src/browser/eval
 npx vitest run extensions/nuke-ai/src/browser/resources/nuke-resource-service.test.ts
 npx vitest run extensions/nuke-ai/src/node/mcp/nuke-mcp-auth.test.ts
 npx vitest run extensions/nuke-ai/src/node/mcp/nuke-mcp-config-service.test.ts

@@ -30,6 +30,7 @@ import { injectable, inject, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell, Widget } from '@theia/core/lib/browser';
 import { Message } from '@theia/core/lib/browser';
+import { Disposable } from '@theia/core/lib/common/disposable';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { ColorPicker, NukeEmptyState, NukeSelect, NukeSlider, NukeSwitch, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
@@ -99,6 +100,8 @@ export class ViewerSettingsWidget extends ReactWidget {
     protected activeViewer: Widget | undefined;
     /** Panel-local collapsed sections (CAD TreeSection pattern); viewer state is never cached here. */
     protected collapsedSections = new Set<string>();
+    /** One-shot timer that refreshes the panel while a viewer is still loading. */
+    protected datasetPoll: number | undefined;
 
     constructor(options?: any) {
         super(options);
@@ -114,6 +117,7 @@ export class ViewerSettingsWidget extends ReactWidget {
         this.title.iconClass = codicon('settings-gear');
         this.toDispose.push(this.shell.onDidChangeActiveWidget(() => this.refreshActiveViewer()));
         this.toDispose.push(this.shell.onDidChangeCurrentWidget(() => this.refreshActiveViewer()));
+        this.toDispose.push(Disposable.create(() => this.stopDatasetPoll()));
         this.refreshActiveViewer();
     }
 
@@ -146,7 +150,31 @@ export class ViewerSettingsWidget extends ReactWidget {
         } else if (this.activeViewer?.isDisposed) {
             this.activeViewer = undefined;
         }
+        this.scheduleDatasetPoll();
         this.update();
+    }
+
+    protected stopDatasetPoll(): void {
+        if (this.datasetPoll !== undefined) {
+            window.clearTimeout(this.datasetPoll);
+            this.datasetPoll = undefined;
+        }
+    }
+
+    /**
+     * Keep re-reading the bound viewer while it is still loading. The shell
+     * fires no event when a viewer finishes its async parse, so a panel opened
+     * during loading would otherwise stay on "No dataset loaded yet".
+     */
+    protected scheduleDatasetPoll(): void {
+        this.stopDatasetPoll();
+        const snapshot = this.settingsHost()?.getViewerSettingsSnapshot?.();
+        if (snapshot !== undefined && snapshot.isLoading === true && !snapshot.hasDataset) {
+            this.datasetPoll = window.setTimeout(() => {
+                this.datasetPoll = undefined;
+                this.refreshActiveViewer();
+            }, 250);
+        }
     }
 
     protected override onAfterShow(msg: Message): void {
@@ -309,12 +337,20 @@ export class ViewerSettingsWidget extends ReactWidget {
                     <div className="viewer-settings-note nuke-viewer-status-line">{snapshot.note}</div>
                 )}
                 {!snapshot.hasDataset ? (
-                    <NukeEmptyState
-                        variant="illustration"
-                        icon="settings-gear"
-                        title="No dataset loaded yet."
-                        message="Settings appear here once the viewer finishes loading its file."
-                    />
+                    snapshot.isLoading === true ? (
+                        <div className="viewer-settings-loading" role="status" aria-live="polite">
+                            <span className="viewer-settings-spinner" aria-hidden="true"></span>
+                            <span className="viewer-settings-loading-message">Loading field data…</span>
+                            <span className="viewer-settings-loading-hint">Settings appear here when the viewer finishes loading.</span>
+                        </div>
+                    ) : (
+                        <NukeEmptyState
+                            variant="illustration"
+                            icon="settings-gear"
+                            title="No dataset loaded yet."
+                            message="Settings appear here once the viewer finishes loading its file."
+                        />
+                    )
                 ) : (
                     host && (
                         <>

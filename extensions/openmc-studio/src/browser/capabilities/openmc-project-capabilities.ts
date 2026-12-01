@@ -777,7 +777,7 @@ export class OpenMCProjectCapabilities implements NukeCapabilityContribution {
      * Apply a live metadata proposal after verifying the pinned snapshot is
      * still current, then register a field-scoped in-memory undo.
      */
-    protected async applyProjectMetadata(input: unknown): Promise<NukeCapabilityResult> {
+    public async applyProjectMetadata(input: unknown): Promise<NukeCapabilityResult> {
         const record = readRecord(input);
         const unknownKey = Object.keys(record).find((key) => key !== 'proposalId');
         if (unknownKey) {

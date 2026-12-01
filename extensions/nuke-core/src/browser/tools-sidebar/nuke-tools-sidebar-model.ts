@@ -73,9 +73,32 @@ export function sortItems(items: NukeToolsItem[]): NukeToolsItem[] {
  * @returns True if the item matches.
  */
 export function matchesQuery(item: NukeToolsItem, query: string): boolean {
-    const normalizedQuery = query.toLowerCase();
     const haystack = [item.label, item.description ?? '', ...(item.keywords ?? []), ...item.category].join(' ').toLowerCase();
-    return haystack.includes(normalizedQuery);
+    return query
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .every((word) => haystack.includes(word));
+}
+
+/** Rank command names ahead of matches in category, description or keyword text. */
+export function searchItems(items: readonly NukeToolsItem[], query: string): NukeToolsItem[] {
+    const phrase = query.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!phrase) {
+        return [];
+    }
+    const words = phrase.split(' ');
+    const rank = (item: NukeToolsItem): number => {
+        const label = item.label.toLowerCase();
+        if (label === phrase) {
+            return 0;
+        }
+        if (label.startsWith(phrase)) {
+            return 1;
+        }
+        return words.every((word) => label.includes(word)) ? 2 : 3;
+    };
+    return items.filter((item) => matchesQuery(item, phrase)).sort((a, b) => rank(a) - rank(b));
 }
 
 /**
@@ -93,6 +116,9 @@ export function groupItems(items: NukeToolsItem[], query?: string): Map<Category
     const normalizedQuery = query?.trim().toLowerCase();
 
     for (const item of items) {
+        if (item.visible && !item.visible()) {
+            continue;
+        }
         if (normalizedQuery && !matchesQuery(item, normalizedQuery)) {
             continue;
         }

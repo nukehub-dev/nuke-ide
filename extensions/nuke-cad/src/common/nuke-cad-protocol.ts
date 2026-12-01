@@ -58,6 +58,20 @@ export interface MeshQualityReport {
     readonly elementTypes: Record<string, number>;
     readonly blocks: { readonly name: string; readonly elementCount: number; readonly dimension: number }[];
     readonly sidesets?: { readonly name: string; readonly elementCount: number }[];
+    /** XDMF volume tag map: block name to 1-based tag integer (subdomain id). */
+    readonly volumeTags?: Record<string, number>;
+    /** XDMF facet tag map: sideset name to 1-based tag integer (subdomain id). */
+    readonly facetTags?: Record<string, number>;
+    /** XDMF file details when volume/facet XDMF was written. */
+    readonly xdmf?: {
+        readonly meshName: string;
+        readonly volumeTagName: string;
+        readonly facetTagName: string;
+        readonly volumeXdmf: string;
+        readonly volumeH5: string;
+        readonly facetXdmf: string;
+        readonly facetH5: string;
+    };
     readonly quality: {
         readonly minDihedralDeg: number;
         readonly maxDihedralDeg: number;
@@ -338,6 +352,14 @@ export interface GeometryBuildResult {
     readonly inpPath?: string;
     /** Absolute path to the generated VTK unstructured grid. */
     readonly vtkPath?: string;
+    /** Absolute path to the generated XDMF volume grid. */
+    readonly xdmfPath?: string;
+    /** Absolute path to the HDF5 companion of the XDMF volume grid. */
+    readonly xdmfH5Path?: string;
+    /** Absolute path to the generated XDMF facet grid. */
+    readonly facetXdmfPath?: string;
+    /** Absolute path to the HDF5 companion of the XDMF facet grid. */
+    readonly facetXdmfH5Path?: string;
     /** Absolute path to the generated mesh quality report. */
     readonly meshReportPath?: string;
     /** Whether the FEM mesh export succeeded (non-fatal if false). */
@@ -473,6 +495,8 @@ export interface GeometryBuildRequest {
     readonly exportDagmc?: boolean;
     /** Whether to export FEM volume meshes (default true for script builds; STEP imports default to false). */
     readonly exportMesh?: boolean;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /** Meshing engine: ``gmsh`` or ``netgen``. */
     readonly meshEngine?: string;
     /** Global target element size for the volume mesh. */
@@ -483,6 +507,18 @@ export interface GeometryBuildRequest {
     readonly meshMaxSize?: number;
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
+    /**
+     * Per-region target element size overrides keyed by region-manifest volume
+     * name (or selector when the entry has no name). Values are in model units;
+     * an unmatched key is reported as a build warning, never applied globally.
+     */
+    readonly regionMeshSizes?: Readonly<Record<string, number>>;
+    /**
+     * Add an ``exterior`` side set over every boundary face when the region
+     * manifest declares no surfaces. The FESTIM handoff passes true so the
+     * facet XDMF always carries readable triangle cells.
+     */
+    readonly includeExteriorSideset?: boolean;
     /**
      * Length scale applied to exported mesh vertices.
      * Default 1.0 (model units are cm); use 0.01 to convert cm to m for
@@ -515,6 +551,8 @@ export interface BuildDocumentRequest {
     readonly exportDagmc?: boolean;
     /** Whether to export FEM volume meshes (default true). */
     readonly exportMesh?: boolean;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /** Meshing engine: ``gmsh`` or ``netgen``. */
     readonly meshEngine?: string;
     /** Global target element size for the volume mesh. */
@@ -525,6 +563,18 @@ export interface BuildDocumentRequest {
     readonly meshMaxSize?: number;
     /** Element order (1 = linear, 2 = quadratic). */
     readonly meshOrder?: number;
+    /**
+     * Per-region target element size overrides keyed by region-manifest volume
+     * name (or selector when the entry has no name). Values are in model units;
+     * an unmatched key is reported as a build warning, never applied globally.
+     */
+    readonly regionMeshSizes?: Readonly<Record<string, number>>;
+    /**
+     * Add an ``exterior`` side set over every boundary face when the region
+     * manifest declares no surfaces. The FESTIM handoff passes true so the
+     * facet XDMF always carries readable triangle cells.
+     */
+    readonly includeExteriorSideset?: boolean;
     /**
      * Length scale applied to exported mesh vertices.
      * Default 1.0 (model units are cm); use 0.01 to convert cm to m for
@@ -558,6 +608,20 @@ export interface RegionManifestSurface {
     readonly selector: string;
     readonly name?: string;
     readonly role?: string;
+    /**
+     * Optional outer-side selector (`+x`, `-x`, `+y`, `-y`, `+z`, `-z`).
+     * The selector then names a volume; the mesher binds that volume's outer
+     * planar faces on the requested side as this surface.
+     */
+    readonly side?: string;
+    /**
+     * Optional pair of volumes sharing this internal surface.
+     *
+     * With `role: 'interface'`, the emitted facet tag is handed to FESTIM as an
+     * `Interface` coupling the two volumes instead of a boundary surface. Each
+     * entry names a region-manifest volume (its `name` or its `selector`).
+     */
+    readonly volumes?: readonly [string, string];
 }
 
 /** Region manifest payload. */
@@ -587,6 +651,8 @@ export interface BuildFeaturesPartialRequest {
      * through — enforcement stays backend-side.
      */
     readonly sizeCapMB?: number;
+    /** Whether to export XDMF volume/facet grids alongside the FEM mesh (default true when mesh is on). */
+    readonly exportXdmf?: boolean;
     /**
      * Optional caller-chosen job id for cancellation via
      * {@link NukeCadBackendService.cancelJob}. The backend generates one when
@@ -681,6 +747,100 @@ export interface InspectImportSourceResult {
     readonly solidCount?: number;
     readonly solids?: readonly ImportSolidInfo[];
     readonly warnings?: readonly string[];
+}
+
+/** A grain skipped by the microstructure generator with its reason. */
+export interface MicrostructureSkippedGrain {
+    /** Original 0-based Voronoi seed index. */
+    readonly index: number;
+    /** Stable grain id (`grain_<index>`). */
+    readonly id: string;
+    /** Why the grain was filtered (empty, invalid, or below the area threshold). */
+    readonly reason: string;
+}
+
+/** Mesh counts reported by the microstructure generator. */
+export interface MicrostructureMeshSummary {
+    readonly elementType: string;
+    readonly facetElementType: string;
+    readonly triangleCount: number;
+    readonly facetCount: number;
+    readonly nodeCount: number;
+    readonly meshSize: number;
+}
+
+/** STEP export units for the planar microstructure geometry. */
+export interface MicrostructureStepSummary {
+    readonly units: string;
+    readonly lengthScaleFromModel: number;
+    readonly modelUnits: string;
+}
+
+/**
+ * Request to generate a deterministic 2D Voronoi grain / grain-boundary
+ * microstructure. All lengths are metres; omitted fields use the shared
+ * defaults in `common/microstructure.ts`.
+ */
+export interface MicrostructureGenerateRequest {
+    /** Absolute output directory (created when missing). */
+    readonly outputDirectory: string;
+    /** Artifact stem; defaults to `microstructure-<grainCount>g-seed<seed>`. */
+    readonly name?: string;
+    /** Square-domain side length in metres (default 1). */
+    readonly domainSize?: number;
+    /** Number of Voronoi seeds (default 12, range 2-500). */
+    readonly grainCount?: number;
+    /** Grain-boundary thickness in metres (default 1% of the domain). */
+    readonly grainBoundaryThickness?: number;
+    /** Target triangle size in metres (default min(size/100, gap)). */
+    readonly meshSize?: number;
+    /** Deterministic random seed (default 1). */
+    readonly seed?: number;
+    /** Tag the top/bottom boundaries too (default false, leaving natural zero flux). */
+    readonly includeTopBottom?: boolean;
+}
+
+/** Result of a microstructure generation request. */
+export interface MicrostructureGenerateResult {
+    readonly success: boolean;
+    readonly error?: string;
+    /** Missing Python packages when the generation could not start. */
+    readonly missingDependencies?: readonly string[];
+    readonly warnings?: readonly string[];
+    readonly name?: string;
+    readonly outputDirectory?: string;
+    /** Planar STEP file (millimetre header, 1000x the metre-scale model). */
+    readonly stepPath?: string;
+    /** gmsh mesh with the grain/grain-boundary surfaces and boundary lines. */
+    readonly mshPath?: string;
+    /** nuke-cad display tessellation stream. */
+    readonly tessPath?: string;
+    /** Volume XDMF (triangle cells tagged `grain` / `grain_boundary`). */
+    readonly volumeXdmfPath?: string;
+    readonly volumeH5Path?: string;
+    /** Facet XDMF (line cells tagged `left` / `right`). */
+    readonly facetXdmfPath?: string;
+    readonly facetH5Path?: string;
+    /** Version-1 region manifest (two volumes, named boundary surfaces). */
+    readonly regionsPath?: string;
+    /** Full report with parameters, seed, areas, tags, and per-grain selectors. */
+    readonly reportPath?: string;
+    /** Neutral CAD -> FESTIM mesh handoff manifest. */
+    readonly handoffPath?: string;
+    /** Emitted grain count after degenerate filtering. */
+    readonly grainCount?: number;
+    readonly requestedGrainCount?: number;
+    /** Number of grain-boundary polygon parts. */
+    readonly grainBoundaryCount?: number;
+    readonly grainArea?: number;
+    readonly grainBoundaryArea?: number;
+    readonly skippedGrains?: readonly MicrostructureSkippedGrain[];
+    /** Volume tag name -> 1-based id (`grain`, `grain_boundary`). */
+    readonly volumeTags?: Readonly<Record<string, number>>;
+    /** Facet tag name -> 1-based id (`left`, `right`, optional top/bottom). */
+    readonly facetTags?: Readonly<Record<string, number>>;
+    readonly mesh?: MicrostructureMeshSummary;
+    readonly step?: MicrostructureStepSummary;
 }
 
 /** Backend service exposed via JSON-RPC. */
@@ -797,6 +957,16 @@ export interface NukeCadBackendService {
      * destination.
      */
     downloadFile(request: DownloadFileRequest): Promise<DownloadFileResult>;
+
+    /**
+     * Generate a deterministic 2D Voronoi grain / grain-boundary microstructure.
+     *
+     * The backend runs `python/microstructure_service.py --request` in the
+     * selected Python environment. Missing scipy/shapely/gmsh/meshio/h5py
+     * dependencies return a structured error; no partial artifacts are
+     * reported as success.
+     */
+    generateMicrostructure(request: MicrostructureGenerateRequest): Promise<MicrostructureGenerateResult>;
 
     /**
      * Check whether the active Python environment has the CAD toolchain.

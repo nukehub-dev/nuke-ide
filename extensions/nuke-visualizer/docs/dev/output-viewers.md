@@ -20,7 +20,7 @@ interface OutputViewerContribution {
 
 - Filename matching lives in `src/browser/output-viewer/output-file-patterns.ts` — one place to add a new recognized pattern.
 - Both open handlers consult the registry **first**: `VisualizerOpenHandler` ("Open in Nuke Visualizer") and the OpenMC plugin's `OpenMCContribution` ("OpenMC Files"). Double-clicking a recognized file therefore routes automatically — there is no manual "Open as" step (except random ray results, whose plain `.vtk`/`.h5` names are not distinctive; those open via the `openmc.open-random-ray-results` command).
-- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), and `summary.h5` (→ geometry 3D view).
+- Built-in contributions: tracks, collision tracks, weight windows, particle restart (a React summary — no 3D conversion), voxel plots (`*voxel*.h5`, `plot_*.h5` → random-ray results widget), `summary.h5` (→ geometry 3D view), and XDMF/VTKHDF/VTX field exports (`*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp` → native VTK viewer, see below).
 
 To add a viewer: add a pattern, implement the contribution, bind it with `bind(OutputViewerContribution).to(...).inSingletonScope()`.
 
@@ -51,12 +51,13 @@ statepoint (`statepoint*.h5` / `openmc_simulation_n<N>.h5`) and returns per-step
 step**, passing `viewRange` as a custom range when **Shared color range** is on; no per-step mesh is preloaded. The
 tab and the widget header use the `graph-line` codicon.
 
-### Exodus Time Series
+### Time Series (Exodus, XDMF, VTKHDF, VTX)
 
 `ExodusTimeSliderWidget` (`src/browser/plugins/openmc/widgets/exodus-series/exodus-time-slider-widget.tsx`) renders the
-`base.exodus-series` payload as a client-side step index: first/prev/slider/next/last controls, a labeled shared
-`ViewCube`, a step-row **Fit view**, a faint XZ grid, and instant color-by/colormap changes. The
-`OpenMCExodusViewerContribution` claims `*.e`/`*.exo*`; extraction reads Exodus-II through `netCDF4`, with a
+shared base-plugin series payload as a client-side step index: first/prev/slider/next/last controls, a labeled shared
+`ViewCube`, a step-row **Fit view**, a faint XZ grid, and instant color-by/colormap changes. The payload shape lives in
+`exodus-series-model.ts` (`FieldSeriesPayload` / `parseFieldSeries`), and the same widget serves both source families.
+The `OpenMCExodusViewerContribution` claims `*.e`/`*.exo*`; extraction reads Exodus-II through `netCDF4`, with a
 single-step `meshio` fallback.
 
 Animation export (`animation-export.ts`) uses `canvas.captureStream` plus the browser `MediaRecorder` (VP9/WebM
@@ -64,6 +65,42 @@ preferred, 30 fps, 500 ms per step) and records the current color-by state again
 cancellation, and failure settle one inline dismissible notice, and the pre-export step index is restored. Failure also
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
+
+### XDMF / VTKHDF / VTX Field Exports
+
+`XdmfViewerContribution` (`src/browser/contributions/xdmf-viewer-contribution.ts`) claims `*.xdmf`/`*.xmf` and
+`*.vtkhdf` at 1100 plus `*.bp` at 600, so field-export files route to the native VTK viewer through the registry
+before the generic opener. The tab opens instantly with `beginPendingLoad`, converts with `base.convert-xdmf`
+(hash-cached; `python/plugins/base/lib/xdmf.py` reads XDMF via `meshio`, falling back to manual XML + `h5py` for
+DOLFINx/FESTIM multi-grid files, VTKHDF via `h5py`, VTX via the VTK ADIOS2 reader), then loads the converted
+legacy ASCII VTK through `setVtkText`. Species scalars
+keep their field names verbatim as `PointData` arrays (`Point: <species>` colour-by); the contribution selects the
+first point (or cell) array for colour-by and opens **Viewer Settings** after the load. The settings panel shows a
+loading state and re-reads the viewer until the dataset lands. VTKHDF subdomains merge into
+one grid with the block names in the conversion JSON; temporal files render the latest step in this full-resolution
+view.
+
+The contribution creates `XdmfViewerWidget` (`src/browser/output-viewer/xdmf-viewer-widget.tsx`), a
+`NativeVtkViewerWidget` subclass that probes `getFieldSeries` with a two-step/one-node budget after the dataset
+lands. More than one step adds a **Playback** header action; clicking it extracts the full series with
+`base.xdmf-series` and opens `ExodusTimeSliderWidget` (title `Time Series: <file>`). A single-step file shows no
+action, and a failed probe leaves the native viewer untouched with an inline header notice. The series payload is
+the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`), so color-by, global ranges, and the
+animation export are reused unchanged. Conversion failure lands in the tab’s error panel (`failPendingLoad`).
+
+Every loaded field export also shows **Field probe** in the same header. The props-only `FieldProbeDialog`
+(`output-viewer/field-probe-dialog.tsx` + `field-probe-model.ts`) edits a point or line (default 20 samples,
+2–256), picks one/all point arrays from the latest-step model, and calls
+`VisualizerBackendService.getFieldProbe` → `base.xdmf-probe`. `probe_xdmf_field` reuses the series readers to
+obtain **full-resolution** point arrays per step, resolves each point to its nearest mesh node once, and samples
+that node at every step (cell arrays are skipped with a `findings` note; multi-component arrays probe component 0;
+VTX reports one latest step instead of inventing times). The table lists points against time columns (a step
+selector above 8 steps) with per-array tabs; **Export CSV** writes `probe_<file>.csv`
+(`point,x,y,z,time,array,value`). Errors stay in the dialog; the 3D view and Playback path are never replaced.
+Checkpoints (`.bp`/`.h5` restart inputs) stay outside this viewer: `.h5` is refused by suffix in the converter with
+the restart-input explanation. VTKHDF cell types from io4dolfinx are written as Lagrange ids (68-74) and
+normalized to legacy fixed-cell ids; `vtkCellArray` uses `ImportLegacyFormat`, since VTK 9.6 removed the
+three-argument `SetCells` overload.
 
 Generic probe: `base.probe` samples a point/cell array at explicit points or a
 polyline (`--path`, `--samples`). Point arrays use `vtkProbeFilter`
@@ -114,7 +151,7 @@ The tracks/collision-track/weight-windows panels host a Calculator input plus an
 
 ### Direction Glyphs
 
-The tracks viewer draws decimated direction cones (`THREE.InstancedMesh`, one draw call) oriented along per-point vectors; the collision-track viewer shares the path. The math lives in the pure `src/browser/viewer-core/glyph-layout.ts` (vitest-covered): density decimation (`decimateGlyphIndices`, stride `round(1/density)` widened past `MAX_GLYPH_INSTANCES`), polyline tangents (`polylineTangents` — per-pair accumulation into both endpoints, zero-length segments and isolated points stay zero), the +Y apex quaternion (`quaternionFromUp`, undefined for zero/non-finite vectors — the skip), and `planGlyphs` (decimate + skip). The converted `.vtp` carries no explicit direction array (the HDF5 `u` never reaches the converter), so the tracks widget overrides the base `glyphVectors()` hook with cached tangents (explicit 3-component point array fallback); the collision widget resolves the first 3-component point array (none today, so its Glyphs rows stay hidden until a producer emits vectors). The base owns the cone lifecycle: `refreshGlyphs()` runs after the warp rewrite in every funnel (build, warp edits, threshold edits — cones sit on warped positions), drops threshold-hidden tuples (point arrays 1:1, cell arrays via the first incident segment's cell), colors instances from the active mapping, and sizes cones off the scene diagonal (`autoGlyphSize` × the scale slider). Viewer Settings drives it through `glyphEnabled`/`glyphDensity`/`glyphScale` patches with a `glyph` snapshot section (live/total counts) beside the Warp rows. Streamlines stay deferred: `glyph-layout.ts` carries the marked F5b seam (`GlyphVectorField`) but no integrator.
+The tracks viewer draws decimated direction cones (`THREE.InstancedMesh`, one draw call) oriented along per-point vectors; the collision-track viewer shares the path. The math lives in the pure `src/browser/viewer-core/glyph-layout.ts` (vitest-covered): density decimation (`decimateGlyphIndices`, stride `round(1/density)` widened past `MAX_GLYPH_INSTANCES`), polyline tangents (`polylineTangents` — per-pair accumulation into both endpoints, zero-length segments and isolated points stay zero), the +Y apex quaternion (`quaternionFromUp`, undefined for zero/non-finite vectors — the skip), and `planGlyphs` (decimate + skip). The converted `.vtp` carries no explicit direction array (the HDF5 `u` never reaches the converter), so the tracks widget overrides the base `glyphVectors()` hook with cached tangents (explicit 3-component point array fallback); the collision widget resolves the first 3-component point array (none today, so its Glyphs rows stay hidden until a producer emits vectors). The base owns the cone lifecycle: `refreshGlyphs()` runs after the warp rewrite in every funnel (build, warp edits, threshold edits — cones sit on warped positions), drops threshold-hidden tuples (point arrays 1:1, cell arrays via the first incident segment's cell), colors instances from the active mapping, and sizes cones off the scene diagonal (`autoGlyphSize` × the scale slider). Viewer Settings drives it through `glyphEnabled`/`glyphDensity`/`glyphScale` patches with a `glyph` snapshot section (live/total counts) beside the Warp rows. Streamlines stay deferred: `glyph-layout.ts` carries the marked streamline seam (`GlyphVectorField`) but no integrator.
 
 ### Panel Shortcuts
 
@@ -221,38 +258,44 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
 
 ## Key Files
 
-| Purpose                    | File                                                                                         |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| Viewer registry            | `src/browser/output-viewer/output-viewer-registry.ts`                                        |
-| Filename patterns          | `src/browser/output-viewer/output-file-patterns.ts`                                          |
-| Viewer base class          | `src/browser/plugins/openmc/widgets/native-vtk-viewer-widget.tsx`                            |
-| Calculator + histogram UI  | `src/browser/plugins/openmc/widgets/derived-field-panel.tsx`                                 |
-| Derived-field expressions  | `src/browser/viewer-core/derived-fields.ts` (pure, vitest-covered)                           |
-| Glyph layout math          | `src/browser/viewer-core/glyph-layout.ts` (pure, vitest-covered)                             |
-| Volume transfer + raycast  | `src/browser/viewer-core/volume-transfer.ts`, `volume-raycast.ts`                            |
-| Orthoslice math + preview  | `src/browser/viewer-core/slice-view.ts`, `viewer-settings/slice-preview.tsx`                 |
-| Capped clip geometry       | `src/browser/viewer-core/capped-clip.ts` (pure, vitest-covered)                              |
-| Dataset Inspector          | `src/browser/dataset-inspector/`                                                             |
-| Statistics core + panel    | `src/browser/viewer-core/statistics.ts`, `widgets/statistics-panel.tsx`                      |
-| Screenshot capture + menu  | `src/browser/viewer-core/canvas-screenshot.ts`, `widgets/viewer-export-menu.tsx`             |
-| Find Data query + overlay  | `viewer-core/selection-query.ts`, `selection-overlay.ts`, `widgets/find-data-dialog.tsx`     |
-| Axes grid math + overlay   | `viewer-core/axes-grid.ts`, `viewer-settings/axes-grid-overlay.tsx`                          |
-| Saved viewer state         | `viewer-core/viewer-state.ts`, `viewer-settings/viewer-settings-widget.tsx`                  |
-| Dataset export command     | `python/plugins/base/commands/export.py`, `lib/export.py`                                    |
-| Mesh-quality popover       | `widgets/viewer-quality-menu.tsx`, `base.mesh-quality`                                       |
-| Tally series command       | `python/plugins/openmc/commands/tally_series.py`, `lib/tally_series.py`                      |
-| Tally series widget/model  | `widgets/statepoint/tally-series-widget.tsx`, `tally-series-model.ts`                        |
-| Exodus time slider         | `src/browser/plugins/openmc/widgets/exodus-series/exodus-time-slider-widget.tsx`             |
-| Exodus animation export    | `src/browser/plugins/openmc/widgets/exodus-series/animation-export.ts`                       |
-| Entropy convergence        | `python/plugins/openmc/commands/statepoint.py`, `widgets/statepoint/entropy-convergence*`    |
-| Depletion analysis         | `python/plugins/openmc/lib/depletion_analysis.py`, `widgets/depletion/depletion-analysis.ts` |
-| Dose-coefficient reference | `python/plugins/openmc/commands/nuclear_data.py`, `widgets/nuclear-data/dose-*`              |
-| Comparison session/range   | `viewer-core/comparison-session.ts` (pure, vitest-covered)                                   |
-| Comparison pane layout     | `viewer-core/comparison-layout.ts` (pure, vitest-covered)                                    |
-| Comparison command         | `contributions/visualizer-comparison-contribution.ts`                                        |
-| Probe command              | `python/plugins/base/commands/probe.py`, `lib/probe.py`                                      |
-| Probe dialog/model         | `widgets/probe-dialog.tsx`, `viewer-core/probe-model.ts`                                     |
-| Split-drag helper          | `src/browser/plugins/openmc/widgets/drag-split.ts`                                           |
-| Backend conversion service | `src/node/plugins/openmc/services/openmc-output-service.ts`                                  |
-| VTK converters (Python)    | `python/plugins/openmc/lib/output_vtk.py`                                                    |
-| Summary → XML (Python)     | `python/plugins/openmc/lib/geometry_parser.py`                                               |
+| Purpose                    | File                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| Viewer registry            | `src/browser/output-viewer/output-viewer-registry.ts`                                           |
+| Filename patterns          | `src/browser/output-viewer/output-file-patterns.ts`                                             |
+| Viewer base class          | `src/browser/plugins/openmc/widgets/native-vtk-viewer-widget.tsx`                               |
+| Calculator + histogram UI  | `src/browser/plugins/openmc/widgets/derived-field-panel.tsx`                                    |
+| Derived-field expressions  | `src/browser/viewer-core/derived-fields.ts` (pure, vitest-covered)                              |
+| Glyph layout math          | `src/browser/viewer-core/glyph-layout.ts` (pure, vitest-covered)                                |
+| Volume transfer + raycast  | `src/browser/viewer-core/volume-transfer.ts`, `volume-raycast.ts`                               |
+| Orthoslice math + preview  | `src/browser/viewer-core/slice-view.ts`, `viewer-settings/slice-preview.tsx`                    |
+| Capped clip geometry       | `src/browser/viewer-core/capped-clip.ts` (pure, vitest-covered)                                 |
+| Dataset Inspector          | `src/browser/dataset-inspector/`                                                                |
+| Statistics core + panel    | `src/browser/viewer-core/statistics.ts`, `widgets/statistics-panel.tsx`                         |
+| Screenshot capture + menu  | `src/browser/viewer-core/canvas-screenshot.ts`, `widgets/viewer-export-menu.tsx`                |
+| Find Data query + overlay  | `viewer-core/selection-query.ts`, `selection-overlay.ts`, `widgets/find-data-dialog.tsx`        |
+| Axes grid math + overlay   | `viewer-core/axes-grid.ts`, `viewer-settings/axes-grid-overlay.tsx`                             |
+| Saved viewer state         | `viewer-core/viewer-state.ts`, `viewer-settings/viewer-settings-widget.tsx`                     |
+| Dataset export command     | `python/plugins/base/commands/export.py`, `lib/export.py`                                       |
+| Mesh-quality popover       | `widgets/viewer-quality-menu.tsx`, `base.mesh-quality`                                          |
+| Tally series command       | `python/plugins/openmc/commands/tally_series.py`, `lib/tally_series.py`                         |
+| Tally series widget/model  | `widgets/statepoint/tally-series-widget.tsx`, `tally-series-model.ts`                           |
+| Time-series widget         | `src/browser/plugins/openmc/widgets/exodus-series/exodus-time-slider-widget.tsx`                |
+| Series payload model       | `src/browser/plugins/openmc/widgets/exodus-series/exodus-series-model.ts`                       |
+| Animation export           | `src/browser/plugins/openmc/widgets/exodus-series/animation-export.ts`                          |
+| XDMF viewer contribution   | `src/browser/contributions/xdmf-viewer-contribution.ts`                                         |
+| XDMF viewer widget         | `src/browser/output-viewer/xdmf-viewer-widget.tsx`                                              |
+| XDMF converter (Python)    | `python/plugins/base/lib/xdmf.py`, `commands/xdmf.py` (`base.convert-xdmf`, `base.xdmf-series`) |
+| XDMF probe command         | `python/plugins/base/lib/xdmf.py` (`probe_xdmf_field`), `commands/xdmf.py` (`base.xdmf-probe`)  |
+| XDMF field probe dialog    | `src/browser/output-viewer/field-probe-dialog.tsx`, `field-probe-model.ts`                      |
+| Entropy convergence        | `python/plugins/openmc/commands/statepoint.py`, `widgets/statepoint/entropy-convergence*`       |
+| Depletion analysis         | `python/plugins/openmc/lib/depletion_analysis.py`, `widgets/depletion/depletion-analysis.ts`    |
+| Dose-coefficient reference | `python/plugins/openmc/commands/nuclear_data.py`, `widgets/nuclear-data/dose-*`                 |
+| Comparison session/range   | `viewer-core/comparison-session.ts` (pure, vitest-covered)                                      |
+| Comparison pane layout     | `viewer-core/comparison-layout.ts` (pure, vitest-covered)                                       |
+| Comparison command         | `contributions/visualizer-comparison-contribution.ts`                                           |
+| Probe command              | `python/plugins/base/commands/probe.py`, `lib/probe.py`                                         |
+| Probe dialog/model         | `widgets/probe-dialog.tsx`, `viewer-core/probe-model.ts`                                        |
+| Split-drag helper          | `src/browser/plugins/openmc/widgets/drag-split.ts`                                              |
+| Backend conversion service | `src/node/plugins/openmc/services/openmc-output-service.ts`                                     |
+| VTK converters (Python)    | `python/plugins/openmc/lib/output_vtk.py`                                                       |
+| Summary → XML (Python)     | `python/plugins/openmc/lib/geometry_parser.py`                                                  |

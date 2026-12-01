@@ -13,6 +13,7 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 
 - TS layout follows `extensions/AGENTS.md`: `src/browser/`, `src/common/`, `src/node/` wired by
   `visualizer-frontend-module.ts` / `visualizer-backend-module.ts`; Python in `python/`, pytest in `tests/python/`.
+- Declare `nuke-core` and `nuke-essentials` as workspace dependencies so clean builds compile their imported services first.
 - Commands run as `python server.py <plugin>.<command> --file <path>` (e.g. `dagmc.info`); framework in
   `python/nuke_viz/` (`plugin.py` `@command`/`@arg`, registry, logging), plugins in `python/plugins/base|openmc/`.
 - Error contract: handlers print one JSON `{"error": ...}` and exit 1, never a traceback; base-plugin errors go to
@@ -47,6 +48,18 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   returned temp file; both require `vtk` in the active environment.
 - Visualizer AI capabilities live in `src/browser/capabilities/visualizer-capabilities.ts`; previews capture the
   real DAGMC viewport, never the window; see `docs/dev/ai-capabilities.md`.
+- Visualizer UI context lives in `src/browser/services/visualizer-ui-context-service.ts`: bounded dataset/tab/path, selection (20),
+  color-by field, camera pose, probe summary, and comparison pane count. Read it on demand; never add matrices, tally arrays, or file
+  contents. `VisualizerContextContribution` publishes `activeExtension`/`activeDocument`/`activeTab`/`activePath`/`selection` only while
+  a visualizer surface is active, so CAD/FESTIM/OpenMC keys are never clobbered.
+- View recipes live in `src/browser/ai/visualizer-recipes.ts` (pure validation/preview) and `visualizer-recipe-executor.ts` (apply).
+  `colorBy`/`camera`/`clip`/`probe`/`analyze` are read steps; `open`/`compare`/`capture` are confirmation-gated writes.
+  `nuke.viz.applyRecipe` previews first, confirms all writes in one dialog, and only then executes; missing viewers/APIs report unsupported.
+- View state is not a schema: recipes are UI action lists, not `NukeChangeSet`s, and a recipe never mutates a statepoint or starts a solver.
+  Keep clip positions as 0..1 fractions of dataset bounds and label programmatic probe points unsupported until a viewer API exists.
+- Visualizer prompt actions live in `src/browser/ai/visualizer-prompt-actions.ts` and register through nuke-core's neutral registry.
+  They are declarative only (no `capability`/`command`), never import nuke-ai, and the shared resolver hides them when the generic prompt
+  command is absent. A host toolbar entry is deferred; call `resolveVisualizerPromptActions` when wiring `NukeAskAiMenu`.
 - `nuke.viz.diagnoseStatepoint` triages loaded statepoint metadata only (k-effective uncertainty, batch counts, tally
   coverage); it never reads raw tally values or replaces the loaded file. See `docs/dev/ai-capabilities.md`.
 - DAGMC and tally context menus append `visualizer.dagmc` / `visualizer.tally` actions from nuke-core's neutral registry;
@@ -80,9 +93,19 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Analysis commands `base.integrate` / `base.describe` / `base.mesh-quality` live in
   `python/plugins/base/commands/analysis.py` (pure numpy in `lib/analysis.py`, lazy VTK); `base.export` lives in
   `commands/export.py` + `lib/export.py` (CSV/VTK/glTF). Register both in `base/plugin.py`.
-- Exodus series (`python/plugins/base/lib/exodus_series.py`, `base.exodus-series` → `ExodusTimeSliderWidget` for
-  `*.e`/`*.exo*`) uses the shared ViewCube, a Fit view action, an XZ grid, and one dismissible animation-export
-  notice; see `docs/dev/output-viewers.md`.
+- Shared time series: `base.exodus-series` (`lib/exodus_series.py`) and `base.xdmf-series` (`lib/xdmf.py`) emit
+  `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
+  both. Never fork a second time slider; see `docs/dev/output-viewers.md`.
+- XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):
+  `XdmfError`, reader probes, hash caching; multi-grid XDMF falls back to manual XML + `h5py`; VTKHDF Lagrange ids
+  normalize and subdomains merge; species names stay verbatim; the contribution colour-bys the first array and opens
+  **Viewer Settings**; generic viewers keep Solid Color. See `docs/dev/output-viewers.md`.
+- Field playback: `XdmfViewerWidget` keeps the full-resolution latest step, probes `getFieldSeries`, and shows a
+  **Playback** header action for >1 step (opens the time-series widget); probe failure keeps the viewer open with an
+  inline notice. Static files never show the action.
+- Field probes: every loaded field shows **Field probe**; `getFieldProbe` runs `base.xdmf-probe` (`probe_xdmf_field`,
+  full-resolution nearest-node samples at every step) and the props-only `FieldProbeDialog` owns the point/line form,
+  temporal table, and CSV (`point,x,y,z,time,array,value`). Cell arrays skip with a finding; VTX reports one step.
 - Headless geometry (`geometry_viz.py::extract_csg_mesh`, `slice_viz.py` via `openmc.geometry-mesh` /
   `openmc.geometry-slice-vtk` into `widgets/geometry-native/` and `widgets/tally-native/`); see `docs/dev/python-backends.md`.
 - Tally series (`openmc.tally-series` in `commands/tally_series.py` + `lib/tally_series.py`) reads sibling
@@ -134,6 +157,7 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - `contributions/visualizer-tools-contribution.ts` exposes commands in the Nuke Tools sidebar under `Visualizer` and
   `Visualizer > OpenMC`; 3D chrome comes from `nuke-essentials` (`ViewCube`/`ViewerNavBar`/`ViewBadge`,
   `.nuke-viewer-status-line`) — never local gizmo/nav widgets.
+- The empty Visualizer tab uses a responsive `NukeEmptyState` with **Browse files** and a collapsible format list.
 - Panel empty states use `NukeEmptyState`, with `variant="illustration"` plus `icon` or an `iconNode` domain SVG,
   and stay top-aligned in tall sidebars. Reusable domain illustrations live in `src/browser/widgets/domain-icons.tsx`
   instead of generic repo/database codicons. Widget/command `iconClass` hooks and Nuke Tools rows use the matching

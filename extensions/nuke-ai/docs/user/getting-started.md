@@ -4,7 +4,7 @@
 
 The extension's actions live in the first section of the Nuke Tools sidebar and in the Command Palette, its tools become visible as domain extensions adopt the capability contract, and **NukeAI: Open Preview Gallery** opens the read-only preview gallery in the main area. Its skills appear as chat slash commands.
 
-Choose the **NukeAI** agent in **AI Chat** for a dedicated assistant, or use the sidebar actions to ask a focused
+Open **AI Chat** using the flat Torus icon and choose the **NukeAI** agent, or use the sidebar actions to ask a focused
 read-only question about the active model. **NukeAI: Attach Active Context** adds the `#nukeContext` chip to the
 active chat. See [NukeAI Actions](actions.md) for the full action list and the read-only guarantee.
 
@@ -12,22 +12,26 @@ active chat. See [NukeAI Actions](actions.md) for the full action list and the r
 
 With no chat session open, the AI Chat welcome screen shows a **NukeAI quick start** section. NukeAI is preselected as
 the default chat agent when no default has been chosen; if the default-agent picker appears, choose **NukeAI** or
-**Nuke Diagnostics** there. Its five buttons run read-only requests with your active workspace context attached:
+**Nuke Diagnostics** there. Its six buttons run read-only requests with your active workspace context attached:
 
-- **Ask About Active Context** summarizes what the active CAD document, OpenMC project, and dataset make possible.
+- **Ask About Active Context** summarizes what the active CAD document, OpenMC project, FESTIM case, and dataset make possible.
 - **Check Active CAD Model** reports build status, counts, selection, and warnings.
 - **Diagnose OpenMC Project** triages validation, environment readiness, and cross-section state.
+- **Diagnose FESTIM Case** triages the loaded `.nuke-festim` inventory and validation findings.
 - **Review OpenMC Settings** shows the current run settings and previews a proposed change before anything is applied.
 - **Diagnose Active Statepoint** checks k-effective uncertainty, batches, and tally coverage.
 
-If the required CAD document, OpenMC project, run, or statepoint is missing, the quick action explains the prerequisite
-and returns without opening a chat. If no language model is ready, the section shows a **Choose a model** card with an **Open AI Settings** button. Add a
+Quick actions from an extension that is not part of the build are hidden. If the required CAD document, OpenMC
+project, FESTIM case, run, or statepoint is missing, the quick action explains the prerequisite and returns without
+opening a chat. If no language model is ready, the section shows a **Choose a model** card with an **Open AI Settings** button. Add a
 provider and API key there, then return to the chat. The card disappears once a model is ready. NukeAI never ships a
 provider key of its own.
 
-The NukeAI bot above the model configuration and quick-start sections follows the pointer, blinks, and tilts its head.
-It is decorative, and its autonomous motion stops when your system requests reduced motion. The chat agent uses the
-same robot identity (`hubot`) wherever Theia shows an agent icon.
+The Torus mascot and the glow behind it use your theme’s accent color. Torus blinks at rest and turns its whole helmet toward the pointer.
+Click Torus or focus it and press Enter or Space to cycle through a wink, an atom
+with an orbiting electron, surprise, a rotating radiation symbol, and a laugh. Each reaction briefly fills the visor.
+With reduced motion, Torus shows each reaction as a still image. If WebGL is unavailable, the welcome shows a flat
+Torus illustration. The NukeAI agent, walkthrough, and Ask About Active Context use a matching flat icon.
 
 The recommended path is the **Get started with NukeAI** walkthrough (**Help → NukeAI Walkthrough...**): enabling AI,
 connecting a model, choosing a default agent, asking a first question, and keeping tool confirmations on. Its copy and
@@ -59,6 +63,14 @@ Once a domain capability is available, open the AI chat and ask about the active
 - Destructive tools add a warning that data can be overwritten or deleted.
 
 Tool results include a short message, bounded structured JSON, and file or URI lines for artifacts. Large logs are truncated; inline base64 payloads are omitted.
+
+### Shared Ask AI, review, and docs help
+
+CAD, OpenMC Studio, and FESTIM Studio offer the same workflow: **Ask AI** or **Fix with AI** opens a focused chat, a read-only preview builds a diff or grouped plan, and a review panel or the chat result card shows the changed paths and validation. **Apply** asks for one confirmation. **Cancel** never writes. A successful apply offers session-scoped **Undo**, which is disabled once its token expires or the state changes again. OpenMC setup plans roll completed steps back when a later step fails and offer one plan-level undo only after full success. The visualizer and documentation widget contribute bounded context and prompt actions to the same chat.
+
+Some confirmed writes are not undoable because they create or export files: OpenMC and FESTIM project creation, Python export, and CAD **Mesh for FESTIM**. CAD → FESTIM stays two explicit steps (mesh, then import). See [AI Workflows](../../../docs/ai-workflows.md) for the shared contract and the per-domain entry points.
+
+NukeAI can also answer questions from the installed documentation. It searches and reads the same pages as the docs widget, cites the exact page and heading, and says when no page covers the question instead of inventing a label. The lookup is read-only. See [Documentation Help](../../../nuke-docs/docs/user/docs-help.md).
 
 When a tool can show a preview, the chat renders it next to the result with a caption, its limitations, and a marker
 when the image is approximate. Previews produced by tools, including the DAGMC viewport capture, are also recorded
@@ -158,10 +170,11 @@ snapshot when you click a card. It is read-only: there is no delete or regenerat
 
 ## Domain skills
 
-NukeAI ships five skills that load only when a task needs them:
+NukeAI ships six skills that load only when a task needs them:
 
 - `/nuke-cad` — summarize, inspect, and export the active CAD document to DAGMC, create a document from a shipped template, preview/apply feature, sketch, topology, import, assembly-placement, or drawing-settings edits, and guide Linux sandboxed Python script review.
 - `/openmc-studio` — summarize, validate, create, edit settings/materials/tallies/CSG/DAGMC, export Python, import CAD, run, and poll an OpenMC project.
+- `/festim` — summarize, validate, create, and import a FESTIM case, preview/apply scoped edits and finding fixes, and read run summaries and comparisons.
 - `/nuke-visualizer` — summarize or open a statepoint and capture a DAGMC viewport.
 - `/nuke-workflow` — the end-to-end CAD → DAGMC → OpenMC → statepoint → capture handoff.
 - `/nuke-diagnostics` — triage the active CAD model, OpenMC project or run, and loaded statepoint read-only.
@@ -179,8 +192,8 @@ roots. Missing fields appear as `none`; if the context cannot be collected, the 
 
 The command **NukeAI: Enable MCP Endpoint** starts a token-protected MCP server on `127.0.0.1`, and
 **NukeAI: Disable MCP Endpoint** stops it and removes the token. The endpoint exposes a live, read-only catalog of
-CAD, OpenMC, and Visualizer tools plus context resources and workflow/diagnostics prompts. See
-[External MCP Clients](mcp-clients.md) for the client configuration and security notes.
+CAD, OpenMC, FESTIM, visualizer, and documentation tools plus context resources and workflow/diagnostics prompts. See
+[External MCP Clients](mcp-clients.md) for the client configuration, the read-only tool cap, and security notes.
 
 ## Troubleshooting
 

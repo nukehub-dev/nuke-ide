@@ -17,8 +17,9 @@
  * `nukelab-integration` only applies to NukeLab deployments and is excluded by
  * default; opt in with NUKE_EXTENSIONS=all or by listing it explicitly.
  *
- * Local dependency closure is handled: picking `openmc-studio` pulls in
- * `nuke-visualizer`; excluding `nuke-visualizer` also drops `openmc-studio`.
+ * Local dependency closure is handled: picking `openmc-studio` (or
+ * `festim-studio`) pulls in `nuke-visualizer`; excluding `nuke-visualizer`
+ * also drops `openmc-studio` (and `festim-studio`).
  *
  * Usage:
  *   node scripts/with-extension-set.js <app-dir> <command>
@@ -43,6 +44,7 @@ const OPTIONAL = {
     'nuke-visualizer': [],
     'openmc-studio': ['nuke-visualizer'],
     'nuke-cad': [],
+    'festim-studio': ['nuke-visualizer'],
     'nukelab-integration': []
 };
 
@@ -167,6 +169,34 @@ function dryRun(appDir) {
 }
 
 /**
+ * Write the resolved extension set beside the app bundle. The docs server
+ * reads it at startup to hide excluded extensions from nav/search; a missing
+ * manifest (plain source checkout) shows every docs folder.
+ *
+ * @param {string} appDir
+ * @param {string[]} included optional extensions selected for this build
+ * @param {string[]} excluded optional extensions dropped from this build
+ */
+function writeExtensionSetManifest(appDir, included, excluded) {
+    try {
+        const libDir = path.join(appDir, 'lib');
+        fs.mkdirSync(libDir, { recursive: true });
+        const manifest = {
+            version: 1,
+            included: [...new Set([...REQUIRED, ...included])],
+            excluded
+        };
+        const file = path.join(libDir, 'extension-set.json');
+        fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+        console.log(`[with-extension-set] wrote ${file}`);
+    } catch (error) {
+        console.warn(
+            `[with-extension-set] could not write the docs extension set: ${error instanceof Error ? error.message : String(error)}`
+        );
+    }
+}
+
+/**
  * @param {string} command shell command to run
  * @param {() => void} restore called on every exit path before exiting
  * @returns {Promise<number>} child exit code
@@ -215,13 +245,18 @@ async function main() {
     }
 
     const pkgPath = path.join(appDir, 'package.json');
-    const { excluded, notes } = planForApp(appDir, process.env);
+    const { excluded, notes, availableOptional } = planForApp(appDir, process.env);
+    const included = availableOptional.filter((name) => !excluded.includes(name));
     for (const note of notes) {
         console.log(`[with-extension-set] ${note}`);
     }
     if (excluded.length === 0) {
         console.log('[with-extension-set] all extensions selected; building unmodified manifest');
-        process.exitCode = await runCommand(command, () => undefined);
+        const status = await runCommand(command, () => undefined);
+        process.exitCode = status;
+        if (status === 0) {
+            writeExtensionSetManifest(appDir, included, excluded);
+        }
         return;
     }
 
@@ -241,7 +276,11 @@ async function main() {
         }
     };
     process.on('exit', restore);
-    process.exitCode = await runCommand(command, restore);
+    const status = await runCommand(command, restore);
+    process.exitCode = status;
+    if (status === 0) {
+        writeExtensionSetManifest(appDir, included, excluded);
+    }
     console.log(`[with-extension-set] restored ${pkgPath}`);
 }
 

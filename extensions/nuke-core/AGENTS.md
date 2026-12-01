@@ -15,24 +15,49 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
 - `src/common/package-registry.json` is the canonical install-spec source for Python packages shared by the extension `packages.json` files (nuke-cad, nuke-visualizer, openmc-studio); `package-registry.test.ts` (vitest) fails CI when a shared entry's spec fields drift from the registry or a shared name is unregistered. The same test compares `applications/docker/environment.yml` pins with the registry and checks installer options/`autoDetectEnvs` for retired tools and the shipped `ide` environment.
 - `src/browser/tools-sidebar/` owns the **Nuke Tools sidebar**:
   - `nuke-tools-protocol.ts` defines the `NukeToolsContribution` contract and `NukeToolsItem` shape.
-  - `nuke-tools-sidebar-widget.tsx` renders the searchable, collapsible sidebar.
-  - `nuke-tools-sidebar-model.ts` groups items into nested categories and supports `categoryOrder` for controlled ordering.
-  - `nuke-tools-sidebar-contribution.ts` registers the view at rank 400 in the left area, between Source Control and Extensions.
+  - `nuke-tools-sidebar-widget.tsx` renders Launcher with tiles, pins, and workbench shortcuts, plus Compact list and ranked search.
+  - `nuke-tools-sidebar-model.ts` owns category grouping, command ordering, and search ranking.
+  - `nuke-tools-sidebar-contribution.ts` registers the left-area view at rank 400 and its native header layout menu.
   - `nuke-core-tools-contribution.ts` registers Nuke Core's own Environment and Health & Diagnostics commands.
   - CSS is copied to `lib/` by the `copy-css` build step.
 - Items are grouped by their `category` path. The first element becomes a top-level section (e.g., `Environment`, `OpenMC Studio`, `Visualizer`). Use `sectionOrder` (`0`, `a`–`e`) to order top-level sections and `categoryOrder` for nested categories; without a hint, sections sort by label. See `docs/dev/tools-sidebar.md` for the canonical order.
-- Items may declare `enabled` and `onDidChangeEnabled` so the sidebar dims rows that require state (e.g., an opened OpenMC Studio project) and refreshes when that state changes.
+- Items may declare `enabled`, `disabledReason`, and `onDidChangeEnabled` for context-sensitive rows. The sidebar also uses
+  command-registry enablement. Contributions provide workbench shortcuts through `getWorkbenchContext`. See `docs/dev/tools-sidebar.md`.
+- Items may declare `visible` to omit rows whose owning extension is not installed; hidden rows are excluded from search too. Use `enabled` when the row should stay discoverable but dimmed.
 - Items may set `iconClass` to a full theme-aware icon class list; it takes precedence over the codicon `icon` name.
+- Nuke Tools uses 16 px section icons, including the flat NukeAI Torus, and dims the official OpenMC and FESTIM marks.
+  See `docs/dev/tools-sidebar.md`.
 - Commands must already exist in the Theia `CommandRegistry`; the sidebar only invokes them.
 - `src/browser/capabilities/` owns the cross-extension capability contract. Capabilities carry an optional positive
   `version` (default `1`); the registry rejects invalid versions and logs the first duplicate id collision once.
-  See `docs/dev/capability-registry.md`.
+  `NukeCapabilityContext` carries legacy active paths plus bounded UI fields (`activeExtension`, `activeDocument`,
+  `activeTab`, `activePath`, `selection`, `runState`, `validationSummary`). The context service allowlists declared fields,
+  bounds selection (20) and metadata, merges last-wins per key, keeps workspace roots authoritative/frozen, and enforces an
+  8 KiB snapshot budget with a fixed drop order. See `docs/dev/capability-registry.md`.
+- `src/common/nuke-prompt-action-protocol.ts` + `src/browser/capabilities/nuke-prompt-action-registry.ts` own declarative AI
+  prompt actions: `nuke.<domain>.<action>` ids, bounded prompts/display text, context/capability preconditions, first-id-wins
+  order, `ready`/`onDidChange`. The registry carries no execution; an optional AI bridge resolves the prompt and runs the
+  generic command. See `docs/dev/prompt-actions.md`.
+- `src/common/nuke-ai-command-protocol.ts` owns the neutral domain → NukeAI prompt commands: generic
+  `nuke.ai.askWithPrompt` with `{ prompt, displayText, agentId?, precondition? }`, plus the deprecated
+  `nuke.ai.askFestimWithPrompt` alias that forces the FESTIM preflight for one release. Domains check
+  `CommandRegistry.getCommand` so nuke-ai stays optional; capability preconditions must be `read` and not
+  `requiresConfirmation`.
 - `src/browser/context-actions/` owns the neutral context-action registry (scopes, dedup, stable order, synchronous `when`, `onDidChange`);
   domain menus render command-backed rows without importing the contributor, and toolbar/header surfaces may map the same
   descriptors through nuke-essentials `NukeActionMenu`. See `docs/dev/context-actions.md`.
+- `src/common/nuke-mesh-handoff-protocol.ts` is the neutral CAD → FESTIM mesh handoff: payload type, manifest suffix
+  (`.festim-mesh.json`), type guard, quality thresholds, and the `nuke.festim.importCadMesh` / `nuke.cad.meshForFestim` command ids.
+  Keep tag ids positive/unique/1-based and paths absolute; maps sorted by name; `exterior` is only a surface-less fallback;
+  optional `warnings`, advisory `quality`/`qualityReportPath`, and `regionMaterials`/`surfaceRoles` (emitted tag name → CAD
+  annotation). nuke-cad writes it, FESTIM receives it; neither imports the other.
 - Write capabilities preview edits as a `changeSet` and return an `undoToken` after apply; register the reverse handler with the
   singleton `NukeUndoService`. Undo is in-memory and session-scoped; nuke-ai's edit journal is an audit trail, not an undo
   source. See `docs/dev/capability-registry.md`.
+- `src/browser/capabilities/nuke-plan-service.ts` owns neutral multi-step plans: read-only previews, confirmed sequential applies,
+  best-effort reverse rollback, one plan-level undo, 8 steps, a 10-minute TTL, 20 stored plans, and a workspace/active-path
+  context check. `nuke-change-history.ts` keeps the bounded (20) applied-change list without redeeming tokens.
+  See `docs/dev/capability-registry.md`.
 
 ## Work Guidance
 

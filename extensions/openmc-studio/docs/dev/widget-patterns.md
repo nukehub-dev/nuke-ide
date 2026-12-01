@@ -452,6 +452,11 @@ theme-aware mask set in `src/browser/icons/openmc-icon-classes.css`. The classes
 are imported once by the frontend module; they work anywhere a codicon does, including Nuke Tools `icon:
 'openmc-<name>'` entries. Sizing is `1em`, so the parent font-size controls the glyph.
 
+- Nuke Tools uses the monochrome `openmc-brand-openmc` mask at reduced opacity for the OpenMC Studio section and
+  **Simulation Dashboard**. The dashboard tab also uses that mask. Its header uses `openmc-brand-color`. DAGMC uses the mesh icon.
+- The Simulation Dashboard uses `OpenMCStateManager.hasProject` to switch between the shared `NukeEmptyState` landing page
+  and the project tabs. A saved project path or unsaved model edits mark a project active. The landing actions reuse the
+  template picker, project dialog, and XML import command.
 - Use domain icons for OpenMC concepts: `openmc-atom`, `openmc-geometry`, `openmc-surface`, `openmc-cell`,
   `openmc-universe`, `openmc-lattice`, `openmc-transform`, `openmc-periodic`, `openmc-mesh`, `openmc-grid`,
   `openmc-material`, `openmc-tally`, `openmc-statepoint`, `openmc-depletion`, `openmc-variance`, `openmc-source`,

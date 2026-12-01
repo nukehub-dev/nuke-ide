@@ -226,10 +226,112 @@ describe('NukeCapabilityCatalog', () => {
         }
     });
 
+    it('allowlists the FESTIM OpenMC handoff preview and excludes its apply from MCP', () => {
+        const preview = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.previewOpenMcHandoff');
+        const apply = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.applyOpenMcHandoff');
+
+        expect(preview).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 21 });
+        expect(apply).toMatchObject({ risk: 'write', chat: true });
+        expect(apply?.mcpReadOnly).toBeUndefined();
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain('nuke.festim.previewOpenMcHandoff');
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain('nuke.festim.applyOpenMcHandoff');
+        expect(isAllowedMcpCapability('nuke.festim.applyOpenMcHandoff')).toBe(false);
+    });
+
+    it('allowlists the FESTIM finding-fix preview and run insights, and excludes the apply from MCP', () => {
+        const suggest = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.suggestFindingFix');
+        const apply = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.applyFindingFix');
+        const explain = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.explainFinding');
+        const summarize = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.summarizeRun');
+        const compare = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.festim.compareRuns');
+
+        expect(suggest).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 22 });
+        expect(apply).toMatchObject({ risk: 'write', chat: true });
+        expect(apply?.mcpReadOnly).toBeUndefined();
+        expect(explain).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 23, diagnostics: true });
+        expect(summarize).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 24, diagnostics: true });
+        expect(compare).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 25, diagnostics: true });
+        for (const id of [
+            'nuke.festim.suggestFindingFix',
+            'nuke.festim.explainFinding',
+            'nuke.festim.summarizeRun',
+            'nuke.festim.compareRuns'
+        ]) {
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain(id);
+            expect(isAllowedMcpCapability(id)).toBe(true);
+        }
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain('nuke.festim.applyFindingFix');
+        expect(isAllowedMcpCapability('nuke.festim.applyFindingFix')).toBe(false);
+    });
+
+    it('allowlists the OpenMC finding and setup-plan previews, docs reads, and CAD mesh boundary', () => {
+        const explain = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.explainFinding');
+        const suggest = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.suggestFindingFix');
+        const applyFinding = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.applyFindingFix');
+        const previewSetup = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.previewSetupPlan');
+        const applySetup = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.openmc.applySetupPlan');
+        const mesh = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.cad.meshForFestim');
+        const docsSearch = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.docs.search');
+        const docsRead = NUKE_CAPABILITY_CATALOG.find((entry) => entry.id === 'nuke.docs.read');
+
+        expect(explain).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 26, diagnostics: true });
+        expect(suggest).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 27 });
+        expect(applyFinding).toMatchObject({ risk: 'write', chat: true });
+        expect(previewSetup).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 28, diagnostics: true });
+        expect(applySetup).toMatchObject({ risk: 'write', chat: true });
+        expect(mesh).toMatchObject({ risk: 'write', chat: true });
+        expect(docsSearch).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 29, diagnostics: true });
+        expect(docsRead).toMatchObject({ risk: 'read', chat: true, mcpReadOnly: true, mcpOrder: 30, diagnostics: true });
+        for (const apply of [applyFinding, applySetup]) {
+            expect(apply?.mcpReadOnly).toBeUndefined();
+            expect(apply?.mcpOrder).toBeUndefined();
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain(apply?.id);
+            expect(isAllowedMcpCapability(apply!.id)).toBe(false);
+        }
+        expect(mesh?.mcpReadOnly).toBeUndefined();
+        expect(mesh?.mcpOrder).toBeUndefined();
+        expect(isAllowedMcpCapability('nuke.cad.meshForFestim')).toBe(false);
+        for (const id of [
+            'nuke.openmc.explainFinding',
+            'nuke.openmc.suggestFindingFix',
+            'nuke.openmc.previewSetupPlan',
+            'nuke.docs.search',
+            'nuke.docs.read'
+        ]) {
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).toContain(id);
+            expect(isAllowedMcpCapability(id)).toBe(true);
+        }
+    });
+
+    it('advertises the FESTIM scoped, CAD-project, and run-plan capabilities in chat only', () => {
+        const expected = [
+            { id: 'nuke.festim.previewScopedChange', toolName: 'nuke_festim_previewScopedChange', risk: 'read', chat: true },
+            { id: 'nuke.festim.applyScopedChange', toolName: 'nuke_festim_applyScopedChange', risk: 'write', chat: true },
+            { id: 'nuke.festim.createProjectFromCad', toolName: 'nuke_festim_createProjectFromCad', risk: 'write', chat: true },
+            { id: 'nuke.festim.previewRunPlan', toolName: 'nuke_festim_previewRunPlan', risk: 'read', chat: true },
+            { id: 'nuke.festim.applyRunPlan', toolName: 'nuke_festim_applyRunPlan', risk: 'execute', chat: true }
+        ];
+
+        for (const item of expected) {
+            const entry = NUKE_CAPABILITY_CATALOG.find((candidate) => candidate.id === item.id);
+
+            expect(entry).toMatchObject(item);
+            expect(entry?.mcpReadOnly).toBeUndefined();
+            expect(entry?.mcpOrder).toBeUndefined();
+            expect(NUKE_CAPABILITY_IDS).toContain(item.id);
+            expect(MCP_READ_ONLY_CAPABILITY_IDS).not.toContain(item.id);
+            expect(isAllowedMcpCapability(item.id)).toBe(false);
+            expect(NUKE_SYSTEM_PROMPT).toContain(item.toolName);
+        }
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).toHaveLength(30);
+    });
+
     it('keeps the generated chat prompt within its line budget', () => {
         const lines = NUKE_SYSTEM_PROMPT.split('\n');
         expect(lines.length).toBeGreaterThanOrEqual(80);
-        expect(lines.length).toBeLessThanOrEqual(240);
+        // The catalog, finding/setup/docs guidance, and confirmation policy share
+        // one upper bound; new prompt text must remove equivalent lines.
+        expect(lines.length).toBeLessThanOrEqual(251);
         expect(NUKE_SYSTEM_PROMPT).toContain('{{nukeContext}}');
     });
 });

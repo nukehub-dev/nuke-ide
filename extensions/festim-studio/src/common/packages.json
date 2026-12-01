@@ -1,0 +1,30 @@
+{
+  "core": [
+    { "name": "festim", "required": true, "condaSpec": "festim >=2.2,<2.3", "minVersion": "2.2", "maxVersion": "2.3" },
+    { "name": "dolfinx", "required": true, "condaSpec": "fenics-dolfinx >=0.8,<0.12" },
+    { "name": "scifem", "required": true, "condaSpec": "scifem" },
+    { "name": "io4dolfinx", "required": true, "pipSpec": "io4dolfinx[h5py]" },
+    { "name": "h5py", "required": true, "condaSpec": "h5py" },
+    { "name": "tqdm", "required": true, "condaSpec": "tqdm" },
+    { "name": "meshio", "required": false, "condaSpec": "meshio" }
+  ],
+  "health": [
+    { "name": "festim", "required": true, "condaSpec": "festim >=2.2,<2.3", "minVersion": "2.2", "maxVersion": "2.3" },
+    { "name": "dolfinx", "required": true, "condaSpec": "fenics-dolfinx >=0.8,<0.12" },
+    { "name": "scifem", "required": true, "condaSpec": "scifem" },
+    { "name": "io4dolfinx", "required": true, "pipSpec": "io4dolfinx[h5py]" },
+    { "name": "h5py", "required": true, "condaSpec": "h5py" },
+    { "name": "tqdm", "required": true, "condaSpec": "tqdm" },
+    { "name": "meshio", "required": false, "condaSpec": "meshio" },
+    { "name": "numpy", "required": true, "condaSpec": "numpy" },
+    { "name": "mpi4py", "required": false, "condaOnly": true, "condaSpec": "mpi4py" },
+    { "name": "scipy", "required": false, "condaSpec": "scipy", "pipSpec": "scipy", "minVersion": "1.9", "maxVersion": "2" },
+    {
+      "name": "h_transport_materials",
+      "required": false,
+      "pipSpec": "h-transport-materials>=0.18,<0.19",
+      "minVersion": "0.18",
+      "maxVersion": "0.19"
+    }
+  ]
+}

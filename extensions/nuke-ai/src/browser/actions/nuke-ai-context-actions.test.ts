@@ -87,7 +87,9 @@ describe('NukeAiContextActionContribution', () => {
         ]);
     });
 
-    it('covers OpenMC validation and run scopes', () => {
+    it('covers OpenMC dashboard, validation, and run scopes', () => {
+        expect(labelsFor('openmc.dashboard')).toEqual(['Ask About Context']);
+        expect(registeredActions().find((action) => action.scope === 'openmc.dashboard')?.commandId).toBe(NukeAiCommands.ASK.id);
         expect(labelsFor('openmc.validation')).toEqual([
             'Diagnose Project',
             'Validate and Explain',
@@ -110,6 +112,21 @@ describe('NukeAiContextActionContribution', () => {
                 .filter((action) => action.scope === 'openmc.run')
                 .map((action) => action.commandId)
         ).toEqual([NukeAiCommands.DIAGNOSE_RUN.id, NukeAiCommands.EXPLAIN_RUN.id]);
+    });
+
+    it('covers the FESTIM validation and run scopes', () => {
+        expect(labelsFor('festim.validation')).toEqual(['Diagnose Case', 'Validate and Explain']);
+        expect(labelsFor('festim.run')).toEqual(['Diagnose Run', 'Explain Run']);
+        expect(
+            registeredActions()
+                .filter((action) => action.scope === 'festim.validation')
+                .map((action) => action.commandId)
+        ).toEqual([NukeAiCommands.DIAGNOSE_FESTIM.id, NukeAiCommands.VALIDATE_FESTIM.id]);
+        expect(
+            registeredActions()
+                .filter((action) => action.scope === 'festim.run')
+                .map((action) => action.commandId)
+        ).toEqual([NukeAiCommands.DIAGNOSE_FESTIM_RUN.id, NukeAiCommands.EXPLAIN_FESTIM_RUN.id]);
     });
 
     it('covers the DAGMC and tally visualizer scopes', () => {

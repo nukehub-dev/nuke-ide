@@ -170,6 +170,7 @@ The top of the CSG Builder shows a geometry validation banner whenever the model
 - Errors say how many issues block the model; warnings are listed separately and do not claim to block a run.
 - Issues are grouped by tab (Surfaces, Cells, Universes, Lattices) with a count per group.
 - Click an issue to switch to its tab, open the affected cell/surface/lattice editor, and focus the owning card.
+- With NukeAI installed, each issue row adds **Explain** (read-only) and **Fix with AI** (preview only). The fix preview appears in the Simulation tab's **AI review** panel and is never applied without confirmation.
 - An unpaired periodic surface, a partner that is not periodic, duplicate pairings, a missing fill, a non-positive density, an invalid rotation/translation, an empty referenced universe, and a root/lattice ID collision all appear here before a run.
 
 ---

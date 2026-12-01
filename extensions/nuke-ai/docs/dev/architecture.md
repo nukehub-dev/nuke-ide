@@ -2,6 +2,15 @@
 
 `nuke-ai` bridges the neutral capability contract in `nuke-core` to Theia's AI tool registry. The bridge runs entirely in the frontend process.
 
+## Torus welcome mascot
+
+The welcome mark loads the Torus WebGL renderer when the chat welcome mounts and disposes the scene and animation work when it unmounts.
+The flat illustration covers loading and unavailable or lost WebGL contexts. Three.js uses the same locked version as the CAD and
+visualizer extensions. The renderer reads the welcome button’s computed accent and subscribes to Theia’s color application event,
+which also applies colors to detached windows. When Theia moves the chat widget, the welcome mark creates its canvas in the destination
+document. The welcome glow inherits the button color in CSS. The AI Chat widget title and small NukeAI icons use the shared
+`codicon-nuke-ai-torus` SVG mask from `nuke-essentials`.
+
 ## In-process flow
 
 ```text
@@ -72,6 +81,8 @@ The registry normalizes every capability to an explicit version, defaulting to `
 - `chat: true` entries drive `NUKE_CAPABILITY_TOOL_NAMES`, the NukeAI `functions` list, and the generated prompt lines.
 - `diagnostics: true` entries drive `NUKE_DIAGNOSTICS_TOOL_NAMES` and are checked against the Diagnostics prompt. Diagnostics-only entries use `chat: false`.
 - `mcpReadOnly: true` entries with `risk: 'read'` drive `MCP_READ_ONLY_CAPABILITY_IDS`; `mcpOrder` keeps the external order stable.
+- A read-only preview is MCP-allowlisted only when it writes no files and has a separate apply that stays chat-only; the
+  FESTIM OpenMC handoff and finding-fix previews are the current exceptions.
 - Each entry carries `id`, `toolName`, `title`, one-line `summary`, `domain`, and `risk`.
 
 `buildNukeSystemPrompt` renders one compact line per chat entry, grouped by risk (read first, then write and execute), and `NUKE_SYSTEM_PROMPT` is computed once from it. The chat agent, Diagnostics agent, and MCP protocol re-export the derived lists so existing imports stay stable. `src/browser/agent/nuke-capability-catalog.test.ts` fails when an id or tool name is duplicated, a tool name is not the sanitized id, a consumer list or prompt misses an entry, a diagnostics-only entry leaks into chat, or an MCP or diagnostics entry is not `read`.

@@ -20,9 +20,13 @@
 }
 
 .new-project-dialog {
+    display: flex;
+    flex-direction: column;
     width: min(920px, 100%);
+    height: min(1200px, calc(100% - 12px));
     max-height: calc(100% - 12px);
-    overflow: auto;
+    box-sizing: border-box;
+    overflow: hidden;
     padding: 18px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 8px;
@@ -33,6 +37,7 @@
 
 .new-project-header {
     display: flex;
+    flex: 0 0 auto;
     align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
@@ -60,6 +65,7 @@
 
 .new-project-name {
     display: grid;
+    flex: 0 0 auto;
     gap: 4px;
     margin-bottom: 14px;
 }
@@ -94,7 +100,14 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
     gap: 10px;
-    margin-bottom: 16px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    align-content: start;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+    margin-bottom: 12px;
 }
 
 .new-project-card {
@@ -181,6 +194,9 @@
 }
 
 .new-project-details {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     padding: 12px;
     border: 1px solid var(--theia-panel-border);
     border-radius: 7px;
@@ -256,6 +272,7 @@
 }
 
 .new-project-footnote {
+    flex: 0 0 auto;
     margin: 10px 2px 0;
     color: var(--theia-descriptionForeground);
     font-size: 0.8em;
@@ -263,6 +280,7 @@
 
 .new-project-footer {
     display: flex;
+    flex: 0 0 auto;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 12px;

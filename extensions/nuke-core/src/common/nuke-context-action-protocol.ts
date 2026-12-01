@@ -39,13 +39,24 @@
 import type { Event } from '@theia/core/lib/common/event';
 
 /** Domains that own a contextual surface and the actions it can render. */
-export type NukeContextActionScope = 'cad.viewport' | 'openmc.validation' | 'openmc.run' | 'visualizer.dagmc' | 'visualizer.tally';
+export type NukeContextActionScope =
+    | 'cad.viewport'
+    | 'openmc.dashboard'
+    | 'openmc.validation'
+    | 'openmc.run'
+    | 'festim.validation'
+    | 'festim.run'
+    | 'visualizer.dagmc'
+    | 'visualizer.tally';
 
 /** Every scope accepted by the registry, in menu-surface order. */
 export const NUKE_CONTEXT_ACTION_SCOPES: readonly NukeContextActionScope[] = [
     'cad.viewport',
+    'openmc.dashboard',
     'openmc.validation',
     'openmc.run',
+    'festim.validation',
+    'festim.run',
     'visualizer.dagmc',
     'visualizer.tally'
 ];

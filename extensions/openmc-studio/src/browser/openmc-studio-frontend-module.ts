@@ -36,7 +36,13 @@
  */
 
 import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
-import { WebSocketConnectionProvider, FrontendApplicationContribution, OpenHandler, WidgetFactory } from '@theia/core/lib/browser';
+import {
+    WebSocketConnectionProvider,
+    FrontendApplicationContribution,
+    OpenHandler,
+    WidgetFactory,
+    ApplicationShell
+} from '@theia/core/lib/browser';
 import { CommandContribution } from '@theia/core/lib/common/command';
 import { MenuContribution } from '@theia/core/lib/common/menu';
 import { bindContributionProvider } from '@theia/core/lib/common/contribution-provider';
@@ -46,6 +52,7 @@ import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar
 import { OpenMCStudioBackendService, OpenMCStudioClient, OPENMC_STUDIO_BACKEND_PATH } from '../common/openmc-studio-protocol';
 import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
 import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'nuke-core/lib/common/nuke-capability-protocol';
+import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 
 // Service imports
 import { OpenMCStudioService } from './openmc-studio-service';
@@ -55,6 +62,7 @@ import { OpenMCSimulationRunner } from './widgets/simulation-dashboard/simulatio
 import { OpenMCPythonExporter } from './script-generator/python-exporter';
 import { OpenMCCapabilities, OpenMCContextContribution } from './capabilities/openmc-capabilities';
 import { OpenMCChangeProposalService } from './capabilities/openmc-change-proposal-service';
+import { OpenMCActiveWidgetProvider, OpenMCUiContextService } from './capabilities/openmc-ui-context-service';
 import { OpenMCMaterialCapabilities } from './capabilities/openmc-material-capabilities';
 import { OpenMCTallyCapabilities } from './capabilities/openmc-tally-capabilities';
 import { OpenMCProjectCapabilities } from './capabilities/openmc-project-capabilities';
@@ -63,6 +71,11 @@ import { OpenMCDagmcCapabilities } from './capabilities/openmc-dagmc-capabilitie
 import { OpenMCGeometryCapabilities } from './capabilities/openmc-geometry-capabilities';
 import { OpenMCSourceCapabilities } from './capabilities/openmc-source-capabilities';
 import { OpenMCCatalogCapabilities } from './capabilities/openmc-catalog-capabilities';
+import { OpenMCFindingCapabilities } from './capabilities/openmc-finding-capabilities';
+import { OpenMCSetupPlanCapabilities } from './capabilities/openmc-setup-plan-capabilities';
+import { OpenMCAiAskService } from './capabilities/openmc-ask-ai-service';
+import { OpenMCAiReviewService } from './capabilities/openmc-ai-review-service';
+import { OpenMCPromptActions } from './capabilities/openmc-prompt-actions';
 
 // New modular services
 import { OpenMCEnvironmentService, OpenMCHealthService, OpenMCInstallerService } from './services';
@@ -178,6 +191,12 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(OpenMCSimulationRunner).toSelf().inSingletonScope();
     bind(OpenMCPythonExporter).toSelf().inSingletonScope();
     bind(OpenMCChangeProposalService).toSelf().inSingletonScope();
+    bind(OpenMCUiContextService).toSelf().inSingletonScope();
+    bind(OpenMCAiAskService).toSelf().inSingletonScope();
+    bind(OpenMCAiReviewService).toSelf().inSingletonScope();
+    bind(OpenMCActiveWidgetProvider)
+        .toDynamicValue((context) => context.container.get(ApplicationShell) as unknown as OpenMCActiveWidgetProvider)
+        .inSingletonScope();
 
     // ============================================================================
     // Environment & Health Services
@@ -217,8 +236,17 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(OpenMCCatalogCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(OpenMCCatalogCapabilities);
 
+    bind(OpenMCFindingCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(OpenMCFindingCapabilities);
+
+    bind(OpenMCSetupPlanCapabilities).toSelf().inSingletonScope();
+    bind(NukeCapabilityContribution).toService(OpenMCSetupPlanCapabilities);
+
     bind(OpenMCContextContribution).toSelf().inSingletonScope();
     bind(NukeCapabilityContextContribution).toService(OpenMCContextContribution);
+
+    bind(OpenMCPromptActions).toSelf().inSingletonScope();
+    bind(NukePromptActionContribution).toService(OpenMCPromptActions);
 
     // ============================================================================
     // Command Modules

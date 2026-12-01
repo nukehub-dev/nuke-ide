@@ -110,6 +110,19 @@ Call `nuke_viz_captureView` with `{ "format": "png", "caption": "DAGMC model" }`
 Only DAGMC viewports are captured. The image is the real current viewport, so it reflects the camera, clipping,
 selection, color-by, and visibility state, and includes only visible geometry.
 
+## Docs help and citations
+
+For a "how do I" question, call `nuke_docs_search` with the user's words, then `nuke_docs_read` for the best matching `.md` route. Cite the returned docs path and heading, and quote only the bounded content the read returned. Never invent a page, heading, menu label, or setting name; if search returns nothing, say so and suggest a real workspace action instead.
+
+## Plans and grouped review
+
+A multi-step request uses one visible plan, one grouped diff, one confirmation, and one plan-level undo where the domain provides it.
+
+- OpenMC setup: preview `nuke_openmc_previewSetupPlan`, show every step, the merged diff, and full-candidate validation, then apply only the plan id with `nuke_openmc_applySetupPlan` after confirmation. Report partial or rolled-back steps honestly and never claim atomic success.
+- OpenMC finding fix: explain first, preview only the matched category, refuse unsupported run-log/depletion/environment findings, then apply only the returned proposal id after confirmation.
+- CAD to FESTIM: mesh with `nuke_cad_meshForFestim`, then import the handoff with `nuke_festim_importCadMesh`. These are two explicit confirmed steps, not one atomic cross-extension apply.
+- FESTIM has no single plan capability. Group the shown scoped diffs under one review, then apply each proposal id and report each undo result.
+
 ## Stop conditions
 
 Stop the workflow and report the specific failure when:
@@ -127,9 +140,13 @@ Never claim a later step succeeded when an earlier step failed. Never invent pat
 ## Confirmation rule
 
 Read tools (`nuke_cad_summarizeDocument`, `nuke_cad_inspectSelection`, `nuke_openmc_summarizeProject`,
-`nuke_openmc_validateProject`, `nuke_openmc_getRunStatus`, `nuke_viz_summarizeStatepoint`,
-`nuke_viz_captureView`) follow the IDE's read-tool confirmation preference and may be marked Always allow.
+`nuke_openmc_validateProject`, `nuke_openmc_getRunStatus`, `nuke_openmc_explainFinding`,
+`nuke_openmc_suggestFindingFix`, `nuke_openmc_previewSetupPlan`, `nuke_docs_search`, `nuke_docs_read`,
+`nuke_viz_summarizeStatepoint`, `nuke_viz_captureView`) follow the IDE's read-tool confirmation preference and may be
+marked Always allow.
 
-Write and execute tools (`nuke_cad_exportDagmc`, `nuke_openmc_importCad`, `nuke_openmc_runSimulation`,
-`nuke_viz_openStatepoint`) never inherit a global always-allow; they ask for confirmation and must be run with explicit
-user intent.
+Write and execute tools (`nuke_cad_exportDagmc`, `nuke_cad_meshForFestim`, `nuke_openmc_importCad`,
+`nuke_openmc_createProject`, `nuke_openmc_applyFindingFix`, `nuke_openmc_applySetupPlan`,
+`nuke_openmc_runSimulation`, `nuke_festim_createProject`, `nuke_festim_importCadMesh`, `nuke_viz_openStatepoint`)
+never inherit a global always-allow; they ask for confirmation and must be run with explicit user intent. Project
+creation and CAD meshing are not undoable; say so before applying.

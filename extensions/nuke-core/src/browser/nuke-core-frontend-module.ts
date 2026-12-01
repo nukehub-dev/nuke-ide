@@ -42,6 +42,8 @@
  * - {@link NukeCoreService}, {@link EnvironmentActionsHelper}, {@link NukeCoreVisibilityService}
  *   as local singletons
  * - {@link NukeUndoService} as a local singleton
+ * - {@link NukePlanService} and {@link NukeChangeHistory} as local singletons
+ * - {@link NukePromptActionRegistry} as a local singleton
  *
  * @module nuke-core/browser
  * @see {@link ./nuke-core-menus | Nuke Core Menus}
@@ -52,6 +54,7 @@
 import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
 import { WebSocketConnectionProvider, bindViewContribution } from '@theia/core/lib/browser';
 import { WidgetFactory } from '@theia/core/lib/browser';
+import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { MenuContribution, CommandContribution } from '@theia/core/lib/common';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { bindContributionProvider } from '@theia/core/lib/common/contribution-provider';
@@ -75,6 +78,10 @@ import { EnvironmentActionsHelper, NukeCoreService, NukeCoreVisibilityService } 
 import { NukeCapabilityContextServiceImpl } from './capabilities/nuke-capability-context-service';
 import { NukeCapabilityRegistryImpl } from './capabilities/nuke-capability-registry';
 import { NukeUndoService, NukeUndoServiceImpl } from './capabilities/nuke-undo-service';
+import { NukeChangeHistory, NukeChangeHistoryImpl } from './capabilities/nuke-change-history';
+import { NukePlanService, NukePlanServiceProvider, NukePlanServiceImpl } from './capabilities/nuke-plan-service';
+import { NukePromptActionContribution, NukePromptActionRegistry } from '../common/nuke-prompt-action-protocol';
+import { NukePromptActionRegistryImpl } from './capabilities/nuke-prompt-action-registry';
 import { bindNukeCorePreferences } from './nuke-core-preferences';
 import { NukeCoreMenuContribution } from './nuke-core-menus';
 import { NukePreferenceLayoutProvider } from './nuke-core-preference-layout';
@@ -119,10 +126,23 @@ export default new ContainerModule(
         bind(NukeCapabilityRegistry).to(NukeCapabilityRegistryImpl).inSingletonScope();
         bind(NukeCapabilityContextService).to(NukeCapabilityContextServiceImpl).inSingletonScope();
         bind(NukeUndoService).to(NukeUndoServiceImpl).inSingletonScope();
+        bind(NukeChangeHistory).to(NukeChangeHistoryImpl).inSingletonScope();
+        bind(NukePlanService).to(NukePlanServiceImpl).inSingletonScope();
+        bind(NukePlanServiceProvider)
+            .toDynamicValue(
+                ({ container }) =>
+                    () =>
+                        container.get<NukePlanService>(NukePlanService)
+            )
+            .inSingletonScope();
 
         // Neutral contextual menu actions (domain widgets render, contributors register)
         bindContributionProvider(bind, NukeContextActionContribution);
         bind(NukeContextActionRegistry).to(NukeContextActionRegistryImpl).inSingletonScope();
+
+        // Neutral declarative AI prompt actions (domains register, an AI bridge executes)
+        bindContributionProvider(bind, NukePromptActionContribution);
+        bind(NukePromptActionRegistry).to(NukePromptActionRegistryImpl).inSingletonScope();
 
         // Backend service proxy
         bind<NukeCoreBackendServiceInterface>(NukeCoreBackendService)
@@ -156,6 +176,7 @@ export default new ContainerModule(
             .inSingletonScope();
         bindViewContribution(bind, NukeToolsSidebarContribution);
         bind(FrontendApplicationContribution).toService(NukeToolsSidebarContribution);
+        bind(TabBarToolbarContribution).toService(NukeToolsSidebarContribution);
 
         console.log('[NukeCore] Frontend module initialized');
     }

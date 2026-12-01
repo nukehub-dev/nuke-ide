@@ -1,0 +1,103 @@
+{
+  "version": "0.1.0",
+  "state": {
+    "metadata": {
+      "version": "0.1.0",
+      "name": "AI review finding case",
+      "created": "2026-01-01T00:00:00.000Z",
+      "modified": "2026-01-01T00:00:00.000Z"
+    },
+    "mesh": [
+      {
+        "id": 1,
+        "kind": "mesh1d",
+        "coordinateSystem": "cartesian",
+        "vertices": [
+          0,
+          0.0005,
+          0.001
+        ]
+      }
+    ],
+    "subdomains": [
+      {
+        "id": 1,
+        "kind": "volume",
+        "borders": [
+          0,
+          0.001
+        ],
+        "materialId": 1
+      },
+      {
+        "id": 1,
+        "kind": "surface",
+        "x": 0
+      }
+    ],
+    "materials": [
+      {
+        "id": 1,
+        "name": "Tungsten",
+        "solubilityLaw": "none"
+      }
+    ],
+    "species": [
+      {
+        "id": 1,
+        "name": "H",
+        "mobile": true
+      }
+    ],
+    "implicitSpecies": [],
+    "traps": [],
+    "reactions": [],
+    "sources": [],
+    "initialConditions": [],
+    "boundaryConditions": [
+      {
+        "id": 1,
+        "kind": "fixed-concentration",
+        "subdomainId": 1,
+        "speciesId": 1,
+        "value": 100000000000000000000
+      }
+    ],
+    "temperature": [],
+    "settings": {
+      "atol": 10000000000,
+      "rtol": 1e-10,
+      "maxIterations": 30,
+      "transient": false,
+      "elementDegree": 1,
+      "elementImmobile": "CG",
+      "convergenceCriterion": "residual",
+      "stepsize": {
+        "initialValue": 1,
+        "milestoneTolerance": 0.00001
+      },
+      "exportTimeAtol": 0,
+      "exportTimeRtol": 0.00001,
+      "showProgressBar": true,
+      "petscOptions": {
+        "snes_type": "newtonls",
+        "snes_linesearch_type": "none",
+        "snes_stol": 1.4901161193847657e-10,
+        "snes_divergence_tolerance": "PETSC_UNLIMITED",
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "snes_error_if_not_converged": true,
+        "ksp_error_if_not_converged": true
+      }
+    },
+    "run": {
+      "processes": 1
+    },
+    "exports": [],
+    "enclosures": [],
+    "interfaces": [],
+    "driftTerms": [],
+    "heatProblem": [],
+    "coupledProblem": []
+  }
+}

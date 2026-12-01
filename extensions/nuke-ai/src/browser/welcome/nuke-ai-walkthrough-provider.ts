@@ -59,7 +59,7 @@ const THEIA_AI_DOC_URL = 'https://theia-ide.org/docs/user_ai/';
 const THEIA_AI_FRAMEWORK_URL = 'https://theia-ide.org/docs/theia_ai/';
 
 /** Icon name shown on the walkthrough card and detail header. */
-const NUKE_AI_WALKTHROUGH_ICON = 'hubot';
+const NUKE_AI_WALKTHROUGH_ICON = 'nuke-ai-torus';
 
 /** Rewrites Theia's AI walkthrough copy and links to NukeAI. */
 @injectable()

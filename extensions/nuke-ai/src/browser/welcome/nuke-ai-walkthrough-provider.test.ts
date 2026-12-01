@@ -82,7 +82,7 @@ describe('NukeAiWalkthroughProvider', () => {
     it('presents the walkthrough as NukeAI with the bot icon', () => {
         const [walkthrough] = provider().getWalkthroughs();
         expect(walkthrough.title).toBe('Get started with NukeAI');
-        expect(walkthrough.icon).toBe('hubot');
+        expect(walkthrough.icon).toBe('nuke-ai-torus');
         expect(walkthrough.description).toContain('NukeAI');
     });
 

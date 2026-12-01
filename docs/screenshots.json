@@ -12,13 +12,13 @@
       "id": "tools-sidebar",
       "file": "extensions/nuke-core/docs/user/images/tools-sidebar.png",
       "title": "Nuke Tools sidebar",
-      "description": "Expanded OpenMC Studio categories in the searchable Nuke Tools sidebar."
+      "description": "Nuke Tools Launcher with active OpenMC Studio shortcuts, pinned commands, and category tiles."
     },
     {
       "id": "nuke-ai-actions",
       "file": "extensions/nuke-ai/docs/user/images/nuke-ai-actions.png",
       "title": "NukeAI actions in the Nuke Tools sidebar",
-      "description": "Expanded NukeAI section with the read-only contextual actions for the active workspace."
+      "description": "NukeAI commands in the Launcher with the Diagnostics group."
     },
     {
       "id": "openmc-dashboard",
@@ -43,6 +43,12 @@
       "file": "extensions/openmc-studio/docs/user/images/project-templates.png",
       "title": "OpenMC project templates",
       "description": "New Project dialog with the runnable project templates."
+    },
+    {
+      "id": "openmc-ai-menu",
+      "file": "extensions/openmc-studio/docs/user/images/ai-menu.png",
+      "title": "OpenMC Studio Ask AI menu",
+      "description": "Pin Cell project on the Simulation tab with Ask About Context and project prompts in the header menu."
     },
     {
       "id": "openmc-csg-builder",
@@ -75,6 +81,12 @@
       "description": "Sketch mode with a rectangle, constraint bar, toolbar, and solver status."
     },
     {
+      "id": "cad-ai-menu",
+      "file": "extensions/nuke-cad/docs/user/images/ai-menu.png",
+      "title": "CAD viewport NukeAI actions menu",
+      "description": "Open CAD document with the NukeAI actions menu above Search, showing context commands and project prompts."
+    },
+    {
       "id": "native-viewer",
       "file": "extensions/nuke-visualizer/docs/user/images/native-viewer.png",
       "title": "Native VTK viewer",
@@ -105,10 +117,82 @@
       "description": "Built pincell with the Feature Tree and an open feature parameter dialog."
     },
     {
+      "id": "cad-mesh-for-festim",
+      "file": "extensions/nuke-cad/docs/user/images/mesh-for-festim.png",
+      "title": "Mesh for FESTIM options",
+      "description": "Mesh options with document units, global and per-volume sizes, and linear/quadratic elements."
+    },
+    {
+      "id": "cad-mesh-quality",
+      "file": "extensions/nuke-cad/docs/user/images/mesh-quality.png",
+      "title": "Mesh for FESTIM quality review",
+      "description": "Mesh Quality dialog with element and node counts, blocks, sidesets, and element metrics."
+    },
+    {
       "id": "visualizer-comparison",
       "file": "extensions/nuke-visualizer/docs/user/images/comparison-workspace.png",
       "title": "Visualizer comparison workspace",
       "description": "Four-pane A/B/C/D comparison with linked cameras and shared color range."
+    },
+    {
+      "id": "visualizer-field-probe",
+      "file": "extensions/nuke-visualizer/docs/user/images/field-probe.png",
+      "title": "Visualizer field probe",
+      "description": "Field probe dialog sampling a temporal XDMF node with values across the exported times."
+    },
+    {
+      "id": "festim-templates",
+      "file": "extensions/festim-studio/docs/user/images/festim-templates.png",
+      "title": "FESTIM project templates",
+      "description": "New Project dialog with the blank card, eleven validated starters, and the workshop/benchmark badges, 1D TDS selected."
+    },
+    {
+      "id": "festim-dashboard",
+      "file": "extensions/festim-studio/docs/user/images/festim-dashboard.png",
+      "title": "FESTIM Studio dashboard",
+      "description": "1D TDS project with the header, wrapped tab bar, quick start guide, and populated Mesh editor."
+    },
+    {
+      "id": "festim-results",
+      "file": "extensions/festim-studio/docs/user/images/festim-results.png",
+      "title": "FESTIM Studio Results tab",
+      "description": "Environment card, setup checklist, and serial Run controls."
+    },
+    {
+      "id": "festim-ai-menu",
+      "file": "extensions/festim-studio/docs/user/images/ai-menu.png",
+      "title": "FESTIM Studio Ask AI menu",
+      "description": "Results Run panel on the 1D TDS case with the Ask AI about this case menu open, showing the Create, Explain, and Fix action groups."
+    },
+    {
+      "id": "festim-cad-mesh",
+      "file": "extensions/festim-studio/docs/user/images/festim-cad-mesh.png",
+      "title": "FESTIM CAD mesh ingestion",
+      "description": "3D layered component with From CAD actions and project-relative XDMF volume/facet files."
+    },
+    {
+      "id": "festim-coverage",
+      "file": "extensions/festim-studio/docs/user/images/festim-coverage.png",
+      "title": "FESTIM Mesh Coverage panel",
+      "description": "1D TDS case with covered surfaces, a bound material, and the coverage summary."
+    },
+    {
+      "id": "festim-review",
+      "file": "extensions/festim-studio/docs/user/images/festim-review.png",
+      "title": "FESTIM Review & Run preflight",
+      "description": "Review & Run sheet with the environment, mesh, materials, species, boundary, and settings sections."
+    },
+    {
+      "id": "festim-run-monitor",
+      "file": "extensions/festim-studio/docs/user/images/festim-run-monitor.png",
+      "title": "FESTIM Results run monitor and queue",
+      "description": "Idle Run monitor above the Run log, with the Queue and Scalar sweep controls."
+    },
+    {
+      "id": "festim-units",
+      "file": "extensions/festim-studio/docs/user/images/festim-units.png",
+      "title": "FESTIM display units",
+      "description": "Settings Display units panel with the SI storage note and the five unit pickers."
     }
   ]
 }

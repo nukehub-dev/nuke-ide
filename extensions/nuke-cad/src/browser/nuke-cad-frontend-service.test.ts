@@ -84,6 +84,7 @@ function makeProxy(capture: { requests: CapturedRequest[] }): NukeCadBackendServ
         exportFoamStl: async () => ({ success: true, outputDir: '', stlFiles: [] }),
         listFoamSolvers: async () => [],
         downloadFile: async () => ({ success: false, error: 'not stubbed' }),
+        generateMicrostructure: async () => ({ success: false, error: 'not stubbed' }),
         checkCadEnvironment: async () => ({ ready: true, missing: [], missingOptional: [] })
     };
 }

@@ -1,0 +1,75 @@
+/* OpenMC handoff spatial mode: same-mesh status, normalization, and preview. */
+
+.festim-handoff-mode-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.festim-handoff-mode-option {
+    padding: 6px 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.festim-handoff-mode-option:hover:not(:disabled) {
+    border-color: var(--theia-focusBorder);
+}
+
+.festim-handoff-mode-option.is-active {
+    border-color: var(--theia-focusBorder);
+    background: color-mix(in srgb, var(--theia-focusBorder), transparent 88%);
+    font-weight: 600;
+}
+
+.festim-handoff-mode-option:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.festim-handoff-spatial {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-handoff-spatial h4 {
+    margin: 6px 0 0;
+}
+
+.festim-handoff-spatial-ok,
+.festim-handoff-spatial-fallback {
+    margin: 0;
+    padding: 6px 8px;
+    border-left: 3px solid var(--theia-inputValidation-successBackground);
+    border-radius: 0 var(--nuke-radius-sm) var(--nuke-radius-sm) 0;
+    background: var(--theia-editor-background);
+}
+
+.festim-handoff-spatial-fallback {
+    border-left-color: var(--theia-editorWarning-foreground);
+}
+
+.festim-handoff-spatial-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@container (max-width: 720px) {
+    .festim-handoff-spatial-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-handoff-spatial-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

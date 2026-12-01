@@ -83,6 +83,15 @@ export const NUKE_AI_CONTEXT_ACTIONS: readonly NukeContextAction[] = [
         order: 'd'
     },
     {
+        id: 'nuke-ai.openmc.dashboard.ask',
+        scope: 'openmc.dashboard',
+        label: 'Ask About Context',
+        description: 'Open NukeAI with the available OpenMC and workspace context attached.',
+        commandId: NukeAiCommands.ASK.id,
+        group: 'nuke-ai',
+        order: 'a'
+    },
+    {
         id: 'nuke-ai.openmc.validation.diagnoseProject',
         scope: 'openmc.validation',
         label: 'Diagnose Project',
@@ -133,6 +142,42 @@ export const NUKE_AI_CONTEXT_ACTIONS: readonly NukeContextAction[] = [
         label: 'Explain Run',
         description: 'Summarize the active run status, working directory, and recent log tail.',
         commandId: NukeAiCommands.EXPLAIN_RUN.id,
+        group: 'nuke-ai',
+        order: 'b'
+    },
+    {
+        id: 'nuke-ai.festim.validation.diagnoseCase',
+        scope: 'festim.validation',
+        label: 'Diagnose Case',
+        description: 'Triage the active FESTIM case and report validation findings with evidence.',
+        commandId: NukeAiCommands.DIAGNOSE_FESTIM.id,
+        group: 'nuke-ai',
+        order: 'a'
+    },
+    {
+        id: 'nuke-ai.festim.validation.validateAndExplain',
+        scope: 'festim.validation',
+        label: 'Validate and Explain',
+        description: 'Validate the active FESTIM case and explain the findings by severity.',
+        commandId: NukeAiCommands.VALIDATE_FESTIM.id,
+        group: 'nuke-ai',
+        order: 'b'
+    },
+    {
+        id: 'nuke-ai.festim.run.diagnoseRun',
+        scope: 'festim.run',
+        label: 'Diagnose Run',
+        description: 'Triage the active FESTIM run log and report errors and warnings.',
+        commandId: NukeAiCommands.DIAGNOSE_FESTIM_RUN.id,
+        group: 'nuke-ai',
+        order: 'a'
+    },
+    {
+        id: 'nuke-ai.festim.run.explainRun',
+        scope: 'festim.run',
+        label: 'Explain Run',
+        description: 'Summarize the active FESTIM run status and recent log tail.',
+        commandId: NukeAiCommands.EXPLAIN_FESTIM_RUN.id,
         group: 'nuke-ai',
         order: 'b'
     },

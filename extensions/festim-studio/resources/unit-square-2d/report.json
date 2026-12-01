@@ -1,0 +1,17 @@
+{
+  "generator": "extensions/festim-studio/resources/unit-square-2d/generate.py",
+  "geometry": "unit square [0,1] x [0,1] in metres",
+  "coordinates": "2D XY, metres",
+  "nodeCount": 441,
+  "elementCount": 800,
+  "facetElementCount": 80,
+  "volumeTags": {
+    "domain": 1
+  },
+  "facetTags": {
+    "bottom": 1,
+    "top": 2,
+    "left": 3,
+    "right": 4
+  }
+}
