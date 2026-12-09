@@ -67,6 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the Drift tab adds a static spatial-expression velocity mode emitted as a vector fem.Function
 - festim-studio: uploaded vector velocity checkpoints are read on the model mesh for an AdvectionTerm
 - festim-studio: Materials adds an optional h_transport_materials browser with explicit picks and citations
+- openfoam-studio: probe foamForNuclear/OpenFOAM, build the guided 1D slab through the FFN API, run GeN-Foam, and summarize results
+- openfoam-studio: Materials & nuclear data imports an OpenMC statepoint into FFN zones with a preview/apply handoff
+- openfoam-studio: an OpenMC apply writes a patched `.nuke-openfoam` copy, adopts it as active, and never overwrites the original
+- openfoam-studio: reactor/fuel reference cards, a run-readiness strip, and result artifacts that open in the native field viewer
+- openfoam-studio: the reactor and fuel reference gallery adds generic PWR, TRISO, MSR, HTGR, and SFR cards beside FFTF, SmallESFR, and the OFFBEAT fuel pin
+- openfoam-studio: Sweeps & comparison plans up to five slab-height, fuel-fraction, or end-time variants and compares session k-eff and power
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
@@ -151,6 +157,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: heat transient/finalTime authored in the Temperature & Heat tab are honored by both generators
 - festim-studio: the TS generator registers boundary surfaces in the hydrogen problem, fixing a TDS run divergence
 - festim-studio: heat-only runs no longer emit a hydrogen model or require a species
+- nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
 - nuke-cad: 2D microstructure facet XDMF uses line topology that DOLFINx/FESTIM read
 - nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build

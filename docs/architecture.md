@@ -17,6 +17,7 @@ nuke-ide/
 │   ├── nuke-visualizer/   # 3D/2D visualization framework
 │   ├── openmc-studio/     # No-code OpenMC simulation workspace
 │   ├── festim-studio/     # No-code FESTIM hydrogen transport workbench
+│   ├── openfoam-studio/   # foamForNuclear/OpenFOAM nuclear multiphysics bridge
 │   ├── nuke-cad/          # Parametric CAD / meshing / FEM
 │   ├── nuke-essentials/   # Common UI components and commands
 │   ├── nuke-sysmon/       # System monitoring

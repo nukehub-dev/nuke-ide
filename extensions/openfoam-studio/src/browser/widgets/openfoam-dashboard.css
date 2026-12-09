@@ -1,0 +1,1041 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * OpenFOAM Studio dashboard styles.
+ *
+ * The root establishes width containment so container queries react to the
+ * docked panel width, not the browser viewport. Colors come from Theia theme
+ * variables and spacing/radius from the shared --nuke-* tokens.
+ */
+
+.openfoam-widget.openfoam-dashboard {
+    container-type: inline-size;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    --openfoam-muted: color-mix(in srgb, var(--theia-foreground) 72%, transparent);
+    --openfoam-ok-text: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 80%, var(--theia-foreground));
+    --openfoam-error-text: color-mix(in srgb, var(--theia-errorForeground, #c33) 80%, var(--theia-foreground));
+    --openfoam-warning-text: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-foreground));
+}
+
+.openfoam-dashboard .openfoam-header {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    padding: var(--nuke-space-3) var(--nuke-space-4);
+    border-bottom: 1px solid var(--theia-panel-border);
+    background: var(--theia-editorWidget-background);
+    flex: 0 0 auto;
+}
+
+.openfoam-dashboard .openfoam-header-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-eyebrow .codicon {
+    color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-header-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-header-subtitle {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-header-stats {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-4);
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-stat-value {
+    font-size: 12px;
+    font-weight: 600;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.openfoam-dashboard .openfoam-stat-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-action-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    min-width: auto;
+    margin-left: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-status {
+    margin: 0;
+    padding: 6px var(--nuke-space-4);
+    font-size: 12px;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-status.is-info {
+    color: var(--theia-foreground);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.openfoam-dashboard .openfoam-status.is-error {
+    color: var(--openfoam-error-text);
+    background: var(--theia-inputValidation-errorBackground);
+}
+
+.openfoam-dashboard .openfoam-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--nuke-space-3) var(--nuke-space-4) var(--nuke-space-4);
+}
+
+.openfoam-dashboard .openfoam-workbench {
+    flex: 1 1 auto;
+    min-height: 0;
+    box-shadow: none;
+}
+
+.openfoam-dashboard .openfoam-workbench-body {
+    gap: var(--nuke-space-4);
+    padding: var(--nuke-space-4);
+}
+
+.openfoam-dashboard .openfoam-section {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-hint code,
+.openfoam-dashboard .openfoam-install-hint code,
+.openfoam-dashboard .openfoam-finding-code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.openfoam-dashboard .openfoam-error {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-tone-ok {
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-tone-warning {
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-tone-error {
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-tone-muted {
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-ok {
+    background: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 22%, transparent);
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-warning {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-error {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-muted {
+    background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-interpreter {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-env-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: var(--nuke-space-2) var(--nuke-space-4);
+    margin: var(--nuke-space-2) 0 0;
+}
+
+.openfoam-dashboard .openfoam-env-item {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-env-item dt {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-env-item dd {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-install-hint {
+    margin: 0;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+    font-size: 12px;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-template-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+}
+
+.openfoam-dashboard .openfoam-template-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-template-title {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-template-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-template-id {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-template-badges {
+    display: flex;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-reference-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-4);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-reference-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-reference-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-reference-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-reference-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-reference-name {
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-reference-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-reference-meta strong {
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-readiness {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-readiness-title {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-readiness-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1) var(--nuke-space-4);
+}
+
+.openfoam-dashboard .openfoam-readiness-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    font-size: 11px;
+}
+
+.openfoam-dashboard .openfoam-readiness-item .codicon {
+    color: currentColor;
+}
+
+.openfoam-dashboard .openfoam-readiness-label {
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-readiness-detail {
+    color: var(--openfoam-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-nuclear-summary {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-nuclear-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-nuclear-head .openfoam-hint {
+    flex: 1 1 260px;
+}
+
+.openfoam-dashboard .openfoam-nuclear-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-nuclear-source {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-nuclear-summary .openfoam-env-grid {
+    margin-top: 0;
+}
+
+.openfoam-dashboard .openfoam-nuclear-table {
+    min-width: 640px;
+}
+
+.openfoam-dashboard .openfoam-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-form-grid .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-form-grid .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-number-input {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-sweep-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-sweep-grid .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-sweep-grid .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-sweep-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-sweep-actions .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin-left: 0;
+    min-width: auto;
+}
+
+.openfoam-dashboard .openfoam-sweep-status {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-sweep-results {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-sweep-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-sweep-table {
+    min-width: 760px;
+}
+
+.openfoam-dashboard .openfoam-sweep-variant {
+    display: block;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-sweep-row-error {
+    display: block;
+    max-width: 320px;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--openfoam-error-text);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-findings {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-finding {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--nuke-space-2);
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-finding.severity-error {
+    border-left-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+}
+
+.openfoam-dashboard .openfoam-finding.severity-warning {
+    border-left-color: var(--theia-inputValidation-warningBorder, var(--theia-focusBorder));
+}
+
+.openfoam-dashboard .openfoam-finding.severity-info {
+    border-left-color: var(--theia-inputValidation-infoBorder, var(--theia-focusBorder));
+}
+
+.openfoam-dashboard .openfoam-finding-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-error {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-warning {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-info {
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-finding-message {
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-finding-suggestion {
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-finding-path {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-result-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-result-title {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-result-title .codicon {
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-result-title.is-error,
+.openfoam-dashboard .openfoam-result-title.is-error .codicon {
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-metric-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-metric-value {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-log {
+    margin: 0;
+    max-height: 260px;
+    overflow: auto;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-terminal-background, var(--theia-editor-background));
+    color: var(--theia-terminal-foreground, var(--theia-foreground));
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: pre;
+    overscroll-behavior: contain;
+}
+
+.openfoam-dashboard .openfoam-log:focus-visible,
+.openfoam-dashboard .openfoam-table-scroll:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.openfoam-dashboard .openfoam-table-scroll {
+    overflow-x: auto;
+}
+
+.openfoam-dashboard .openfoam-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-table-caption {
+    text-align: left;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+    padding-bottom: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-table th,
+.openfoam-dashboard .openfoam-table td {
+    padding: 4px var(--nuke-space-2);
+    border-bottom: 1px solid var(--theia-panel-border);
+    text-align: left;
+}
+
+.openfoam-dashboard .openfoam-table thead th {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-table td {
+    font-family: var(--theia-code-font-family, monospace);
+    font-variant-numeric: tabular-nums;
+}
+
+.openfoam-dashboard .openfoam-artifact-list,
+.openfoam-dashboard .openfoam-file-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.openfoam-dashboard .openfoam-artifact-list li,
+.openfoam-dashboard .openfoam-file-list li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-artifact-list .codicon {
+    flex: 0 0 auto;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-artifact-list code,
+.openfoam-dashboard .openfoam-file-list code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-artifact-dir,
+.openfoam-dashboard .openfoam-file-dir {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-artifact-list > li > span {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-artifact-button {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-artifact-button:hover {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 35%, transparent);
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+}
+
+.openfoam-dashboard .openfoam-artifact-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.openfoam-dashboard .openfoam-path-value {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+}
+
+.openfoam-dashboard .nuke-section .nuke-empty-state {
+    margin-top: var(--nuke-space-2);
+}
+
+@container (max-width: 900px) {
+    .openfoam-dashboard .openfoam-header-stats {
+        margin-left: 0;
+    }
+
+    .openfoam-dashboard .openfoam-header-actions {
+        margin-left: auto;
+    }
+}
+
+@container (max-width: 760px) {
+    .openfoam-dashboard .openfoam-action-label {
+        display: none;
+    }
+
+    .openfoam-dashboard .openfoam-action-button {
+        padding: 6px 8px;
+    }
+
+    .openfoam-dashboard .openfoam-stat-value {
+        max-width: 120px;
+    }
+}
+
+@container (max-width: 560px) {
+    .openfoam-dashboard .openfoam-header {
+        padding: var(--nuke-space-2) var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-status {
+        padding-inline: var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-content {
+        padding: var(--nuke-space-2) var(--nuke-space-2) var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-workbench-body {
+        padding: var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-section {
+        padding: var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-form-grid,
+    .openfoam-dashboard .openfoam-sweep-grid,
+    .openfoam-dashboard .openfoam-env-grid,
+    .openfoam-dashboard .openfoam-metrics,
+    .openfoam-dashboard .openfoam-reference-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .openfoam-dashboard .openfoam-header-stats {
+        display: none;
+    }
+}
+
+/* OpenMC nuclear-data handoff dialog. The body is its own container so the
+ * form grids respond to the dialog width, not the dashboard panel. */
+.openfoam-dashboard .openfoam-openmc-body {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-openmc-subtitle {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-openmc-subtitle code,
+.openfoam-dashboard .openfoam-openmc-preview code,
+.openfoam-dashboard .openfoam-openmc-planned code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-openmc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-grid .nuke-form-row,
+.openfoam-dashboard .openfoam-openmc-zone-row .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-openmc-input {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-openmc-grid .nuke-form-row-control > .nuke-select,
+.openfoam-dashboard .openfoam-openmc-zone-row .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-bottom: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head .openfoam-hint {
+    flex: 1 1 260px;
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-openmc-zone-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-zone-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.3fr) minmax(110px, 0.9fr) minmax(130px, 1.1fr) minmax(90px, 0.7fr) auto;
+    align-items: end;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-openmc-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 8px;
+    margin-bottom: 1px;
+}
+
+.openfoam-dashboard .openfoam-openmc-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-table {
+    min-width: 680px;
+}
+
+.openfoam-dashboard .openfoam-openmc-planned {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
+}
+
+.openfoam-dashboard .openfoam-openmc-planned h4 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-openmc-planned ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+}
+
+@container (max-width: 650px) {
+    .openfoam-dashboard .openfoam-openmc-zone-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .openfoam-dashboard .openfoam-openmc-remove {
+        justify-self: start;
+    }
+}
+
+@container (max-width: 460px) {
+    .openfoam-dashboard .openfoam-openmc-grid,
+    .openfoam-dashboard .openfoam-openmc-zone-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .openfoam-dashboard .codicon-spin {
+        animation: none;
+    }
+}

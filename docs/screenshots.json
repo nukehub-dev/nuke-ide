@@ -199,6 +199,12 @@
       "file": "extensions/festim-studio/docs/user/images/festim-units.png",
       "title": "FESTIM display units",
       "description": "Settings Display units panel with the SI storage note and the five unit pickers."
+    },
+    {
+      "id": "openfoam-dashboard",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-dashboard.png",
+      "title": "OpenFOAM Studio dashboard",
+      "description": "Environment probe findings for the selected interpreter, the guided slab-1d-1g form with the reactor and fuel reference gallery, the Materials & nuclear data summary with the OpenMC handoff action, the Run and Results sections, and a planned Sweeps & comparison session table."
     }
   ]
 }

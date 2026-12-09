@@ -97,6 +97,24 @@ No-code graphical workbench for FESTIM finite-element hydrogen and tritium trans
 
 ---
 
+### OpenFOAM Studio
+
+Nuclear reactor multiphysics through **foamForNuclear (FFN)**, the OpenFOAM-based GeN-Foam and OFFBEAT platform.
+
+- Environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, the `GeN-Foam` executable, `foamlib`, and MPI, with structured findings and source-install hints
+- Guided one-group neutron-diffusion slab (`slab-1d-1g`) built through the FFN Python API, with editable slab height, axial cells, cross-section, end time, time step, write interval, fuel fraction, and MPI process count
+- Builds write a `.nuke-openfoam` project plus the exported case directory; the build never starts the solver
+- Run and results bridge reports k-eff, power, the solver log tail, initial residuals, and artifact paths; XDMF/VTKHDF/VTX artifacts open in the native viewer
+- OpenMC statepoint → FFN nuclear-data handoff with cell/material/universe mapping, energy and delayed-group selection, preview, and a patched project copy
+- Materials & nuclear data summary plus a reactor and fuel reference gallery: FFTF, SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, generic PWR, and TRISO benchmarks, each reference-only
+- Session sweep and comparison for slab height, fuel fraction, or end time: plan up to five variants, build and run them sequentially, and compare k-eff and power against the first successful run
+- No raw OpenFOAM dictionaries, shell command field, or arbitrary solver input: cases are authored only through the FFN API
+- Current limits: reactor and fuel templates are reference-only entries, not buildable API cases; there is no Docker bundle for FFN/OpenFOAM; sweep results are session-only with no persistent run history
+
+[User Guide](../extensions/openfoam-studio/docs/user/getting-started.md) · [Coverage](../extensions/openfoam-studio/docs/user/coverage.md) · [Developer Guide](../extensions/openfoam-studio/docs/dev/index.md)
+
+---
+
 ### Nuke CAD
 
 Parametric CAD / meshing / FEM extension with two authoring modes.

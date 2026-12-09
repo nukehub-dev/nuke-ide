@@ -860,6 +860,56 @@ test('FESTIM OpenFOAM field handoff dialog', async ({ page }) => {
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
+test('OpenFOAM Studio dashboard', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    test.skip(!wantsCapture('openfoam-dashboard'), 'targeted docs capture does not include the OpenFOAM dashboard');
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await runCommand(page, 'Open OpenFOAM Studio');
+
+    const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+    await expect(dashboard).toBeVisible({ timeout: 30_000 });
+
+    // Probe the selected interpreter so the Environment section shows the real
+    // state; the capture does not require foamForNuclear or OpenFOAM.
+    await dashboard.getByRole('button', { name: 'Check environment' }).click();
+    const environment = dashboard.locator('.openfoam-section').filter({
+        has: page.locator('.nuke-section-title', { hasText: 'Environment' })
+    });
+    await expect(environment.locator('.openfoam-env-grid')).toBeVisible({ timeout: 120_000 });
+    await expect(dashboard.locator('.openfoam-header-stats .nuke-badge').first()).not.toHaveText('Not checked');
+
+    // Show a project-relative output directory and hide the machine-specific
+    // interpreter path so the image documents the workflow, not this checkout.
+    await dashboard.getByLabel('Output directory', { exact: true }).fill('openfoam-cases');
+    await page.addStyleTag({
+        content: '.openfoam-dashboard .openfoam-interpreter { display: none !important; }'
+    });
+
+    // Plan a session sweep so the comparison table is visible without running FFN.
+    await dashboard.getByLabel('Sweep values', { exact: true }).fill('1, 1.25, 1.5');
+    await dashboard.getByRole('button', { name: 'Plan sweep' }).click();
+    await expect(dashboard.locator('.openfoam-sweep-table')).toBeVisible();
+    await expect(dashboard.locator('.openfoam-sweep-table tbody tr')).toHaveCount(3);
+
+    // The dashboard body scrolls inside the widget; a taller viewport keeps the
+    // header and all six sections inside the element capture.
+    await page.setViewportSize({ width: 1440, height: 3100 });
+    await dashboard.locator('.openfoam-workbench-body').evaluate((element) => {
+        element.scrollTop = 0;
+    });
+    for (const name of ['Environment', 'Guided case', 'Materials & nuclear data', 'Run', 'Results', 'Sweeps & comparison']) {
+        await expect(dashboard.locator('.nuke-section-title', { hasText: name })).toBeInViewport();
+    }
+    await expect(dashboard.getByRole('button', { name: 'From OpenMC…', exact: true })).toBeVisible();
+    await expect(dashboard.getByRole('heading', { name: 'Session comparison' })).toBeInViewport();
+    await expect(dashboard.locator('.openfoam-sweep-table tbody tr').last()).toBeInViewport();
+    await capture(page, 'openfoam-dashboard', dashboard);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
 test('CAD Mesh for FESTIM options and quality', async ({ page }) => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
     const wantsOptions = wantsCapture('cad-mesh-for-festim');

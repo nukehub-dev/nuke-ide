@@ -91,7 +91,8 @@
     "nuke-visualizer": "0.4.0",
     "openmc-studio": "0.4.0",
     "nuke-cad": "0.4.0",
-    "festim-studio": "0.4.0"
+    "festim-studio": "0.4.0",
+    "openfoam-studio": "0.4.0"
   },
   "devDependencies": {
     "@theia/cli": "1.76.0",

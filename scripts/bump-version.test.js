@@ -12,7 +12,9 @@ describe('bump-version package discovery', () => {
                 'applications/browser/package.json',
                 'applications/electron/package.json',
                 'extensions/nuke-ai/package.json',
-                'extensions/nuke-cad/package.json'
+                'extensions/nuke-cad/package.json',
+                'extensions/festim-studio/package.json',
+                'extensions/openfoam-studio/package.json'
             ])
         );
 
@@ -38,6 +40,8 @@ describe('bump-version package discovery', () => {
                 'nuke-fileinfo',
                 'nuke-sysmon',
                 'nuke-visualizer',
+                'festim-studio',
+                'openfoam-studio',
                 'openmc-studio',
                 'nukelab-integration',
                 'nuke-ide',

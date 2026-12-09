@@ -86,6 +86,38 @@ check. The CFD import additionally needs DOLFINx 0.9 or newer; FESTIM itself
 supports the 0.8 line, so the dialog reports the older stack with an upgrade
 finding instead of trying to read the case.
 
+### OpenFOAM Studio / foamForNuclear toolchain
+
+OpenFOAM Studio targets the **foamForNuclear (FFN) `v2512`** Python API on
+**ESI/OpenCFD OpenFOAM `v2606`**. This is a source-install path: foamForNuclear
+is not published on PyPI, and the Docker image does not bundle the
+FFN/OpenFOAM runtime yet.
+
+1. Install ESI OpenFOAM `v2606` and source its environment before starting
+   NukeIDE, so `WM_PROJECT_VERSION=v2606` and `WM_PROJECT_DIR` are exported.
+   Another OpenFOAM line is reported as a blocking mismatch.
+2. Clone foamForNuclear recursively, then install its Python API into the
+   environment selected in **Settings → Nuke Utils**:
+
+   ```bash
+   git clone --recursive https://gitlab.com/foamForNuclear/foamForNuclear.git
+   cd foamForNuclear
+   python -m pip install -e ./pythonapi
+   ```
+
+3. Build GeN-Foam against ESI OpenFOAM `v2606` following the foamForNuclear
+   build instructions, and put the resulting `GeN-Foam` executable on `PATH`.
+   The environment probe does not discover a build tree by itself.
+4. `mpirun` is optional. Without MPI, keep **MPI processes** at 1; the
+   dashboard disables parallel process counts and reports serial-only runs.
+
+**OpenFOAM Studio → Check environment** reports the interpreter,
+foamForNuclear version, `WM_PROJECT_VERSION`, the OpenFOAM flavour, the
+`GeN-Foam` executable, `foamlib`, and `mpirun`. foamForNuclear, GeN-Foam,
+OFFBEAT, and OpenFOAM are **GPL-3.0**; redistributing a bundled runtime carries
+the corresponding source and notice obligations. See the
+[OpenFOAM Studio user guide](../extensions/openfoam-studio/docs/user/getting-started.md).
+
 ### Dedicated dev/test environment
 
 CI and the Docker image run the Python suites in the full `ide` environment
