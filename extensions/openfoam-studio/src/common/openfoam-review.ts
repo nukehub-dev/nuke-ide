@@ -120,6 +120,8 @@ export interface OpenFOAMReviewSummary {
     target: { kind: OpenFOAMReviewTargetKind; label: string };
     /** MPI rank count used by the review. */
     ranks: number;
+    /** Effective toolchain selection or inherited environment, when known. */
+    toolchain?: string;
     /** Retained mesh readiness. */
     mesh: { ready: boolean; label: string; detail?: string };
     /** Time and write controls seen by the review. */

@@ -4680,6 +4680,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         });
     }
 
+    /** Effective toolchain source shown in Run Review before launch. */
+    protected runReviewToolchainLabel(): string {
+        const applied = this.toolchainResolution?.runtime;
+        if (applied !== undefined) {
+            return `${applied.provenance} · ${applied.descriptor.id}`;
+        }
+        if (this.toolchainResolution?.blockedReason !== undefined) {
+            return 'Pinned selection unavailable';
+        }
+        const bashrc = this.preferences.get(OPENFOAM_BASHRC_PREFERENCE);
+        return typeof bashrc === 'string' && bashrc.trim().length > 0 ? 'Source-script preference' : 'Inherited environment';
+    }
+
     /** Assemble the read-only review shown above the custom Run action. */
     protected customRunReview(): OpenFOAMRunReviewValue | undefined {
         const draft = this.customProject?.kind === 'custom' ? this.customProject : undefined;
@@ -4718,7 +4731,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     ...(readiness.runtime?.bashrc === undefined ? {} : { bashrc: readiness.runtime.bashrc }),
                     ...(readiness.runtime?.openfoamVersion === undefined ? {} : { openfoamVersion: readiness.runtime.openfoamVersion }),
                     ...(draft.processes === undefined ? {} : { processes: draft.processes }),
-                    target: 'local'
+                    target: 'local',
+                    toolchain: this.runReviewToolchainLabel()
                 },
                 settings: {
                     endTime: draft.endTime,
@@ -4790,7 +4804,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     ...(environment?.bashrc === undefined ? {} : { bashrc: environment.bashrc }),
                     ...(environment?.openfoamVersion === undefined ? {} : { openfoamVersion: environment.openfoamVersion }),
                     ...(state.run.processes === undefined ? {} : { processes: state.run.processes }),
-                    target: 'local'
+                    target: 'local',
+                    toolchain: this.runReviewToolchainLabel()
                 },
                 settings: {
                     endTime: state.run.endTime,

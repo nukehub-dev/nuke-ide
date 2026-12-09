@@ -4,7 +4,7 @@ Run Review is a read-only check shown directly above the primary Run action in *
 
 ## What the review shows
 
-The summary grid names the reviewed case or draft, the selected solver, the local or remote target, the MPI rank count, mesh readiness, the end time and time step, and the write interval. It also shows the retained build's cell count and planned write count when the available evidence supports an exact estimate.
+The summary grid names the reviewed case or draft, the selected solver, the effective toolchain source (project pin, global selection, managed current, source-script preference, or inherited environment), the local or remote target, the MPI rank count, mesh readiness, the end time and time step, and the write interval. It also shows the retained build's cell count and planned write count when the available evidence supports an exact estimate.
 
 The review state describes the inputs rather than the solver:
 

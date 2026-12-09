@@ -61,7 +61,7 @@ function input(overrides: Partial<OpenFOAMRunReviewInputs> = {}): OpenFOAMRunRev
         project: { kind: 'custom', name: 'heated-channel', solver: 'icoFoam' },
         saved: { projectFile: '/workspace/heated-channel.nuke-openfoam' },
         readiness: { action: 'local', state: 'ready', findings: [], tools: [{ name: 'icoFoam', available: true }] },
-        runtime: { pythonCommand: 'python3', processes: 2 },
+        runtime: { pythonCommand: 'python3', processes: 2, toolchain: 'project · openfoam-v2606' },
         settings: FIXED_SETTINGS,
         ...overrides
     };
@@ -128,6 +128,7 @@ describe('Run Review assembly', () => {
         expect(review.blockers).toHaveLength(1);
         expect(review.nextAction).toEqual({ kind: 'focus-case-field', label: 'Review patch inlet', path: 'patches.inlet' });
         expect(review.summary.ranks).toBe(2);
+        expect(review.summary.toolchain).toBe('project · openfoam-v2606');
         expect(review.summary.headline).toBe('1 issue blocks this run');
     });
 

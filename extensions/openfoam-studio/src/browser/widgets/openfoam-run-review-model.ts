@@ -127,6 +127,8 @@ export interface OpenFOAMReviewRuntimeInput {
     target?: 'local' | 'remote';
     remoteHost?: string;
     remoteMode?: 'ssh' | 'slurm';
+    /** Effective logical toolchain or inherited environment named by the resolver. */
+    toolchain?: string;
 }
 
 /** Time and write controls seen by the review. */
@@ -796,6 +798,7 @@ export function assembleRunReview(inputs: OpenFOAMRunReviewInputs, request: Open
             solver: solverLabel(inputs.project),
             target,
             ranks,
+            ...(inputs.runtime?.toolchain === undefined ? {} : { toolchain: inputs.runtime.toolchain }),
             mesh: meshSummary(inputs.project.kind, state, build, buildCurrent, meshError),
             time: {
                 unit: 's',

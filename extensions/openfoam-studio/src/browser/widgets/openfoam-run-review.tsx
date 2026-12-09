@@ -325,6 +325,12 @@ export function OpenFOAMRunReview({
                         <dt>Ranks</dt>
                         <dd>{formatNumber(review.summary.ranks)}</dd>
                     </div>
+                    {review.summary.toolchain !== undefined && (
+                        <div className="openfoam-summary-row">
+                            <dt>Toolchain</dt>
+                            <dd>{review.summary.toolchain}</dd>
+                        </div>
+                    )}
                     <div className="openfoam-summary-row">
                         <dt>Mesh</dt>
                         <dd className={review.summary.mesh.ready ? 'openfoam-tone-ok' : 'openfoam-tone-warning'}>
