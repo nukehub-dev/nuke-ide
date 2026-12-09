@@ -23,10 +23,10 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Inspect the runtime that actually launched a saved attempt — solver, launcher, process count, toolchain selection, and observed OpenFOAM/Python versions — and preview changed values before Continue.
 - Run the laminar channel benchmark and a three-grid mesh-convergence study, then open a dockable run monitor and Results outline that link charts to exact written fields.
 - Inspect both regions of a checked fluid–solid mesh by metric distribution, select a verified `checkMesh` cell set, and isolate the affected cells; add a temperature isosurface or inlet-seeded velocity streamlines to an exact solved write.
-- Run the dedicated two-layer conduction fixture, compare it with its analytic reference, and inspect a typed heat budget for heated or fluid–solid attempts.
+- Run the dedicated two-layer conduction fixture, compare it with its analytic reference, and inspect a typed heat budget for heated or fluid–solid attempts. Evaluate an integrated transient-energy balance in joules with coverage, gaps, and paired-interface checks.
 - Make a managed copy of an imported case and apply one reversible `system/controlDict` `endTime` edit without changing the source.
 - Open **Sweeps** to run up to five values for one guided-slab or FFTF parameter. Saved plans can resume after reopening the project.
-- Ask NukeAI to summarize or validate the case, explain or diagnose the last run, preview and undo template parameter edits, and create an unsaved project through structured capabilities.
+- Ask NukeAI to summarize or validate the case, explain or diagnose the last run, preview and undo template parameter edits, and create an unsaved project through structured capabilities. Select a mesh finding or thermal term/gap and use **Explain with AI** to read its bounded evidence and open the exact retained destination.
 
 ## What is not here yet
 
@@ -43,10 +43,10 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - [Run Monitor and Outline](run-monitor.md) — dockable charts, pinned comparison, exact-write links, and Results navigation.
 - [Toolchains](toolchains.md) — register an existing OpenFOAM installation, validate it, and pin a logical toolchain per project or globally.
 - [Runtime Evidence](runtime-evidence.md) — attempt-owned solver, launcher, distribution, version, and Python bridge observations, plus the Continue comparison.
-- [Mesh Inspection](mesh-inspection.md) — checked-mesh quality distributions, exact cell counts, and thresholded selection in the native viewer.
+- [Mesh Inspection](mesh-inspection.md) — both checked regions, quality distributions, verified `checkMesh` cell sets, and thresholded selection in the native viewer.
 - [Derived Views](derived-views.md) — temperature isosurfaces, inlet-seeded velocity streamlines, named views, and exact-write restore.
 - [Benchmarks and Reports](benchmarks.md) — the laminar channel benchmark, three-grid GCI, and engineering report export.
-- [Thermal Validation and Heat Budgets](thermal-validation.md) — the two-layer conduction fixture, analytic benchmark, and typed heat-budget terms.
+- [Thermal Validation and Heat Budgets](thermal-validation.md) — the two-layer conduction fixture, analytic benchmark, legacy watt budget, and integrated joule budget with the transient slab reference.
 - [Editable Copies](editable-copies.md) — managed copies of imported cases and one reversible `controlDict` `endTime` edit.
-- [NukeAI](nukeai.md) — the Ask AI menu, read-only inspection, finding and study explanations, run-plan and view proposals, template-parameter preview/apply/undo, and project creation.
+- [NukeAI](nukeai.md) — the Ask AI menu, read-only inspection, finding, study, mesh, and thermal evidence explanations, run-plan and view proposals, template-parameter preview/apply/undo, and project creation.
 - [Coverage and Limitations](coverage.md) — supported versions, templates, physics, and explicit boundaries.

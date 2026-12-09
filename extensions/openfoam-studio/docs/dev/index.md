@@ -20,10 +20,16 @@ extensions/openfoam-studio/
 │   ├── common/            # protocol and `.nuke-openfoam` state schema
 │   └── node/              # backend service, streaming jobs, DI module
 ├── python/
-│   ├── ffn_service.py     # foamForNuclear bridge
+│   ├── ffn_service.py     # foamForNuclear bridge and request dispatch
 │   ├── ffn_stream.py      # bounded NDJSON run events
 │   ├── ffn_fields.py      # saved volume field inventory and export
-│   └── ffn_model_metrics.py # latest-write model measurements
+│   ├── ffn_model_metrics.py # latest-write model measurements
+│   ├── openfoam_custom.py # authored case build, check, and field inventory
+│   ├── openfoam_cht.py    # conjugate fluid–solid checking and measurements
+│   ├── openfoam_mesh_inspection.py # regional quality evidence and checker sets
+│   ├── openfoam_thermal_benchmark.py # conduction, heat budget, and slab fixture
+│   ├── openfoam_remote.py # SSH/Slurm transport and checkpoint transfer
+│   └── openfoam_sampling.py # point, line, and surface measurements
 ├── tests/python/          # pytest suites
 └── docs/                  # this documentation
 ```
@@ -38,4 +44,6 @@ The package declares a frontend entry at `lib/browser/openfoam-studio-frontend-m
 - **State schema**: `0.1.0`.
 - **Target FFN**: `v2512`; **target OpenFOAM**: ESI `v2606`.
 - **Buildable templates**: `slab-1d-1g`, `2d-fftf`, `generic-pwr`.
+- **Toolchain manifests**: version-1 descriptors under `~/.nuke-ide/toolchains/openfoam-studio`; projects store only a logical id.
+- **AI evidence**: `nuke.openfoam.readEngineeringEvidence` accepts opaque Studio-issued ids and revalidates the owning build or attempt revision.
 - **No raw dictionaries**: the Python bridge is the only writer of OpenFOAM files.

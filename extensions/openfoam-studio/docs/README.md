@@ -20,10 +20,13 @@ The extension ships:
 - a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
 - a dockable run monitor and Results outline that chart residuals and Courant number and link samples to exact written fields;
 - a docked regional mesh inspector with per-region artifacts, logs, Gmsh zones, and verified `checkMesh` cell sets;
+- temperature isosurfaces, inlet-seeded streamlines, named views, and reversible imported-case `endTime` copies;
+- an analytic two-layer conduction fixture and integrated transient-energy budgets in joules with coverage, gaps, and paired-interface checks;
 - a laminar channel benchmark, three-grid mesh-convergence analysis, and a self-contained engineering HTML report with matching JSON evidence;
 - Results metrics, residual and history charts, artifact opening, and portable Markdown report export;
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
 - a header **Ask AI about this case** menu with read-only case, environment, and run inspection plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
+- contextual NukeAI explanations for a selected mesh finding or thermal term/gap with a revalidated link back to the exact retained evidence;
 - a saved-field picker for FFTF and OFFBEAT with region and time selection;
 - laminar and heated flow cases with checked block and named Gmsh meshes and local MPI;
 - OpenMC spatial heating, mass and sensible heat histories, and continuation from saved custom run times;
@@ -63,19 +66,26 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 
 ```text
 docs/
-├── README.md              # You are here
-├── user/                  # End-user guides
+├── README.md                  # You are here
+├── user/                      # End-user guides
 │   ├── index.md
 │   ├── getting-started.md
+│   ├── toolchains.md
+│   ├── runtime-evidence.md
 │   ├── run-review.md
 │   ├── run-monitor.md
+│   ├── mesh-inspection.md
+│   ├── thermal-validation.md
+│   ├── derived-views.md
+│   ├── editable-copies.md
 │   ├── benchmarks.md
 │   ├── nukeai.md
 │   └── coverage.md
-└── dev/                   # Developer guides
+└── dev/                       # Developer guides
     ├── index.md
     ├── architecture.md
     ├── python-backends.md
+    ├── runtime-provenance.md
     └── testing.md
 ```
 

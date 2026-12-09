@@ -52,7 +52,7 @@ For a fluid–solid build, one region can fail while the other stays readable. T
 
 ## Run Review handoff
 
-A mesh-quality finding from Run Review opens the inspector at the retained build and region. When the finding has verified checker membership, the inspector also selects that set and shows its count. A finding with only aggregate evidence keeps its owned log link and does not invent a cell selection. The receiver revalidates the build, region, and region mesh fingerprint before selecting anything.
+A mesh-quality finding from Run Review opens the inspector at the retained build and region. When the finding has verified checker membership, the inspector also selects that set and shows its count. A finding with only aggregate evidence keeps its owned log link and does not invent a cell selection. The receiver revalidates the build, region, and region mesh fingerprint before selecting anything. With NukeAI, a selected checker set or aggregate check row also offers **Explain with AI**; **Open evidence** rechecks the same build, region, fingerprint, and membership before reopening the inspector.
 
 ## Reopening and stale evidence
 

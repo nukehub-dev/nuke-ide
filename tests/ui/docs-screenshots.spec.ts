@@ -181,7 +181,7 @@ function wantsCapture(id: string): boolean {
 async function waitForToolchainPanel(dashboard: Locator): Promise<void> {
     const panel = dashboard.locator('[data-openfoam-toolchain-panel]');
     await expect(panel).toBeVisible();
-    await expect(panel.getByText(/REGISTERED|No OpenFOAM toolchains/)).toBeVisible({ timeout: 30_000 });
+    await expect(panel).toContainText(/Registered|Detected|No OpenFOAM toolchains/, { timeout: 30_000 });
 }
 
 async function capture(page: Page, id: string, target?: Locator, options?: CaptureOptions): Promise<void> {

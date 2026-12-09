@@ -104,7 +104,7 @@ Three outcomes stay separate:
 | Outside tolerance          | Coverage is complete and the integrated residual exceeds its joule tolerance.                        |
 | Analytic-reference failure | The independent slab evaluator's measured profile, end rates, or stored energy is outside its bound. |
 
-A complete balance is not a solver-convergence or mesh-convergence claim. The integrated panel selects the start and end writes, a maximum integration step in seconds, and its written basis; changing the interval clears the previous result and requires a fresh evaluation.
+A complete balance is not a solver-convergence or mesh-convergence claim. The integrated panel selects the start and end writes, a maximum integration step in seconds, and its written basis; changing the interval clears the previous result and requires a fresh evaluation. With NukeAI, select a term or coverage gap and choose **Explain with AI**; **Open evidence** rechecks the attempt revision and audited writes before focusing that exact row.
 
 ### Transient slab reference
 

@@ -93,10 +93,14 @@ OpenFOAM Studio targets the **foamForNuclear (FFN) `v2512`** Python API on
 is not published on PyPI, and the Docker image does not bundle the
 FFN/OpenFOAM runtime yet.
 
-1. Install ESI OpenFOAM `v2606` and source its environment before starting
-   NukeIDE, so `WM_PROJECT_VERSION=v2606` and `WM_PROJECT_DIR` are exported.
-   Another OpenFOAM line is reported as a blocking mismatch.
-2. Clone foamForNuclear recursively, then install its Python API into the
+1. Install ESI OpenFOAM `v2606`.
+2. Register the installation in **Case → Environment → OpenFOAM toolchain**:
+   choose its canonical `etc/bashrc`, then **Validate** and pin it per project
+   or globally. Registration records a machine-local manifest and does not
+   build or run the tree. If you prefer the inherited-shell path, source
+   `etc/bashrc` before starting NukeIDE instead. Another OpenFOAM line is
+   reported as a blocking mismatch.
+3. Clone foamForNuclear recursively, then install its Python API into the
    environment selected in **Settings → Nuke Utils**:
 
    ```bash
@@ -105,10 +109,10 @@ FFN/OpenFOAM runtime yet.
    python -m pip install -e ./pythonapi
    ```
 
-3. Build GeN-Foam against ESI OpenFOAM `v2606` following the foamForNuclear
+4. Build GeN-Foam against ESI OpenFOAM `v2606` following the foamForNuclear
    build instructions, and put the resulting `GeN-Foam` executable on `PATH`.
    The environment probe does not discover a build tree by itself.
-4. `mpirun` is optional. Without MPI, keep **MPI processes** at 1; the
+5. `mpirun` is optional. Without MPI, keep **MPI processes** at 1; the
    dashboard disables parallel process counts and reports serial-only runs.
 
 **OpenFOAM Studio → Check environment** reports the interpreter,

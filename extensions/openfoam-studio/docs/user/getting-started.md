@@ -344,9 +344,9 @@ The model metrics section samples the latest written time shared by all processo
 
 ## Ask NukeAI
 
-When NukeAI is part of the build, the header shows **Ask AI about this case** to the right of the project actions. The menu resolves against the visible dashboard and offers six actions: **Summarize the case**, **Validate the case**, **Explain the last run**, **Diagnose the last run**, **Edit template parameters with AI**, and **Create a project with AI**.
+When NukeAI is part of the build, the header shows **Ask AI about this case** to the right of the project actions. The menu resolves against the visible dashboard and offers case, run, review, study, parameter, and project actions. Review finding, run, view, and study actions appear once the matching evidence is captured; the contextual **Explain with AI** action stays beside the selected mesh or thermal row. See [NukeAI](nukeai.md) for the current action list.
 
-![OpenFOAM Studio Ask AI menu with the six case actions](images/openfoam-nukeai.png)
+![OpenFOAM Studio Ask AI menu with the resolved case and evidence actions](images/openfoam-nukeai.png)
 
 Summarize, validate, environment, and run inspection are read-only. Template-parameter edits use preview → confirm → apply: the preview shows a before/after diff, apply changes only the active unsaved project after explicit confirmation, marks it dirty, and can be undone once in the session. Create starts an unsaved project from a buildable template and never builds or runs it. No action authors raw dictionaries, runs shell commands, controls a solver process, or runs OpenMC transport.
 

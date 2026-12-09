@@ -276,7 +276,7 @@
       "id": "openfoam-nukeai",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-nukeai.png",
       "title": "OpenFOAM Studio Ask AI menu",
-      "description": "The open Ask AI menu in the dashboard header with the six OpenFOAM actions: Summarize the case, Validate the case, Explain the last run, Diagnose the last run, Edit template parameters with AI, and Create a project with AI."
+      "description": "The open Ask AI menu in the dashboard header with the six context-resolved case actions: Summarize, Validate, Explain the last run, Diagnose the last run, Edit template parameters, and Create a project."
     }
   ]
 }
