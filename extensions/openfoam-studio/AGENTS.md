@@ -66,14 +66,20 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   reads the signed CHT `sampleInterface` balance or the heated `sampleCase` residual, with a visible criterion and
   window; unsupported or incomplete balances stay unavailable. Older attempts without evidence stay readable.
   See `docs/dev/architecture.md`.
+- Saved attempts own optional version-1 runtime provenance in `run.json`: frozen solver, execution mode,
+  process count, applied logical toolchain/provenance, and explicit bridge or remote observations. Missing or
+  invalid records read as unavailable and never block replay, sweeps, reconnect, or downloads. See `docs/dev/runtime-provenance.md`.
+- `compareOpenFOAMRuntime` is the pure, bounded Continue preview; it never launches or rewrites historical
+  evidence. A failed pinned source script exits with `openfoam.source-script-failed` and must not fall through
+  to ambient OpenFOAM. See `docs/user/runtime-evidence.md`.
 - Results evaluates the laminar channel benchmark against the analytic plane Poiseuille reference. **Use benchmark
   channel** fills the documented 0.1 m case; `sample-position` values compare against the containing-cell average,
   not the point value at a wall. Mesh-refinement sweeps add an optional three-grid GCI study. Results exports one
   self-contained HTML report plus matching JSON evidence through `writeEngineeringReport`. Engineering evidence uses frozen attempt inputs,
   retained mesh logs, and exact writes. See `docs/user/benchmarks.md`.
-- Mesh inspection retains versioned quality evidence beside the checked `mesh.vtk`: per-array unit, association, finite
-  counts, bounds, histogram bins, and named Gmsh zones. The dock thresholds and fits the same selection in Visualizer.
-  CHT exports the fluid region. Failed checks retain the log and readable evidence. See `docs/user/mesh-inspection.md`.
+- Mesh inspection keeps versioned per-region evidence: artifact/size/fingerprint, check state, log, metrics, Gmsh zones,
+  and verified v2606 checker cell sets. CHT exports `mesh.vtk` and `mesh.solid.vtk`; older records stay readable.
+  Checker labels map through original OpenFOAM cell labels with load-revision region switching. See `docs/user/mesh-inspection.md`.
 - `exportRunDerivedView` generates one bounded temperature isosurface or inlet-seeded streamline VTP under the
   attempt-owned `derived/` cache. `openfoam-derived-view-widget` extends the shared native field series with an
   overlay, exact seed/speed/range evidence, and named views stored additively in Results preferences; the outline
@@ -83,6 +89,12 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   frozen analytic reference; `measureHeatBudget` returns raw boundary, interface, source, and inventory terms for the
   deterministic budget model. Rates belong to the exact evaluated write, and missing coverage stays a named gap.
   See `docs/user/thermal-validation.md`.
+- `openfoam-thermal-integration.ts` integrates per-term W histories into a J budget with cadence, coverage, and gaps;
+  whole-case totals need a paired-interface check. `openfoam-transient-slab.ts` holds the slab reference;
+  `measureHeatBudget` returns series with `includeHeatSeries`. See `docs/user/thermal-validation.md`.
+- The integrated-budget Results panel is `widgets/openfoam-thermal-energy-budget.tsx` with its pure model in
+  `openfoam-thermal-energy-budget-model.ts`; the dashboard owns wiring and report projection. Attempt details and the
+  HTML/JSON report show the same portable runtime and integrated-energy sections; no machine paths enter either.
 - Editable copies are additive `editableCopy` records on an external project. A Node helper stages a bounded serial
   input set and publishes atomically; the edit helper tokenizes `system/controlDict`, previews one direct `endTime`
   span, blocks unresolved top-level includes, applies against expected hashes, and restores one previous revision.
@@ -154,6 +166,10 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   OpenFOAM actions when the dashboard is closed. Commands use the `nuke.openfoam.*` namespace; the dashboard
   is `openfoam-dashboard`, and Nuke Tools ids include `openfoam.workspace.open` and `openfoam.environment.check`.
   See `docs/` for the surfaces.
+- `readEngineeringEvidence` accepts one opaque id for a selected mesh finding or thermal term/gap. Mesh payloads
+  revalidate build, region fingerprint, and verified membership; thermal payloads revalidate attempt revision and
+  audited writes. Contextual **Explain with AI** and its **Open evidence** link share the same resolver; without
+  NukeAI the row controls are absent. See `docs/user/nukeai.md` and `docs/dev/architecture.md`.
 - The extension is optional at build time and depends on `nuke-visualizer`; register it in both app
   dependency lists and `scripts/with-extension-set.js` when the set changes.
 

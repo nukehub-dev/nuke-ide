@@ -43,6 +43,7 @@
 
 import type { OpenFOAMAssessment, OpenFOAMEvidenceReference, OpenFOAMExactWrite } from './openfoam-evidence';
 import type { OpenFOAMFinding } from './openfoam-state-schema';
+import type { OpenFOAMThermalEnergyReportSection } from './openfoam-thermal-integration';
 
 /** Current benchmark definition schema. */
 export const OPENFOAM_BENCHMARK_SCHEMA_VERSION = 1;
@@ -400,6 +401,22 @@ export interface OpenFOAMReportRuntime {
     processes?: number;
     /** Operating-system label reported by the runtime. */
     platform?: string;
+    /** Solver application recorded by the attempt launch. */
+    solver?: string;
+    /** Distribution observed by the launching process. */
+    solverDistribution?: 'esi' | 'foundation';
+    /** Local, SSH, or Slurm execution. */
+    executionMode?: 'local' | 'ssh' | 'slurm';
+    /** Whether the attempt recorded an applied toolchain, ambient selection, or unknown. */
+    toolchainState?: 'applied' | 'ambient' | 'unknown';
+    /** Resolver provenance when a toolchain was applied. */
+    toolchainProvenance?: 'request' | 'project' | 'setting' | 'managed';
+    /** Logical toolchain id; never an absolute path. */
+    toolchainId?: string;
+    /** Where the runtime values came from: the attempt launch record or legacy solver metadata. */
+    runtimeSource?: 'attempt' | 'legacy';
+    /** Runtime values the attempt could not observe. */
+    unavailable?: readonly string[];
 }
 
 /** Reviewed case identity. */
@@ -699,6 +716,8 @@ export interface OpenFOAMEngineeringReportPayload {
     benchmark?: OpenFOAMReportBenchmark;
     thermalBenchmark?: OpenFOAMReportThermalBenchmark;
     thermalBudget?: OpenFOAMReportThermalBudget;
+    /** Integrated transient-energy evidence in joules. */
+    thermalEnergyBudget?: OpenFOAMThermalEnergyReportSection;
     meshConvergence?: OpenFOAMReportMeshConvergence;
     chart?: OpenFOAMReportChart;
     tables?: readonly OpenFOAMReportTable[];

@@ -35,6 +35,11 @@ import {
     thermalBenchmarkReportEvidence
 } from '../../common/openfoam-thermal-benchmark';
 import { thermalBudgetFromMeasurements, thermalBudgetReportEvidence } from '../../common/openfoam-thermal-budget';
+import {
+    thermalEnergyBudgetFromSeries,
+    thermalEnergyBudgetReportEvidence,
+    type OpenFOAMThermalEnergySeries
+} from '../../common/openfoam-thermal-integration';
 import { buildEngineeringReport } from './openfoam-engineering-report';
 
 const fixture = (name: string): string => fs.readFileSync(path.join(__dirname, '../../../tests/fixtures/benchmarks', name), 'utf8');
@@ -69,6 +74,38 @@ describe('buildEngineeringReport', () => {
         expect(stored.title).toBe(source.title);
         expect(stored.benchmark?.rows.length).toBe(source.benchmark?.rows.length);
         expect(stored.gaps?.map((gap) => gap.id)).toContain('residual-history');
+    });
+
+    it('renders portable runtime evidence and an integrated energy budget in both artifacts', () => {
+        const source = payload();
+        const transcript = JSON.parse(
+            fs.readFileSync(path.join(__dirname, '../../../tests/fixtures/thermal-conduction/transient-slab-v2606.json'), 'utf8')
+        ) as { measurement: { thermalSeries: OpenFOAMThermalEnergySeries } };
+        const budget = thermalEnergyBudgetFromSeries(
+            transcript.measurement.thermalSeries,
+            { kind: 'whole-case', regions: ['slab'] },
+            { maxStepS: 0.5, basis: 'Saved wallHeatFlux report schedule' }
+        );
+        source.thermalEnergyBudget = thermalEnergyBudgetReportEvidence(budget);
+        source.runtime = {
+            solver: 'chtMultiRegionFoam',
+            executionMode: 'local',
+            processes: 1,
+            solverDistribution: 'esi',
+            openfoamVersion: 'v2606',
+            toolchainState: 'applied',
+            toolchainProvenance: 'project',
+            toolchainId: 'openfoam-v2606',
+            runtimeSource: 'attempt'
+        };
+        const { html, json } = buildEngineeringReport(source);
+        const stored = JSON.parse(json) as OpenFOAMEngineeringReportPayload;
+        expect(stored.thermalEnergyBudget?.coverage.state).toBe('complete');
+        expect(stored.thermalEnergyBudget?.totals.residualJ.verdict).toBe('passed');
+        expect(stored.runtime.toolchainId).toBe('openfoam-v2606');
+        expect(html).toContain('Integrated energy budget');
+        expect(html).toContain('openfoam-v2606');
+        expect(html).not.toContain('/home/');
     });
 
     it('matches the measured values and units in the JSON and HTML', () => {

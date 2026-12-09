@@ -34,6 +34,10 @@ import {
     meshInspectionKey,
     meshInspectionMetric,
     meshInspectionRegion,
+    meshInspectionRegionArtifact,
+    meshInspectionRegionFingerprint,
+    meshInspectionRegionKey,
+    meshInspectionSet,
     meshPredicateSelection,
     meshSelectionCount,
     meshSelectionKey,
@@ -73,7 +77,8 @@ function region(): OpenFOAMMeshRegion {
                 label: 'core',
                 arrayName: 'nukeZone_core',
                 association: 'cell',
-                count: 3
+                count: 3,
+                source: 'gmsh-zone'
             }
         ]
     };
@@ -114,7 +119,7 @@ describe('mesh inspection evidence', () => {
                 sets: [],
                 unavailable: {
                     code: 'openfoam.mesh-region-not-exported',
-                    message: 'The solid mesh is not exported in this slice.'
+                    message: 'This build did not retain the solid region mesh.'
                 }
             }
         ];
@@ -227,5 +232,90 @@ describe('mesh inspection display helpers', () => {
         expect(formatMeshMetricValue(Number.NaN, { unit: 'm³' })).toBe('—');
         expect(formatMeshCount(1280)).toBe('1,280');
         expect(formatMeshCount(-1)).toBe('—');
+    });
+});
+
+describe('regional mesh evidence', () => {
+    function regionalEvidence(): OpenFOAMMeshInspection {
+        const value = evidence();
+        value.regions = [
+            {
+                ...region(),
+                id: 'fluid',
+                label: 'Fluid',
+                artifact: '/tmp/project.builds/case-abc/mesh.vtk',
+                artifactBytes: 4096,
+                meshFingerprint: 'fluid-fingerprint',
+                checkStatus: 'passed',
+                logFile: '/tmp/project.builds/case-abc/log.checkMesh.fluid',
+                checkerSets: [
+                    {
+                        id: 'checker:zeroVolumeCells',
+                        label: 'zeroVolumeCells',
+                        arrayName: 'nukeCheck_zeroVolumeCells',
+                        association: 'cell',
+                        count: 2,
+                        source: 'checker'
+                    }
+                ]
+            },
+            {
+                ...region(),
+                id: 'solid',
+                label: 'Solid',
+                artifact: '/tmp/project.builds/case-abc/mesh.solid.vtk',
+                artifactBytes: 2048,
+                meshFingerprint: 'solid-fingerprint',
+                checkStatus: 'failed',
+                logFile: '/tmp/project.builds/case-abc/log.checkMesh.solid',
+                checkerSets: []
+            }
+        ];
+        return value;
+    }
+
+    it('keeps per-region artifacts, check state, logs, and checker sources', () => {
+        const parsed = parseOpenFOAMMeshInspection(JSON.parse(JSON.stringify(regionalEvidence())));
+        expect(parsed).toBeDefined();
+        expect(parsed!.regions[0].checkerSets?.[0].source).toBe('checker');
+        expect(parsed!.regions[0].checkStatus).toBe('passed');
+        expect(parsed!.regions[1].checkStatus).toBe('failed');
+        expect(meshInspectionRegionArtifact(parsed!, 'solid')).toBe('/tmp/project.builds/case-abc/mesh.solid.vtk');
+        expect(meshInspectionRegionFingerprint(parsed!, 'solid')).toBe('solid-fingerprint');
+        expect(meshInspectionRegionKey(parsed!, 'solid')).toContain('solid-fingerprint');
+        expect(meshInspectionSet(parsed!.regions[0], 'checker:zeroVolumeCells')?.count).toBe(2);
+    });
+
+    it('keeps older single-artifact records on their existing region', () => {
+        const parsed = parseOpenFOAMMeshInspection(evidence())!;
+        expect(meshInspectionRegionArtifact(parsed, 'default')).toBe('/tmp/project.builds/case-abc/mesh.vtk');
+        expect(meshInspectionRegionFingerprint(parsed, 'default')).toBe('mesh-fingerprint');
+        expect(meshInspectionRegionArtifact(parsed, 'fluid')).toBe('/tmp/project.builds/case-abc/mesh.vtk');
+        expect(meshInspectionRegionArtifact(parsed, 'solid')).toBeUndefined();
+    });
+
+    it('does not project a solid-only build artifact onto the fluid region', () => {
+        const value = regionalEvidence();
+        value.regions = [value.regions[1]];
+        value.artifact = '/tmp/project.builds/case-abc/mesh.solid.vtk';
+        value.meshFingerprint = 'solid-fingerprint';
+        const parsed = parseOpenFOAMMeshInspection(value)!;
+        expect(meshInspectionRegionArtifact(parsed, 'fluid')).toBeUndefined();
+        expect(meshInspectionRegionFingerprint(parsed, 'fluid')).toBeUndefined();
+        expect(meshInspectionRegionArtifact(parsed, 'solid')).toBe('/tmp/project.builds/case-abc/mesh.solid.vtk');
+    });
+
+    it('rejects partial region identity, duplicate regions, and wrong set sources', () => {
+        const partial = regionalEvidence();
+        delete partial.regions[1].meshFingerprint;
+        expect(parseOpenFOAMMeshInspection(partial)).toBeUndefined();
+
+        const duplicate = regionalEvidence();
+        duplicate.regions[1].id = 'fluid';
+        expect(parseOpenFOAMMeshInspection(duplicate)).toBeUndefined();
+
+        const wrongSource = regionalEvidence();
+        (wrongSource.regions[0].checkerSets![0] as unknown as Record<string, unknown>).source = 'gmsh-zone';
+        expect(parseOpenFOAMMeshInspection(wrongSource)).toBeUndefined();
     });
 });

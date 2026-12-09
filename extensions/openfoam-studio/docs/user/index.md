@@ -20,8 +20,9 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Review a case before launch with grouped setup, runtime, mesh, and solver findings that jump to the owning field, log line, patch, or artifact.
 - Read k-eff, power, residual charts, and generated artifacts. Open saved FFTF and OFFBEAT fields by region and time, view XDMF/VTKHDF/VTX artifacts, or export a Markdown report. Compare saved FFTF coolant and power metrics or OFFBEAT rod metrics against a reference run.
 - Review saved-run completion, convergence, conservation, and field availability as independent checks, and export a self-contained engineering report with matching JSON evidence.
+- Inspect the runtime that actually launched a saved attempt — solver, launcher, process count, toolchain selection, and observed OpenFOAM/Python versions — and preview changed values before Continue.
 - Run the laminar channel benchmark and a three-grid mesh-convergence study, then open a dockable run monitor and Results outline that link charts to exact written fields.
-- Inspect a checked mesh by metric distribution and isolate the affected cells, and add a temperature isosurface or inlet-seeded velocity streamlines to an exact solved write.
+- Inspect both regions of a checked fluid–solid mesh by metric distribution, select a verified `checkMesh` cell set, and isolate the affected cells; add a temperature isosurface or inlet-seeded velocity streamlines to an exact solved write.
 - Run the dedicated two-layer conduction fixture, compare it with its analytic reference, and inspect a typed heat budget for heated or fluid–solid attempts.
 - Make a managed copy of an imported case and apply one reversible `system/controlDict` `endTime` edit without changing the source.
 - Open **Sweeps** to run up to five values for one guided-slab or FFTF parameter. Saved plans can resume after reopening the project.
@@ -41,6 +42,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - [Run Review](run-review.md) — grouped findings, precise navigation targets, launch estimates, and saved-run assessments.
 - [Run Monitor and Outline](run-monitor.md) — dockable charts, pinned comparison, exact-write links, and Results navigation.
 - [Toolchains](toolchains.md) — register an existing OpenFOAM installation, validate it, and pin a logical toolchain per project or globally.
+- [Runtime Evidence](runtime-evidence.md) — attempt-owned solver, launcher, distribution, version, and Python bridge observations, plus the Continue comparison.
 - [Mesh Inspection](mesh-inspection.md) — checked-mesh quality distributions, exact cell counts, and thresholded selection in the native viewer.
 - [Derived Views](derived-views.md) — temperature isosurfaces, inlet-seeded velocity streamlines, named views, and exact-write restore.
 - [Benchmarks and Reports](benchmarks.md) — the laminar channel benchmark, three-grid GCI, and engineering report export.

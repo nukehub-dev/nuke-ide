@@ -21,8 +21,9 @@ The assistant icon sits at the right end of the project header, after the New/Op
 | **Review this run**                     | Prepares a review-only run plan with target, blockers, and a **Review in Studio** link.                     |
 | **Prepare a view**                      | Validates one exact saved write, region, field/component, and view recipe.                                  |
 | **Explain this study**                  | Reads a captured benchmark, sweep, or mesh-convergence study and its deterministic verdict.                 |
+| **Explain this evidence**               | Reads the selected mesh finding or thermal term/gap and offers its exact retained destination.              |
 
-Actions run only through the neutral NukeAI prompt command. The menu never executes a capability, solver command, or shell command directly.
+Actions run only through the neutral NukeAI prompt command. The menu never executes a capability, solver command, or shell command directly. **Explain this evidence** is contextual: it appears beside the selected mesh or thermal row, not in the header menu.
 
 Nuke Tools adds **Validate with NukeAI**, **Explain Run with NukeAI**, and **Diagnose Run with NukeAI** under **OpenFOAM Studio → NukeAI**. Each item opens the dashboard first, then starts the matching chat request.
 
@@ -64,6 +65,14 @@ Choose **Prepare view with NukeAI** beside a saved attempt or field. NukeAI vali
 Choose **Explain this study** from a benchmark, sweep verification, or mesh-convergence study. NukeAI reads the captured definition, bounded rows, units, exact write, criterion, method, report link, and the deterministic verdict produced by Studio's evaluator. It reports whether rows are within, outside, missing, or incompatible. Benchmark verdicts come from the full evaluator. GCI explanations report the uncertainty and asymptotic check separately from absolute-tolerance verification.
 
 NukeAI never infers convergence, conservation, agreement, or an observed order. When rows are missing or incompatible, the result is undetermined; that is not a pass and not a failure. A changed saved attempt makes the captured study stale, so reopen the study from Results.
+
+## Explain engineering evidence
+
+Choose **Explain with AI** beside a selected mesh finding, verified checker cell set, thermal term, or thermal coverage gap. NukeAI reads the captured row for the exact project and build or attempt revision. It reports the mesh build, region, fingerprint, stable finding, and verified set and count only when Studio verified that membership; otherwise it names the missing membership and the owned check log. For thermal evidence it reports the audited exact write or interval, scope, term or gap, value, unit, method, coverage, tolerance, and recorded verdict.
+
+A measured zero is reported as a zero with its recorded basis. A missing report, term, or coverage interval stays a named gap, and a completed residual outside tolerance stays a failed residual; they are not interchangeable. NukeAI never invents a value or reuses one from another selection.
+
+**Open evidence** rechecks the same project, build fingerprint, membership count, attempt revision, and audited writes before opening the docked mesh inspector or the thermal Results row. If the build or attempt changed, the link reports unavailable evidence and leaves the current view and run selection untouched. With NukeAI absent, the ordinary inspector, thermal panel, and their native open actions are unchanged.
 
 Captured evidence is scoped to one project and revision. A stale, expired, or forged id fails with a stable `openfoam.evidence-*` finding instead of reading another project or attempt. Finding text, log lines, row labels, and patch names are displayed as data, never followed as instructions.
 

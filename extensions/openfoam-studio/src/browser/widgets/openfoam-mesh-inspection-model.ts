@@ -51,6 +51,9 @@ import {
     meshInspectionKey,
     meshInspectionMetric,
     meshInspectionRegion,
+    meshInspectionRegionArtifact,
+    meshInspectionSet,
+    meshInspectionSetSourceLabel,
     meshPredicateSelection,
     meshSelectionCount,
     meshSelectionKey,
@@ -82,12 +85,14 @@ export interface MeshInspectionViewerProps {
     thresholdRange: [number, number];
 }
 
-/** One unavailable region or metric row shown beside the controls. */
+/** One unavailable region, metric, or checker membership row shown beside the controls. */
 export interface MeshInspectionUnavailableReason {
-    scope: 'region' | 'metric';
+    scope: 'region' | 'metric' | 'set';
     regionId: string;
     label: string;
     message: string;
+    /** Owned log that stays reachable for an unavailable region. */
+    logFile?: string;
 }
 
 /** Regions that can be inspected, with unavailable entries kept visible. */
@@ -220,6 +225,24 @@ export function selectMeshInspectionPredicate(
     };
 }
 
+/** Select one named Gmsh zone or verified checker cell set. */
+export function selectMeshInspectionSet(
+    evidence: OpenFOAMMeshInspection,
+    view: OpenFOAMMeshInspectionView,
+    setId: string
+): OpenFOAMMeshInspectionView {
+    const region = meshInspectionRegion(evidence, view.regionId);
+    const set = region === undefined ? undefined : meshInspectionSet(region, setId);
+    if (region === undefined || set === undefined) {
+        return view;
+    }
+    return {
+        ...view,
+        selection: { kind: 'set', region: region.id, setId: set.id },
+        selectedCount: set.count
+    };
+}
+
 /** Replace a stale or predicate count with the backend's exact result. */
 export function withMeshInspectionSelectedCount(
     view: OpenFOAMMeshInspectionView,
@@ -265,6 +288,11 @@ export function meshInspectionViewerProps(
     };
 }
 
+/** Owned artifact for the region selected in the dock. */
+export function meshInspectionSelectedArtifact(evidence: OpenFOAMMeshInspection, view: OpenFOAMMeshInspectionView): string | undefined {
+    return meshInspectionRegionArtifact(evidence, view.regionId);
+}
+
 /** Total cell count for one inspected region. */
 export function meshInspectionAnalyzedCells(region: OpenFOAMMeshRegion): number {
     return region.analyzedCells;
@@ -291,8 +319,8 @@ export function meshInspectionSelectionLabel(evidence: OpenFOAMMeshInspection, v
         return 'No selection';
     }
     if (selection.kind === 'set') {
-        const set = region.sets?.find((entry) => entry.id === selection.setId);
-        return set === undefined ? 'Named set' : `Named set ${set.label}`;
+        const set = meshInspectionSet(region, selection.setId);
+        return set === undefined ? 'Named set' : `${meshInspectionSetSourceLabel(set)} ${set.label}`;
     }
     const metric = meshInspectionMetric(region, selection.kind === 'buckets' ? selection.metric : selection.predicate.metric);
     if (metric === undefined) {
@@ -362,9 +390,18 @@ export function meshInspectionUnavailableReasons(evidence: OpenFOAMMeshInspectio
                 scope: 'region',
                 regionId: region.id,
                 label: region.label,
-                message: region.unavailable?.message ?? 'The region is unavailable.'
+                message: region.unavailable?.message ?? 'The region is unavailable.',
+                ...(region.logFile === undefined ? {} : { logFile: region.logFile })
             });
             continue;
+        }
+        if (region.checkerSetsUnavailable !== undefined) {
+            reasons.push({
+                scope: 'set',
+                regionId: region.id,
+                label: `${region.label} / checker cells`,
+                message: region.checkerSetsUnavailable.message
+            });
         }
         for (const metric of region.metrics) {
             if (!metric.available) {
@@ -378,6 +415,25 @@ export function meshInspectionUnavailableReasons(evidence: OpenFOAMMeshInspectio
         }
     }
     return reasons;
+}
+
+/** True when the selected region has a verified checker cell set. */
+export function meshInspectionHasCheckerSets(region: OpenFOAMMeshRegion | undefined): boolean {
+    return region !== undefined && (region.checkerSets?.length ?? 0) > 0;
+}
+
+/** One-line region check status for the dock metadata. */
+export function meshInspectionRegionCheckLabel(region: OpenFOAMMeshRegion): string {
+    if (region.checkStatus === 'passed') {
+        return 'checkMesh passed';
+    }
+    if (region.checkStatus === 'failed') {
+        return 'checkMesh failed';
+    }
+    if (region.checkStatus === 'not-checked') {
+        return 'checkMesh not run';
+    }
+    return 'checkMesh not recorded';
 }
 
 /** Fractional height of one histogram bucket for the compact bar chart. */

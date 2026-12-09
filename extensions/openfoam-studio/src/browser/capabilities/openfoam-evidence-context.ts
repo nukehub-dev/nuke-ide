@@ -365,8 +365,209 @@ export interface OpenFOAMViewRecipeEntry {
     readonly createdAt: number;
 }
 
+/** Current engineering-evidence envelope version. */
+export const OPENFOAM_ENGINEERING_EVIDENCE_VERSION = 1;
+
+/** Captured engineering evidence kind. */
+export type OpenFOAMEngineeringEvidenceKind = 'mesh' | 'thermal';
+
+/** Closed mesh check outcomes copied from the retained build. */
+const MESH_CHECK_STATUSES = ['passed', 'failed', 'not-checked'] as const;
+
+/** Closed thermal term kinds accepted from either budget evaluator. */
+const THERMAL_TERM_KINDS = ['external-boundary', 'interface', 'volumetric-source', 'insulated', 'storage'] as const;
+
+/** Closed thermal term states; `zero` is a recorded value, not missing evidence. */
+const THERMAL_TERM_STATES = ['available', 'zero', 'unavailable'] as const;
+
+/** Closed recorded thermal verdicts. */
+const THERMAL_VERDICTS = ['passed', 'failed', 'incomplete', 'unavailable'] as const;
+
+/** One stable mesh finding captured with its build and region. */
+export interface OpenFOAMEngineeringMeshFinding {
+    readonly id: string;
+    readonly code: string;
+    readonly message: string;
+    readonly severity?: 'info' | 'warning' | 'error';
+}
+
+/** One verified cell set and its exact membership count. */
+export interface OpenFOAMEngineeringMeshSet {
+    readonly id: string;
+    readonly label: string;
+    readonly count: number;
+    readonly source: 'checker' | 'gmsh-zone';
+}
+
+/** Verified checker membership, or why the finding has no membership. */
+export interface OpenFOAMEngineeringMeshMembership {
+    readonly state: 'verified' | 'unavailable';
+    readonly set?: OpenFOAMEngineeringMeshSet;
+    readonly reason?: string;
+}
+
+/** Captured mesh finding evidence for one build and region. */
+export interface OpenFOAMMeshEngineeringEvidenceEntry {
+    readonly version: typeof OPENFOAM_ENGINEERING_EVIDENCE_VERSION;
+    readonly kind: 'mesh';
+    readonly id: string;
+    readonly project: string;
+    /** Stable build identity used for stale checks. */
+    readonly revision: string;
+    readonly buildId: string;
+    readonly inputRevision: string;
+    readonly regionId: string;
+    readonly regionLabel: string;
+    readonly meshFingerprint: string;
+    readonly artifactBytes?: number;
+    readonly checkStatus?: (typeof MESH_CHECK_STATUSES)[number];
+    readonly association: 'cell';
+    readonly finding: OpenFOAMEngineeringMeshFinding;
+    readonly membership: OpenFOAMEngineeringMeshMembership;
+    /** Portable owned log reference; never an operator path. */
+    readonly logReference?: string;
+    readonly logLine?: number;
+    /** Internal navigation target; omitted from capability payloads. */
+    readonly logFile?: string;
+    /** Internal navigation target; omitted from capability payloads. */
+    readonly meshArtifact?: string;
+    readonly createdAt: number;
+    readonly truncated: boolean;
+}
+
+/** One bounded review of an exact write or interval. */
+export type OpenFOAMEngineeringThermalAudit =
+    | { readonly mode: 'write'; readonly write: OpenFOAMExactWrite }
+    | { readonly mode: 'interval'; readonly from: OpenFOAMExactWrite; readonly to: OpenFOAMExactWrite; readonly durationS: number };
+
+/** Bounded thermal scope copied from the evaluator. */
+export interface OpenFOAMEngineeringThermalScope {
+    readonly kind: 'whole-case' | 'region';
+    readonly region?: string;
+    readonly regions: readonly string[];
+}
+
+/** One thermal term with its state, units, method, coverage, and gaps. */
+export interface OpenFOAMEngineeringThermalTerm {
+    readonly id: string;
+    readonly label: string;
+    readonly kind: (typeof THERMAL_TERM_KINDS)[number];
+    readonly region?: string;
+    readonly patch?: string;
+    readonly pairId?: string;
+    readonly state: (typeof THERMAL_TERM_STATES)[number];
+    readonly value?: number;
+    readonly unit: 'J' | 'W';
+    readonly quantity: 'energy' | 'heatRate';
+    readonly method: string;
+    readonly source: string;
+    readonly counted: boolean;
+    readonly coveredFraction?: number;
+    readonly sampleCount?: number;
+    readonly largestSpacingS?: number;
+    readonly zeroBasis?: string;
+    readonly gapIds: readonly string[];
+    readonly detail?: string;
+}
+
+/** One named thermal coverage gap. */
+export interface OpenFOAMEngineeringThermalGap {
+    readonly id: string;
+    readonly label: string;
+    readonly detail: string;
+    readonly blocksResidual: boolean;
+}
+
+/** Recorded thermal verdict and its evaluated tolerance. */
+export interface OpenFOAMEngineeringThermalVerdict {
+    readonly state: (typeof THERMAL_VERDICTS)[number];
+    readonly detail: string;
+    readonly unit: 'J' | 'W';
+    readonly residual?: number;
+    readonly tolerance?: number;
+    readonly reference?: number;
+}
+
+/** Captured thermal term or gap evidence for one attempt revision. */
+export interface OpenFOAMThermalEngineeringEvidenceEntry {
+    readonly version: typeof OPENFOAM_ENGINEERING_EVIDENCE_VERSION;
+    readonly kind: 'thermal';
+    readonly id: string;
+    readonly project: string;
+    /** Attempt revision fingerprint used for stale checks. */
+    readonly revision: string;
+    readonly runId: string;
+    readonly attemptName?: string;
+    readonly attemptStatus?: string;
+    readonly audit: OpenFOAMEngineeringThermalAudit;
+    readonly scope: OpenFOAMEngineeringThermalScope;
+    readonly method: string;
+    readonly cadence?: { readonly maxStepS?: number; readonly basis: string };
+    readonly selection:
+        | { readonly kind: 'term'; readonly term: OpenFOAMEngineeringThermalTerm }
+        | { readonly kind: 'gap'; readonly gap: OpenFOAMEngineeringThermalGap };
+    readonly verdict: OpenFOAMEngineeringThermalVerdict;
+    readonly source?: string;
+    readonly createdAt: number;
+    readonly truncated: boolean;
+}
+
+/** Any captured engineering evidence entry. */
+export type OpenFOAMEngineeringEvidenceEntry = OpenFOAMMeshEngineeringEvidenceEntry | OpenFOAMThermalEngineeringEvidenceEntry;
+
 /** Any captured evidence entry. */
-export type OpenFOAMCapturedEvidence = OpenFOAMReviewEvidenceEntry | OpenFOAMStudyEvidenceEntry | OpenFOAMViewRecipeEntry;
+export type OpenFOAMCapturedEvidence =
+    OpenFOAMReviewEvidenceEntry | OpenFOAMStudyEvidenceEntry | OpenFOAMViewRecipeEntry | OpenFOAMEngineeringEvidenceEntry;
+
+/** Input accepted by {@link OpenFOAMEvidenceContext.captureMeshEngineering}. */
+export interface OpenFOAMMeshEngineeringEvidenceInput {
+    readonly buildId: string;
+    readonly inputRevision: string;
+    readonly regionId: string;
+    readonly regionLabel?: string;
+    readonly meshFingerprint: string;
+    readonly meshArtifact?: string;
+    readonly artifactBytes?: number;
+    readonly checkStatus?: (typeof MESH_CHECK_STATUSES)[number];
+    readonly finding: {
+        readonly id?: string;
+        readonly code: string;
+        readonly message: string;
+        readonly severity?: 'info' | 'warning' | 'error';
+    };
+    readonly association?: 'cell';
+    readonly setId?: string;
+    readonly set?: OpenFOAMEngineeringMeshSet;
+    readonly membershipUnavailableReason?: string;
+    readonly logFile?: string;
+    readonly logReference?: string;
+    readonly logLine?: number;
+}
+
+/** Input accepted by {@link OpenFOAMEvidenceContext.captureThermalEngineering}. */
+export interface OpenFOAMThermalEngineeringEvidenceInput {
+    readonly runId: string;
+    readonly attemptName?: string;
+    readonly attemptStatus?: string;
+    readonly audit:
+        | { readonly mode: 'write'; readonly write: OpenFOAMExactWrite }
+        | { readonly mode: 'interval'; readonly from: OpenFOAMExactWrite; readonly to: OpenFOAMExactWrite };
+    readonly scope: { readonly kind: 'whole-case' | 'region'; readonly region?: string; readonly regions: readonly string[] };
+    readonly method: string;
+    readonly cadence?: { readonly maxStepS?: number; readonly basis: string };
+    readonly selection:
+        | { readonly kind: 'term'; readonly term: OpenFOAMEngineeringThermalTerm }
+        | { readonly kind: 'gap'; readonly gap: OpenFOAMEngineeringThermalGap };
+    readonly verdict: {
+        readonly state: (typeof THERMAL_VERDICTS)[number];
+        readonly detail: string;
+        readonly unit?: 'J' | 'W';
+        readonly residual?: number;
+        readonly tolerance?: number;
+        readonly reference?: number;
+    };
+    readonly source?: string;
+}
 
 /** Bounded text plus whether it was shortened. */
 interface FitText {
@@ -1101,6 +1302,193 @@ function viewInventory(value: unknown): { inventory: OpenFOAMViewInventory; trun
     };
 }
 
+/** Seconds represented by one exact write. */
+function engineeringWriteSeconds(write: OpenFOAMExactWrite): number {
+    return write.unit === 'h' ? write.value * 3600 : write.value;
+}
+
+/** Sanitize one thermal audit; intervals stay positive and unit-consistent. */
+function engineeringAudit(value: unknown): OpenFOAMEngineeringThermalAudit | undefined {
+    const input = record(value);
+    if (input.mode === 'write') {
+        const write = exactWrite(input.write);
+        return write === undefined ? undefined : { mode: 'write', write };
+    }
+    if (input.mode === 'interval') {
+        const from = exactWrite(input.from);
+        const to = exactWrite(input.to);
+        if (from === undefined || to === undefined || from.unit !== to.unit) {
+            return undefined;
+        }
+        const durationS = engineeringWriteSeconds(to) - engineeringWriteSeconds(from);
+        if (!(durationS > 0)) {
+            return undefined;
+        }
+        return { mode: 'interval', from, to, durationS };
+    }
+    return undefined;
+}
+
+/** Sanitize one thermal scope and its bounded region list. */
+function engineeringScope(value: unknown): { scope: OpenFOAMEngineeringThermalScope; truncated: boolean } | undefined {
+    const input = record(value);
+    const kind = input.kind === 'region' ? 'region' : input.kind === 'whole-case' ? 'whole-case' : undefined;
+    if (kind === undefined || !Array.isArray(input.regions)) {
+        return undefined;
+    }
+    const seen = new Set<string>();
+    const regions: string[] = [];
+    let truncated = false;
+    for (const rawRegion of input.regions) {
+        const region = fitKey(rawRegion, 128);
+        if (region === undefined || seen.has(region)) {
+            truncated = true;
+            continue;
+        }
+        if (regions.length >= 8) {
+            truncated = true;
+            break;
+        }
+        seen.add(region);
+        regions.push(region);
+    }
+    if (regions.length === 0) {
+        return undefined;
+    }
+    const region = kind === 'region' ? fitKey(input.region, 128) : undefined;
+    if (kind === 'region' && (region === undefined || !seen.has(region))) {
+        return undefined;
+    }
+    return {
+        scope: { kind, ...(region === undefined ? {} : { region }), regions: Object.freeze(regions) },
+        truncated
+    };
+}
+
+/** Sanitize one thermal term, keeping evaluator-owned states and units. */
+function engineeringTerm(value: unknown): { term?: OpenFOAMEngineeringThermalTerm; truncated: boolean } {
+    const input = record(value);
+    const id = fitKey(input.id, 160);
+    const label = fitKey(input.label, 160);
+    const kind = THERMAL_TERM_KINDS.find((candidate) => candidate === input.kind);
+    const state = THERMAL_TERM_STATES.find((candidate) => candidate === input.state);
+    const unit = input.unit === 'J' ? 'J' : input.unit === 'W' ? 'W' : undefined;
+    const quantity = input.quantity === 'energy' ? 'energy' : input.quantity === 'heatRate' ? 'heatRate' : undefined;
+    const method = fitKey(input.method, 160);
+    const source = fitText(input.source, OPENFOAM_EVIDENCE_MAX_TEXT);
+    if (
+        id === undefined ||
+        label === undefined ||
+        kind === undefined ||
+        state === undefined ||
+        unit === undefined ||
+        quantity === undefined ||
+        method === undefined ||
+        source.value === undefined
+    ) {
+        return { truncated: false };
+    }
+    const value2 = finiteNumber(input.value);
+    const region = fitKey(input.region, 128);
+    const patch = fitKey(input.patch, 128);
+    const pairId = fitKey(input.pairId, 128);
+    const coveredFraction = finiteNumber(input.coveredFraction);
+    const sampleCount = finiteNumber(input.sampleCount);
+    const largestSpacingS = finiteNumber(input.largestSpacingS);
+    const zeroBasis = fitKey(input.zeroBasis, 256);
+    const detail = fitText(input.detail, OPENFOAM_EVIDENCE_MAX_TEXT);
+    const gapIds: string[] = [];
+    let truncated = source.truncated || detail.truncated;
+    for (const rawGapId of Array.isArray(input.gapIds) ? input.gapIds : []) {
+        const gapId = fitKey(rawGapId, 160);
+        if (gapId === undefined) {
+            truncated = true;
+            continue;
+        }
+        if (gapIds.length >= 8) {
+            truncated = true;
+            break;
+        }
+        gapIds.push(gapId);
+    }
+    return {
+        term: Object.freeze({
+            id,
+            label,
+            kind,
+            ...(region === undefined ? {} : { region }),
+            ...(patch === undefined ? {} : { patch }),
+            ...(pairId === undefined ? {} : { pairId }),
+            state,
+            ...(value2 === undefined ? {} : { value: value2 }),
+            unit,
+            quantity,
+            method,
+            source: source.value,
+            counted: input.counted !== false,
+            ...(coveredFraction !== undefined && coveredFraction >= 0 && coveredFraction <= 1 ? { coveredFraction } : {}),
+            ...(sampleCount !== undefined && sampleCount >= 0 ? { sampleCount: Math.floor(sampleCount) } : {}),
+            ...(largestSpacingS !== undefined && largestSpacingS >= 0 ? { largestSpacingS } : {}),
+            ...(zeroBasis === undefined ? {} : { zeroBasis }),
+            gapIds: Object.freeze(gapIds),
+            ...(detail.value === undefined ? {} : { detail: detail.value })
+        }),
+        truncated
+    };
+}
+
+/** Sanitize one named thermal gap. */
+function engineeringGap(value: unknown): { gap?: OpenFOAMEngineeringThermalGap; truncated: boolean } {
+    const input = record(value);
+    const id = fitKey(input.id, 160);
+    const label = fitKey(input.label, 160);
+    const detail = fitText(input.detail, OPENFOAM_EVIDENCE_MAX_TEXT);
+    if (id === undefined || label === undefined || detail.value === undefined) {
+        return { truncated: false };
+    }
+    return {
+        gap: Object.freeze({ id, label, detail: detail.value, blocksResidual: input.blocksResidual !== false }),
+        truncated: detail.truncated
+    };
+}
+
+/** Sanitize the recorded thermal verdict. */
+function engineeringVerdict(value: unknown, fallbackUnit: 'J' | 'W'): { verdict?: OpenFOAMEngineeringThermalVerdict; truncated: boolean } {
+    const input = record(value);
+    const state = THERMAL_VERDICTS.find((candidate) => candidate === input.state);
+    const detail = fitText(input.detail, OPENFOAM_EVIDENCE_MAX_TEXT);
+    if (state === undefined || detail.value === undefined) {
+        return { truncated: false };
+    }
+    const unit = input.unit === 'J' ? 'J' : input.unit === 'W' ? 'W' : fallbackUnit;
+    const residual = finiteNumber(input.residual);
+    const tolerance = finiteNumber(input.tolerance);
+    const reference = finiteNumber(input.reference);
+    return {
+        verdict: Object.freeze({
+            state,
+            detail: detail.value,
+            unit,
+            ...(residual === undefined ? {} : { residual }),
+            ...(tolerance === undefined ? {} : { tolerance }),
+            ...(reference === undefined ? {} : { reference })
+        }),
+        truncated: detail.truncated
+    };
+}
+
+/** Portable basename for an owned log path. */
+function portableLogReference(logFile: string | undefined): string | undefined {
+    if (logFile === undefined) {
+        return undefined;
+    }
+    const base = logFile
+        .split(/[\\/]/)
+        .filter((segment) => segment.length > 0)
+        .at(-1);
+    return base === undefined ? undefined : fitKey(base, 256);
+}
+
 /**
  * Stable identity for one project scope.
  *
@@ -1174,7 +1562,8 @@ export function openFOAMStudyRevision(
 }
 
 /**
- * Bounded evidence store for review, study, and saved-view proposals.
+ * Bounded evidence store for review, study, saved-view, and engineering
+ * evidence.
  *
  * The store is pure: it has no Theia dependencies, performs no I/O, and never
  * invokes a capability, viewer, or solver. Capture sanitizes and copies its
@@ -1186,6 +1575,192 @@ export class OpenFOAMEvidenceContext {
     private readonly reviews = new Map<string, OpenFOAMReviewEvidenceEntry>();
     private readonly studies = new Map<string, OpenFOAMStudyEvidenceEntry>();
     private readonly views = new Map<string, OpenFOAMViewRecipeEntry>();
+    private readonly engineering = new Map<string, OpenFOAMEngineeringEvidenceEntry>();
+
+    /** Capture a mesh finding scoped to one build, region, and project. */
+    captureMeshEngineering(project: string, revision: string, input: OpenFOAMMeshEngineeringEvidenceInput): string | undefined {
+        if (input === undefined || input === null) {
+            return undefined;
+        }
+        const projectKey = fitKey(project, 1024);
+        const buildRevision = fitKey(revision, 128);
+        const buildId = fitKey(input.buildId, 200);
+        const inputRevision = fitKey(input.inputRevision, 200);
+        const regionId = fitKey(input.regionId, 200);
+        const meshFingerprint = fitKey(input.meshFingerprint, 200);
+        if (
+            projectKey === undefined ||
+            buildRevision === undefined ||
+            buildId === undefined ||
+            inputRevision === undefined ||
+            regionId === undefined ||
+            meshFingerprint === undefined
+        ) {
+            return undefined;
+        }
+        const finding = record(input.finding);
+        const code = fitKey(finding.code, 200);
+        const message = fitText(finding.message, OPENFOAM_EVIDENCE_MAX_TEXT);
+        if (code === undefined || message.value === undefined) {
+            return undefined;
+        }
+        if (input.association !== undefined && input.association !== 'cell') {
+            return undefined;
+        }
+        const severity = ['info', 'warning', 'error'].find((candidate) => candidate === finding.severity) as
+            'info' | 'warning' | 'error' | undefined;
+        const findingId = fitKey(finding.id, 128) ?? 'mesh-finding-1';
+        const regionLabel = fitKey(input.regionLabel, 200) ?? regionId;
+        const checkStatus = MESH_CHECK_STATUSES.find((candidate) => candidate === input.checkStatus);
+        const artifactBytes = finiteNumber(input.artifactBytes);
+        let truncated = message.truncated;
+        let membership: OpenFOAMEngineeringMeshMembership;
+        const setId = fitKey(input.setId, 200);
+        const set = input.set === undefined ? undefined : record(input.set);
+        const setCount = set === undefined ? undefined : finiteNumber(set.count);
+        const setSource = set?.source === 'checker' ? 'checker' : set?.source === 'gmsh-zone' ? 'gmsh-zone' : undefined;
+        const setLabel = set === undefined ? undefined : fitKey(set.label, 160);
+        if (
+            setId !== undefined &&
+            setLabel !== undefined &&
+            setCount !== undefined &&
+            Number.isInteger(setCount) &&
+            setCount >= 0 &&
+            setSource !== undefined &&
+            (set === undefined || set.id === undefined || set.id === setId)
+        ) {
+            membership = Object.freeze({
+                state: 'verified',
+                set: Object.freeze({ id: setId, label: setLabel, count: setCount, source: setSource })
+            });
+        } else {
+            membership = Object.freeze({
+                state: 'unavailable',
+                reason:
+                    fitKey(input.membershipUnavailableReason, OPENFOAM_EVIDENCE_MAX_TEXT) ??
+                    'No verified cell membership is recorded for this finding.'
+            });
+            if (input.set !== undefined || input.setId !== undefined) {
+                truncated = true;
+            }
+        }
+        const logFile = fitKey(input.logFile, 1024);
+        const explicitReference = fitKey(input.logReference, 256);
+        const fallbackReference = portableLogReference(logFile);
+        const logReference =
+            explicitReference !== undefined && isRelativeEvidencePath(explicitReference)
+                ? explicitReference
+                : fallbackReference !== undefined && isRelativeEvidencePath(fallbackReference)
+                  ? fallbackReference
+                  : undefined;
+        const logLine = finiteNumber(input.logLine);
+        const id = `openfoam-engineering-${globalThis.crypto.randomUUID()}`;
+        const entry: OpenFOAMMeshEngineeringEvidenceEntry = Object.freeze({
+            version: OPENFOAM_ENGINEERING_EVIDENCE_VERSION,
+            kind: 'mesh',
+            id,
+            project: projectKey,
+            revision: buildRevision,
+            buildId,
+            inputRevision,
+            regionId,
+            regionLabel,
+            meshFingerprint,
+            ...(artifactBytes !== undefined && artifactBytes >= 0 ? { artifactBytes: Math.floor(artifactBytes) } : {}),
+            ...(checkStatus === undefined ? {} : { checkStatus }),
+            association: 'cell',
+            finding: Object.freeze({
+                id: findingId,
+                code,
+                message: message.value,
+                ...(severity === undefined ? {} : { severity })
+            }),
+            membership,
+            ...(logReference === undefined ? {} : { logReference }),
+            ...(logLine !== undefined && logLine > 0 ? { logLine: Math.floor(logLine) } : {}),
+            ...(logFile === undefined ? {} : { logFile }),
+            ...(input.meshArtifact === undefined ? {} : { meshArtifact: fitKey(input.meshArtifact, 1024) }),
+            createdAt: this.now(),
+            truncated
+        });
+        this.insert(this.engineering, entry);
+        return id;
+    }
+
+    /** Capture a thermal term or gap scoped to one attempt revision. */
+    captureThermalEngineering(project: string, revision: string, input: OpenFOAMThermalEngineeringEvidenceInput): string | undefined {
+        if (input === undefined || input === null) {
+            return undefined;
+        }
+        const projectKey = fitKey(project, 1024);
+        const attemptRevision = fitKey(revision, 128);
+        const runId = fitKey(input.runId, 100);
+        const method = fitKey(input.method, 160);
+        if (projectKey === undefined || attemptRevision === undefined || runId === undefined || method === undefined) {
+            return undefined;
+        }
+        const audit = engineeringAudit(input.audit);
+        const scope = engineeringScope(input.scope);
+        if (audit === undefined || scope === undefined) {
+            return undefined;
+        }
+        let truncated = scope.truncated;
+        const selectedTerm =
+            input.selection?.kind === 'term' && input.selection.term !== undefined ? engineeringTerm(input.selection.term) : undefined;
+        const selectedGap =
+            input.selection?.kind === 'gap' && input.selection.gap !== undefined ? engineeringGap(input.selection.gap) : undefined;
+        if (
+            (selectedTerm?.term === undefined && selectedGap?.gap === undefined) ||
+            (selectedTerm !== undefined && selectedGap !== undefined)
+        ) {
+            return undefined;
+        }
+        truncated = truncated || (selectedTerm?.truncated ?? selectedGap?.truncated ?? false);
+        const fallbackUnit = selectedTerm?.term?.unit ?? 'J';
+        const verdict = engineeringVerdict(input.verdict, fallbackUnit);
+        if (verdict.verdict === undefined) {
+            return undefined;
+        }
+        truncated = truncated || verdict.truncated;
+        let cadence: OpenFOAMThermalEngineeringEvidenceEntry['cadence'];
+        if (input.cadence !== undefined) {
+            const basis = fitKey(input.cadence.basis, 256);
+            const maxStepS = finiteNumber(input.cadence.maxStepS);
+            cadence = {
+                ...(maxStepS !== undefined && maxStepS > 0 ? { maxStepS } : {}),
+                basis: basis ?? ''
+            };
+        }
+        const attemptName = fitKey(input.attemptName, 160);
+        const attemptStatus = fitKey(input.attemptStatus, 64);
+        const source = fitText(input.source, OPENFOAM_EVIDENCE_MAX_TEXT);
+        truncated = truncated || source.truncated;
+        const id = `openfoam-engineering-${globalThis.crypto.randomUUID()}`;
+        const entry: OpenFOAMThermalEngineeringEvidenceEntry = Object.freeze({
+            version: OPENFOAM_ENGINEERING_EVIDENCE_VERSION,
+            kind: 'thermal',
+            id,
+            project: projectKey,
+            revision: attemptRevision,
+            runId,
+            ...(attemptName === undefined ? {} : { attemptName }),
+            ...(attemptStatus === undefined ? {} : { attemptStatus }),
+            audit,
+            scope: scope.scope,
+            method,
+            ...(cadence === undefined ? {} : { cadence }),
+            selection:
+                selectedTerm?.term !== undefined
+                    ? Object.freeze({ kind: 'term' as const, term: selectedTerm.term })
+                    : Object.freeze({ kind: 'gap' as const, gap: selectedGap!.gap! }),
+            verdict: verdict.verdict,
+            ...(source.value === undefined ? {} : { source: source.value }),
+            createdAt: this.now(),
+            truncated
+        });
+        this.insert(this.engineering, entry);
+        return id;
+    }
 
     /** Capture bounded review evidence for one project revision. */
     captureReview(project: string, revision: string, input: OpenFOAMReviewEvidenceInput): string | undefined {
@@ -1424,11 +1999,17 @@ export class OpenFOAMEvidenceContext {
         return this.lookup(this.views, id, project, revision);
     }
 
+    /** Read engineering evidence for the same project and optional revision. */
+    readEngineering(id: string, project: string, revision?: string): OpenFOAMEngineeringEvidenceEntry | undefined {
+        return this.lookup(this.engineering, id, project, revision);
+    }
+
     /** Drop every captured entry; used on project switch and session reset. */
     clear(): void {
         this.reviews.clear();
         this.studies.clear();
         this.views.clear();
+        this.engineering.clear();
     }
 
     /** Current time; overridden by tests for deterministic expiry. */
@@ -1473,7 +2054,7 @@ export class OpenFOAMEvidenceContext {
 
     private prune(): void {
         const now = this.now();
-        for (const map of [this.reviews, this.studies, this.views] as const) {
+        for (const map of [this.reviews, this.studies, this.views, this.engineering] as const) {
             for (const [id, entry] of map) {
                 if (now - entry.createdAt >= OPENFOAM_EVIDENCE_TTL_MS) {
                     map.delete(id);

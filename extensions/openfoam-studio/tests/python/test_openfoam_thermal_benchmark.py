@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 from pathlib import Path
@@ -37,15 +38,23 @@ import pytest
 from openfoam_thermal_benchmark import (
     INTERFACE_PAIR_ID,
     THERMAL_BENCHMARK_SPEC,
+    TRANSIENT_SLAB_SPEC,
     _generic_patch_role,
     _heat_rows_at,
     _property_constants,
     _reference_values,
     _scalar_at,
+    _scalar_history,
+    _series_coverage,
+    _series_from_history,
+    _slab_cell_average,
     benchmark_spec,
     build_thermal_benchmark_case,
+    build_transient_slab_case,
     measure_heat_budget,
     measure_thermal_benchmark,
+    measure_transient_slab,
+    transient_slab_reference,
 )
 
 FIXTURE = (
@@ -53,6 +62,12 @@ FIXTURE = (
     / "fixtures"
     / "thermal-conduction"
     / "two-layer-steady.json"
+)
+SLAB_EVIDENCE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "thermal-conduction"
+    / "transient-slab-v2606.json"
 )
 
 
@@ -206,3 +221,173 @@ def test_real_two_layer_case_reaches_the_analytic_steady_state(tmp_path):
         "density",
         "heatCapacity",
     }
+
+
+def _trapezoid(samples):
+    return sum(
+        0.5 * (left["valueW"] + right["valueW"]) * (right["timeS"] - left["timeS"])
+        for left, right in zip(samples, samples[1:], strict=False)
+    )
+
+
+def test_transient_slab_reference_matches_the_frozen_targets():
+    reference = transient_slab_reference()
+    assert reference["diffusivity"] == pytest.approx(2e-6)
+    assert reference["decayRate"] == pytest.approx(0.049348022005446794)
+    assert reference["initialExcessEnergyJ"] == pytest.approx(5092.958178940651)
+    assert reference["exactEnergyChangeJ"] == pytest.approx(-2401.77232, abs=1e-5)
+    assert reference["trapezoidEndRateEnergyJ"] == pytest.approx(-2401.89417, abs=1e-5)
+    assert reference["startEndRateW"] == pytest.approx(-76.7174444, abs=1e-6)
+    assert reference["endEndRateW"] == pytest.approx(-17.4560878, abs=1e-6)
+    assert TRANSIENT_SLAB_SPEC["length"] == 0.02
+    assert TRANSIENT_SLAB_SPEC["crossSection"] == 0.01
+    assert TRANSIENT_SLAB_SPEC["cells"] == 20
+    assert TRANSIENT_SLAB_SPEC["deltaT"] == 0.015625
+    assert TRANSIENT_SLAB_SPEC["writeInterval"] == 0.5
+
+
+def test_slab_cell_average_uses_the_analytic_cell_integral():
+    spec = dict(TRANSIENT_SLAB_SPEC)
+    mean = _slab_cell_average(0.0, spec["length"], 12.0, spec)
+    expected = spec["baseTemperature"] + (
+        2 * spec["amplitude"] * math.exp(-transient_slab_reference()["decayRate"] * 12.0) / math.pi
+    )
+    assert mean == pytest.approx(expected)
+
+
+def test_series_history_deduplicates_identical_restarts_and_flags_conflicts():
+    rows = [
+        {"time": 10, "watts": 1.0, "source": "first"},
+        {"time": 10, "watts": 1.0, "source": "restart"},
+        {"time": 20, "watts": 2.0, "source": "first"},
+        {"time": 20, "watts": 3.0, "source": "conflict"},
+    ]
+    samples, conflicts = _series_from_history(rows, "watts", 10, 20)
+    assert samples == [{"timeS": 10.0, "valueW": 1.0}, {"timeS": 20.0, "valueW": 2.0}]
+    assert conflicts == [20.0]
+
+
+def test_scalar_history_and_coverage_report_endpoints_and_largest_spacing(tmp_path):
+    case = tmp_path / "case"
+    report = case / "postProcessing/slab/nukeHeatSource/0/volFieldValue.dat"
+    report.parent.mkdir(parents=True)
+    report.write_text("# Time volIntegrate(qDot)\n10 100\n10 100\n20 50\n40 25\n")
+    samples, conflicts = _scalar_history(case, report.parent.parent, "volFieldValue.dat", 10, 40)
+    assert conflicts == []
+    assert [entry["value"] for entry in samples] == [100.0, 50.0, 25.0]
+    coverage = _series_coverage(
+        [{"timeS": entry["time"], "valueW": entry["value"]} for entry in samples], 10, 40
+    )
+    assert coverage["sampleCount"] == 3
+    assert coverage["largestSpacingS"] == 20
+    assert coverage["coveredFraction"] == pytest.approx(1.0)
+    assert coverage["hasFromEndpoint"] is True
+    assert coverage["hasToEndpoint"] is True
+
+
+def test_committed_transient_slab_evidence_is_frozen_and_consistent():
+    evidence = json.loads(SLAB_EVIDENCE.read_text(encoding="utf-8"))
+    fixture = evidence["fixture"]
+    assert fixture["solver"] == "chtMultiRegionFoam"
+    assert fixture["openfoamVersion"] == "v2606"
+    assert fixture["mesh"]["throughThicknessCells"] == 20
+    assert fixture["time"]["deltaT"] == 0.015625
+    assert fixture["time"]["writeIntervalS"] == 0.5
+    assert fixture["time"]["endTimeS"] == 40.0
+    assert fixture["tolerances"]["profileTemperatureK"] == 0.05
+    reference = evidence["reference"]
+    assert reference["decayRate"] == pytest.approx(transient_slab_reference()["decayRate"])
+    assert reference["exactEnergyChangeJ"] == pytest.approx(-2401.77232, abs=1e-5)
+    observed = evidence["observed"]
+    assert observed["residualJ"] == pytest.approx(
+        observed["boundaryEnergyJ"] - observed["energyDeltaJ"]
+    )
+    assert abs(observed["residualJ"]) <= observed["residualToleranceJ"]
+    assert observed["maxProfileAbsoluteErrorK"] <= fixture["tolerances"]["profileTemperatureK"]
+    assert evidence["verdict"] == "passed"
+    series = evidence["measurement"]["thermalSeries"]
+    kinds = [term["kind"] for term in series["terms"]]
+    assert kinds.count("external-boundary") == 2
+    assert "volumetric-source" in kinds
+    assert all(term["unit"] == "W" for term in series["terms"])
+    source = next(term for term in series["terms"] if term["kind"] == "volumetric-source")
+    assert source["zeroBasis"]
+    assert series["from"]["unit"] == "s"
+    assert series["to"]["unit"] == "s"
+    assert series["inventories"][0]["from"]["write"]["unit"] == "s"
+    assert series["inventories"][0]["intervalS"] == pytest.approx(30.0)
+
+
+@pytest.mark.skipif(
+    os.environ.get("NUKE_E2E_OPENFOAM_THERMAL") != "1"
+    or shutil.which("chtMultiRegionFoam") is None,
+    reason="Requires a real OpenFOAM v2606 with chtMultiRegionFoam.",
+)
+def test_real_transient_slab_matches_the_frozen_qualification(tmp_path):
+    from openfoam_custom import _command
+
+    case = tmp_path / "case"
+    built = build_transient_slab_case(case)
+    assert built["solver"] == "chtMultiRegionFoam"
+    assert built["region"] == "slab"
+    _command(case, "chtMultiRegionFoam")
+    measurement = measure_transient_slab(case)
+    assert measurement["success"] is True
+    evidence = json.loads(SLAB_EVIDENCE.read_text(encoding="utf-8"))
+    series = measurement["thermalSeries"]
+    boundary = sum(
+        _trapezoid(term["samples"])
+        for term in series["terms"]
+        if term["kind"] == "external-boundary"
+    )
+    delta = series["inventories"][0]["to"]["energyJ"] - series["inventories"][0]["from"]["energyJ"]
+    residual = boundary - delta
+    tolerance = max(5.0, 0.005 * abs(delta))
+    assert abs(residual) <= tolerance
+    assert residual == pytest.approx(evidence["observed"]["residualJ"], abs=1e-6)
+    assert delta == pytest.approx(evidence["observed"]["energyDeltaJ"], abs=1e-6)
+    ends = {entry["end"]: entry for entry in measurement["transientSlab"]["endRates"]}
+    assert ends["x0"]["samples"][0]["valueW"] < 0
+    assert ends["xL"]["samples"][0]["valueW"] < 0
+    assert ends["x0"]["coverage"]["sampleCount"] == 61
+    assert ends["x0"]["coverage"]["largestSpacingS"] == 0.5
+    thickness = TRANSIENT_SLAB_SPEC["length"] / TRANSIENT_SLAB_SPEC["cells"]
+    max_error = 0.0
+    for profile in measurement["transientSlab"]["profiles"]:
+        for index, value in enumerate(profile["temperaturesK"]):
+            expected = _slab_cell_average(
+                index * thickness, (index + 1) * thickness, profile["timeS"], TRANSIENT_SLAB_SPEC
+            )
+            max_error = max(max_error, abs(value - expected))
+    assert max_error <= TRANSIENT_SLAB_SPEC["profileToleranceK"]
+    assert max_error == pytest.approx(evidence["observed"]["maxProfileAbsoluteErrorK"], abs=1e-6)
+    source = next(term for term in series["terms"] if term["kind"] == "volumetric-source")
+    assert source["zeroBasis"]
+    generic = measure_heat_budget(
+        case,
+        {
+            "timeId": "40",
+            "fromTimeId": "10",
+            "region": "slab",
+            "includeHeatSeries": True,
+            "maxIntegrationStepS": 0.5,
+            "integrationCadenceBasis": "wallHeatFlux writeTime reports every 0.5 s",
+        },
+    )
+    assert generic["success"] is True
+    generic_series = generic["thermalSeries"]
+    assert generic_series["from"]["id"] == "10"
+    assert generic_series["to"]["id"] == "40"
+    terms = {term["id"]: term for term in generic_series["terms"]}
+    assert "boundary:slab:x0" in terms
+    assert "boundary:slab:xL" in terms
+    assert terms["boundary:slab:x0"]["coverage"]["hasFromEndpoint"] is True
+    assert terms["boundary:slab:x0"]["coverage"]["hasToEndpoint"] is True
+    assert terms["boundary:slab:x0"]["coverage"]["sampleCount"] == 61
+    assert terms["source:slab"]["zeroBasis"]
+    assert generic_series["cadence"]["maxStepS"] == 0.5
+    assert generic["thermalBudget"]["inventories"][0]["intervalS"] == pytest.approx(30.0)
+    legacy = measure_heat_budget(case, {"timeId": "40", "fromTimeId": "10", "region": "slab"})
+    assert "thermalSeries" not in legacy
+    with pytest.raises(ValueError, match="two distinct exact written times"):
+        measure_heat_budget(case, {"timeId": "40", "includeHeatSeries": True})

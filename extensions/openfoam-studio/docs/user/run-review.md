@@ -31,6 +31,7 @@ The concrete message comes first. The stable code, source, suggestion, and one b
 - A case path focuses the matching Case field.
 - A named patch selects the patch row or boundary preview.
 - A log line opens the owned `checkMesh` or solver log at the one-based line that reported the failure.
+- A mesh-quality finding with verified checker membership opens the inspector at that build and region and selects the named checker cell set. Without verified membership the finding keeps its log link and states that cell selection is unavailable.
 - An owned mesh or field artifact opens it in the existing viewer.
 
 The primary action uses the same surfaces as the rest of Studio: **Choose Python environment**, **Review OpenFOAM source**, **Edit remote profile**, **Test connection**, **Check again**, **Open log**, or the ordinary Run action. Passing details stay collapsed; only blocked runs move their findings above the Run button.

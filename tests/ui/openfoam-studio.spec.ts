@@ -1268,6 +1268,19 @@ test('runs the thermal conduction fixture and evaluates its analytic profile and
         await budget.getByRole('button', { name: 'Evaluate heat budget' }).click();
         await expect(budget).toContainText('Instantaneous read at write 400', { timeout: 60_000 });
         await expect(budget).toContainText('Balanced');
+
+        const energy = section(page, 'Integrated energy budget');
+        await expect(energy).toBeVisible();
+        await energy.getByRole('button', { name: 'Evaluate integrated budget' }).click();
+        await expect(energy).toContainText(/Complete and balanced|Incomplete coverage|Outside tolerance/, { timeout: 90_000 });
+        // Changing the cadence invalidates the retained result; the next evaluation is explicit.
+        await energy.getByLabel('Maximum integration step in seconds').fill('1');
+        await expect(energy.locator('.openfoam-thermal-evaluation')).toHaveCount(0);
+        await energy.getByRole('button', { name: 'Evaluate integrated budget' }).click();
+        await expect(energy).toContainText(/Complete and balanced|Incomplete coverage|Outside tolerance/, { timeout: 90_000 });
+        await energy.locator('tbody tr').first().getByRole('button', { name: 'Select', exact: true }).click();
+        await expect(energy.locator('[data-openfoam-engineering-evidence="thermal"]')).toContainText('Explain with AI');
+        await expect(energy.getByRole('button', { name: 'Open evidence', exact: true })).toBeVisible();
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

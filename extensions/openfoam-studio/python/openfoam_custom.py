@@ -42,13 +42,19 @@ from openfoam_boundaries import boundary_preview, mesh_revision
 from openfoam_cht import SOLVER as CHT_SOLVER
 from openfoam_cht import build_cht_case
 from openfoam_mesh_inspection import (
+    CELL_ID_ARRAY,
     MAX_ARTIFACT_BYTES,
+    check_status_from_log,
+    check_status_from_report,
     count_artifact_selection,
+    expected_checker_masks,
     input_revision,
-    inspect_artifact,
+    inspect_mesh_artifacts,
     mesh_fingerprint,
+    read_check_report,
     read_evidence,
-    unavailable_evidence,
+    region_artifact_name,
+    write_cell_id_field,
     write_evidence,
 )
 from openfoam_thermal import SOLVER as HEATED_SOLVER
@@ -493,7 +499,11 @@ def build_custom_case(
     case.mkdir(parents=True, exist_ok=True)
     if not _owned_directory(case) or any(case.iterdir()):
         raise ValueError("Build into a new empty case directory.")
-    args = ("-writeFields", "(" + " ".join(_QUALITY_FIELDS) + ")") if inspect_quality else ()
+    args = (
+        ("-writeFields", "(" + " ".join(_QUALITY_FIELDS) + ")", "-writeChecks", "json")
+        if inspect_quality
+        else ()
+    )
     if state["solver"] == CHT_SOLVER and state.get("thermalBenchmark") is not None:
         from openfoam_thermal_benchmark import build_thermal_benchmark_case
 
@@ -523,10 +533,10 @@ def build_custom_case(
     return {"patches": actual, "log": str(log), "quality": _quality_from_text(text)}
 
 
-def _attach_cell_zones(case, mesh):
+def _attach_cell_zones(case, mesh, region: str | None = None):
     import numpy as np
 
-    file = case / "constant/polyMesh/cellZones"
+    file = case / "constant" / (region or "") / "polyMesh/cellZones"
     if not file.is_file():
         return
     text = file.read_text(encoding="utf-8")
@@ -562,9 +572,12 @@ def _primary_build_log(logs: list[str], state: dict) -> str | None:
     return logs[0] if logs else None
 
 
-def _stage_quality_fields(case: Path, state: dict) -> None:
+def _stage_quality_fields(case: Path, state: dict, region: str | None = None) -> None:
     """Expose checkMesh quality fields at time 0 for the VTK reader."""
-    region = "fluid" if state.get("solver") == CHT_SOLVER else None
+    if region is None:
+        region = "fluid" if state.get("solver") == CHT_SOLVER else None
+    elif region in ("default",):
+        region = None
     source = case / "constant" / (region or "")
     target = case / "0" / (region or "")
     for name in _QUALITY_FIELDS:
@@ -579,31 +592,155 @@ def _stage_quality_fields(case: Path, state: dict) -> None:
             break
 
 
+def _cell_count_from_log(case: Path, region: str) -> int | None:
+    name = "log.checkMesh" if region in ("default",) else f"log.checkMesh.{region}"
+    path = case / name
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"(?m)^\s*cells:\s+(\d+)\s*$", text)
+    return int(match.group(1)) if match is not None else None
+
+
+def _read_region_mesh(case: Path, region: str, arrays: tuple[str, ...]):
+    if region in ("default",):
+        blocks = read_case_blocks(case, [case], 0, ("internalMesh",), arrays)
+        return blocks["internalMesh"]
+    blocks = read_case_blocks(case, [case], 0, (f"/{region}/internalMesh",), arrays)
+    return blocks[region]["internalMesh"]
+
+
+def _export_region_meshes(state: dict, case: Path) -> dict[str, dict]:
+    """Export each checked region with original cell labels and checker masks."""
+    regions = ("fluid", "solid") if state.get("solver") == CHT_SOLVER else ("default",)
+    exports: dict[str, dict] = {}
+    for region in regions:
+        field = None
+        try:
+            _stage_quality_fields(case, state, region)
+            report = read_check_report(case, region)
+            count = (
+                report["cellCount"] if report is not None else _cell_count_from_log(case, region)
+            )
+            arrays = tuple(_QUALITY_FIELDS)
+            if count:
+                try:
+                    boundary = [patch["name"] for patch in read_boundary(case, region)]
+                except Exception:
+                    boundary = []
+                field = write_cell_id_field(case, region, count, boundary)
+                arrays = (*arrays, CELL_ID_ARRAY)
+            mesh = _read_region_mesh(case, region, arrays)
+        except Exception as error:
+            exports[region] = {"error": str(error)}
+            continue
+        finally:
+            if field is not None:
+                try:
+                    field.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        if isinstance(state.get("mesh"), dict) and state["mesh"].get("kind") == "gmsh":
+            try:
+                _attach_cell_zones(case, mesh, None if region in ("default",) else region)
+            except Exception as error:
+                exports[region] = {"error": str(error)}
+                continue
+        artifact = case / region_artifact_name(region)
+        try:
+            mesh.save(artifact, binary=False)
+            if artifact.stat().st_size > MAX_ARTIFACT_BYTES:
+                artifact.unlink()
+                raise ValueError("The region mesh exceeds the native viewer's 256 MiB limit.")
+            if count and CELL_ID_ARRAY in mesh.cell_data:
+                _, masks, _, _ = expected_checker_masks(mesh, case, region)
+                budget = artifact.stat().st_size + int(mesh.n_cells) * len(masks)
+                if masks and budget <= MAX_ARTIFACT_BYTES:
+                    for array_name, mask in masks.items():
+                        mesh.cell_data[array_name] = mask
+                    try:
+                        mesh.save(artifact, binary=False)
+                        if artifact.stat().st_size > MAX_ARTIFACT_BYTES:
+                            raise ValueError(
+                                "The region mesh with checker masks exceeds the native viewer's 256 MiB limit."
+                            )
+                    except Exception:
+                        for array_name in masks:
+                            mesh.cell_data.pop(array_name, None)
+                        mesh.save(artifact, binary=False)
+        except Exception as error:
+            artifact.unlink(missing_ok=True)
+            exports[region] = {"error": str(error)}
+            continue
+        exports[region] = {"artifact": artifact, "mesh": mesh, "cells": int(mesh.n_cells)}
+    return exports
+
+
 def _export_preview_mesh(state: dict, case: Path) -> tuple[Path, object]:
-    _stage_quality_fields(case, state)
-    if state["solver"] == CHT_SOLVER:
-        blocks = read_case_blocks(case, [case], 0, ("/fluid/internalMesh",), _QUALITY_FIELDS)
-        mesh = blocks["fluid"]["internalMesh"]
-    else:
-        blocks = read_case_blocks(case, [case], 0, ("internalMesh",), _QUALITY_FIELDS)
-        mesh = blocks["internalMesh"]
-    if state["mesh"]["kind"] == "gmsh":
-        _attach_cell_zones(case, mesh)
-    artifact = case / "mesh.vtk"
-    mesh.save(artifact, binary=False)
-    if artifact.stat().st_size > MAX_ARTIFACT_BYTES:
-        artifact.unlink()
-        raise ValueError("The mesh exceeds the native viewer's 256 MiB limit.")
-    return artifact, mesh
+    exports = _export_region_meshes(state, case)
+    for region in ("default", "fluid", "solid"):
+        entry = exports.get(region)
+        if entry is not None and "artifact" in entry:
+            return entry["artifact"], entry["mesh"]
+    errors = "; ".join(
+        f"{region}: {entry.get('error', 'no mesh')}" for region, entry in exports.items()
+    )
+    raise ValueError(errors or "The mesh view could not be exported.")
 
 
 def _check_failure(text: str) -> dict:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    tail = lines[-1] if lines else ""
+    tail = next(
+        (
+            line
+            for line in reversed(lines)
+            if "Failed " in line or "***" in line or "FOAM FATAL" in line
+        ),
+        lines[-1] if lines else "",
+    )
     message = "The retained checkMesh log does not report Mesh OK."
     if tail and len(tail) <= 300:
         message = f"{message} Last line: {tail}"
     return {"code": "openfoam.mesh-check-failed", "message": message, "stage": "check"}
+
+
+def _region_log(case: Path, region: str, logs: list[str]) -> str | None:
+    names = {Path(log).name: log for log in logs}
+    preferred = ("log.checkMesh",) if region in ("default",) else (f"log.checkMesh.{region}",)
+    for name in preferred:
+        if name in names:
+            return names[name]
+    return None
+
+
+def _check_evidence(case: Path, regions: tuple[str, ...], logs: list[str]):
+    statuses: dict[str, str | None] = {}
+    reports: dict[str, dict | None] = {}
+    failures: dict[str, dict | None] = {}
+    region_logs: dict[str, str | None] = {}
+    for region in regions:
+        log = _region_log(case, region, logs)
+        region_logs[region] = log
+        report = read_check_report(case, region)
+        reports[region] = report
+        status = check_status_from_report(report)
+        text = ""
+        if log is not None:
+            try:
+                text = Path(log).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+        if status is None and log is not None:
+            status = check_status_from_log(text)
+        if status is None:
+            status = "not-checked"
+        if status == "failed":
+            failures[region] = _check_failure(text)
+        statuses[region] = status
+    return statuses, reports, failures, region_logs
 
 
 def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
@@ -658,47 +795,80 @@ def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
         quality = _quality_from_text(text)
         if quality:
             result["quality"] = quality
-    artifact = None
-    try:
-        artifact, mesh = _export_preview_mesh(state, case)
-        result.update(meshArtifact=str(artifact), cells=mesh.n_cells)
-    except Exception as error:
-        result["previewWarning"] = (
-            f"The mesh view could not be exported after the failed check: {error}"
-            if failure is not None
-            else f"Mesh checked successfully. The viewer export failed: {error}"
-        )
-    if artifact is not None:
+    exports = _export_region_meshes(state, case)
+    artifacts = {
+        region: entry["artifact"]
+        for region, entry in exports.items()
+        if isinstance(entry, dict) and "artifact" in entry
+    }
+    unavailable = {
+        region: {
+            "code": "openfoam.mesh-region-unavailable",
+            "message": str(entry.get("error", "The region mesh was not exported.")),
+        }
+        for region, entry in exports.items()
+        if isinstance(entry, dict) and "artifact" not in entry
+    }
+    if artifacts:
+        statuses, reports, check_failures, region_logs = _check_evidence(case, tuple(exports), logs)
         try:
             result.update(
-                inspect_artifact(
-                    artifact,
-                    state,
-                    status="failed" if failure is not None else "succeeded",
-                    failure=failure,
-                    build_id=case.name,
-                )
-            )
-        except Exception as error:
-            try:
-                result["meshInspection"] = unavailable_evidence(
-                    state,
+                inspect_mesh_artifacts(
+                    artifacts,
                     build_id=case.name,
                     revision=input_revision(state),
-                    fingerprint=mesh_fingerprint(artifact),
-                    artifact=str(artifact),
-                    artifact_bytes=artifact.stat().st_size,
                     failure=failure,
-                    message=str(error),
+                    statuses=statuses,
+                    logs=region_logs,
+                    reports=reports,
+                    check_failures=check_failures,
+                    unavailable=unavailable,
                 )
-            except Exception:
-                result["inspectionWarning"] = f"The mesh inspection failed: {error}"
-        if "meshInspection" in result:
-            try:
-                write_evidence(artifact, result["meshInspection"])
-            except Exception:
-                # The sidecar is optional; the build result still carries the evidence.
-                pass
+            )
+            evidence = result["meshInspection"]
+            primary = evidence.get("artifact")
+            primary_region = next(
+                (
+                    region
+                    for region in evidence["regions"]
+                    if region["available"] and region.get("artifact") == primary
+                ),
+                None,
+            )
+            if primary_region is not None and primary_region["id"] in ("default", "fluid"):
+                result["meshArtifact"] = primary
+            if primary is not None:
+                try:
+                    write_evidence(Path(primary), evidence)
+                except Exception:
+                    # The sidecar is optional; the build result still carries the evidence.
+                    pass
+            cells = (
+                primary_region["analyzedCells"]
+                if primary_region is not None
+                else next(
+                    (
+                        region["analyzedCells"]
+                        for region in evidence["regions"]
+                        if region["available"]
+                    ),
+                    None,
+                )
+            )
+            if cells is not None:
+                result["cells"] = cells
+        except Exception as error:
+            result["inspectionWarning"] = f"The mesh inspection failed: {error}"
+    else:
+        message = "; ".join(
+            f"{region}: {entry.get('error', 'no readable mesh')}"
+            for region, entry in exports.items()
+        )
+        result["previewWarning"] = (
+            f"The mesh view could not be exported after the failed check: {message}"
+            if failure is not None
+            else f"Mesh checked successfully. The viewer export failed: {message}"
+        )
     regions = ("fluid", "solid") if state["solver"] == CHT_SOLVER else ("default",)
     try:
         result.update(boundary_preview(case, case, regions, state["mesh"].get("units", "m")))
@@ -710,21 +880,56 @@ def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
     return result
 
 
-def _retained_check(logs: list[str]) -> tuple[str, dict | None]:
-    checks = []
-    for log in logs:
-        if not Path(log).name.startswith("log.checkMesh"):
+_MESH_ARTIFACT = re.compile(r"mesh(?:\.[A-Za-z][A-Za-z0-9_.-]{0,63})?\.vtk")
+
+
+def _case_artifacts(case: Path, state: dict) -> dict[str, Path]:
+    artifacts: dict[str, Path] = {}
+    primary = case / "mesh.vtk"
+    if primary.is_file() and not primary.is_symlink():
+        artifacts["fluid" if state.get("solver") == CHT_SOLVER else "default"] = primary
+    if state.get("solver") == CHT_SOLVER:
+        solid = case / "mesh.solid.vtk"
+        if solid.is_file() and not solid.is_symlink():
+            artifacts["solid"] = solid
+    return artifacts
+
+
+def _evidence_current(evidence: dict, artifacts: dict[str, Path]) -> bool:
+    regions = evidence.get("regions")
+    if not isinstance(regions, list):
+        return False
+    by_id = {region.get("id"): region for region in regions if isinstance(region, dict)}
+    if not any(isinstance(region, dict) and region.get("artifact") for region in regions):
+        if len(artifacts) != 1:
+            return False
+        region_id, primary = next(iter(artifacts.items()))
+        entry = by_id.get(region_id)
+        return (
+            isinstance(entry, dict)
+            and entry.get("available") is True
+            and evidence.get("meshFingerprint") == mesh_fingerprint(primary)
+        )
+    artifact_paths = {str(path.resolve()) for path in artifacts.values()}
+    for region in regions:
+        if not isinstance(region, dict) or not region.get("available"):
             continue
-        try:
-            checks.append(Path(log).read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            continue
-    if not checks:
-        return "partial", None
-    for text in checks:
-        if "Mesh OK." not in text:
-            return "failed", _check_failure(text)
-    return "succeeded", None
+        if region.get("artifact") is not None and (
+            region["artifact"] not in artifact_paths or region.get("id") not in artifacts
+        ):
+            return False
+    for region_id, path in artifacts.items():
+        region = by_id.get(region_id)
+        if not isinstance(region, dict) or not region.get("available"):
+            return False
+        resolved = path.resolve()
+        if (
+            region.get("artifact") != str(resolved)
+            or region.get("meshFingerprint") != mesh_fingerprint(resolved)
+            or region.get("artifactBytes") != resolved.stat().st_size
+        ):
+            return False
+    return True
 
 
 def inspect_project_mesh(state: dict, project: Path, request: dict) -> dict:
@@ -740,21 +945,41 @@ def inspect_project_mesh(state: dict, project: Path, request: dict) -> dict:
             raise ValueError("Select a checked mesh exported by this project.")
         artifact = Path(requested).resolve(strict=True)
         if (
-            artifact.name != "mesh.vtk"
+            _MESH_ARTIFACT.fullmatch(artifact.name) is None
             or artifact.parent.parent != root.resolve(strict=True)
             or not artifact.is_file()
             or artifact.is_symlink()
+            or (artifact.name != "mesh.vtk" and state.get("solver") != CHT_SOLVER)
         ):
+            raise ValueError("Select a checked mesh exported by this project.")
+        artifacts = _case_artifacts(artifact.parent, state)
+        if artifact.resolve() not in {path.resolve() for path in artifacts.values()}:
             raise ValueError("Select a checked mesh exported by this project.")
     else:
         candidates = [
             candidate
-            for candidate in root.glob("case-*/mesh.vtk")
-            if candidate.is_file() and not candidate.is_symlink()
+            for candidate in root.glob("case-*/*.vtk")
+            if _MESH_ARTIFACT.fullmatch(candidate.name) is not None
+            and candidate.is_file()
+            and not candidate.is_symlink()
         ]
         if not candidates:
             raise ValueError("No checked mesh is retained for this project.")
-        artifact = max(candidates, key=lambda candidate: candidate.stat().st_mtime_ns)
+        build_directories = {candidate.parent for candidate in candidates}
+        case = max(
+            build_directories,
+            key=lambda directory: max(
+                candidate.stat().st_mtime_ns
+                for candidate in candidates
+                if candidate.parent == directory
+            ),
+        )
+        artifacts = _case_artifacts(case, state)
+        if not artifacts:
+            raise ValueError("No checked mesh is retained for this project.")
+        artifact = (
+            artifacts.get("fluid") or artifacts.get("default") or next(iter(artifacts.values()))
+        )
     case = artifact.parent
     logs = _build_log_paths(case)
     log = _primary_build_log(logs, state)
@@ -764,25 +989,54 @@ def inspect_project_mesh(state: dict, project: Path, request: dict) -> dict:
             text = Path(log).read_text(encoding="utf-8", errors="replace")
         except OSError:
             text = ""
-    status, failure = _retained_check(logs)
+    expected = ("fluid", "solid") if state.get("solver") == CHT_SOLVER else ("default",)
+    unavailable = {
+        region: {
+            "code": "openfoam.mesh-region-unavailable",
+            "message": "This build did not retain the region mesh artifact.",
+        }
+        for region in expected
+        if region not in artifacts
+    }
+    statuses, reports, check_failures, region_logs = _check_evidence(case, expected, logs)
     selection = request.get("selection")
     cached = read_evidence(artifact)
-    if cached is not None and selection is None:
-        inspection = {"meshInspection": cached}
-    elif cached is not None:
-        inspection = {
-            "meshInspection": cached,
-            "selectedCount": count_artifact_selection(artifact, cached, selection),
-        }
+    if cached is not None and _evidence_current(cached, artifacts):
+        if selection is None:
+            inspection = {"meshInspection": cached}
+        else:
+            region = selection.get("region") if isinstance(selection, dict) else None
+            selected_artifact = artifacts.get(region)
+            if selected_artifact is None:
+                raise ValueError("Select an available inspected region.")
+            inspection = {
+                "meshInspection": cached,
+                "selectedCount": count_artifact_selection(selected_artifact, cached, selection),
+            }
     else:
-        inspection = _inspect_retained(
-            artifact,
-            state,
-            status=status,
-            failure=failure,
+        retained_failure = next(
+            (value for value in check_failures.values() if value is not None),
+            None,
+        )
+        inspection = inspect_mesh_artifacts(
+            artifacts,
             build_id=case.name,
+            revision=input_revision(state),
+            failure=retained_failure,
+            statuses=statuses,
+            logs=region_logs,
+            reports=reports,
+            check_failures=check_failures,
+            unavailable=unavailable,
             selection=selection,
         )
+        evidence = inspection.get("meshInspection")
+        primary = evidence.get("artifact") if isinstance(evidence, dict) else None
+        if primary is not None:
+            try:
+                write_evidence(Path(primary), evidence)
+            except Exception:
+                pass
     result = {
         "caseDirectory": str(case),
         "meshArtifact": str(artifact),
@@ -804,47 +1058,6 @@ def inspect_project_mesh(state: dict, project: Path, request: dict) -> dict:
     )
     if cells is not None:
         result["cells"] = cells
-    return result
-
-
-def _inspect_retained(
-    artifact: Path,
-    state: dict,
-    *,
-    status: str,
-    failure: dict | None,
-    build_id: str,
-    selection,
-) -> dict:
-    try:
-        result = inspect_artifact(
-            artifact,
-            state,
-            status=status,
-            failure=failure,
-            build_id=build_id,
-            selection=selection,
-        )
-    except Exception as error:
-        evidence = unavailable_evidence(
-            state,
-            build_id=build_id,
-            revision=input_revision(state),
-            fingerprint=mesh_fingerprint(artifact),
-            artifact=str(artifact),
-            artifact_bytes=artifact.stat().st_size,
-            failure=failure,
-            message=str(error),
-        )
-        try:
-            write_evidence(artifact, evidence)
-        except Exception:
-            pass
-        return {"meshInspection": evidence, "inspectionWarning": str(error)}
-    try:
-        write_evidence(artifact, result["meshInspection"])
-    except Exception:
-        pass
     return result
 
 

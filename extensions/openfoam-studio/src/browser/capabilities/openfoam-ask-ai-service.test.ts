@@ -43,6 +43,8 @@ import type { NukePromptAction, NukePromptActionRegistry } from 'nuke-core/lib/c
 import { NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { OpenFOAMAiAskService } from './openfoam-ask-ai-service';
 import {
+    OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS,
+    OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
     OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
@@ -69,9 +71,12 @@ const ENABLED = [
     'nuke.openfoam.createProject',
     'nuke.openfoam.readReview',
     'nuke.openfoam.readStudy',
+    'nuke.openfoam.readEngineeringEvidence',
     'nuke.openfoam.previewRunPlan',
     'nuke.openfoam.previewViewRecipe'
 ];
+
+const ADVERTISED_ACTIONS = OPENFOAM_PROMPT_ACTIONS.filter((action) => !OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS.includes(action.id));
 
 function fakePromptRegistry(actions: readonly NukePromptAction[] = OPENFOAM_PROMPT_ACTIONS): NukePromptActionRegistry {
     return {
@@ -190,6 +195,18 @@ describe('OpenFOAMAiAskService', () => {
         expect(service.canAskNukeAi()).toBe(false);
         expect(await service.getAskAiActions()).toEqual([]);
         expect(service.getResolvedActions()).toEqual([]);
+        expect(service.getContextualAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION)).toBeUndefined();
+        service.dispose();
+    });
+
+    it('resolves the contextual engineering action without advertising it in the menu', async () => {
+        const { service } = createService();
+        expect(service.getContextualAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION)).toMatchObject({
+            id: OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
+            title: 'Explain this evidence',
+            displayText: 'Explain this OpenFOAM engineering evidence'
+        });
+        expect(service.getResolvedActions().map(({ id }) => id)).not.toContain(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION);
         service.dispose();
     });
 
@@ -257,7 +274,8 @@ describe('OpenFOAMAiAskService', () => {
             viewRecipeEvidenceId: 'openfoam-view-1'
         });
         await service.getAskAiActions();
-        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(OPENFOAM_PROMPT_ACTIONS.map(({ id }) => id));
+        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(ADVERTISED_ACTIONS.map(({ id }) => id));
+        expect((await service.getAskAiActions()).map(({ id }) => id)).not.toContain(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION);
         service.dispose();
         uiContext.dispose();
     });
@@ -267,7 +285,7 @@ describe('OpenFOAMAiAskService', () => {
         const { service, execute, invoke } = createService({ uiContext });
         const cases: readonly {
             action: string;
-            evidence: { id: string; kind: 'measurement' | 'review' | 'study' | 'view'; findingId?: string };
+            evidence: { id: string; kind: 'measurement' | 'review' | 'study' | 'view' | 'engineering'; findingId?: string };
             tool: string;
             display: string;
         }[] = [
@@ -294,6 +312,12 @@ describe('OpenFOAMAiAskService', () => {
                 evidence: { id: 'openfoam-study-10', kind: 'study' },
                 tool: 'nuke_openfoam_readStudy',
                 display: 'Explain this OpenFOAM study'
+            },
+            {
+                action: OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
+                evidence: { id: 'openfoam-engineering-11', kind: 'engineering' },
+                tool: 'nuke_openfoam_readEngineeringEvidence',
+                display: 'Explain this OpenFOAM engineering evidence'
             }
         ];
         for (const item of cases) {
@@ -336,7 +360,13 @@ describe('OpenFOAMAiAskService', () => {
         expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION)).ok).toBe(false);
         expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION, { id: 'x', kind: 'study' })).ok).toBe(false);
         expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION, { id: 'x', kind: 'review' })).ok).toBe(true);
-        expect(execute).toHaveBeenCalledTimes(1);
+        expect(
+            (await service.executeAskAiAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION, { id: 'x', kind: 'review' })).ok
+        ).toBe(false);
+        expect(
+            (await service.executeAskAiAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION, { id: 'x', kind: 'engineering' })).ok
+        ).toBe(true);
+        expect(execute).toHaveBeenCalledTimes(2);
         service.dispose();
     });
 

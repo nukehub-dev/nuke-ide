@@ -155,6 +155,7 @@ def build_cht_case(
     )
     _write(case, "constant/regionProperties", "regions (fluid (fluid) solid (solid));")
     checks = []
+    failed = []
     for region in (FLUID, SOLID):
         log = _command(case, "checkMesh", "-region", region, *quality_args)
         renamed = log.with_name(f"log.checkMesh.{region}")
@@ -162,7 +163,12 @@ def build_cht_case(
         checks.append(str(renamed))
         text = renamed.read_text(encoding="utf-8", errors="replace")
         if "Mesh OK." not in text or "Number of regions: 1 (OK)." not in text:
-            raise ValueError(f"The {region} mesh did not pass checkMesh. Inspect {renamed}.")
+            failed.append(str(renamed))
+    if failed:
+        raise ValueError(
+            "The fluid–solid mesh did not pass checkMesh for every region. "
+            "Inspect " + ", ".join(failed) + "."
+        )
     channel_patches = {**patches, INTERFACE[0]: "wall"}
     fluid_temperature = state.get("thermal", {}).get("initialTemperature")
     with tempfile.TemporaryDirectory(dir=case) as folder:

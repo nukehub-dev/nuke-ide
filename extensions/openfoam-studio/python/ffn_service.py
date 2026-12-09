@@ -46,6 +46,7 @@ import json
 import math
 import numbers
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -2498,6 +2499,47 @@ def _continue_custom_case(case, state, restart):
     control.write_text(content, encoding="utf-8")
 
 
+def _runtime_version(value: Any) -> str | None:
+    """Return a path-free version token, or None when the value is unsafe."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", text) else None
+
+
+def _runtime_observation(ffn_version: Any = None) -> dict[str, Any]:
+    """Describe the OpenFOAM and Python environment of the running bridge.
+
+    Values come from this process after the source script was applied. Missing
+    values stay explicitly unavailable; no path, host, user, or raw environment
+    variable is copied into the report.
+    """
+    version = _runtime_version(os.environ.get("WM_PROJECT_VERSION"))
+    if version is not None:
+        distribution = "esi" if version.lower().startswith("v") else "foundation"
+        distribution_report: dict[str, Any] = {"status": "observed", "value": distribution}
+        version_report: dict[str, Any] = {"status": "observed", "value": version}
+    else:
+        distribution_report = {"status": "unavailable", "reason": "not-reported"}
+        version_report = {"status": "unavailable", "reason": "not-reported"}
+    ffn = _runtime_version(ffn_version)
+    return {
+        "version": 1,
+        "source": "bridge",
+        "capturedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "solverDistribution": distribution_report,
+        "solverVersion": version_report,
+        "pythonBridge": {
+            "pythonVersion": {"status": "observed", "value": platform.python_version()},
+            "ffnVersion": (
+                {"status": "observed", "value": ffn}
+                if ffn is not None
+                else {"status": "unavailable", "reason": "not-reported"}
+            ),
+        },
+    }
+
+
 def _run_custom_project(state, project_file, emit, restart=None):
     case = project_file.parent / "case"
     solver = state.get("solver")
@@ -2576,6 +2618,7 @@ def _run_custom_project(state, project_file, emit, restart=None):
             stop_follow()
     if version := os.environ.get("WM_PROJECT_VERSION"):
         result["toolchain"] = {"openfoamVersion": version}
+    result["runtimeObservation"] = _runtime_observation(_distribution_version("foamForNuclear"))
     if emit:
         phase = "done" if result["success"] else "run"
         emit(
@@ -2691,6 +2734,7 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
     solver = state["solver"]
     processes = state["run"]["processes"]
     environment = check_environment({})
+    runtime_observation = _runtime_observation(environment.get("ffnVersion"))
     environment_findings = [
         finding
         for finding in environment.get("findings", [])
@@ -2723,6 +2767,7 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
         result = _run_failure(
             findings=[*environment_findings, blocked],
             error=blocked["message"],
+            runtimeObservation=runtime_observation,
         )
         if emit is not None:
             emit(
@@ -2793,6 +2838,7 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
             artifacts=_collect_artifacts(case_directory),
             findings=[*environment_findings, finding],
             error=finding["message"],
+            runtimeObservation=runtime_observation,
         )
         if emit is not None:
             emit({"type": "error", "phase": "run", "result": result, "message": finding["message"]})
@@ -2807,6 +2853,7 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
         "success": True,
         **metrics,
         "toolchain": {key: environment.get(key) for key in ("ffnVersion", "openfoamVersion")},
+        "runtimeObservation": runtime_observation,
         "logFile": str(log_file),
         "logTail": _log_tail(log_file),
         "artifacts": _collect_artifacts(case_directory),

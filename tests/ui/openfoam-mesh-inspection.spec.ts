@@ -115,4 +115,61 @@ test.describe('openfoam mesh inspection', () => {
             fs.rmSync(root, { recursive: true, force: true });
         }
     });
+
+    test('switches fluid and solid regions through one retained viewer', async ({ page }) => {
+        test.setTimeout(480_000);
+        const errors = collectErrors(page);
+        fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+        const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'mesh-inspection-regional-'));
+        const file = path.join(root, path.basename(root) + '.nuke-openfoam');
+        try {
+            await page.setViewportSize({ width: 1500, height: 1000 });
+            await page.goto('/');
+            await waitForWorkbench(page);
+            await runCommand(page, 'Open OpenFOAM Studio');
+
+            const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+            await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
+            const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+            await picker.getByLabel('Project name', { exact: true }).fill(path.basename(root));
+            await picker.getByRole('button', { name: 'Create Project' }).click();
+
+            const setup = section(page, 'Custom case setup');
+            await setup.getByRole('combobox', { name: 'Custom solver' }).click();
+            await page.getByRole('option', { name: /Conjugate fluid/ }).click();
+            await setup.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
+            const mesh = section(page, 'Build and check mesh');
+            await saveProject(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+            await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+            await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+            await expect(mesh).toContainText('Mesh check passed', { timeout: 180_000 });
+
+            await mesh.locator('[data-openfoam-inspect-mesh]').click();
+            const inspection = page.locator('.openfoam-mesh-inspection-panel[data-openfoam-mesh-inspection="ready"]');
+            await expect(inspection).toBeVisible({ timeout: 30_000 });
+            await expect(inspection.locator('[data-openfoam-region-metadata]')).toContainText('checkMesh passed');
+            await expect(inspection).toContainText('160');
+
+            // Showing a fluid selection opens one viewer. Switching to the solid
+            // region loads that region into the same viewer tab.
+            await inspection.locator('[data-openfoam-bucket="0"]').click();
+            await inspection.getByRole('button', { name: 'Show selected cells' }).click();
+            await expect(page.locator('.lm-TabBar-tab', { hasText: 'VTK Viewer: mesh.vtk' })).toHaveCount(1);
+
+            await inspection.getByRole('combobox', { name: 'Inspection region' }).click();
+            await page.getByRole('option', { name: /Solid/ }).click();
+            await expect(inspection.locator('[data-openfoam-selected-count]')).toContainText('No cells selected');
+            await expect(inspection).toContainText('120');
+            await expect(page.locator('.lm-TabBar-tab', { hasText: 'VTK Viewer: mesh.solid.vtk' })).toHaveCount(1);
+
+            await inspection.locator('[data-openfoam-bucket="0"]').click();
+            await inspection.getByRole('button', { name: 'Show selected cells' }).click();
+            await inspection.getByRole('button', { name: 'Fit selection' }).click();
+            await expect(inspection).not.toContainText('No rendered cells match the selection.');
+
+            await expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
 });

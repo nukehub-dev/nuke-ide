@@ -299,6 +299,11 @@ export interface RunFfnCaseRequest {
     pythonCommand?: string;
     /** Fixed OpenFOAM `etc/bashrc` sourced before spawning Python. */
     bashrc?: string;
+    /**
+     * Effective toolchain selection supplied by the resolver for this launch.
+     * Added by the browser resolver when it can name the applied selection.
+     */
+    runtimeToolchain?: import('./openfoam-runtime-provenance').OpenFOAMRuntimeToolchain;
 }
 
 /** One durable solver attempt. Paths are resolved by the backend for the active checkout. */
@@ -322,6 +327,8 @@ export interface SavedFfnRun {
     notes?: string;
     /** Optional validated evidence persisted beside the attempt. */
     evidence?: import('./openfoam-evidence').OpenFOAMRunEvidence;
+    /** Optional attempt-owned runtime provenance recorded before launch. */
+    runtime?: import('./openfoam-runtime-provenance').OpenFOAMAttemptRuntime;
 }
 
 /** Written custom fields can be inspected after the solver process has stopped. */
@@ -339,6 +346,8 @@ export interface FfnRunEngineeringInputs {
     processes?: number;
     mesh?: import('./openfoam-benchmark').OpenFOAMReportMesh;
     custom?: Pick<import('./openfoam-custom-state').OpenFOAMCustomCase, 'solver' | 'mesh' | 'viscosity' | 'inletVelocity' | 'patches'>;
+    /** Attempt-owned runtime provenance, absent for older attempts. */
+    runtime?: import('./openfoam-runtime-provenance').OpenFOAMAttemptRuntime;
 }
 
 export interface FfnRunInputComparison {
@@ -686,6 +695,8 @@ export interface RunFfnCaseResult {
     findings: FfnFinding[];
     /** Error message on failure. */
     error?: string;
+    /** Observations reported by the process that actually launched the solver. */
+    runtimeObservation?: import('./openfoam-runtime-provenance').OpenFOAMRuntimeObservationReport;
 }
 
 /** One bounded event from a streaming solver run. */
@@ -1063,6 +1074,12 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
     sourceRate?: number;
     size?: Vector3;
     cells?: Vector3;
+    /** Ask `measureHeatBudget` for the per-term signed power histories. */
+    includeHeatSeries?: boolean;
+    /** Largest accepted history spacing for the integrated energy evaluator, in seconds. */
+    maxIntegrationStepS?: number;
+    /** Human basis for the integration cadence. */
+    integrationCadenceBasis?: string;
 }
 
 export interface OpenFOAMSnapshotProducer {
@@ -1089,6 +1106,8 @@ export interface OpenFOAMRemoteJob {
     jobId?: string | null;
     times: string[];
     logTail: string;
+    /** Bounded launch observation written by the worker that ran the job. */
+    runtime?: import('./openfoam-runtime-provenance').OpenFOAMRuntimeObservationReport;
 }
 
 export interface OpenFOAMRemoteRequest extends FfnProbeRequest {
@@ -1099,6 +1118,8 @@ export interface OpenFOAMRemoteRequest extends FfnProbeRequest {
     remoteProfile: OpenFOAMRemoteProfile;
     runId?: string;
     timeId?: string;
+    /** Effective resolver selection for a submitted launch. */
+    runtimeToolchain?: import('./openfoam-runtime-provenance').OpenFOAMRuntimeToolchain;
 }
 
 export interface OpenFOAMRemoteResult {
@@ -1174,6 +1195,8 @@ export interface OpenFOAMCaseOperationResult {
     thermalBenchmark?: import('./openfoam-thermal-benchmark').OpenFOAMThermalBenchmarkMeasurement;
     /** Raw heat-budget measurements from attempt-owned fields and heat reports. */
     thermalBudget?: import('./openfoam-thermal-budget').OpenFOAMThermalBudgetMeasurement;
+    /** Per-term signed power histories for the integrated joule evaluator. */
+    thermalSeries?: import('./openfoam-thermal-integration').OpenFOAMThermalEnergySeries;
 }
 
 export interface OpenFOAMStudioBackendService {

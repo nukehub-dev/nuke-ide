@@ -12,12 +12,14 @@ The extension ships:
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
 - a toolchain panel that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building;
+- attempt-owned runtime evidence for saved runs, recording the solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison;
 - buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
 - read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
 - an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
 - streamed run status/log/residuals with cancellation and session run history;
 - a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
 - a dockable run monitor and Results outline that chart residuals and Courant number and link samples to exact written fields;
+- a docked regional mesh inspector with per-region artifacts, logs, Gmsh zones, and verified `checkMesh` cell sets;
 - a laminar channel benchmark, three-grid mesh-convergence analysis, and a self-contained engineering HTML report with matching JSON evidence;
 - Results metrics, residual and history charts, artifact opening, and portable Markdown report export;
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
@@ -45,6 +47,7 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.
 - The channel benchmark is an analytic laminar reference for the supported `icoFoam` channel shape; it does not certify arbitrary geometries, turbulent models, or nuclear templates.
 - The mesh-convergence analysis requires three comparable spatial refinements of the same geometry, physics, and evaluation write; strongly anisotropic or independently refined regional meshes report an unavailable reason.
+- Saved-attempt runtime evidence is qualified for local guided and custom runs. Remote observation is exercised through a fake SSH/Slurm transport; live remote qualification requires a configured disposable target.
 
 ## Choose your path
 

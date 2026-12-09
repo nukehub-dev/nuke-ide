@@ -6,6 +6,7 @@ OpenFOAM Studio is split into a shared TypeScript contract, a Node backend servi
 
 - [Architecture](architecture.md) — extension layout, RPC flow, project schema, and process lifecycle.
 - [Python Backends](python-backends.md) — request/result contract, environment probe, build/run mapping, and log parsing.
+- [Runtime Provenance](runtime-provenance.md) — attempt-owned launch records, observed runtime values, Continue comparison, and portable export.
 - [Testing](testing.md) — unit, typecheck, lint, and gated full-profile runs.
 
 ## Source map

@@ -210,7 +210,19 @@ def test_parallel_remote_check_names_missing_tools_and_hides_ssh_output(remote, 
 def test_ssh_launch_reconnect_and_download_exact_write(remote):
     snapshot, directory = remote
     profile = {"host": "fixture-host", "mode": "ssh"}
-    assert status(snapshot, profile)["state"] == "missing"
+    missing = status(snapshot, profile)
+    assert missing["state"] == "missing"
+    assert missing["runtime"] == {
+        "version": 1,
+        "source": "remote-job",
+        "capturedAt": missing["runtime"]["capturedAt"],
+        "solverDistribution": {"status": "unavailable", "reason": "not-collected"},
+        "solverVersion": {"status": "unavailable", "reason": "not-collected"},
+        "pythonBridge": {
+            "pythonVersion": {"status": "unavailable", "reason": "not-collected"},
+            "ffnVersion": {"status": "unavailable", "reason": "not-collected"},
+        },
+    }
     assert submit(snapshot, profile)["state"] in ("queued", "running", "succeeded")
     job = wait_for(snapshot, profile, "succeeded")
     assert job["times"] == ["0.05", "0.1"]
@@ -220,6 +232,24 @@ def test_ssh_launch_reconnect_and_download_exact_write(remote):
     assert result["downloadedTime"] == "0.05"
     assert (snapshot.parent / "case/0.05/U").is_file()
     assert not (snapshot.parent / "case/0.1").exists()
+
+
+def test_remote_job_reports_bounded_launch_runtime(remote, monkeypatch):
+    snapshot, directory = remote
+    monkeypatch.setenv("WM_PROJECT_VERSION", "v2606")
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    job = wait_for(snapshot, profile, "succeeded")
+    assert job["runtime"]["solverDistribution"] == {"status": "observed", "value": "esi"}
+    assert job["runtime"]["solverVersion"] == {"status": "observed", "value": "v2606"}
+    assert job["runtime"]["pythonBridge"]["pythonVersion"] == {
+        "status": "unavailable",
+        "reason": "not-collected",
+    }
+    serialized = json.dumps(job["runtime"])
+    assert "fixture-host" not in serialized
+    assert str(directory) not in serialized
+    assert str(snapshot.parent) not in serialized
 
 
 def test_inventory_distinguishes_empty_complete_and_partial_local_writes(remote):

@@ -46,6 +46,14 @@ import { isCustomProject } from '../common/openfoam-custom-state';
 import { isOpenFOAMRunId, normalizeOpenFOAMRunName, normalizeOpenFOAMRunNotes } from '../common/openfoam-results';
 import { OPENFOAM_PROJECT_SUFFIX, OPENFOAM_STATE_SCHEMA_VERSION } from '../common/openfoam-state-schema';
 import type { FfnSweepRunLink } from '../common/openfoam-sweep';
+import type { OpenFOAMAttemptRuntime, OpenFOAMRuntimeLaunch } from '../common/openfoam-runtime-provenance';
+import {
+    createOpenFOAMAttemptRuntime,
+    mergeOpenFOAMRuntimeObservations,
+    parseOpenFOAMAttemptRuntime,
+    parseOpenFOAMRuntimeObservationReport,
+    unavailableOpenFOAMRuntimeObservations
+} from '../common/openfoam-runtime-provenance';
 
 interface RunRecord {
     version: 1;
@@ -61,6 +69,8 @@ interface RunRecord {
     result?: RunFfnCaseResult;
     sweep?: FfnSweepRunLink;
     restart?: OpenFOAMRestartPoint;
+    /** Frozen launch provenance; absent on older attempts and unsaved runs. */
+    runtime?: OpenFOAMAttemptRuntime;
 }
 
 export interface PendingFfnRun {
@@ -115,6 +125,9 @@ interface RunDisplay {
 
 /** Stable warning code for malformed attempt display metadata. */
 const RUN_DISPLAY_WARNING = 'openfoam.run-display-unreadable';
+
+/** Stable warning code for malformed but optional attempt runtime metadata. */
+const RUN_RUNTIME_WARNING = 'openfoam.runtime-record-unreadable';
 
 /** Regular display file owned by the attempt, or undefined when it is absent. */
 function displayFile(directory: string): string | undefined {
@@ -400,6 +413,65 @@ function customLogName(solver: unknown): string {
     return solver === 'buoyantPimpleFoam' || solver === 'chtMultiRegionFoam' ? `log.${solver}` : 'log.icoFoam';
 }
 
+/**
+ * Freeze the runtime configuration of one prepared attempt before launch.
+ *
+ * The launch is written once. A later preference change, reopen, reconnect, or
+ * download only adds observations and never rewrites these fields.
+ */
+export function freezeAttemptRuntime(
+    run: PendingFfnRun,
+    launch: OpenFOAMRuntimeLaunch,
+    capturedAt: string = new Date().toISOString()
+): boolean {
+    if (run.record.runtime !== undefined) {
+        return false;
+    }
+    const runtime = parseOpenFOAMAttemptRuntime(createOpenFOAMAttemptRuntime(launch, capturedAt));
+    if (runtime === undefined) {
+        return false;
+    }
+    const record: RunRecord = { ...run.record, runtime };
+    writeRecord(run.directory, record);
+    run.record = record;
+    return true;
+}
+
+/**
+ * Attach one late observation to an attempt that already owns a runtime record.
+ *
+ * Returns false for a historical attempt without a frozen launch and for an
+ * unreadable report; neither case creates fabricated evidence.
+ */
+export function recordAttemptRuntimeObservation(run: PendingFfnRun, report: unknown): boolean {
+    const existing = run.record.runtime;
+    if (existing === undefined) {
+        return false;
+    }
+    const observations = parseOpenFOAMRuntimeObservationReport(report);
+    if (observations === undefined) {
+        return false;
+    }
+    const runtime = mergeOpenFOAMRuntimeObservations(existing, observations);
+    if (runtime === existing) {
+        return false;
+    }
+    const record: RunRecord = { ...run.record, runtime };
+    writeRecord(run.directory, record);
+    run.record = record;
+    return true;
+}
+
+/** Read the frozen project state of one prepared attempt. */
+export function readPendingRunState(run: PendingFfnRun): OpenFOAMProjectState {
+    const document = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8'));
+    const state = document.state ?? document;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new Error('The saved attempt does not contain OpenFOAM case state.');
+    }
+    return state as OpenFOAMProjectState;
+}
+
 export function readRemoteAttempt(projectFile: string, runId: string | undefined, target: OpenFOAMRemoteTarget): PendingFfnRun {
     if (typeof runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) {
         throw new Error('Select a saved remote attempt.');
@@ -416,10 +488,12 @@ export function readRemoteAttempt(projectFile: string, runId: string | undefined
     ) {
         throw new Error('The remote run record is unavailable.');
     }
-    const record = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord;
-    if (record.version !== 1 || record.remote?.host !== target.host || record.remote?.mode !== target.mode) {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord;
+    if (parsed.version !== 1 || parsed.remote?.host !== target.host || parsed.remote?.mode !== target.mode) {
         throw new Error('Configure the SSH host and mode used by this attempt before reconnecting.');
     }
+    const runtime = parsed.runtime === undefined ? undefined : parseOpenFOAMAttemptRuntime(parsed.runtime);
+    const record: RunRecord = { ...parsed, runtime };
     return { directory, snapshotFile, logName: customLogName(record.solver), record };
 }
 
@@ -428,6 +502,40 @@ function meshCheckLogs(directory: string): string[] {
         const log = existingOwnedPath(directory, path.join('case', name));
         return log && fs.lstatSync(log, { throwIfNoEntry: false })?.isFile() ? [log] : [];
     });
+}
+
+/** Finding codes that mean the solver environment was never observed. */
+const RUNTIME_LAUNCH_FAILURE_CODES = new Set([
+    'openfoam.source-script-failed',
+    'openfoam.invalid-bashrc',
+    'openfoam.missing-python',
+    'openfoam.missing-service',
+    'openfoam.stream-start-failed'
+]);
+
+/**
+ * Merge runtime observations reported by the finishing process.
+ *
+ * A stored launch is never rewritten. Missing observations become explicit
+ * unavailable values; an observation that already arrived from a remote status
+ * poll is preserved rather than replaced by a later placeholder.
+ */
+function finishRuntimeRecord(run: PendingFfnRun, result: RunFfnCaseResult): OpenFOAMAttemptRuntime | undefined {
+    const existing = run.record.runtime;
+    if (existing === undefined) {
+        return undefined;
+    }
+    const report =
+        result.runtimeObservation ??
+        unavailableOpenFOAMRuntimeObservations(
+            result.findings.some(({ code }) => RUNTIME_LAUNCH_FAILURE_CODES.has(code))
+                ? 'launch-failed'
+                : result.findings.some(({ code }) => code === 'openfoam.environment-not-ready')
+                  ? 'environment-blocked'
+                  : 'not-reported',
+            run.record.remote === undefined ? 'bridge' : 'remote-job'
+        );
+    return mergeOpenFOAMRuntimeObservations(existing, report);
 }
 
 export function finishSavedRun(
@@ -449,15 +557,18 @@ export function finishSavedRun(
         ...(logFile === undefined ? { logFile: undefined } : { logFile: path.relative(run.directory, logFile) }),
         artifacts: artifactPaths.map((file) => path.relative(run.directory, file))
     };
+    const runtime = finishRuntimeRecord(run, result);
     const record: RunRecord = {
         ...run.record,
         finishedAt: run.record.finishedAt ?? new Date().toISOString(),
         fieldsDownloaded: fieldsDownloaded ?? run.record.fieldsDownloaded,
         status: cancelled ? 'cancelled' : result.success ? 'succeeded' : 'failed',
-        result: storedResult
+        result: storedResult,
+        ...(runtime === undefined ? {} : { runtime })
     };
     try {
         writeRecord(run.directory, record);
+        run.record = record;
         return { ...result, logFile, artifacts: artifactPaths };
     } catch (error) {
         return {
@@ -550,6 +661,17 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                         ? customRunContext(snapshotFile)
                         : undefined;
                 const processes = record.processes ?? context?.processes;
+                let runtime: OpenFOAMAttemptRuntime | undefined;
+                if (record.runtime !== undefined) {
+                    runtime = parseOpenFOAMAttemptRuntime(record.runtime);
+                    if (runtime === undefined) {
+                        findings.push({
+                            severity: 'warning',
+                            code: RUN_RUNTIME_WARNING,
+                            message: `Could not read runtime provenance for run ${entry.name}.`
+                        });
+                    }
+                }
                 let display: RunDisplay = {};
                 try {
                     display = readDisplay(directory);
@@ -574,6 +696,7 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                     sweep: record.sweep,
                     restart: record.restart,
                     result,
+                    ...(runtime === undefined ? {} : { runtime }),
                     ...(display.name === undefined ? {} : { displayName: display.name }),
                     ...(display.notes === undefined ? {} : { notes: display.notes })
                 });
@@ -740,6 +863,7 @@ export function readSavedRunEngineeringInputs(run: SavedFfnRun): FfnRunEngineeri
         description: state.metadata?.description,
         processes: run.processes ?? (custom ? custom.processes : !isCustomProject(state) ? state.run?.processes : undefined),
         mesh: readSavedRunMesh(run),
+        ...(run.runtime === undefined ? {} : { runtime: run.runtime }),
         ...(custom
             ? {
                   custom: {

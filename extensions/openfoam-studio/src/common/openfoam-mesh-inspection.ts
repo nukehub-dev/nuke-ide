@@ -29,10 +29,10 @@
  * Versioned, bounded mesh-inspection evidence.
  *
  * The Python bridge computes exact finite-cell counts and bounded histograms
- * from one checked mesh artifact. The browser receives identity, aggregate
- * counts, and small histogram bins only — never a per-cell metric array.
- * A selection names either an owned mesh set, a histogram bucket range, or an
- * explicit metric predicate with inclusive/exclusive bounds.
+ * from one checked mesh artifact per region. The browser receives identity,
+ * aggregate counts, and small histogram bins only — never a per-cell metric
+ * array. A selection names either an owned mesh set, a histogram bucket range,
+ * or an explicit metric predicate with inclusive/exclusive bounds.
  *
  * @module openfoam-studio/common
  */
@@ -85,6 +85,9 @@ export interface OpenFOAMMeshUnavailable {
     message: string;
 }
 
+/** Where a named cell set came from. */
+export type OpenFOAMMeshSetSource = 'gmsh-zone' | 'checker';
+
 /** One named cell set that maps to the exported mesh. */
 export interface OpenFOAMMeshSet {
     id: string;
@@ -92,6 +95,17 @@ export interface OpenFOAMMeshSet {
     arrayName: string;
     association: 'cell';
     /** Exact number of cells in the set. */
+    count: number;
+    /** Gmsh zone or checkMesh diagnostic cell set. */
+    source: OpenFOAMMeshSetSource;
+}
+
+/** Region checkMesh outcome. */
+export type OpenFOAMMeshCheckStatus = 'passed' | 'failed' | 'not-checked';
+
+/** One aggregate error count from the structured checkMesh report. */
+export interface OpenFOAMMeshCheckError {
+    label: string;
     count: number;
 }
 
@@ -120,8 +134,26 @@ export interface OpenFOAMMeshRegion {
     /** Cells present in this region's exported mesh. */
     analyzedCells: number;
     metrics: OpenFOAMMeshMetric[];
+    /** Named Gmsh cell zones carried by the exported mesh. */
     sets?: OpenFOAMMeshSet[];
+    /** Bounded checkMesh diagnostic cell sets with verified membership. */
+    checkerSets?: OpenFOAMMeshSet[];
+    /** Explicit reason why checker membership is unavailable for this region. */
+    checkerSetsUnavailable?: OpenFOAMMeshUnavailable;
     unavailable?: OpenFOAMMeshUnavailable;
+    /** This region's owned VTK artifact. */
+    artifact?: string;
+    artifactBytes?: number;
+    /** Hash of the exact region artifact. */
+    meshFingerprint?: string;
+    /** checkMesh outcome retained for this region. */
+    checkStatus?: OpenFOAMMeshCheckStatus;
+    /** This region's owned checkMesh log. */
+    logFile?: string;
+    /** Structured aggregate errors from the retained checkMesh report. */
+    checkErrors?: OpenFOAMMeshCheckError[];
+    /** Structured check failure retained beside readable evidence. */
+    checkFailure?: OpenFOAMMeshInspectionFailure;
 }
 
 /** Structured build/check failure retained beside readable evidence. */
@@ -294,11 +326,14 @@ function parseMetric(value: unknown): OpenFOAMMeshMetric | undefined {
     return { ...base, available: true, bounds, histogram };
 }
 
-function parseSet(value: unknown, analyzedCells: number): OpenFOAMMeshSet | undefined {
+function parseSet(value: unknown, analyzedCells: number, source: OpenFOAMMeshSetSource): OpenFOAMMeshSet | undefined {
     if (!isRecord(value) || !shortString(value.id, 200) || !shortString(value.label, 200) || !shortString(value.arrayName, 200)) {
         return undefined;
     }
     if (value.association !== 'cell' || !boundedInteger(value.count, analyzedCells)) {
+        return undefined;
+    }
+    if (value.source !== undefined && value.source !== source) {
         return undefined;
     }
     return {
@@ -306,8 +341,40 @@ function parseSet(value: unknown, analyzedCells: number): OpenFOAMMeshSet | unde
         label: value.label,
         arrayName: value.arrayName,
         association: 'cell',
-        count: value.count
+        count: value.count,
+        source
     };
+}
+
+function parseSetList(value: unknown, analyzedCells: number, source: OpenFOAMMeshSetSource): OpenFOAMMeshSet[] | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (!Array.isArray(value) || value.length > OPENFOAM_MESH_MAX_SETS) {
+        return undefined;
+    }
+    const parsed = value.map((entry) => parseSet(entry, analyzedCells, source));
+    if (parsed.some((entry) => entry === undefined)) {
+        return undefined;
+    }
+    return parsed as OpenFOAMMeshSet[];
+}
+
+function parseCheckErrors(value: unknown): OpenFOAMMeshCheckError[] | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (!Array.isArray(value) || value.length > 32) {
+        return undefined;
+    }
+    const errors: OpenFOAMMeshCheckError[] = [];
+    for (const entry of value) {
+        if (!isRecord(entry) || !shortString(entry.label, 200) || !boundedInteger(entry.count, Number.MAX_SAFE_INTEGER)) {
+            return undefined;
+        }
+        errors.push({ label: entry.label, count: entry.count });
+    }
+    return errors;
 }
 
 function parseRegion(value: unknown): OpenFOAMMeshRegion | undefined {
@@ -324,16 +391,55 @@ function parseRegion(value: unknown): OpenFOAMMeshRegion | undefined {
     if (metrics.some((metric) => metric === undefined)) {
         return undefined;
     }
-    let sets: OpenFOAMMeshSet[] | undefined;
-    if (value.sets !== undefined) {
-        if (!Array.isArray(value.sets) || value.sets.length > OPENFOAM_MESH_MAX_SETS) {
+    const sets = parseSetList(value.sets, value.analyzedCells, 'gmsh-zone');
+    if (value.sets !== undefined && sets === undefined) {
+        return undefined;
+    }
+    const checkerSets = parseSetList(value.checkerSets, value.analyzedCells, 'checker');
+    if (value.checkerSets !== undefined && checkerSets === undefined) {
+        return undefined;
+    }
+    let artifact: string | undefined;
+    let artifactBytes: number | undefined;
+    let meshFingerprint: string | undefined;
+    const hasArtifact = value.artifact !== undefined || value.artifactBytes !== undefined || value.meshFingerprint !== undefined;
+    if (hasArtifact) {
+        if (
+            !shortString(value.artifact, 4096) ||
+            !boundedInteger(value.artifactBytes, Number.MAX_SAFE_INTEGER) ||
+            !shortString(value.meshFingerprint, 200)
+        ) {
             return undefined;
         }
-        const parsed = value.sets.map((entry) => parseSet(entry, value.analyzedCells as number));
-        if (parsed.some((entry) => entry === undefined)) {
+        artifact = value.artifact;
+        artifactBytes = value.artifactBytes;
+        meshFingerprint = value.meshFingerprint;
+    }
+    let checkStatus: OpenFOAMMeshCheckStatus | undefined;
+    if (value.checkStatus !== undefined) {
+        if (value.checkStatus !== 'passed' && value.checkStatus !== 'failed' && value.checkStatus !== 'not-checked') {
             return undefined;
         }
-        sets = parsed as OpenFOAMMeshSet[];
+        checkStatus = value.checkStatus;
+    }
+    let logFile: string | undefined;
+    if (value.logFile !== undefined) {
+        if (!shortString(value.logFile, 4096)) {
+            return undefined;
+        }
+        logFile = value.logFile;
+    }
+    const checkErrors = parseCheckErrors(value.checkErrors);
+    if (value.checkErrors !== undefined && checkErrors === undefined) {
+        return undefined;
+    }
+    const checkFailure = value.checkFailure === undefined ? undefined : parseFailure(value.checkFailure);
+    if (value.checkFailure !== undefined && checkFailure === undefined) {
+        return undefined;
+    }
+    const checkerSetsUnavailable = value.checkerSetsUnavailable === undefined ? undefined : parseUnavailable(value.checkerSetsUnavailable);
+    if (value.checkerSetsUnavailable !== undefined && checkerSetsUnavailable === undefined) {
+        return undefined;
     }
     const unavailable = value.unavailable === undefined ? undefined : parseUnavailable(value.unavailable);
     if (value.unavailable !== undefined && unavailable === undefined) {
@@ -349,7 +455,16 @@ function parseRegion(value: unknown): OpenFOAMMeshRegion | undefined {
         analyzedCells: value.analyzedCells,
         metrics: metrics as OpenFOAMMeshMetric[],
         ...(sets === undefined ? {} : { sets }),
-        ...(unavailable === undefined ? {} : { unavailable })
+        ...(checkerSets === undefined ? {} : { checkerSets }),
+        ...(checkerSetsUnavailable === undefined ? {} : { checkerSetsUnavailable }),
+        ...(unavailable === undefined ? {} : { unavailable }),
+        ...(artifact === undefined ? {} : { artifact }),
+        ...(artifactBytes === undefined ? {} : { artifactBytes }),
+        ...(meshFingerprint === undefined ? {} : { meshFingerprint }),
+        ...(checkStatus === undefined ? {} : { checkStatus }),
+        ...(logFile === undefined ? {} : { logFile }),
+        ...(checkErrors === undefined ? {} : { checkErrors }),
+        ...(checkFailure === undefined ? {} : { checkFailure })
     };
 }
 
@@ -386,6 +501,9 @@ export function parseOpenFOAMMeshInspection(value: unknown): OpenFOAMMeshInspect
     }
     const regions = value.regions.map(parseRegion);
     if (regions.some((region) => region === undefined)) {
+        return undefined;
+    }
+    if (new Set(regions.map((region) => region!.id)).size !== regions.length) {
         return undefined;
     }
     if (!regions.some((region) => region!.available) && value.status === 'succeeded') {
@@ -440,14 +558,44 @@ export function meshInspectionMetric(region: OpenFOAMMeshRegion, metricId: strin
     return region.metrics.find((metric) => metric.id === metricId);
 }
 
-/** Find one named set by id. */
+/** Find one named Gmsh zone or checker cell set by id. */
 export function meshInspectionSet(region: OpenFOAMMeshRegion, setId: string): OpenFOAMMeshSet | undefined {
-    return region.sets?.find((set) => set.id === setId);
+    return region.sets?.find((set) => set.id === setId) ?? region.checkerSets?.find((set) => set.id === setId);
 }
 
 /** Stable identity of one evidence payload for stale-response checks. */
 export function meshInspectionKey(evidence: OpenFOAMMeshInspection): string {
     return `${evidence.version}|${evidence.buildId}|${evidence.meshFingerprint}`;
+}
+
+/** Stable identity of one region artifact for stale-response and handoff checks. */
+export function meshInspectionRegionKey(evidence: OpenFOAMMeshInspection, regionId: string): string {
+    return `${meshInspectionKey(evidence)}|${regionId}|${meshInspectionRegionFingerprint(evidence, regionId) ?? ''}`;
+}
+
+/** Owned artifact for the selected region; older single-artifact records keep the top-level artifact. */
+export function meshInspectionRegionArtifact(evidence: OpenFOAMMeshInspection, regionId: string): string | undefined {
+    const region = meshInspectionRegion(evidence, regionId);
+    if (region?.artifact !== undefined) {
+        return region.artifact;
+    }
+    const hasRegionArtifacts = evidence.regions.some((entry) => entry.artifact !== undefined);
+    return !hasRegionArtifacts && (regionId === 'default' || regionId === 'fluid') ? evidence.artifact : undefined;
+}
+
+/** Verified region fingerprint; older single-artifact records keep the top-level fingerprint. */
+export function meshInspectionRegionFingerprint(evidence: OpenFOAMMeshInspection, regionId: string): string | undefined {
+    const region = meshInspectionRegion(evidence, regionId);
+    if (region?.meshFingerprint !== undefined) {
+        return region.meshFingerprint;
+    }
+    const hasRegionFingerprints = evidence.regions.some((entry) => entry.meshFingerprint !== undefined);
+    return !hasRegionFingerprints && (regionId === 'default' || regionId === 'fluid') ? evidence.meshFingerprint : undefined;
+}
+
+/** Readable source label for one named cell set. */
+export function meshInspectionSetSourceLabel(set: OpenFOAMMeshSet): string {
+    return set.source === 'checker' ? 'Checker cell set' : 'Gmsh zone';
 }
 
 /** True when a selection is structurally valid. */

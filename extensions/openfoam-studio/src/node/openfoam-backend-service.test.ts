@@ -42,6 +42,7 @@ import {
     OPENFOAM_MESH_ARTIFACT_MAX_BYTES,
     OpenFOAMBackendServiceImpl,
     ownsOpenFOAMMeshArtifact,
+    ownsOpenFOAMRegionalMeshArtifact,
     parseFfnStreamLine,
     toFfnBuildResult,
     toFfnCancelRunResult,
@@ -145,6 +146,29 @@ describe('ownsOpenFOAMMeshArtifact', () => {
     });
 });
 
+describe('ownsOpenFOAMRegionalMeshArtifact', () => {
+    it('accepts primary and solid region artifacts inside one owned case', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-regional-mesh-'));
+        const project = path.join(directory, 'channel.nuke-openfoam');
+        const caseDirectory = path.join(directory, 'channel.builds', 'case-owned');
+        const fluid = path.join(caseDirectory, 'mesh.vtk');
+        const solid = path.join(caseDirectory, 'mesh.solid.vtk');
+        fs.mkdirSync(caseDirectory, { recursive: true });
+        fs.writeFileSync(fluid, 'vtk');
+        fs.writeFileSync(solid, 'vtk');
+        try {
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, fluid)).toBe(true);
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, solid)).toBe(true);
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, solid, 1)).toBe(false);
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, path.join(caseDirectory, 'mesh.other.vtk'))).toBe(false);
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, path.join(caseDirectory, 'other.vtk'))).toBe(false);
+            expect(ownsOpenFOAMRegionalMeshArtifact(project, path.join(directory, 'mesh.solid.vtk'))).toBe(false);
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('buildFfnArgs', () => {
     it('routes through the FFN service with a --request file', () => {
         expect(buildFfnArgs(SCRIPT_PATH, REQUEST_PATH)).toEqual([SCRIPT_PATH, '--request', REQUEST_PATH]);
@@ -172,7 +196,9 @@ describe('buildShellInvocation', () => {
                 command: '/bin/bash',
                 args: [
                     '-lc',
-                    'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc"; exec "${bridge[@]}"',
+                    'bashrc="$1"; shift; bridge=("$@"); set --; ' +
+                        'source "$bashrc" || { printf "%s\\n" "nuke-openfoam-source-failed" >&2; exit 97; }; ' +
+                        'exec "${bridge[@]}"',
                     'openfoam-studio',
                     bashrc,
                     '/env/bin/python',
@@ -343,6 +369,30 @@ describe('toFfnRunResult', () => {
         expect(result.keff).toBeUndefined();
         expect(result.logTail).toBe('');
         expect(result.artifacts).toEqual([]);
+    });
+
+    it('keeps a valid runtime observation and drops an unsafe one', () => {
+        const runtimeObservation = {
+            version: 1,
+            source: 'bridge',
+            capturedAt: '2026-12-09T10:00:00.000Z',
+            solverDistribution: { status: 'observed', value: 'esi' },
+            solverVersion: { status: 'observed', value: 'v2606' },
+            pythonBridge: {
+                pythonVersion: { status: 'observed', value: '3.13.5' },
+                ffnVersion: { status: 'unavailable', reason: 'not-reported' }
+            }
+        };
+        expect(toFfnRunResult({ success: true, runtimeObservation }).runtimeObservation).toEqual(runtimeObservation);
+        expect(
+            toFfnRunResult({
+                success: true,
+                runtimeObservation: { ...runtimeObservation, solverVersion: { status: 'observed', value: '/home/alice' } }
+            }).runtimeObservation?.solverVersion
+        ).toEqual({ status: 'unavailable', reason: 'record-partial' });
+        expect(
+            toFfnRunResult({ success: true, runtimeObservation: { ...runtimeObservation, capturedAt: 'nope' } }).runtimeObservation
+        ).toBeUndefined();
     });
 });
 
@@ -946,6 +996,232 @@ describe('streaming jobs', () => {
         const cancel = await service.cancelRun({ jobId: 'missing' });
         expect(cancel.success).toBe(false);
         expect(cancel.found).toBe(false);
+    });
+});
+
+describe('attempt runtime provenance', () => {
+    function guidedProject(root: string): string {
+        const project = path.join(root, 'guided.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ version: '0.1.0', state: createDefaultOpenFOAMState() }, undefined, 2));
+        return project;
+    }
+
+    function runtimeScript(root: string): string {
+        const script = path.join(root, 'runtime-run.cjs');
+        fs.writeFileSync(
+            script,
+            `const fs = require('fs');
+const request = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--request') + 1], 'utf8'));
+if (!request.projectFile.includes('.runs')) process.exit(2);
+console.log(JSON.stringify({
+    success: true,
+    logTail: 'Time = 1',
+    artifacts: [],
+    findings: [],
+    runtimeObservation: {
+        version: 1,
+        source: 'bridge',
+        capturedAt: '2026-12-09T10:00:05.000Z',
+        solverDistribution: { status: 'observed', value: 'esi' },
+        solverVersion: { status: 'observed', value: 'v2606' },
+        pythonBridge: {
+            pythonVersion: { status: 'observed', value: '3.13.5' },
+            ffnVersion: { status: 'observed', value: 'v2512' }
+        }
+    }
+}));`
+        );
+        return script;
+    }
+
+    it('freezes launch fields and records bridge observations from a local run', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-runtime-'));
+        scriptedDirs.push(root);
+        const project = guidedProject(root);
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        try {
+            const result = await service.runCase({ projectFile: project, saveRun: true });
+            expect(result.success).toBe(true);
+            const { runs } = await service.listSavedRuns(project);
+            expect(runs).toHaveLength(1);
+            expect(runs[0].runtime).toMatchObject({
+                version: 1,
+                launch: { solver: 'GeN-Foam', executionMode: 'local', processes: 1, toolchain: { state: 'ambient' } },
+                observations: {
+                    version: 1,
+                    source: 'bridge',
+                    capturedAt: '2026-12-09T10:00:05.000Z',
+                    solverDistribution: { status: 'observed', value: 'esi' },
+                    solverVersion: { status: 'observed', value: 'v2606' },
+                    pythonBridge: {
+                        pythonVersion: { status: 'observed', value: '3.13.5' },
+                        ffnVersion: { status: 'observed', value: 'v2512' }
+                    }
+                }
+            });
+            const inputs = await service.readRunEngineeringInputs({ projectFile: project, runId: runs[0].id });
+            expect(inputs.runtime).toEqual(runs[0].runtime);
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('fails a pinned launch when the source script fails instead of using ambient OpenFOAM', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-source-failure-'));
+        scriptedDirs.push(root);
+        const project = guidedProject(root);
+        const bashrc = path.join(root, 'failing-source.sh');
+        fs.writeFileSync(bashrc, 'false\n');
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        const previous = process.env.WM_PROJECT_VERSION;
+        process.env.WM_PROJECT_VERSION = 'v2606';
+        try {
+            const result = await service.runCase({ projectFile: project, saveRun: true, bashrc });
+            expect(result.success).toBe(false);
+            expect(result.findings[0]).toMatchObject({ severity: 'error', code: 'openfoam.source-script-failed' });
+            const { runs } = await service.listSavedRuns(project);
+            expect(runs[0]).toMatchObject({ status: 'failed' });
+            expect(runs[0].runtime?.launch).toMatchObject({
+                solver: 'GeN-Foam',
+                executionMode: 'local',
+                processes: 1,
+                toolchain: { state: 'applied', provenance: 'request' }
+            });
+            expect(runs[0].runtime?.observations).toMatchObject({
+                source: 'bridge',
+                solverDistribution: { status: 'unavailable', reason: 'launch-failed' },
+                solverVersion: { status: 'unavailable', reason: 'launch-failed' },
+                pythonBridge: {
+                    pythonVersion: { status: 'unavailable', reason: 'launch-failed' },
+                    ffnVersion: { status: 'unavailable', reason: 'launch-failed' }
+                }
+            });
+        } finally {
+            if (previous === undefined) {
+                delete process.env.WM_PROJECT_VERSION;
+            } else {
+                process.env.WM_PROJECT_VERSION = previous;
+            }
+            service.onStop();
+        }
+    });
+
+    it('fails a streamed pinned launch when the source script fails', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-source-stream-'));
+        scriptedDirs.push(root);
+        const project = guidedProject(root);
+        const bashrc = path.join(root, 'failing-source.sh');
+        fs.writeFileSync(bashrc, 'false\n');
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        try {
+            const started = await service.runCaseStream({ projectFile: project, saveRun: true, bashrc });
+            expect(started.success).toBe(true);
+            const polled = await pollStream(service, started.jobId!, (status) => status === 'error');
+            const terminal = polled.events.at(-1);
+            expect(terminal?.type).toBe('error');
+            expect(terminal?.result?.findings[0]).toMatchObject({ code: 'openfoam.source-script-failed' });
+            const { runs } = await service.listSavedRuns(project);
+            expect(runs[0].runtime?.observations?.solverVersion).toEqual({ status: 'unavailable', reason: 'launch-failed' });
+        } finally {
+            service.onStop();
+        }
+    });
+    it('records a custom solver and its frozen process count', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-runtime-custom-'));
+        scriptedDirs.push(root);
+        const project = path.join(root, 'channel.nuke-openfoam');
+        fs.writeFileSync(
+            project,
+            JSON.stringify(
+                {
+                    version: '0.1.0',
+                    state: {
+                        kind: 'custom',
+                        solver: 'buoyantPimpleFoam',
+                        processes: 3,
+                        metadata: { name: 'channel' },
+                        artifacts: {}
+                    }
+                },
+                undefined,
+                2
+            )
+        );
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        try {
+            const result = await service.runCase({ projectFile: project, saveRun: true });
+            expect(result.success).toBe(true);
+            const [run] = (await service.listSavedRuns(project)).runs;
+            expect(run.runtime?.launch).toMatchObject({
+                solver: 'buoyantPimpleFoam',
+                executionMode: 'local',
+                processes: 3,
+                toolchain: { state: 'ambient' }
+            });
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('uses an explicit resolver selection when supplied', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-runtime-selection-'));
+        scriptedDirs.push(root);
+        const project = guidedProject(root);
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        try {
+            const result = await service.runCase({
+                projectFile: project,
+                saveRun: true,
+                runtimeToolchain: { state: 'applied', provenance: 'setting', toolchainId: 'openfoam-exported' }
+            });
+            expect(result.success).toBe(true);
+            const [run] = (await service.listSavedRuns(project)).runs;
+            expect(run.runtime?.launch.toolchain).toEqual({
+                state: 'applied',
+                provenance: 'setting',
+                toolchainId: 'openfoam-exported'
+            });
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('records the applied project toolchain and its selection provenance', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-runtime-toolchain-'));
+        scriptedDirs.push(root);
+        const tree = path.join(root, 'OpenFOAM-v2606');
+        const etc = path.join(tree, 'etc');
+        fs.mkdirSync(etc, { recursive: true });
+        const bashrc = path.join(etc, 'bashrc');
+        fs.writeFileSync(bashrc, 'export WM_PROJECT_VERSION=v2606\n');
+        const previous = process.env.NUKE_OPENFOAM_TOOLCHAIN_ROOT;
+        process.env.NUKE_OPENFOAM_TOOLCHAIN_ROOT = path.join(root, 'toolchains');
+        const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
+        try {
+            const registered = await service.registerToolchain({ bashrc });
+            expect(registered.success).toBe(true);
+            const toolchainId = registered.toolchain?.descriptor.id;
+            expect(toolchainId).toBeDefined();
+            const state = { ...createDefaultOpenFOAMState(), toolchainId };
+            const project = path.join(root, 'guided.nuke-openfoam');
+            fs.writeFileSync(project, JSON.stringify({ version: '0.1.0', state }, undefined, 2));
+
+            const result = await service.runCase({ projectFile: project, saveRun: true, bashrc });
+            expect(result.success).toBe(true);
+            const [run] = (await service.listSavedRuns(project)).runs;
+            expect(run.runtime?.launch.toolchain).toEqual({
+                state: 'applied',
+                provenance: 'project',
+                toolchainId
+            });
+        } finally {
+            if (previous === undefined) {
+                delete process.env.NUKE_OPENFOAM_TOOLCHAIN_ROOT;
+            } else {
+                process.env.NUKE_OPENFOAM_TOOLCHAIN_ROOT = previous;
+            }
+            service.onStop();
+        }
     });
 });
 

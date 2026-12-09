@@ -1212,7 +1212,7 @@ describe('OpenFOAMCapabilities', () => {
         harness.capabilities.registerCapabilities({ register } as never);
 
         const capabilities = register.mock.calls.map((call) => call[0]);
-        expect(capabilities).toHaveLength(13);
+        expect(capabilities).toHaveLength(14);
         for (const capability of capabilities) {
             expect(capability.id.startsWith('nuke.openfoam.')).toBe(true);
             expect(capability.when({ workspaceRoots: [], activeExtension: 'openmc-studio' })).toBe(false);

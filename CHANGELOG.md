@@ -146,6 +146,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: a dedicated two-layer conduction fixture is compared against its analytic reference and reports a typed heat budget for heated and fluid–solid attempts
 - openfoam-studio: imported cases can be copied into a managed project and receive one reversible, token-precise `controlDict` end-time edit without changing the source
 - openfoam-studio: Environment registers an existing OpenFOAM v2606 tree, validates it, and pins it per project or globally without cloning or building
+- openfoam-studio: saved attempts record the launcher, toolchain, and observed OpenFOAM/Python runtime, with unavailable values explicit and older attempts showing Runtime history unavailable
+- openfoam-studio: Continue previews changed runtime fields before the existing explicit continuation without rewriting historical evidence
+- openfoam-studio: a failed pinned OpenFOAM source script stops the launch with a source-script failure instead of falling back to ambient OpenFOAM
+- openfoam-studio: integrated transient heat budgets report boundary, source, storage, and residual energy in joules with cadence, coverage, gaps, and paired-interface checks
+- openfoam-studio: an independent transient slab reference and committed OpenFOAM v2606 evidence qualify the integrated energy balance
+- openfoam-studio: Results selects exact writes and a documented cadence for the integrated energy-budget panel with exact term links
+- openfoam-studio: inspect both regions of a conjugate fluid–solid build with per-region artifacts, check state, logs, metrics, and named sets
+- openfoam-studio: select verified checkMesh checker cell sets from the mesh dock or a Run Review finding and reuse one native viewport across regions
+- openfoam-studio: keep older single-artifact mesh records readable and preserve a readable region when the other check fails
+- openfoam-studio: explain a selected mesh finding or thermal term/gap with bounded, revalidated evidence and open its exact retained Studio destination
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions

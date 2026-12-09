@@ -103,11 +103,14 @@ import { OpenFOAMAiAskService } from '../capabilities/openfoam-ask-ai-service';
 import {
     OPENFOAM_CREATE_PROJECT_PROMPT_ACTION,
     OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
     OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
     OPENFOAM_REVIEW_RUN_PROMPT_ACTION
 } from '../capabilities/openfoam-prompt-actions';
+import { meshEngineeringEvidenceInput, thermalEnergyEngineeringEvidenceInput } from '../capabilities/openfoam-engineering-evidence';
+import type { OpenFOAMEngineeringEvidenceSelection } from '../capabilities/openfoam-engineering-evidence-actions-model';
 import {
     openFOAMAttemptRevision,
     openFOAMProjectKey,
@@ -212,7 +215,13 @@ import { customReadiness, customReadinessReason, type ProbeState } from './openf
 import { conjugateDefaults, OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
 import { thermalBenchmarkPreset } from '../../common/openfoam-thermal-benchmark-preset';
 import { openOpenFOAMCaseEditWidget } from './openfoam-case-edit-widget';
-import { meshInspectionFromBuild, openOpenFOAMMeshInspection, OpenFOAMMeshInspectionWidget } from './openfoam-mesh-inspection-widget';
+import {
+    meshInspectionFromBuild,
+    openOpenFOAMMeshInspection,
+    OpenFOAMMeshInspectionWidget,
+    type OpenFOAMMeshEngineeringEvidenceSelection
+} from './openfoam-mesh-inspection-widget';
+import { meshInspectionKey, meshInspectionRegion } from '../../common/openfoam-mesh-inspection';
 import { createRunViewerSource, runViewerQuantityId, runViewerSelection } from './openfoam-run-viewer-source';
 import {
     OPENFOAM_RESULTS_VIEWS,
@@ -292,7 +301,26 @@ import {
     type OpenFOAMThermalBudgetMeasurement,
     type OpenFOAMThermalBudgetScope
 } from '../../common/openfoam-thermal-budget';
+import {
+    thermalEnergyBudgetFromSeries,
+    thermalEnergyBudgetReportEvidence,
+    type OpenFOAMThermalEnergyBudget
+} from '../../common/openfoam-thermal-integration';
+import { OpenFOAMThermalEnergyBudgetPanel } from './openfoam-thermal-energy-budget';
+import {
+    defaultThermalEnergyWindow,
+    thermalEnergyWindowState,
+    type OpenFOAMThermalEnergyLinkTarget
+} from './openfoam-thermal-energy-budget-model';
 import type { OpenFOAMExactWrite } from '../../common/openfoam-evidence';
+import {
+    OPENFOAM_RUNTIME_HISTORY_UNAVAILABLE,
+    compareOpenFOAMRuntime,
+    toOpenFOAMRuntimeEvidence,
+    type OpenFOAMRuntimeProposal,
+    type OpenFOAMRuntimeSelectionProvenance,
+    type OpenFOAMRuntimeToolchain
+} from '../../common/openfoam-runtime-provenance';
 import { OpenFOAMOpenMcHandoffDialog } from './openfoam-openmc-handoff-dialog';
 import { openMcHandoffGate } from './openfoam-openmc-handoff-model';
 import { parseOpenFoamHandoffPayload } from './openfoam-openmc-handoff-payload';
@@ -316,6 +344,12 @@ const NUKE_DOCS_OPEN_COMMAND = 'nuke.docs.open';
 
 /** Documentation route for the toolchain setup steps. */
 const OPENFOAM_INSTALLATION_DOCS_PATH = '/openfoam-studio/user/getting-started.md';
+
+/** Default maximum spacing for the integrated transient-energy budget, in seconds. */
+const OPENFOAM_DEFAULT_ENERGY_CADENCE_S = 0.5;
+
+/** Default basis recorded for the integrated-energy cadence. */
+const OPENFOAM_DEFAULT_ENERGY_CADENCE_BASIS = 'Explicit 0.5 s maximum integration step';
 
 /** Inline status message shown under the header. */
 interface StatusMessage {
@@ -598,7 +632,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         writeId?: string;
         fromWriteId?: string;
         toWriteId?: string;
+        energy?: OpenFOAMThermalEnergyBudget;
+        energyBusy?: boolean;
+        energyError?: string;
+        energyFromWriteId?: string;
+        energyToWriteId?: string;
+        energyCadenceSeconds?: number;
+        energyCadenceBasis?: string;
     };
+    private thermalEvidenceSelection?: { owner: string; kind: 'term' | 'gap'; id: string };
     protected get activeBenchmark() {
         const saved = this.selectedSavedRun();
         return saved !== undefined && this.benchmark?.owner === this.attemptEvidenceKey(saved) ? this.benchmark : undefined;
@@ -2022,6 +2064,45 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         await this.runBlockingFallback(request, entryId, reason);
     }
 
+    /** Proposed launch runtime for the existing Continue confirmation. */
+    protected proposedContinueRuntime(run: SavedFfnRun): OpenFOAMRuntimeProposal {
+        const applied = this.toolchainResolution?.runtime;
+        let toolchain: OpenFOAMRuntimeToolchain;
+        if (applied !== undefined) {
+            const provenance: OpenFOAMRuntimeSelectionProvenance =
+                applied.provenance === 'request' ||
+                applied.provenance === 'project' ||
+                applied.provenance === 'setting' ||
+                applied.provenance === 'managed'
+                    ? applied.provenance
+                    : 'managed';
+            toolchain = { state: 'applied', provenance, toolchainId: applied.descriptor.id };
+        } else {
+            toolchain = { state: 'ambient' };
+        }
+        return {
+            launch: {
+                ...(run.solver === undefined ? {} : { solver: run.solver }),
+                executionMode: run.remote?.mode ?? 'local',
+                processes: (this.customProject?.kind === 'custom' ? this.customProject.processes : undefined) ?? run.processes ?? 1,
+                toolchain
+            }
+        };
+    }
+
+    /** Bounded runtime difference text for the continuation review. */
+    protected continuationRuntimeMessage(run: SavedFfnRun): string {
+        const comparison = compareOpenFOAMRuntime(run.runtime, this.proposedContinueRuntime(run));
+        if (!comparison.available) {
+            return comparison.message;
+        }
+        const changed = comparison.fields.filter(({ state }) => state !== 'same');
+        if (changed.length === 0) {
+            return 'The proposed runtime matches the original attempt.';
+        }
+        return changed.map(({ label, original, proposed }) => `${label}: ${original} → ${proposed}`).join('\n');
+    }
+
     protected async continueCustomRun(runId: string, timeId: string): Promise<void> {
         const projectFile = this.projectFile();
         const start = Number(timeId);
@@ -2032,12 +2113,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             validate: (value) =>
                 Number.isFinite(Number(value)) && Number(value) > start ? true : 'Enter a time later than the selected time.'
         }).open();
+        const origin = this.savedRuns.find(({ id }) => id === runId);
         if (
             end !== undefined &&
             (await new ConfirmDialog({
                 title: 'Review OpenFOAM continuation',
                 ok: 'Run continuation',
-                msg: `Create a separate attempt from checkpoint ${timeId} s and run until ${Number(end)} s? The saved case supplies the solver, mesh, and boundary conditions. Time step and write interval are limited to the new run duration.`
+                msg: `Create a separate attempt from checkpoint ${timeId} s and run until ${Number(end)} s? The saved case supplies the solver, mesh, and boundary conditions. Time step and write interval are limited to the new run duration.\n\nRuntime comparison (historical evidence is not rewritten):\n${
+                    origin === undefined ? OPENFOAM_RUNTIME_HISTORY_UNAVAILABLE : this.continuationRuntimeMessage(origin)
+                }`
             }).open())
         ) {
             if (this.projectFile() === projectFile && this.savedRuns.some(({ id }) => id === runId)) {
@@ -4497,7 +4581,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             evidence: meshInspectionFromBuild(this.customBuild),
                             logFile: this.customBuild?.log,
                             failure: this.customBuild?.meshInspection?.failure ?? this.customBuild?.failure,
-                            origin
+                            origin,
+                            engineeringEvidenceAction: this.engineeringEvidenceAction(),
+                            onExplainEngineeringEvidence: (selection) => void this.explainMeshEngineeringEvidence(selection),
+                            onOpenEngineeringEvidence: (selection) => void this.openMeshEngineeringEvidence(selection)
                         })
                     }
                     boundaryPreview={this.boundaryPreview}
@@ -4828,13 +4915,21 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     /** Keep a reviewed mesh-quality finding inside the docked inspector. */
     private async openReviewMeshArtifact(path: string): Promise<void> {
         const artifact = this.customBuild?.meshArtifact;
-        if (artifact !== undefined && path.endsWith('mesh.vtk')) {
+        const evidence = meshInspectionFromBuild(this.customBuild);
+        const match = /(?:^|\/)mesh(?:\.(fluid|solid))?\.vtk$/.exec(path);
+        if (evidence !== undefined && match !== null) {
+            const regionId = match[1] ?? evidence.regions[0]?.id;
+            const region = regionId === undefined ? undefined : meshInspectionRegion(evidence, regionId);
             await openOpenFOAMMeshInspection(this.widgetManager, this.shell, {
                 projectFile: this.projectFile(),
-                meshArtifact: artifact,
-                evidence: meshInspectionFromBuild(this.customBuild),
-                logFile: this.customBuild?.log,
-                failure: this.customBuild?.meshInspection?.failure ?? this.customBuild?.failure
+                meshArtifact: region?.artifact ?? artifact,
+                evidence,
+                ...(regionId === undefined ? {} : { regionId }),
+                logFile: region?.logFile ?? this.customBuild?.log,
+                failure: this.customBuild?.meshInspection?.failure ?? this.customBuild?.failure,
+                engineeringEvidenceAction: this.engineeringEvidenceAction(),
+                onExplainEngineeringEvidence: (selection) => void this.explainMeshEngineeringEvidence(selection),
+                onOpenEngineeringEvidence: (selection) => void this.openMeshEngineeringEvidence(selection)
             });
             return;
         }
@@ -5071,6 +5166,45 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                                 this.updateThermalBudget({ fromWriteId, toWriteId })
                                             }
                                             onEvaluate={() => void this.evaluateThermalNow('budget')}
+                                        />
+                                    )}
+                                    {(saved?.solver === 'buoyantPimpleFoam' || saved?.solver === 'chtMultiRegionFoam') && (
+                                        <OpenFOAMThermalEnergyBudgetPanel
+                                            writes={this.activeThermal?.writes ?? []}
+                                            fromWriteId={this.activeThermal?.energyFromWriteId}
+                                            toWriteId={this.activeThermal?.energyToWriteId}
+                                            cadenceSeconds={this.activeThermal?.energyCadenceSeconds ?? OPENFOAM_DEFAULT_ENERGY_CADENCE_S}
+                                            cadenceBasis={this.activeThermal?.energyCadenceBasis ?? OPENFOAM_DEFAULT_ENERGY_CADENCE_BASIS}
+                                            budget={this.activeThermal?.energy}
+                                            busy={this.activeThermal?.energyBusy ?? false}
+                                            error={this.activeThermal?.energyError}
+                                            disabledReason={this.thermalDisabledReason('budget')}
+                                            canLoadWrites
+                                            onSelectWindow={(fromWriteId, toWriteId) =>
+                                                this.updateThermalEnergy({ energyFromWriteId: fromWriteId, energyToWriteId: toWriteId })
+                                            }
+                                            onSelectCadence={(seconds, basis) =>
+                                                this.updateThermalEnergy({ energyCadenceSeconds: seconds, energyCadenceBasis: basis })
+                                            }
+                                            onEvaluate={() => void this.evaluateThermalEnergyNow()}
+                                            onOpenTerm={(target) => void this.openThermalEnergyTerm(target)}
+                                            onOpenGap={(gapId) => this.focusThermalEnergyGap(gapId)}
+                                            selectedEvidenceId={
+                                                saved !== undefined &&
+                                                this.thermalEvidenceSelection?.owner === this.attemptEvidenceKey(saved)
+                                                    ? this.thermalEvidenceSelection.id
+                                                    : undefined
+                                            }
+                                            {...(this.engineeringEvidenceAction() === undefined
+                                                ? {}
+                                                : {
+                                                      onSelectEvidence: (kind: 'term' | 'gap', id: string) =>
+                                                          this.selectThermalEngineeringEvidence(kind, id)
+                                                  })}
+                                            evidenceSelection={this.thermalEngineeringEvidenceSelection()}
+                                            evidenceAction={this.engineeringEvidenceAction()}
+                                            onExplainEvidence={() => void this.explainSelectedThermalEvidence()}
+                                            onOpenEvidence={() => void this.openSelectedThermalEvidence()}
                                         />
                                     )}
                                     {saved !== undefined && this.renderAttemptNotes(saved)}
@@ -7831,6 +7965,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected renderAttemptNotes(saved: SavedFfnRun): React.ReactNode {
         const notes = this.runNotesDraft?.runId === saved.id ? this.runNotesDraft.value : (saved.notes ?? '');
         const changed = notes !== (saved.notes ?? '');
+        const runtime = toOpenFOAMRuntimeEvidence(saved.runtime);
         return (
             <NukeSection key={saved.id} title="Attempt notes" icon="note" className="openfoam-section">
                 <details className="openfoam-attempt-notes-disclosure">
@@ -7874,6 +8009,40 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         <div className="openfoam-summary-row">
                             <dt>Finished</dt>
                             <dd>{new Date(saved.finishedAt).toLocaleString()}</dd>
+                        </div>
+                    )}
+                    <div className="openfoam-summary-row">
+                        <dt>Runtime</dt>
+                        <dd>
+                            {runtime.available
+                                ? `${runtime.executionMode ?? 'unknown'} · ${runtime.processes ?? '—'} process(es)`
+                                : OPENFOAM_RUNTIME_HISTORY_UNAVAILABLE}
+                        </dd>
+                    </div>
+                    {runtime.available && (
+                        <div className="openfoam-summary-row">
+                            <dt>Toolchain</dt>
+                            <dd>
+                                {runtime.toolchainState === 'applied'
+                                    ? `${runtime.toolchainProvenance ?? 'applied'}${runtime.toolchainId ? ` · ${runtime.toolchainId}` : ''}`
+                                    : (runtime.toolchainState ?? 'unknown')}
+                            </dd>
+                        </div>
+                    )}
+                    {runtime.available && (
+                        <div className="openfoam-summary-row">
+                            <dt>Observed</dt>
+                            <dd>
+                                {[
+                                    runtime.solverDistribution,
+                                    runtime.solverVersion,
+                                    runtime.pythonVersion ? `Python ${runtime.pythonVersion}` : undefined,
+                                    runtime.ffnVersion ? `foamForNuclear ${runtime.ffnVersion}` : undefined
+                                ]
+                                    .filter((value): value is string => value !== undefined)
+                                    .join(' · ') ||
+                                    (runtime.unavailable.length > 0 ? `Unavailable: ${runtime.unavailable.join(', ')}` : 'Not reported')}
+                            </dd>
                         </div>
                     )}
                     {saved.sweep !== undefined && (
@@ -8955,6 +9124,348 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.refresh();
     }
 
+    /** Default an integrated-energy window and its explicit cadence. */
+    protected ensureThermalEnergySelection(thermal: NonNullable<OpenFOAMDashboardWidget['thermal']>): void {
+        if (thermal.energyFromWriteId === undefined || thermal.energyToWriteId === undefined) {
+            const preferred =
+                thermal.energyToWriteId ??
+                thermal.writeId ??
+                (this.fieldRunId === this.selectedSavedRun()?.id ? this.fieldSelection?.timeId : undefined);
+            const defaults = defaultThermalEnergyWindow(thermal.writes, preferred);
+            thermal.energyFromWriteId = defaults.fromWriteId;
+            thermal.energyToWriteId = defaults.toWriteId;
+        }
+        thermal.energyCadenceSeconds ??= OPENFOAM_DEFAULT_ENERGY_CADENCE_S;
+        thermal.energyCadenceBasis ??= OPENFOAM_DEFAULT_ENERGY_CADENCE_BASIS;
+    }
+
+    /** Clear integrated evidence when its window or cadence changes. */
+    protected updateThermalEnergy(changes: Partial<NonNullable<OpenFOAMDashboardWidget['thermal']>>): void {
+        const current = this.activeThermal;
+        if (current === undefined) {
+            return;
+        }
+        Object.assign(current, changes);
+        if (
+            'energyFromWriteId' in changes ||
+            'energyToWriteId' in changes ||
+            'energyCadenceSeconds' in changes ||
+            'energyCadenceBasis' in changes
+        ) {
+            current.energy = undefined;
+            current.energyError = undefined;
+        }
+        this.refresh();
+    }
+
+    /** Evaluate the integrated joule budget from exact writes and solver histories. */
+    protected async evaluateThermalEnergyNow(): Promise<void> {
+        const projectFile = this.projectFile();
+        const saved = this.selectedSavedRun();
+        if (projectFile === undefined || saved === undefined || this.thermalDisabledReason('budget') !== undefined) {
+            return;
+        }
+        const state: NonNullable<OpenFOAMDashboardWidget['thermal']> = this.activeThermal ?? {
+            owner: this.attemptEvidenceKey(saved),
+            busy: false,
+            regions: [],
+            writes: [],
+            scope: { kind: 'whole-case', regions: [] },
+            mode: 'instant'
+        };
+        this.thermal = state;
+        if (state.energyBusy) {
+            return;
+        }
+        state.energyBusy = true;
+        state.energyError = undefined;
+        this.refresh();
+        try {
+            if (state.writes.length === 0 || state.regions.length === 0) {
+                const inventory = await this.frontendService.listRunFields({ projectFile, runId: saved.id });
+                if (!inventory.success) {
+                    throw new Error(inventory.findings[0]?.message ?? 'The saved field inventory is unavailable.');
+                }
+                state.regions = inventory.regions.map(({ id }) => id);
+                state.writes = this.thermalWrites(inventory);
+                state.scope = { kind: 'whole-case', regions: state.regions };
+            }
+            if (state.writes.length < 2) {
+                throw new Error('The attempt needs at least two common exact temperature writes for an integrated budget.');
+            }
+            this.ensureThermalEnergySelection(state);
+            const window = thermalEnergyWindowState(state.writes, state.energyFromWriteId, state.energyToWriteId);
+            if (window.window === undefined) {
+                throw new Error(window.reason ?? 'Choose a start and end exact write for the integrated interval.');
+            }
+            const cadence = {
+                maxStepS: state.energyCadenceSeconds ?? OPENFOAM_DEFAULT_ENERGY_CADENCE_S,
+                basis: state.energyCadenceBasis ?? OPENFOAM_DEFAULT_ENERGY_CADENCE_BASIS
+            };
+            if (!Number.isFinite(cadence.maxStepS) || cadence.maxStepS <= 0 || cadence.basis.trim().length === 0) {
+                throw new Error('Choose a finite positive maximum integration step and document its basis.');
+            }
+            const result = await this.frontendService.customCase({
+                operation: 'measureHeatBudget',
+                projectFile,
+                runId: saved.id,
+                timeId: window.window.to.id,
+                fromTimeId: window.window.from.id,
+                includeHeatSeries: true,
+                maxIntegrationStepS: cadence.maxStepS,
+                integrationCadenceBasis: cadence.basis
+            });
+            if (this.activeThermal !== state) {
+                return;
+            }
+            if (!result.success) {
+                throw new Error(result.findings[0]?.message ?? 'The integrated heat budget could not be read.');
+            }
+            if (result.thermalSeries === undefined) {
+                throw new Error('The saved attempt did not return per-term heat histories for an integrated budget.');
+            }
+            state.energy = thermalEnergyBudgetFromSeries(
+                result.thermalSeries,
+                { kind: 'whole-case', regions: state.regions },
+                cadence,
+                undefined,
+                'Saved boundary, source, and inventory histories'
+            );
+        } catch (error) {
+            state.energyError = this.errorMessage(error);
+        } finally {
+            state.energyBusy = false;
+            if (this.activeThermal === state) {
+                this.refresh();
+            }
+        }
+    }
+
+    /** Focus the exact write behind one integrated-energy term. */
+    protected async openThermalEnergyTerm(target: OpenFOAMThermalEnergyLinkTarget): Promise<void> {
+        const saved = this.selectedSavedRun();
+        const projectFile = this.projectFile();
+        if (saved === undefined || projectFile === undefined) {
+            return;
+        }
+        if (this.fieldRunId !== saved.id || this.fieldInventory === undefined) {
+            await this.loadSavedFields(true);
+        }
+        const region = target.region ?? this.fieldInventory?.regions[0]?.id;
+        const time = target.to.id;
+        this.showTab('results');
+        this.selectSavedField(region, time, 'T');
+        this.statusMessage = {
+            tone: 'info',
+            text: `${target.kind} ${target.termId}: ${target.from.id} → ${target.to.id}${target.region ? ` · ${target.region}` : ''}${
+                target.patch ? ` · ${target.patch}` : ''
+            }.`
+        };
+        this.refresh();
+    }
+
+    /** Focus one integrated-energy coverage gap in Results. */
+    protected focusThermalEnergyGap(gapId: string): void {
+        const gap = this.activeThermal?.energy?.gaps.find(({ id }) => id === gapId);
+        this.showTab('results');
+        this.statusMessage = {
+            tone: gap === undefined ? 'error' : 'info',
+            text: gap === undefined ? `The coverage gap ${gapId} is no longer retained for this attempt.` : `${gap.label}: ${gap.detail}`
+        };
+        this.refresh();
+    }
+
+    /** Optional contextual NukeAI action for the selected engineering evidence. */
+    protected engineeringEvidenceAction(): NukeAskAiActionLike | undefined {
+        return this.askAi.getContextualAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION);
+    }
+
+    /** Capture one mesh finding or checker set for the optional AI action. */
+    protected captureMeshEngineeringEvidence(selection: OpenFOAMMeshEngineeringEvidenceSelection): string | undefined {
+        const project = this.projectFile();
+        const projectKey = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        if (project === undefined || projectKey === undefined) {
+            return undefined;
+        }
+        const input = meshEngineeringEvidenceInput({
+            projectFile: project,
+            evidence: selection.evidence,
+            regionId: selection.regionId,
+            finding: selection.finding,
+            ...(selection.setId === undefined ? {} : { setId: selection.setId }),
+            ...(selection.count === undefined ? {} : { count: selection.count }),
+            ...(selection.logFile === undefined ? {} : { logFile: selection.logFile })
+        });
+        return input === undefined
+            ? undefined
+            : this.uiContext.captureEngineeringEvidence(projectKey, meshInspectionKey(selection.evidence), input);
+    }
+
+    /** Revalidate and reopen one selected mesh finding or checker set. */
+    protected async openMeshEngineeringEvidence(selection: OpenFOAMMeshEngineeringEvidenceSelection): Promise<void> {
+        const evidenceId = this.captureMeshEngineeringEvidence(selection);
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The selected mesh evidence cannot be captured for this build. Reopen the retained build.', {
+                timeout: 6000
+            });
+            return;
+        }
+        await this.openEngineeringEvidence(evidenceId);
+    }
+
+    /** Explain one bounded mesh finding or checker set with NukeAI. */
+    protected async explainMeshEngineeringEvidence(selection: OpenFOAMMeshEngineeringEvidenceSelection): Promise<void> {
+        const evidenceId = this.captureMeshEngineeringEvidence(selection);
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The selected mesh evidence cannot be captured for this build. Reopen the retained build.', {
+                timeout: 6000
+            });
+            return;
+        }
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION, {
+            id: evidenceId,
+            kind: 'engineering'
+        });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not explain the selected mesh evidence.', { timeout: 6000 });
+            return;
+        }
+        this.statusMessage = { tone: 'info', text: 'NukeAI is explaining the selected mesh evidence.' };
+        this.refresh();
+    }
+
+    /** Remember which thermal term or gap the AI action targets. */
+    protected selectThermalEngineeringEvidence(kind: 'term' | 'gap', id: string): void {
+        const saved = this.selectedSavedRun();
+        if (saved === undefined) {
+            return;
+        }
+        this.thermalEvidenceSelection = { owner: this.attemptEvidenceKey(saved), kind, id };
+        this.refresh();
+    }
+
+    /** Selected thermal row as a bounded action label. */
+    protected thermalEngineeringEvidenceSelection(): OpenFOAMEngineeringEvidenceSelection | undefined {
+        const saved = this.selectedSavedRun();
+        const budget = this.activeThermal?.energy;
+        const selection = this.thermalEvidenceSelection;
+        if (saved === undefined || budget === undefined || selection === undefined) {
+            return undefined;
+        }
+        if (selection.owner !== this.attemptEvidenceKey(saved)) {
+            return undefined;
+        }
+        if (selection.kind === 'term') {
+            const term = budget.terms.find(({ id }) => id === selection.id);
+            return term === undefined
+                ? undefined
+                : {
+                      kind: 'thermal',
+                      label: term.label,
+                      detail: `${term.state}${term.valueJ === undefined ? '' : ` · ${term.valueJ} J`}`
+                  };
+        }
+        const gap = budget.gaps.find(({ id }) => id === selection.id);
+        return gap === undefined
+            ? undefined
+            : { kind: 'thermal', label: gap.label, detail: gap.blocksResidual ? 'blocks residual' : 'non-blocking gap' };
+    }
+
+    /** Capture the selected thermal term or gap for the optional AI action. */
+    protected captureThermalEngineeringEvidence(): string | undefined {
+        const saved = this.selectedSavedRun();
+        const budget = this.activeThermal?.energy;
+        const selection = this.thermalEvidenceSelection;
+        const projectKey = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        if (saved === undefined || budget === undefined || selection === undefined || projectKey === undefined) {
+            return undefined;
+        }
+        if (selection.owner !== this.attemptEvidenceKey(saved)) {
+            return undefined;
+        }
+        const input = thermalEnergyEngineeringEvidenceInput({
+            runId: saved.id,
+            budget,
+            selection: selection.kind === 'term' ? { kind: 'term', termId: selection.id } : { kind: 'gap', gapId: selection.id },
+            ...(saved.displayName === undefined ? {} : { attemptName: saved.displayName }),
+            attemptStatus: saved.status
+        });
+        return input === undefined
+            ? undefined
+            : this.uiContext.captureEngineeringEvidence(projectKey, openFOAMAttemptRevision(saved), input);
+    }
+
+    /** Explain the selected thermal term or gap with NukeAI. */
+    protected async explainSelectedThermalEvidence(): Promise<void> {
+        const evidenceId = this.captureThermalEngineeringEvidence();
+        if (evidenceId === undefined) {
+            await this.messageService.warn('Select a retained thermal term or gap from the evaluated budget first.', { timeout: 6000 });
+            return;
+        }
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION, {
+            id: evidenceId,
+            kind: 'engineering'
+        });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not explain the selected thermal evidence.', { timeout: 6000 });
+            return;
+        }
+        this.statusMessage = { tone: 'info', text: 'NukeAI is explaining the selected thermal evidence.' };
+        this.refresh();
+    }
+
+    /** Revalidate and open the exact evidence owned by the selected thermal row. */
+    protected async openSelectedThermalEvidence(): Promise<void> {
+        const evidenceId = this.captureThermalEngineeringEvidence();
+        if (evidenceId === undefined) {
+            await this.messageService.warn('Select a retained thermal term or gap from the evaluated budget first.', { timeout: 6000 });
+            return;
+        }
+        await this.openEngineeringEvidence(evidenceId);
+    }
+
+    /** Revalidate one captured engineering id and open its exact Studio destination. */
+    protected async openEngineeringEvidence(evidenceId: string): Promise<void> {
+        const resolution = await this.openfoamCapabilities.resolveEngineeringEvidence(evidenceId);
+        if (!resolution.ok) {
+            await this.messageService.warn(resolution.message, { timeout: 6000 });
+            return;
+        }
+        const destination = resolution.destination;
+        if (destination === undefined) {
+            await this.messageService.warn('No verified Studio destination is available for this evidence.', { timeout: 6000 });
+            return;
+        }
+        if (destination.kind === 'mesh') {
+            await openOpenFOAMMeshInspection(this.widgetManager, this.shell, destination);
+            return;
+        }
+        await this.openSavedAttempt(destination.attempt.id, 'overview');
+        if (destination.selection.kind === 'gap') {
+            this.focusThermalEnergyGap(destination.selection.gapId);
+            return;
+        }
+        const link = destination.selection.link;
+        if (link.from !== undefined && link.to !== undefined) {
+            await this.openThermalEnergyTerm({
+                termId: link.termId,
+                kind: link.kind,
+                ...(link.region === undefined ? {} : { region: link.region }),
+                ...(link.patch === undefined ? {} : { patch: link.patch }),
+                from: link.from,
+                to: link.to,
+                source: link.source
+            });
+            return;
+        }
+        if (link.write !== undefined) {
+            await this.loadSavedFields(true);
+            this.selectSavedField(link.region, link.write.id, 'T');
+            this.statusMessage = { tone: 'info', text: `Focused ${link.termId} at write ${link.write.id}.` };
+            this.refresh();
+        }
+    }
+
     /** Measure one saved channel attempt and compare it with the analytic reference. */
     protected async evaluateChannelBenchmarkNow(): Promise<void> {
         const projectFile = this.projectFile();
@@ -9138,6 +9649,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             const solver = saved.solver ?? inputs.solver;
             const processes = inputs.processes;
             const { openfoamVersion, ffnVersion } = saved.result?.toolchain ?? {};
+            const runtimeEvidence = toOpenFOAMRuntimeEvidence(inputs.runtime ?? saved.runtime);
             const mesh = inputs.mesh ?? { checks: [] };
             const gaps: OpenFOAMReportGap[] = [];
             if (!inputs.success) {
@@ -9167,8 +9679,22 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     detail: 'No supported heat-budget measurement was recorded for this attempt.'
                 });
             }
+            if (thermal?.energy === undefined && (saved.solver === 'buoyantPimpleFoam' || saved.solver === 'chtMultiRegionFoam')) {
+                gaps.push({
+                    id: 'thermal-energy-budget',
+                    label: 'Integrated energy budget',
+                    detail: 'No integrated transient-energy evaluation was recorded for this attempt.'
+                });
+            }
             if (coverage.writes === 0) {
                 gaps.push({ id: 'fields', label: 'Fields', detail: 'No local written fields were inspected for this attempt.' });
+            }
+            if (!runtimeEvidence.available) {
+                gaps.push({
+                    id: 'runtime',
+                    label: 'Runtime history unavailable',
+                    detail: 'This attempt predates attempt-owned runtime provenance; only legacy solver metadata is shown.'
+                });
             }
             const historySeries =
                 history?.series
@@ -9210,9 +9736,33 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     regions: coverage.regions || undefined
                 },
                 runtime: {
-                    openfoamVersion,
-                    ffnVersion,
-                    processes
+                    openfoamVersion: runtimeEvidence.solverVersion ?? openfoamVersion,
+                    ffnVersion: runtimeEvidence.ffnVersion ?? ffnVersion,
+                    processes: runtimeEvidence.processes ?? processes,
+                    runtimeSource: runtimeEvidence.available ? 'attempt' : 'legacy',
+                    ...(runtimeEvidence.solver === undefined ? {} : { solver: runtimeEvidence.solver }),
+                    ...(runtimeEvidence.solverDistribution === 'esi' || runtimeEvidence.solverDistribution === 'foundation'
+                        ? { solverDistribution: runtimeEvidence.solverDistribution }
+                        : {}),
+                    ...(runtimeEvidence.executionMode === 'local' ||
+                    runtimeEvidence.executionMode === 'ssh' ||
+                    runtimeEvidence.executionMode === 'slurm'
+                        ? { executionMode: runtimeEvidence.executionMode }
+                        : {}),
+                    ...(runtimeEvidence.toolchainState === 'applied' ||
+                    runtimeEvidence.toolchainState === 'ambient' ||
+                    runtimeEvidence.toolchainState === 'unknown'
+                        ? { toolchainState: runtimeEvidence.toolchainState }
+                        : {}),
+                    ...(runtimeEvidence.toolchainProvenance === 'request' ||
+                    runtimeEvidence.toolchainProvenance === 'project' ||
+                    runtimeEvidence.toolchainProvenance === 'setting' ||
+                    runtimeEvidence.toolchainProvenance === 'managed'
+                        ? { toolchainProvenance: runtimeEvidence.toolchainProvenance }
+                        : {}),
+                    ...(runtimeEvidence.toolchainId === undefined ? {} : { toolchainId: runtimeEvidence.toolchainId }),
+                    ...(runtimeEvidence.pythonVersion === undefined ? {} : { pythonVersion: runtimeEvidence.pythonVersion }),
+                    ...(runtimeEvidence.unavailable.length === 0 ? {} : { unavailable: runtimeEvidence.unavailable })
                 },
                 mesh,
                 assessments,
@@ -9240,6 +9790,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 ...(benchmark === undefined ? {} : { benchmark: benchmarkReportEvidence(benchmark) }),
                 ...(thermal?.evaluation === undefined ? {} : { thermalBenchmark: thermalBenchmarkReportEvidence(thermal.evaluation) }),
                 ...(thermal?.budget === undefined ? {} : { thermalBudget: thermalBudgetReportEvidence(thermal.budget) }),
+                ...(thermal?.energy === undefined ? {} : { thermalEnergyBudget: thermalEnergyBudgetReportEvidence(thermal.energy) }),
                 evidence: [
                     { path: 'input.json', role: 'input' },
                     ...(saved.evidence?.references ?? []).filter(({ path }) => path !== 'input.json'),

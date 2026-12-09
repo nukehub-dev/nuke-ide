@@ -37,6 +37,7 @@ import subprocess
 import tarfile
 import tempfile
 import zlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ffn_fields import (
@@ -54,6 +55,7 @@ _HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{
 _PARTITION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _ARCHIVE_LIMIT = 2 * 1024**3
 _LOGS = ("solver.log", "decompose.log", "reconstruct.log", "scheduler.log", "checkpoint.log")
+_RUNTIME_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
 
 class RemotePreparationError(ValueError):
@@ -97,6 +99,20 @@ if [ -n "$setup" ]; then
     source "$setup"
     set -eu
 fi
+runtime_version="${WM_PROJECT_VERSION:-}"
+if [[ ! "$runtime_version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]]; then
+    runtime_version=''
+fi
+if [ -n "$runtime_version" ]; then
+    case "$runtime_version" in
+    v*|V*) runtime_distribution=esi ;;
+    *) runtime_distribution=foundation ;;
+    esac
+else
+    runtime_distribution=''
+fi
+printf '%s\n%s\n' "$runtime_version" "$runtime_distribution" > "$job_dir/runtime.tmp"
+mv "$job_dir/runtime.tmp" "$job_dir/runtime"
 tools=("$solver")
 launcher=()
 if [ "$ranks" -gt 1 ]; then
@@ -232,6 +248,12 @@ status)
         done
         ;;
     esac
+    if [ -s runtime ]; then
+        runtime_version=$(sed -n '1p' runtime)
+        runtime_distribution=$(sed -n '2p' runtime)
+        printf 'runtime-version %s\n' "$runtime_version"
+        printf 'runtime-distribution %s\n' "$runtime_distribution"
+    fi
     printf '%s\n' '---'
     for file in solver.log reconstruct.log decompose.log scheduler.log submission.log; do
         if [ -s "$file" ]; then
@@ -558,6 +580,33 @@ def submit(snapshot, profile):
     return status(snapshot, profile)
 
 
+def _runtime_observation(version, distribution):
+    """Bounded runtime evidence written by the worker that ran the job."""
+    observed_version = (
+        version if isinstance(version, str) and _RUNTIME_VERSION.fullmatch(version) else None
+    )
+    observed_distribution = distribution if distribution in ("esi", "foundation") else None
+    return {
+        "version": 1,
+        "source": "remote-job",
+        "capturedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "solverDistribution": (
+            {"status": "observed", "value": observed_distribution}
+            if observed_distribution is not None
+            else {"status": "unavailable", "reason": "not-collected"}
+        ),
+        "solverVersion": (
+            {"status": "observed", "value": observed_version}
+            if observed_version is not None
+            else {"status": "unavailable", "reason": "not-collected"}
+        ),
+        "pythonBridge": {
+            "pythonVersion": {"status": "unavailable", "reason": "not-collected"},
+            "ffnVersion": {"status": "unavailable", "reason": "not-collected"},
+        },
+    }
+
+
 def status(snapshot, profile):
     _, mode, _, _, _ = validate_profile(profile)
     output = _ssh(profile, snapshot.parent.name, "status", mode).decode(errors="replace")
@@ -578,11 +627,28 @@ def status(snapshot, profile):
     ):
         raise ValueError("The remote executor returned an unsupported job state.")
     times = sorted({line for line in lines[2:] if _time(line) is not None}, key=float)
+    runtime_version = next(
+        (
+            line[len("runtime-version ") :]
+            for line in lines[2:]
+            if line.startswith("runtime-version ")
+        ),
+        None,
+    )
+    runtime_distribution = next(
+        (
+            line[len("runtime-distribution ") :]
+            for line in lines[2:]
+            if line.startswith("runtime-distribution ")
+        ),
+        None,
+    )
     return {
         "state": state,
         "jobId": lines[1] or None,
         "times": times[-200:],
         "logTail": log[-8000:],
+        "runtime": _runtime_observation(runtime_version, runtime_distribution),
     }
 
 

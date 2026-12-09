@@ -36,7 +36,9 @@ import {
     meshInspectionMetricCountText,
     meshInspectionMetricOptions,
     meshInspectionMetricRange,
+    meshInspectionRegionCheckLabel,
     meshInspectionRegionOptions,
+    meshInspectionSelectedArtifact,
     meshInspectionSelectionCountText,
     meshInspectionSelectionLabel,
     meshInspectionSelectedBuckets,
@@ -49,6 +51,7 @@ import {
     selectMeshInspectionMetric,
     selectMeshInspectionPredicate,
     selectMeshInspectionRegion,
+    selectMeshInspectionSet,
     setMeshInspectionShown,
     withMeshInspectionSelectedCount
 } from './openfoam-mesh-inspection-model';
@@ -93,7 +96,8 @@ function region(): OpenFOAMMeshRegion {
                 label: 'core',
                 arrayName: 'nukeZone_core',
                 association: 'cell',
-                count: 4
+                count: 4,
+                source: 'gmsh-zone'
             }
         ]
     };
@@ -119,7 +123,7 @@ function evidence(): OpenFOAMMeshInspection {
                 sets: [],
                 unavailable: {
                     code: 'openfoam.mesh-region-not-exported',
-                    message: 'The solid mesh is not exported in this slice.'
+                    message: 'This build did not retain the solid region mesh.'
                 }
             }
         ]
@@ -246,5 +250,89 @@ describe('mesh inspection display model', () => {
         expect(meshInspectionBucketLabel(value.regions[0].metrics[0], value.regions[0].metrics[0].histogram!.bins[0], 0)).toContain(
             'bucket 1'
         );
+    });
+});
+
+function regionalEvidence(): OpenFOAMMeshInspection {
+    const value = evidence();
+    value.regions = [
+        {
+            ...region(),
+            artifact: '/tmp/project.builds/case-abc/mesh.vtk',
+            artifactBytes: 4096,
+            meshFingerprint: 'fluid-fingerprint',
+            checkStatus: 'passed',
+            logFile: '/tmp/project.builds/case-abc/log.checkMesh.fluid',
+            sets: []
+        },
+        {
+            ...region(),
+            id: 'solid',
+            label: 'Solid',
+            analyzedCells: 8,
+            artifact: '/tmp/project.builds/case-abc/mesh.solid.vtk',
+            artifactBytes: 2048,
+            meshFingerprint: 'solid-fingerprint',
+            checkStatus: 'failed',
+            logFile: '/tmp/project.builds/case-abc/log.checkMesh.solid',
+            sets: [],
+            checkerSets: [
+                {
+                    id: 'checker:zeroVolumeCells',
+                    label: 'zeroVolumeCells',
+                    arrayName: 'nukeCheck_zeroVolumeCells',
+                    association: 'cell',
+                    count: 2,
+                    source: 'checker'
+                }
+            ]
+        }
+    ];
+    return value;
+}
+
+describe('regional mesh inspection transitions', () => {
+    it('switches to a readable solid region and selects its checker set', () => {
+        const value = regionalEvidence();
+        let view = createMeshInspectionView(value, 'project');
+        expect(meshInspectionSelectedArtifact(value, view)).toBe('/tmp/project.builds/case-abc/mesh.vtk');
+        view = selectMeshInspectionRegion(value, view, 'solid');
+        expect(view.regionId).toBe('solid');
+        expect(view.selection).toBeUndefined();
+        expect(meshInspectionSelectedArtifact(value, view)).toBe('/tmp/project.builds/case-abc/mesh.solid.vtk');
+        view = selectMeshInspectionSet(value, view, 'checker:zeroVolumeCells');
+        expect(view.selection).toEqual({ kind: 'set', region: 'solid', setId: 'checker:zeroVolumeCells' });
+        expect(view.selectedCount).toBe(2);
+        expect(meshInspectionSelectionLabel(value, view)).toBe('Checker cell set zeroVolumeCells');
+        expect(meshInspectionSelectionCountText(view)).toBe('2 selected');
+        view = setMeshInspectionShown(view, true);
+        expect(meshInspectionViewerProps(value, view)).toEqual({
+            colorBy: 'Cell: nukeCheck_zeroVolumeCells',
+            thresholdEnabled: true,
+            thresholdRange: [0.5, 1.5]
+        });
+        expect(selectMeshInspectionSet(value, view, 'checker:absent')).toBe(view);
+    });
+
+    it('labels region check state and keeps unavailable membership explicit', () => {
+        const value = regionalEvidence();
+        expect(meshInspectionRegionCheckLabel(value.regions[0])).toBe('checkMesh passed');
+        expect(meshInspectionRegionCheckLabel(value.regions[1])).toBe('checkMesh failed');
+        value.regions[1].checkerSetsUnavailable = {
+            code: 'openfoam.mesh-checker-set-unavailable',
+            message: 'Face sets are not cell selections.'
+        };
+        expect(meshInspectionUnavailableReasons(value)).toContainEqual({
+            scope: 'set',
+            regionId: 'solid',
+            label: 'Solid / checker cells',
+            message: 'Face sets are not cell selections.'
+        });
+    });
+
+    it('keeps the older single-artifact region artifact fallback', () => {
+        const value = evidence();
+        const view = createMeshInspectionView(value, 'project');
+        expect(meshInspectionSelectedArtifact(value, view)).toBe(value.artifact);
     });
 });

@@ -140,15 +140,25 @@ import {
     readSavedRunInput,
     readSavedRunMesh,
     finishSavedRun,
+    freezeAttemptRuntime,
     listSavedRuns,
     prepareRestartRun,
     prepareSavedRun,
+    readPendingRunState,
     readRemoteAttempt,
+    recordAttemptRuntimeObservation,
     runsDirectory,
     savedProjectState,
     updateRunDisplay as updateSavedRunDisplay
 } from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
+import type {
+    OpenFOAMRuntimeExecutionMode,
+    OpenFOAMRuntimeLaunch,
+    OpenFOAMRuntimeSelectionProvenance,
+    OpenFOAMRuntimeToolchain
+} from '../common/openfoam-runtime-provenance';
+import { parseOpenFOAMRuntimeObservationReport, parseOpenFOAMRuntimeToolchain } from '../common/openfoam-runtime-provenance';
 import { ensureRunEvidence, readRunEvidence } from './openfoam-run-evidence-store';
 import {
     compareSweepVerification,
@@ -330,12 +340,28 @@ export function validateBashrcPath(bashrc: string): BashrcValidation {
     return { path: resolved };
 }
 
+/** Exit code used when the pinned OpenFOAM source script fails. */
+export const OPENFOAM_SOURCE_FAILURE_EXIT_CODE = 97;
+
+/** Marker printed on stderr when the pinned source script fails. */
+export const OPENFOAM_SOURCE_FAILURE_MARKER = 'nuke-openfoam-source-failed';
+
+/** Bash wrapper that sources the pinned tree or fails before the bridge starts. */
+const OPENFOAM_SOURCE_WRAPPER =
+    'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc" || { printf "%s\\n" "' +
+    OPENFOAM_SOURCE_FAILURE_MARKER +
+    '" >&2; exit ' +
+    OPENFOAM_SOURCE_FAILURE_EXIT_CODE +
+    '; }; exec "${bridge[@]}"';
+
 /**
  * Build the command and argv used to spawn the Python bridge.
  *
  * With a source script, `/bin/bash -lc` sources it first and then `exec`s the
  * interpreter. The script path and bridge argv stay separate arguments, so no
- * path is interpolated into shell source. Returns `undefined` when the
+ * path is interpolated into shell source. A failed source exits with a fixed
+ * code and marker; the bridge must never continue against ambient OpenFOAM and
+ * make the attempt look like the pinned tree ran. Returns `undefined` when the
  * configured script fails validation.
  */
 export function buildShellInvocation(command: string, args: string[], bashrc?: string): ShellInvocation | undefined {
@@ -349,14 +375,7 @@ export function buildShellInvocation(command: string, args: string[], bashrc?: s
     }
     return {
         command: '/bin/bash',
-        args: [
-            '-lc',
-            'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc"; exec "${bridge[@]}"',
-            'openfoam-studio',
-            validation.path,
-            command,
-            ...args
-        ]
+        args: ['-lc', OPENFOAM_SOURCE_WRAPPER, 'openfoam-studio', validation.path, command, ...args]
     };
 }
 
@@ -370,7 +389,7 @@ function failureFinding(error: string, code: string): FfnFinding {
         severity: 'error',
         code,
         message: error,
-        ...(code === 'openfoam.invalid-bashrc' ? { suggestion: INVALID_BASHRC_SUGGESTION } : {})
+        ...(code === 'openfoam.invalid-bashrc' || code === 'openfoam.source-script-failed' ? { suggestion: INVALID_BASHRC_SUGGESTION } : {})
     };
 }
 
@@ -605,6 +624,7 @@ export function toFfnRunResult(raw: unknown): RunFfnCaseResult {
     const toolchain = isRecord(record.toolchain) ? record.toolchain : undefined;
     const metrics = isRecord(record.cfdMetrics) ? record.cfdMetrics : {};
     const time = finiteNumber(metrics.time);
+    const runtimeObservation = parseOpenFOAMRuntimeObservationReport(record.runtimeObservation);
     return {
         ...toFfnSummaryResult(record),
         ...(time === undefined
@@ -626,7 +646,8 @@ export function toFfnRunResult(raw: unknown): RunFfnCaseResult {
                   }
               }),
         ...(typeof record.logFile === 'string' ? { logFile: record.logFile } : {}),
-        logTail: typeof record.logTail === 'string' ? record.logTail : ''
+        logTail: typeof record.logTail === 'string' ? record.logTail : '',
+        ...(runtimeObservation === undefined ? {} : { runtimeObservation })
     };
 }
 
@@ -1066,6 +1087,19 @@ function invalidBashrcEnvironmentFailure(error: string): FfnEnvironmentStatus {
         missing: ['OpenFOAM source script'],
         findings: [failureFinding(error, 'openfoam.invalid-bashrc')],
         error
+    };
+}
+
+/** Error text for a source script that fails before the bridge starts. */
+const OPENFOAM_SOURCE_FAILURE_MESSAGE =
+    'The pinned OpenFOAM source script failed; the launch was not started. Fix or clear the source script.';
+
+/** Build the structured failure for a source script that could not be sourced. */
+function sourceScriptFailure(): { success: false; error: string; findings: FfnFinding[] } {
+    return {
+        success: false,
+        error: OPENFOAM_SOURCE_FAILURE_MESSAGE,
+        findings: [failureFinding(OPENFOAM_SOURCE_FAILURE_MESSAGE, 'openfoam.source-script-failed')]
     };
 }
 
@@ -1512,6 +1546,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         let result: RunFfnCaseResult;
         try {
             saved = this.prepareRun(request);
+            if (saved !== undefined) {
+                this.freezeRunRuntime(request, saved);
+            }
             const payload = this.buildPayload({ ...request, projectFile: saved?.snapshotFile ?? request.projectFile }, 'runCase');
             const raw = await this.runRequestFile<unknown>(
                 pythonCommand,
@@ -1986,6 +2023,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             } else {
                 run = readRemoteAttempt(request.projectFile, request.runId, target);
             }
+            this.freezeRunRuntime(request, run);
             const result = await this.runRequestFile<OpenFOAMRemoteResult>(
                 python,
                 buildFfnArgs(script, '<request-file>'),
@@ -2000,6 +2038,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'remote-job',
                 request.action === 'submit' ? request.bashrc : undefined
             );
+            if (result.job?.runtime !== undefined) {
+                recordAttemptRuntimeObservation(run, result.job.runtime);
+            }
             const state = result.job?.state;
             if (state === 'succeeded' || state === 'failed' || state === 'cancelled') {
                 const latest = readRemoteAttempt(request.projectFile, path.basename(run.directory), target);
@@ -2116,7 +2157,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 if (request.operation === 'inspectMesh') {
                     if (request.meshArtifact !== undefined) {
                         const file = fs.realpathSync(request.meshArtifact);
-                        if (!ownsOpenFOAMMeshArtifact(projectFile, file)) {
+                        if (!ownsOpenFOAMRegionalMeshArtifact(projectFile, file)) {
                             throw new Error('Select the checked mesh exported by this project.');
                         }
                         payload.meshArtifact = file;
@@ -2154,6 +2195,11 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     if (request.operation === 'measureThermalBenchmark' || request.operation === 'measureHeatBudget') {
                         payload.fromTimeId = request.fromTimeId;
                         payload.toTimeId = request.toTimeId;
+                    }
+                    if (request.operation === 'measureHeatBudget') {
+                        payload.includeHeatSeries = request.includeHeatSeries === true;
+                        payload.maxIntegrationStepS = request.maxIntegrationStepS;
+                        payload.integrationCadenceBasis = request.integrationCadenceBasis;
                     }
                     payload.inlet = request.inlet;
                     payload.outlet = request.outlet;
@@ -2222,7 +2268,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 result.boundaryArtifact = undefined;
                 result.boundaryWarning = 'The boundary reader did not return a project-owned surface preview.';
             }
-            if (result.meshArtifact && !ownsOpenFOAMMeshArtifact(payload.projectFile, result.meshArtifact)) {
+            if (result.meshArtifact && !ownsOpenFOAMRegionalMeshArtifact(payload.projectFile, result.meshArtifact)) {
                 result.meshArtifact = undefined;
                 result.meshInspection = undefined;
                 result.inspectionWarning = 'The mesh inspector did not return a project-owned mesh artifact.';
@@ -2230,10 +2276,24 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             if (result.meshInspection) {
                 const artifact = result.meshInspection.artifact;
                 const declaredBytes = result.meshInspection.artifactBytes ?? 0;
+                const regions = Array.isArray(result.meshInspection.regions) ? result.meshInspection.regions : [];
+                const regionArtifacts = regions.map((region) => region.artifact).filter((entry): entry is string => entry !== undefined);
+                const allowed = new Set([artifact, ...regionArtifacts].filter((entry): entry is string => entry !== undefined));
+                const foreignRegion = regions.some(
+                    (region) =>
+                        (region.artifact !== undefined &&
+                            (!ownsOpenFOAMRegionalMeshArtifact(payload.projectFile, region.artifact) ||
+                                (region.artifactBytes ?? 0) > OPENFOAM_MESH_ARTIFACT_MAX_BYTES)) ||
+                        (region.artifact !== undefined &&
+                            region.logFile !== undefined &&
+                            (path.dirname(region.logFile) !== path.dirname(region.artifact) ||
+                                !path.basename(region.logFile).startsWith('log.checkMesh')))
+                );
                 if (
-                    (artifact !== undefined && !ownsOpenFOAMMeshArtifact(payload.projectFile, artifact)) ||
+                    (artifact !== undefined && !ownsOpenFOAMRegionalMeshArtifact(payload.projectFile, artifact)) ||
                     declaredBytes > OPENFOAM_MESH_ARTIFACT_MAX_BYTES ||
-                    (artifact !== undefined && result.meshArtifact !== undefined && artifact !== result.meshArtifact)
+                    (result.meshArtifact !== undefined && !allowed.has(result.meshArtifact)) ||
+                    foreignRegion
                 ) {
                     result.meshInspection = undefined;
                     result.inspectionWarning = 'The mesh inspector did not return a project-owned mesh artifact.';
@@ -2846,6 +2906,101 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         return { result, outputDirectory };
     }
 
+    /** Canonical `etc/bashrc` of one registered or discovered descriptor. */
+    private toolchainBashrc(descriptor: { root: string; paths: { bashrc?: unknown } }): string | undefined {
+        const value = descriptor.paths.bashrc;
+        if (typeof value !== 'string' || value.trim().length === 0) {
+            return undefined;
+        }
+        return path.isAbsolute(value) ? path.resolve(value) : path.resolve(descriptor.root, value);
+    }
+
+    /** Match a resolved provider descriptor against the launch's effective source script. */
+    private resolvedToolchain(
+        appliedBashrc: string | undefined,
+        options?: OpenFOAMToolchainResolveOptions
+    ): { id: string; provenance: OpenFOAMRuntimeSelectionProvenance } | undefined {
+        const resolution = this.toolchainStore.resolve(options ?? {});
+        const descriptor = resolution.success ? resolution.resolution?.descriptor : undefined;
+        const provenance = resolution.resolution?.provenance;
+        if (descriptor === undefined || provenance === undefined) {
+            return undefined;
+        }
+        if (appliedBashrc !== undefined && this.toolchainBashrc(descriptor) !== appliedBashrc) {
+            return undefined;
+        }
+        const mapped: OpenFOAMRuntimeSelectionProvenance =
+            provenance === 'managed' || provenance === 'project' || provenance === 'setting' ? provenance : 'request';
+        return { id: descriptor.id, provenance: mapped };
+    }
+
+    /**
+     * Derive the effective toolchain selection for one launch.
+     *
+     * The browser resolver may send an explicit selection. Otherwise the frozen
+     * project pin, the provider's current pointer, then a registered source
+     * script matching the effective bashrc are checked. An unregistered explicit
+     * source script is still recorded as a request override; its logical id stays
+     * absent rather than guessed.
+     */
+    private resolveRuntimeToolchain(
+        request: { bashrc?: string; runtimeToolchain?: OpenFOAMRuntimeToolchain },
+        state: OpenFOAMProjectState
+    ): OpenFOAMRuntimeToolchain {
+        const appliedBashrc = request.bashrc?.trim() ? path.resolve(request.bashrc) : undefined;
+        const explicit = request.runtimeToolchain === undefined ? undefined : parseOpenFOAMRuntimeToolchain(request.runtimeToolchain);
+        if (explicit !== undefined && !(explicit.state === 'ambient' && appliedBashrc !== undefined)) {
+            return explicit;
+        }
+        const projectPin = !isCustomProject(state) || state.kind === 'custom' ? state.toolchainId?.trim() || undefined : undefined;
+        if (appliedBashrc === undefined) {
+            return { state: 'ambient' };
+        }
+        if (projectPin !== undefined) {
+            const match = this.resolvedToolchain(appliedBashrc, { projectToolchainId: projectPin });
+            if (match !== undefined) {
+                return { state: 'applied', toolchainId: match.id, provenance: 'project' };
+            }
+        }
+        const current = this.resolvedToolchain(appliedBashrc);
+        if (current !== undefined) {
+            return { state: 'applied', toolchainId: current.id, provenance: current.provenance };
+        }
+        const registered = this.toolchainStore
+            .discover()
+            .candidates.find((candidate) => candidate.registered && this.toolchainBashrc(candidate.descriptor) === appliedBashrc);
+        return registered === undefined
+            ? { state: 'applied', provenance: 'request' }
+            : { state: 'applied', toolchainId: registered.descriptor.id, provenance: 'request' };
+    }
+
+    /**
+     * Freeze runtime provenance before spawning a solver.
+     *
+     * This is intentionally best-effort: an attempt store that cannot write the
+     * optional record must not block a validated solver launch. A later listing
+     * then reads "Runtime history unavailable".
+     */
+    private freezeRunRuntime(request: { bashrc?: string; runtimeToolchain?: OpenFOAMRuntimeToolchain }, run: PendingFfnRun): void {
+        try {
+            const state = readPendingRunState(run);
+            const executionMode: OpenFOAMRuntimeExecutionMode = run.record.remote?.mode ?? 'local';
+            const stateProcesses = !isCustomProject(state) ? state.run?.processes : state.kind === 'custom' ? state.processes : undefined;
+            const processes =
+                run.record.processes ?? (Number.isInteger(stateProcesses) && (stateProcesses ?? 0) > 0 ? (stateProcesses as number) : 1);
+            const solver = isCustomProject(state) ? (state.kind === 'custom' ? state.solver : undefined) : state.solver;
+            const launch: OpenFOAMRuntimeLaunch = {
+                ...(solver === undefined ? {} : { solver }),
+                executionMode,
+                processes,
+                toolchain: this.resolveRuntimeToolchain(request, state)
+            };
+            freezeAttemptRuntime(run, launch);
+        } catch {
+            // Runtime provenance is optional and must never block a solver launch.
+        }
+    }
+
     private prepareRun(request: RunFfnCaseRequest): PendingFfnRun | undefined {
         if (request.saveRun !== true) {
             if (request.restart) {
@@ -3020,6 +3175,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 );
             }
             savedRun = prepare === undefined ? this.prepareRun(request) : prepare(jobId);
+            if (savedRun !== undefined) {
+                this.freezeRunRuntime(request, savedRun);
+            }
             const payload = this.buildPayload({ ...request, projectFile: savedRun?.snapshotFile ?? request.projectFile }, 'runCaseStream');
             requestPath = this.writeRequestFile(payload, 'run-stream');
             const invocation = buildShellInvocation(pythonCommand, buildFfnStreamArgs(scriptPath, requestPath), request.bashrc);
@@ -3232,6 +3390,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     `OpenFOAM run timed out after ${OpenFOAMBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS} seconds.`,
                     'openfoam.run-timeout'
                 );
+            } else if (code === OPENFOAM_SOURCE_FAILURE_EXIT_CODE && job.stderrTail.includes(OPENFOAM_SOURCE_FAILURE_MARKER)) {
+                job.status = 'error';
+                this.pushStreamTerminal(job, 'error', OPENFOAM_SOURCE_FAILURE_MESSAGE, 'openfoam.source-script-failed');
             } else if (code === 0) {
                 job.status = 'error';
                 this.pushStreamTerminal(job, 'error', 'OpenFOAM stream ended without a result.', 'openfoam.stream-result');
@@ -3436,6 +3597,16 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     consumeLine(stdoutLineBuffer);
                     stdoutLineBuffer = '';
                 }
+                if (code === OPENFOAM_SOURCE_FAILURE_EXIT_CODE && stderr.includes(OPENFOAM_SOURCE_FAILURE_MARKER)) {
+                    finish({
+                        ...sourceScriptFailure(),
+                        output: stderr,
+                        stdout,
+                        stderr,
+                        exitCode: code
+                    } as unknown as T);
+                    return;
+                }
                 const lifecycleError = job.cancelled
                     ? 'Job cancelled.'
                     : job.timedOut
@@ -3505,5 +3676,48 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         signal('SIGTERM');
         const timer = setTimeout(() => signal('SIGKILL'), OpenFOAMBackendServiceImpl.KILL_ESCALATION_MS);
         timer.unref?.();
+    }
+}
+
+const OPENFOAM_REGIONAL_MESH_ARTIFACT = /^mesh(?:\.(?:fluid|solid))?\.vtk$/;
+
+/**
+ * True when an artifact is `mesh.vtk` or `mesh.<region>.vtk` directly inside a
+ * case directory of this project's owned `.builds` root.
+ */
+export function ownsOpenFOAMRegionalMeshArtifact(
+    projectFile: unknown,
+    artifact: unknown,
+    maximumBytes = OPENFOAM_MESH_ARTIFACT_MAX_BYTES
+): boolean {
+    if (
+        typeof projectFile !== 'string' ||
+        typeof artifact !== 'string' ||
+        !projectFile.endsWith('.nuke-openfoam') ||
+        OPENFOAM_REGIONAL_MESH_ARTIFACT.test(path.basename(artifact)) === false
+    ) {
+        return false;
+    }
+    const root = projectFile.slice(0, -'.nuke-openfoam'.length) + '.builds';
+    const folder = path.dirname(artifact);
+    if (path.dirname(folder) !== root) {
+        return false;
+    }
+    try {
+        const file = fs.lstatSync(artifact);
+        const caseDirectory = fs.lstatSync(folder);
+        const builds = fs.lstatSync(root);
+        return (
+            file.isFile() &&
+            !file.isSymbolicLink() &&
+            file.size > 0 &&
+            file.size <= maximumBytes &&
+            caseDirectory.isDirectory() &&
+            !caseDirectory.isSymbolicLink() &&
+            builds.isDirectory() &&
+            !builds.isSymbolicLink()
+        );
+    } catch {
+        return false;
     }
 }

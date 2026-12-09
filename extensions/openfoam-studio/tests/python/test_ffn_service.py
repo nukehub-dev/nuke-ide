@@ -173,6 +173,66 @@ def test_environment_distinguishes_solver_readiness(monkeypatch, tmp_path, execu
     assert status["offbeatReady"] is (executable == "offbeat")
 
 
+def test_runtime_observation_keeps_unknown_values_explicit(monkeypatch) -> None:
+    """A bridge without an OpenFOAM environment reports unavailable, not a guess."""
+    monkeypatch.delenv("WM_PROJECT_VERSION", raising=False)
+    report = ffn_service._runtime_observation()
+    assert report["version"] == 1
+    assert report["source"] == "bridge"
+    assert report["solverDistribution"] == {"status": "unavailable", "reason": "not-reported"}
+    assert report["solverVersion"] == {"status": "unavailable", "reason": "not-reported"}
+    assert report["pythonBridge"]["pythonVersion"]["status"] == "observed"
+    assert report["pythonBridge"]["ffnVersion"] == {
+        "status": "unavailable",
+        "reason": "not-reported",
+    }
+
+
+def test_custom_run_reports_its_bridge_runtime(monkeypatch, tmp_path) -> None:
+    """A custom run records the environment of the process that launched it."""
+    from test_openfoam_custom import channel_state
+
+    project = tmp_path / "input.json"
+    project.write_text(json.dumps({"state": channel_state()}))
+    case = tmp_path / "case"
+
+    def fake_build(_state, case_directory, _folder):
+        case_directory.mkdir()
+        log = case_directory / "log.icoFoam"
+        log.write_text("Time = 0.2\n")
+        return {"log": str(log), "logs": [str(log)]}
+
+    original_distribution = ffn_service._distribution_version
+    monkeypatch.setattr(ffn_service, "build_custom_case", fake_build)
+    monkeypatch.setattr(ffn_service.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        ffn_service.shutil,
+        "which",
+        lambda name: f"/fake/bin/{name}" if name == "icoFoam" else None,
+    )
+    monkeypatch.setattr(
+        ffn_service,
+        "_distribution_version",
+        lambda name: "v2512" if name == "foamForNuclear" else original_distribution(name),
+    )
+    monkeypatch.setenv("WM_PROJECT_VERSION", "v2606")
+
+    result = ffn_service.run_case({"projectFile": str(project)})
+
+    assert result["success"], result
+    assert result["runtimeObservation"]["source"] == "bridge"
+    assert result["runtimeObservation"]["solverDistribution"] == {
+        "status": "observed",
+        "value": "esi",
+    }
+    assert result["runtimeObservation"]["solverVersion"] == {"status": "observed", "value": "v2606"}
+    assert result["runtimeObservation"]["pythonBridge"]["ffnVersion"] == {
+        "status": "observed",
+        "value": "v2512",
+    }
+    assert case.is_dir()
+
+
 def test_parallel_failure_retains_solver_log(monkeypatch, tmp_path: Path) -> None:
     case = tmp_path / "parallel"
     case.mkdir()

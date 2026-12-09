@@ -56,16 +56,21 @@ export const OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION = 'nuke.openfoam.explainFind
 export const OPENFOAM_REVIEW_RUN_PROMPT_ACTION = 'nuke.openfoam.reviewRun';
 export const OPENFOAM_PREPARE_VIEW_PROMPT_ACTION = 'nuke.openfoam.prepareView';
 export const OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION = 'nuke.openfoam.explainStudy';
+export const OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION = 'nuke.openfoam.explainEngineeringEvidence';
+
+/** Actions that belong to one selected row and never enter the global menu. */
+export const OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS: readonly string[] = [OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION];
 
 /** Captured evidence kind a prompt action needs before it is advertised. */
-export type OpenFOAMPromptEvidenceKind = 'review' | 'study' | 'view';
+export type OpenFOAMPromptEvidenceKind = 'review' | 'study' | 'view' | 'engineering';
 
 /** Evidence-bound prompt actions and the captured kind each one requires. */
 export const OPENFOAM_PROMPT_EVIDENCE_KINDS: Readonly<Record<string, OpenFOAMPromptEvidenceKind>> = {
     [OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION]: 'review',
     [OPENFOAM_REVIEW_RUN_PROMPT_ACTION]: 'review',
     [OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]: 'view',
-    [OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]: 'study'
+    [OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]: 'study',
+    [OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]: 'engineering'
 };
 
 /** Longest project path copied into a prompt. */
@@ -309,6 +314,29 @@ export const OPENFOAM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Explain an OpenFOAM study'
+    },
+    {
+        id: OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
+        title: 'Explain this evidence',
+        description: 'Read the selected mesh finding or thermal term and its recorded verdict.',
+        icon: 'hubot',
+        group: 'OpenFOAM',
+        order: 110,
+        requiredContext: ['activeExtension', 'activeTab'],
+        requiredCapabilities: ['nuke.openfoam.readEngineeringEvidence'],
+        prompt: (context) =>
+            promptLines([
+                'Explain the mesh finding or thermal term or gap selected in OpenFOAM Studio.',
+                projectHint(context),
+                'Call nuke_openfoam_readEngineeringEvidence with the captured evidenceId supplied by the action. Report its kind, scope, provenance, and whether an exact Studio destination is available.',
+                'For mesh evidence, name the build, region, mesh fingerprint, stable finding code and id, association, and the verified cell set and count only when present. When membership is unavailable, say so and cite the owned log reference; never invent a filter or a cell selection.',
+                'For thermal evidence, name the attempt revision, audited write or interval, scope, term or gap id, state, value, unit, method, provenance, tolerance, and recorded verdict exactly as returned. Distinguish a measured zero from a missing report or term, incomplete coverage, and a residual outside tolerance. Never invent a value or reuse a value from another selection.',
+                'If the read reports stale or unavailable evidence, explain which identity changed and that the action must be reopened from the current row. Do not open a new run, view, or project.',
+                'This action is read-only.',
+                AUTHORING_BOUNDARY,
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Explain this OpenFOAM engineering evidence'
     }
 ];
 

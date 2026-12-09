@@ -1,0 +1,1265 @@
+{
+  "fixture": {
+    "id": "transient-slab-sine",
+    "solver": "chtMultiRegionFoam",
+    "openfoamVersion": "v2606",
+    "region": "slab",
+    "geometry": {
+      "lengthM": 0.02,
+      "crossSectionM2": 0.01,
+      "leftPatch": "x0",
+      "rightPatch": "xL",
+      "sidesPatch": "sides"
+    },
+    "material": {
+      "conductivityWPerMK": 2.0,
+      "densityKgPerM3": 1000.0,
+      "heatCapacityJPerKgK": 1000.0
+    },
+    "initial": {
+      "baseTemperatureK": 300.0,
+      "amplitudeK": 40.0,
+      "profile": "T0 + A0 sin(pi x/L)"
+    },
+    "mesh": {
+      "throughThicknessCells": 20,
+      "cellThicknessM": 0.001,
+      "transverseCells": [1, 1]
+    },
+    "time": {
+      "endTimeS": 40.0,
+      "deltaT": 0.015625,
+      "writeIntervalS": 0.5,
+      "evaluationTimesS": [10.0, 20.0, 40.0]
+    },
+    "initialization": "Each through-thickness cell starts at its analytic cell average of T0 + A0 sin(pi x/L) over that cell.",
+    "boundaryConditions": {
+      "x0": "fixedValue 300.0 K",
+      "xL": "fixedValue 300.0 K",
+      "sides": "zeroGradient"
+    },
+    "tolerances": {
+      "profileTemperatureK": 0.05,
+      "endHeatRateW": {
+        "absolute": 0.05,
+        "relative": 0.005
+      },
+      "energyJ": {
+        "absolute": 5,
+        "relative": 0.005
+      }
+    },
+    "gate": "NUKE_E2E_OPENFOAM_THERMAL=1 with ESI OpenFOAM v2606 and chtMultiRegionFoam"
+  },
+  "reference": {
+    "diffusivity": 2e-6,
+    "decayRate": 0.049348022005446794,
+    "initialExcessEnergyJ": 5092.958178940651,
+    "exactEnergyChangeJ": -2401.7723193190195,
+    "trapezoidEndRateEnergyJ": -2401.894169363106,
+    "startEndRateW": -76.71744444824417,
+    "endEndRateW": -17.456087815330196,
+    "cadenceS": 0.5,
+    "unit": {
+      "diffusivity": "m2/s",
+      "decayRate": "1/s",
+      "energy": "J",
+      "heatRate": "W",
+      "temperature": "K"
+    }
+  },
+  "observed": {
+    "energy10J": 3112.9840868070355,
+    "energy20J": 1902.758226398023,
+    "energy40J": 710.8819758240164,
+    "energyDeltaJ": -2402.102110983019,
+    "boundaryEnergyJ": -2403.14788755459,
+    "residualJ": -1.0457765715709684,
+    "residualToleranceJ": 12.010510554915095,
+    "maxProfileAbsoluteErrorK": 0.035761854279485306,
+    "endRateAt10W": -76.652003808648,
+    "endRateAt40W": -17.504268069524,
+    "sampleCountEachEnd": 61,
+    "largestSpacingS": 0.5,
+    "profileSign": "cell temperatures decrease monotonically from the initial sine peak toward T0",
+    "energySign": "negative boundary energy leaves the slab while the excess stored energy decreases"
+  },
+  "refinementCheck": {
+    "note": "Additional ad-hoc refinement, not the committed qualification fixture.",
+    "throughThicknessCells": 40,
+    "deltaT": 0.0078125,
+    "residualJ": -0.5843762549593521,
+    "maxProfileAbsoluteErrorK": 0.010390062510055031
+  },
+  "verdict": "passed",
+  "measurement": {
+    "transientSlab": {
+      "interval": {
+        "fromS": 10.0,
+        "toS": 40.0
+      },
+      "profiles": [
+        {
+          "timeS": 10.0,
+          "positions": [
+            0.0005000000237487257, 0.001500000071246177, 0.0025000000605359674, 0.0035000001080334187, 0.004500000039115548,
+            0.005499999970197678, 0.006500000134110451, 0.007500000298023224, 0.00849999999627471, 0.009499999694526196,
+            0.010499999858438969, 0.011500000022351742, 0.012500000186264515, 0.013500000350177288, 0.014500000048428774,
+            0.015500000212341547, 0.016500000841915607, 0.017500000074505806, 0.018499999307096004, 0.019499999471008778
+          ],
+          "temperaturesK": [
+            301.9162902832031, 305.70172119140625, 309.34674072265625, 312.7615966796875, 315.86224365234375, 318.5722961425781,
+            320.8250427246094, 322.56500244140625, 323.7493591308594, 324.3489074707031, 324.3489074707031, 323.7493591308594,
+            322.56500244140625, 320.8250427246094, 318.5722961425781, 315.86224365234375, 312.7615966796875, 309.34674072265625,
+            305.70172119140625, 301.9162902832031
+          ],
+          "source": "10/slab/T internalField at cell centres"
+        },
+        {
+          "timeS": 20.0,
+          "positions": [
+            0.0005000000237487257, 0.001500000071246177, 0.0025000000605359674, 0.0035000001080334187, 0.004500000039115548,
+            0.005499999970197678, 0.006500000134110451, 0.007500000298023224, 0.00849999999627471, 0.009499999694526196,
+            0.010499999858438969, 0.011500000022351742, 0.012500000186264515, 0.013500000350177288, 0.014500000048428774,
+            0.015500000212341547, 0.016500000841915607, 0.017500000074505806, 0.018499999307096004, 0.019499999471008778
+          ],
+          "temperaturesK": [
+            301.1712951660156, 303.4850769042969, 305.7130432128906, 307.8003234863281, 309.6955261230469, 311.35198974609375,
+            312.72894287109375, 313.79248046875, 314.5163879394531, 314.8828430175781, 314.8828430175781, 314.5163879394531,
+            313.79248046875, 312.72894287109375, 311.35198974609375, 309.6955261230469, 307.8003234863281, 305.7130432128906,
+            303.4850769042969, 301.1712951660156
+          ],
+          "source": "20/slab/T internalField at cell centres"
+        },
+        {
+          "timeS": 40.0,
+          "positions": [
+            0.0005000000237487257, 0.001500000071246177, 0.0025000000605359674, 0.0035000001080334187, 0.004500000039115548,
+            0.005499999970197678, 0.006500000134110451, 0.007500000298023224, 0.00849999999627471, 0.009499999694526196,
+            0.010499999858438969, 0.011500000022351742, 0.012500000186264515, 0.013500000350177288, 0.014500000048428774,
+            0.015500000212341547, 0.016500000841915607, 0.017500000074505806, 0.018499999307096004, 0.019499999471008778
+          ],
+          "temperaturesK": [
+            300.4375915527344, 301.3020324707031, 302.1344299316406, 302.91424560546875, 303.622314453125, 304.2411804199219,
+            304.755615234375, 305.1529541015625, 305.42340087890625, 305.5603332519531, 305.5603332519531, 305.42340087890625,
+            305.1529541015625, 304.755615234375, 304.2411804199219, 303.622314453125, 302.91424560546875, 302.1344299316406,
+            301.3020324707031, 300.4375915527344
+          ],
+          "source": "40/slab/T internalField at cell centres"
+        }
+      ],
+      "endRates": [
+        {
+          "end": "x0",
+          "samples": [
+            {
+              "timeS": 10.0,
+              "valueW": -76.652003808648
+            },
+            {
+              "timeS": 10.5,
+              "valueW": -74.788333023019
+            },
+            {
+              "timeS": 11.0,
+              "valueW": -72.969974409605
+            },
+            {
+              "timeS": 11.5,
+              "valueW": -71.195826275464
+            },
+            {
+              "timeS": 12.0,
+              "valueW": -69.464813713555
+            },
+            {
+              "timeS": 12.5,
+              "valueW": -67.775887951479
+            },
+            {
+              "timeS": 13.0,
+              "valueW": -66.128025716063
+            },
+            {
+              "timeS": 13.5,
+              "valueW": -64.520228613381
+            },
+            {
+              "timeS": 14.0,
+              "valueW": -62.951522523856
+            },
+            {
+              "timeS": 14.5,
+              "valueW": -61.420957012073
+            },
+            {
+              "timeS": 15.0,
+              "valueW": -59.927604750931
+            },
+            {
+              "timeS": 15.5,
+              "valueW": -58.470560959801
+            },
+            {
+              "timeS": 16.0,
+              "valueW": -57.04894285635
+            },
+            {
+              "timeS": 16.5,
+              "valueW": -55.661889121685
+            },
+            {
+              "timeS": 17.0,
+              "valueW": -54.308559378499
+            },
+            {
+              "timeS": 17.5,
+              "valueW": -52.988133681919
+            },
+            {
+              "timeS": 18.0,
+              "valueW": -51.699812022716
+            },
+            {
+              "timeS": 18.5,
+              "valueW": -50.442813842606
+            },
+            {
+              "timeS": 19.0,
+              "valueW": -49.21637756133
+            },
+            {
+              "timeS": 19.5,
+              "valueW": -48.019760115236
+            },
+            {
+              "timeS": 20.0,
+              "valueW": -46.852236507072
+            },
+            {
+              "timeS": 20.5,
+              "valueW": -45.713099366735
+            },
+            {
+              "timeS": 21.0,
+              "valueW": -44.601658522697
+            },
+            {
+              "timeS": 21.5,
+              "valueW": -43.517240583841
+            },
+            {
+              "timeS": 22.0,
+              "valueW": -42.45918853148
+            },
+            {
+              "timeS": 22.5,
+              "valueW": -41.426861321285
+            },
+            {
+              "timeS": 23.0,
+              "valueW": -40.419633494893
+            },
+            {
+              "timeS": 23.5,
+              "valueW": -39.43689480096
+            },
+            {
+              "timeS": 24.0,
+              "valueW": -38.478049825427
+            },
+            {
+              "timeS": 24.5,
+              "valueW": -37.542517630774
+            },
+            {
+              "timeS": 25.0,
+              "valueW": -36.629731404049
+            },
+            {
+              "timeS": 25.5,
+              "valueW": -35.739138113447
+            },
+            {
+              "timeS": 26.0,
+              "valueW": -34.870198173248
+            },
+            {
+              "timeS": 26.5,
+              "valueW": -34.022385116895
+            },
+            {
+              "timeS": 27.0,
+              "valueW": -33.195185278023
+            },
+            {
+              "timeS": 27.5,
+              "valueW": -32.38809747924
+            },
+            {
+              "timeS": 28.0,
+              "valueW": -31.600632728484
+            },
+            {
+              "timeS": 28.5,
+              "valueW": -30.832313922748
+            },
+            {
+              "timeS": 29.0,
+              "valueW": -30.082675559026
+            },
+            {
+              "timeS": 29.5,
+              "valueW": -29.351263452268
+            },
+            {
+              "timeS": 30.0,
+              "valueW": -28.637634460208
+            },
+            {
+              "timeS": 30.5,
+              "valueW": -27.941356214877
+            },
+            {
+              "timeS": 31.0,
+              "valueW": -27.262006860638
+            },
+            {
+              "timeS": 31.5,
+              "valueW": -26.599174798601
+            },
+            {
+              "timeS": 32.0,
+              "valueW": -25.952458437242
+            },
+            {
+              "timeS": 32.5,
+              "valueW": -25.321465949094
+            },
+            {
+              "timeS": 33.0,
+              "valueW": -24.705815033347
+            },
+            {
+              "timeS": 33.5,
+              "valueW": -24.105132684223
+            },
+            {
+              "timeS": 34.0,
+              "valueW": -23.519054964984
+            },
+            {
+              "timeS": 34.5,
+              "valueW": -22.947226787429
+            },
+            {
+              "timeS": 35.0,
+              "valueW": -22.389301696759
+            },
+            {
+              "timeS": 35.5,
+              "valueW": -21.844941661671
+            },
+            {
+              "timeS": 36.0,
+              "valueW": -21.313816869549
+            },
+            {
+              "timeS": 36.5,
+              "valueW": -20.795605526644
+            },
+            {
+              "timeS": 37.0,
+              "valueW": -20.289993663108
+            },
+            {
+              "timeS": 37.5,
+              "valueW": -19.796674942766
+            },
+            {
+              "timeS": 38.0,
+              "valueW": -19.315350477517
+            },
+            {
+              "timeS": 38.5,
+              "valueW": -18.845728646247
+            },
+            {
+              "timeS": 39.0,
+              "valueW": -18.387524918141
+            },
+            {
+              "timeS": 39.5,
+              "valueW": -17.940461680297
+            },
+            {
+              "timeS": 40.0,
+              "valueW": -17.504268069524
+            }
+          ],
+          "source": "wallHeatFlux report history slab/x0",
+          "coverage": {
+            "sampleCount": 61,
+            "largestSpacingS": 0.5,
+            "coveredFraction": 1.0,
+            "hasFromEndpoint": true,
+            "hasToEndpoint": true
+          }
+        },
+        {
+          "end": "xL",
+          "samples": [
+            {
+              "timeS": 10.0,
+              "valueW": -76.652003808649
+            },
+            {
+              "timeS": 10.5,
+              "valueW": -74.788333023019
+            },
+            {
+              "timeS": 11.0,
+              "valueW": -72.969974409605
+            },
+            {
+              "timeS": 11.5,
+              "valueW": -71.195826275464
+            },
+            {
+              "timeS": 12.0,
+              "valueW": -69.464813713555
+            },
+            {
+              "timeS": 12.5,
+              "valueW": -67.77588795148
+            },
+            {
+              "timeS": 13.0,
+              "valueW": -66.128025716063
+            },
+            {
+              "timeS": 13.5,
+              "valueW": -64.520228613381
+            },
+            {
+              "timeS": 14.0,
+              "valueW": -62.951522523856
+            },
+            {
+              "timeS": 14.5,
+              "valueW": -61.420957012073
+            },
+            {
+              "timeS": 15.0,
+              "valueW": -59.92760475093
+            },
+            {
+              "timeS": 15.5,
+              "valueW": -58.470560959801
+            },
+            {
+              "timeS": 16.0,
+              "valueW": -57.04894285635
+            },
+            {
+              "timeS": 16.5,
+              "valueW": -55.661889121685
+            },
+            {
+              "timeS": 17.0,
+              "valueW": -54.308559378499
+            },
+            {
+              "timeS": 17.5,
+              "valueW": -52.988133681919
+            },
+            {
+              "timeS": 18.0,
+              "valueW": -51.699812022716
+            },
+            {
+              "timeS": 18.5,
+              "valueW": -50.442813842606
+            },
+            {
+              "timeS": 19.0,
+              "valueW": -49.21637756133
+            },
+            {
+              "timeS": 19.5,
+              "valueW": -48.019760115236
+            },
+            {
+              "timeS": 20.0,
+              "valueW": -46.852236507072
+            },
+            {
+              "timeS": 20.5,
+              "valueW": -45.713099366735
+            },
+            {
+              "timeS": 21.0,
+              "valueW": -44.601658522697
+            },
+            {
+              "timeS": 21.5,
+              "valueW": -43.517240583841
+            },
+            {
+              "timeS": 22.0,
+              "valueW": -42.45918853148
+            },
+            {
+              "timeS": 22.5,
+              "valueW": -41.426861321285
+            },
+            {
+              "timeS": 23.0,
+              "valueW": -40.419633494893
+            },
+            {
+              "timeS": 23.5,
+              "valueW": -39.43689480096
+            },
+            {
+              "timeS": 24.0,
+              "valueW": -38.478049825427
+            },
+            {
+              "timeS": 24.5,
+              "valueW": -37.542517630774
+            },
+            {
+              "timeS": 25.0,
+              "valueW": -36.629731404049
+            },
+            {
+              "timeS": 25.5,
+              "valueW": -35.739138113447
+            },
+            {
+              "timeS": 26.0,
+              "valueW": -34.870198173248
+            },
+            {
+              "timeS": 26.5,
+              "valueW": -34.022385116895
+            },
+            {
+              "timeS": 27.0,
+              "valueW": -33.195185278023
+            },
+            {
+              "timeS": 27.5,
+              "valueW": -32.38809747924
+            },
+            {
+              "timeS": 28.0,
+              "valueW": -31.600632728484
+            },
+            {
+              "timeS": 28.5,
+              "valueW": -30.832313922749
+            },
+            {
+              "timeS": 29.0,
+              "valueW": -30.082675559026
+            },
+            {
+              "timeS": 29.5,
+              "valueW": -29.351263452268
+            },
+            {
+              "timeS": 30.0,
+              "valueW": -28.637634460208
+            },
+            {
+              "timeS": 30.5,
+              "valueW": -27.941356214877
+            },
+            {
+              "timeS": 31.0,
+              "valueW": -27.262006860638
+            },
+            {
+              "timeS": 31.5,
+              "valueW": -26.599174798601
+            },
+            {
+              "timeS": 32.0,
+              "valueW": -25.952458437242
+            },
+            {
+              "timeS": 32.5,
+              "valueW": -25.321465949094
+            },
+            {
+              "timeS": 33.0,
+              "valueW": -24.705815033347
+            },
+            {
+              "timeS": 33.5,
+              "valueW": -24.105132684224
+            },
+            {
+              "timeS": 34.0,
+              "valueW": -23.519054964984
+            },
+            {
+              "timeS": 34.5,
+              "valueW": -22.947226787429
+            },
+            {
+              "timeS": 35.0,
+              "valueW": -22.38930169676
+            },
+            {
+              "timeS": 35.5,
+              "valueW": -21.844941661671
+            },
+            {
+              "timeS": 36.0,
+              "valueW": -21.313816869549
+            },
+            {
+              "timeS": 36.5,
+              "valueW": -20.795605526644
+            },
+            {
+              "timeS": 37.0,
+              "valueW": -20.289993663108
+            },
+            {
+              "timeS": 37.5,
+              "valueW": -19.796674942766
+            },
+            {
+              "timeS": 38.0,
+              "valueW": -19.315350477517
+            },
+            {
+              "timeS": 38.5,
+              "valueW": -18.845728646247
+            },
+            {
+              "timeS": 39.0,
+              "valueW": -18.387524918141
+            },
+            {
+              "timeS": 39.5,
+              "valueW": -17.940461680297
+            },
+            {
+              "timeS": 40.0,
+              "valueW": -17.504268069524
+            }
+          ],
+          "source": "wallHeatFlux report history slab/xL",
+          "coverage": {
+            "sampleCount": 61,
+            "largestSpacingS": 0.5,
+            "coveredFraction": 1.0,
+            "hasFromEndpoint": true,
+            "hasToEndpoint": true
+          }
+        }
+      ],
+      "energies": [
+        {
+          "timeS": 10.0,
+          "excessEnergyJ": 3112.9840868070355,
+          "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties), relative to 300 K",
+          "source": "10/slab/T"
+        },
+        {
+          "timeS": 20.0,
+          "excessEnergyJ": 1902.758226398023,
+          "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties), relative to 300 K",
+          "source": "20/slab/T"
+        },
+        {
+          "timeS": 40.0,
+          "excessEnergyJ": 710.8819758240164,
+          "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties), relative to 300 K",
+          "source": "40/slab/T"
+        }
+      ],
+      "provenance": {
+        "kind": "external-reference",
+        "method": "native cell-centre fields, wallHeatFlux end histories, and rho Cp (T - T0) inventories"
+      }
+    },
+    "thermalSeries": {
+      "from": {
+        "id": "10",
+        "value": 10.0,
+        "unit": "s"
+      },
+      "to": {
+        "id": "40",
+        "value": 40.0,
+        "unit": "s"
+      },
+      "terms": [
+        {
+          "id": "end:x0",
+          "kind": "external-boundary",
+          "region": "slab",
+          "patch": "x0",
+          "unit": "W",
+          "source": "wallHeatFlux report history slab/x0",
+          "samples": [
+            {
+              "timeS": 10.0,
+              "valueW": -76.652003808648
+            },
+            {
+              "timeS": 10.5,
+              "valueW": -74.788333023019
+            },
+            {
+              "timeS": 11.0,
+              "valueW": -72.969974409605
+            },
+            {
+              "timeS": 11.5,
+              "valueW": -71.195826275464
+            },
+            {
+              "timeS": 12.0,
+              "valueW": -69.464813713555
+            },
+            {
+              "timeS": 12.5,
+              "valueW": -67.775887951479
+            },
+            {
+              "timeS": 13.0,
+              "valueW": -66.128025716063
+            },
+            {
+              "timeS": 13.5,
+              "valueW": -64.520228613381
+            },
+            {
+              "timeS": 14.0,
+              "valueW": -62.951522523856
+            },
+            {
+              "timeS": 14.5,
+              "valueW": -61.420957012073
+            },
+            {
+              "timeS": 15.0,
+              "valueW": -59.927604750931
+            },
+            {
+              "timeS": 15.5,
+              "valueW": -58.470560959801
+            },
+            {
+              "timeS": 16.0,
+              "valueW": -57.04894285635
+            },
+            {
+              "timeS": 16.5,
+              "valueW": -55.661889121685
+            },
+            {
+              "timeS": 17.0,
+              "valueW": -54.308559378499
+            },
+            {
+              "timeS": 17.5,
+              "valueW": -52.988133681919
+            },
+            {
+              "timeS": 18.0,
+              "valueW": -51.699812022716
+            },
+            {
+              "timeS": 18.5,
+              "valueW": -50.442813842606
+            },
+            {
+              "timeS": 19.0,
+              "valueW": -49.21637756133
+            },
+            {
+              "timeS": 19.5,
+              "valueW": -48.019760115236
+            },
+            {
+              "timeS": 20.0,
+              "valueW": -46.852236507072
+            },
+            {
+              "timeS": 20.5,
+              "valueW": -45.713099366735
+            },
+            {
+              "timeS": 21.0,
+              "valueW": -44.601658522697
+            },
+            {
+              "timeS": 21.5,
+              "valueW": -43.517240583841
+            },
+            {
+              "timeS": 22.0,
+              "valueW": -42.45918853148
+            },
+            {
+              "timeS": 22.5,
+              "valueW": -41.426861321285
+            },
+            {
+              "timeS": 23.0,
+              "valueW": -40.419633494893
+            },
+            {
+              "timeS": 23.5,
+              "valueW": -39.43689480096
+            },
+            {
+              "timeS": 24.0,
+              "valueW": -38.478049825427
+            },
+            {
+              "timeS": 24.5,
+              "valueW": -37.542517630774
+            },
+            {
+              "timeS": 25.0,
+              "valueW": -36.629731404049
+            },
+            {
+              "timeS": 25.5,
+              "valueW": -35.739138113447
+            },
+            {
+              "timeS": 26.0,
+              "valueW": -34.870198173248
+            },
+            {
+              "timeS": 26.5,
+              "valueW": -34.022385116895
+            },
+            {
+              "timeS": 27.0,
+              "valueW": -33.195185278023
+            },
+            {
+              "timeS": 27.5,
+              "valueW": -32.38809747924
+            },
+            {
+              "timeS": 28.0,
+              "valueW": -31.600632728484
+            },
+            {
+              "timeS": 28.5,
+              "valueW": -30.832313922748
+            },
+            {
+              "timeS": 29.0,
+              "valueW": -30.082675559026
+            },
+            {
+              "timeS": 29.5,
+              "valueW": -29.351263452268
+            },
+            {
+              "timeS": 30.0,
+              "valueW": -28.637634460208
+            },
+            {
+              "timeS": 30.5,
+              "valueW": -27.941356214877
+            },
+            {
+              "timeS": 31.0,
+              "valueW": -27.262006860638
+            },
+            {
+              "timeS": 31.5,
+              "valueW": -26.599174798601
+            },
+            {
+              "timeS": 32.0,
+              "valueW": -25.952458437242
+            },
+            {
+              "timeS": 32.5,
+              "valueW": -25.321465949094
+            },
+            {
+              "timeS": 33.0,
+              "valueW": -24.705815033347
+            },
+            {
+              "timeS": 33.5,
+              "valueW": -24.105132684223
+            },
+            {
+              "timeS": 34.0,
+              "valueW": -23.519054964984
+            },
+            {
+              "timeS": 34.5,
+              "valueW": -22.947226787429
+            },
+            {
+              "timeS": 35.0,
+              "valueW": -22.389301696759
+            },
+            {
+              "timeS": 35.5,
+              "valueW": -21.844941661671
+            },
+            {
+              "timeS": 36.0,
+              "valueW": -21.313816869549
+            },
+            {
+              "timeS": 36.5,
+              "valueW": -20.795605526644
+            },
+            {
+              "timeS": 37.0,
+              "valueW": -20.289993663108
+            },
+            {
+              "timeS": 37.5,
+              "valueW": -19.796674942766
+            },
+            {
+              "timeS": 38.0,
+              "valueW": -19.315350477517
+            },
+            {
+              "timeS": 38.5,
+              "valueW": -18.845728646247
+            },
+            {
+              "timeS": 39.0,
+              "valueW": -18.387524918141
+            },
+            {
+              "timeS": 39.5,
+              "valueW": -17.940461680297
+            },
+            {
+              "timeS": 40.0,
+              "valueW": -17.504268069524
+            }
+          ]
+        },
+        {
+          "id": "end:xL",
+          "kind": "external-boundary",
+          "region": "slab",
+          "patch": "xL",
+          "unit": "W",
+          "source": "wallHeatFlux report history slab/xL",
+          "samples": [
+            {
+              "timeS": 10.0,
+              "valueW": -76.652003808649
+            },
+            {
+              "timeS": 10.5,
+              "valueW": -74.788333023019
+            },
+            {
+              "timeS": 11.0,
+              "valueW": -72.969974409605
+            },
+            {
+              "timeS": 11.5,
+              "valueW": -71.195826275464
+            },
+            {
+              "timeS": 12.0,
+              "valueW": -69.464813713555
+            },
+            {
+              "timeS": 12.5,
+              "valueW": -67.77588795148
+            },
+            {
+              "timeS": 13.0,
+              "valueW": -66.128025716063
+            },
+            {
+              "timeS": 13.5,
+              "valueW": -64.520228613381
+            },
+            {
+              "timeS": 14.0,
+              "valueW": -62.951522523856
+            },
+            {
+              "timeS": 14.5,
+              "valueW": -61.420957012073
+            },
+            {
+              "timeS": 15.0,
+              "valueW": -59.92760475093
+            },
+            {
+              "timeS": 15.5,
+              "valueW": -58.470560959801
+            },
+            {
+              "timeS": 16.0,
+              "valueW": -57.04894285635
+            },
+            {
+              "timeS": 16.5,
+              "valueW": -55.661889121685
+            },
+            {
+              "timeS": 17.0,
+              "valueW": -54.308559378499
+            },
+            {
+              "timeS": 17.5,
+              "valueW": -52.988133681919
+            },
+            {
+              "timeS": 18.0,
+              "valueW": -51.699812022716
+            },
+            {
+              "timeS": 18.5,
+              "valueW": -50.442813842606
+            },
+            {
+              "timeS": 19.0,
+              "valueW": -49.21637756133
+            },
+            {
+              "timeS": 19.5,
+              "valueW": -48.019760115236
+            },
+            {
+              "timeS": 20.0,
+              "valueW": -46.852236507072
+            },
+            {
+              "timeS": 20.5,
+              "valueW": -45.713099366735
+            },
+            {
+              "timeS": 21.0,
+              "valueW": -44.601658522697
+            },
+            {
+              "timeS": 21.5,
+              "valueW": -43.517240583841
+            },
+            {
+              "timeS": 22.0,
+              "valueW": -42.45918853148
+            },
+            {
+              "timeS": 22.5,
+              "valueW": -41.426861321285
+            },
+            {
+              "timeS": 23.0,
+              "valueW": -40.419633494893
+            },
+            {
+              "timeS": 23.5,
+              "valueW": -39.43689480096
+            },
+            {
+              "timeS": 24.0,
+              "valueW": -38.478049825427
+            },
+            {
+              "timeS": 24.5,
+              "valueW": -37.542517630774
+            },
+            {
+              "timeS": 25.0,
+              "valueW": -36.629731404049
+            },
+            {
+              "timeS": 25.5,
+              "valueW": -35.739138113447
+            },
+            {
+              "timeS": 26.0,
+              "valueW": -34.870198173248
+            },
+            {
+              "timeS": 26.5,
+              "valueW": -34.022385116895
+            },
+            {
+              "timeS": 27.0,
+              "valueW": -33.195185278023
+            },
+            {
+              "timeS": 27.5,
+              "valueW": -32.38809747924
+            },
+            {
+              "timeS": 28.0,
+              "valueW": -31.600632728484
+            },
+            {
+              "timeS": 28.5,
+              "valueW": -30.832313922749
+            },
+            {
+              "timeS": 29.0,
+              "valueW": -30.082675559026
+            },
+            {
+              "timeS": 29.5,
+              "valueW": -29.351263452268
+            },
+            {
+              "timeS": 30.0,
+              "valueW": -28.637634460208
+            },
+            {
+              "timeS": 30.5,
+              "valueW": -27.941356214877
+            },
+            {
+              "timeS": 31.0,
+              "valueW": -27.262006860638
+            },
+            {
+              "timeS": 31.5,
+              "valueW": -26.599174798601
+            },
+            {
+              "timeS": 32.0,
+              "valueW": -25.952458437242
+            },
+            {
+              "timeS": 32.5,
+              "valueW": -25.321465949094
+            },
+            {
+              "timeS": 33.0,
+              "valueW": -24.705815033347
+            },
+            {
+              "timeS": 33.5,
+              "valueW": -24.105132684224
+            },
+            {
+              "timeS": 34.0,
+              "valueW": -23.519054964984
+            },
+            {
+              "timeS": 34.5,
+              "valueW": -22.947226787429
+            },
+            {
+              "timeS": 35.0,
+              "valueW": -22.38930169676
+            },
+            {
+              "timeS": 35.5,
+              "valueW": -21.844941661671
+            },
+            {
+              "timeS": 36.0,
+              "valueW": -21.313816869549
+            },
+            {
+              "timeS": 36.5,
+              "valueW": -20.795605526644
+            },
+            {
+              "timeS": 37.0,
+              "valueW": -20.289993663108
+            },
+            {
+              "timeS": 37.5,
+              "valueW": -19.796674942766
+            },
+            {
+              "timeS": 38.0,
+              "valueW": -19.315350477517
+            },
+            {
+              "timeS": 38.5,
+              "valueW": -18.845728646247
+            },
+            {
+              "timeS": 39.0,
+              "valueW": -18.387524918141
+            },
+            {
+              "timeS": 39.5,
+              "valueW": -17.940461680297
+            },
+            {
+              "timeS": 40.0,
+              "valueW": -17.504268069524
+            }
+          ]
+        },
+        {
+          "id": "source:slab",
+          "kind": "volumetric-source",
+          "region": "slab",
+          "unit": "W",
+          "source": "fvOptions and qDot inspection",
+          "zeroBasis": "The transient slab fixture has no fvOptions source and no qDot field.",
+          "samples": []
+        }
+      ],
+      "cadence": {
+        "maxStepS": 0.5,
+        "basis": "wallHeatFlux writeTime reports every 0.5 s"
+      },
+      "coverage": {
+        "sampleCount": 122,
+        "largestSpacingS": 0.5,
+        "termCount": 3,
+        "termsWithEndpoints": 2
+      },
+      "inventories": [
+        {
+          "region": "slab",
+          "from": {
+            "region": "slab",
+            "write": {
+              "id": "10",
+              "value": 10.0,
+              "unit": "s"
+            },
+            "energyJ": 3112.9840868070355,
+            "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties), relative to 300 K",
+            "source": "10/slab/T",
+            "fields": ["T"]
+          },
+          "to": {
+            "region": "slab",
+            "write": {
+              "id": "40",
+              "value": 40.0,
+              "unit": "s"
+            },
+            "energyJ": 710.8819758240164,
+            "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties), relative to 300 K",
+            "source": "40/slab/T",
+            "fields": ["T"]
+          },
+          "intervalS": 30.0
+        }
+      ],
+      "inventoryGaps": []
+    }
+  }
+}

@@ -54,8 +54,10 @@ import type {
 } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
     OpenFOAMEvidenceContext,
+    type OpenFOAMMeshEngineeringEvidenceInput,
     type OpenFOAMReviewEvidenceInput,
     type OpenFOAMStudyEvidenceInput,
+    type OpenFOAMThermalEngineeringEvidenceInput,
     type OpenFOAMViewRecipeInput
 } from './openfoam-evidence-context';
 
@@ -368,6 +370,25 @@ export class OpenFOAMUiContextService implements Disposable {
             this.publish(withoutEvidenceIds(this.snapshot));
         }
         return id;
+    }
+
+    /**
+     * Capture one mesh or thermal engineering evidence item.
+     *
+     * The opaque id stays with the selected row; it is not published as a
+     * global menu precondition, because the action is contextual to that row.
+     */
+    captureEngineeringEvidence(
+        project: string,
+        revision: string,
+        input: OpenFOAMMeshEngineeringEvidenceInput | OpenFOAMThermalEngineeringEvidenceInput
+    ): string | undefined {
+        if (input === undefined || input === null) {
+            return undefined;
+        }
+        return 'finding' in input
+            ? this.evidence.captureMeshEngineering(project, revision, input)
+            : this.evidence.captureThermalEngineering(project, revision, input);
     }
 
     /** Merge captured ids for one project, dropping ids from another project. */

@@ -165,6 +165,10 @@
     text-decoration: underline;
 }
 
+.openfoam-dashboard .openfoam-thermal-term-link.is-selected {
+    font-weight: 600;
+}
+
 .openfoam-dashboard .openfoam-thermal-term-link:focus-visible {
     outline: 1px solid var(--theia-focusBorder);
     outline-offset: 2px;

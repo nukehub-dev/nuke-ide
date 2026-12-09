@@ -86,6 +86,60 @@ The residual is the sum of the counted signed terms in watts. It passes when its
 
 Unavailable coverage is explicit. A missing external boundary, unknown source, one-sided interface pair, ambiguous write alias, duplicate inventory, incompatible unit, non-positive interval, or unidentified integration method produces a named gap and an **Incomplete** residual. A measured physical zero is retained as a zero term and is not reported as missing.
 
+## Integrated energy budget
+
+The **Integrated energy budget** card is the joule counterpart to the instantaneous heat budget. It keeps the legacy watt evidence unchanged and adds a distinct integrated result.
+
+- Every counted boundary and volumetric-source power history is integrated over the same positive interval with the composite trapezoidal rule. Endpoints are exact common temperature writes; interior samples come from attempt-owned solver histories. No sample is interpolated across an uncovered interval, and no adaptive extrapolation is used.
+- Boundary heat and source power are positive into the region. The residual is `Σ(E_boundary + E_source) − (U_end − U_start)` in joules; storage is reported as `ΔU` and its release as `−ΔU`.
+- A region budget includes its own interface side. A whole-case budget excludes the internal transfer only after both paired sides agree within the interface tolerance; an inconsistent pair leaves the residual incomplete.
+- Every term reports its state, signed value in `J`, method, sample count, largest spacing, covered fraction, and source. The card reports the cadence limit and its recorded basis, the total sample count, the largest spacing, interval coverage, and every named gap.
+- The evaluator rejects missing endpoint samples, conflicting duplicate timestamps, non-finite values, unknown power units, terms from a region outside the case, and incomplete regional inventory coverage. A structural zero from an adiabatic wall or an absent source needs its recorded basis; a bare zero is not accepted as complete coverage.
+
+Three outcomes stay separate:
+
+| Status                     | Meaning                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Incomplete coverage        | A counted term, endpoint, cadence, inventory, or interface check is missing or contradictory.        |
+| Outside tolerance          | Coverage is complete and the integrated residual exceeds its joule tolerance.                        |
+| Analytic-reference failure | The independent slab evaluator's measured profile, end rates, or stored energy is outside its bound. |
+
+A complete balance is not a solver-convergence or mesh-convergence claim. The integrated panel selects the start and end writes, a maximum integration step in seconds, and its written basis; changing the interval clears the previous result and requires a fresh evaluation.
+
+### Transient slab reference
+
+The independent reference is a constant-property solid slab. The transverse faces are adiabatic, both ends are fixed at `T0`, and the initial profile is `T0 + A0 sin(π x/L)`. The frozen inputs are `L = 0.02 m`, `A = 0.01 m²`, `T0 = 300 K`, `A0 = 40 K`, `k = 2 W/(m·K)`, `rho = 1000 kg/m³`, and `Cp = 1000 J/(kg·K)`.
+
+```text
+alpha = k / (rho Cp) = 2e-6 m²/s
+lambda = alpha (pi/L)² = 0.04934802 s⁻¹
+T(x,t) = T0 + A0 sin(pi x/L) exp(-lambda t)
+U_excess(t) = rho Cp A (2 L A0/pi) exp(-lambda t)
+Q_each_end_into_slab(t) = -k A A0 (pi/L) exp(-lambda t)
+exact 10–40 s excess-energy change = -2401.77232 J
+composite-trapezoid analytic wall-rate sum at 0.5 s cadence = -2401.89417 J
+```
+
+The real qualification uses ESI OpenFOAM `v2606` `chtMultiRegionFoam` with one solid region, 20 through-thickness cells, `deltaT = 0.015625 s`, `writeInterval = 0.5 s`, fixed `300 K` ends, `zeroGradient` sides, and per-cell analytic sine averages as the initial field. In the 10–40 s window:
+
+| Quantity                            | Value                                       |
+| ----------------------------------- | ------------------------------------------- |
+| Measured boundary energy            | `-2403.14789 J`                             |
+| Measured stored-energy change       | `-2402.10211 J`                             |
+| Integrated residual                 | `-1.04578 J` inside a `12.0105 J` tolerance |
+| Largest cell-average absolute error | `0.03576 K` inside `0.05 K`                 |
+| Samples per end                     | `61` at a `0.5 s` largest spacing           |
+
+A 40-cell, `0.0078125 s` refinement measured a `-0.58438 J` residual and a `0.01039 K` maximum cell-average error. The committed evidence is `extensions/openfoam-studio/tests/fixtures/thermal-conduction/transient-slab-v2606.json`; the opt-in real-solver test is:
+
+```bash
+NUKE_E2E_OPENFOAM_THERMAL=1 \
+PYTHONPATH=extensions/openfoam-studio/python \
+python -m pytest extensions/openfoam-studio/tests/python/test_openfoam_thermal_benchmark.py -q
+```
+
+The synthetic integration fixture and analytic evaluator tests exercise nonuniform spacing, identical restarts, conflicting timestamps, missing endpoints, long gaps, wrong units, incomplete regional inventories, interface cancellation, and a complete-but-failed residual. Synthetic evidence never satisfies the real-solver qualification.
+
 ## Engineering reports
 
 **Export engineering report** includes the thermal benchmark and heat budget sections when they are attached to the selected attempt. The HTML and JSON retain the reference definition, equations, provenance, evaluated criterion, rows, checks, term sources, totals, and named gaps. Re-exporting replaces the pair atomically.
@@ -94,5 +148,5 @@ Unavailable coverage is explicit. A missing external boundary, unknown source, o
 
 - The thermal benchmark supports the committed two-layer solid fixture only. A different geometry, a fluid layer, radiation, contact resistance, temperature-dependent conductivity, or a coarser interface mesh is reported as unavailable rather than silently rescaled.
 - The sensible-heat budget includes advective transport at open patches and conduction at reported walls and interfaces. Older fluid–solid attempts may lack exterior wall and open-patch reports. Their available terms remain visible with named gaps.
-- A time-window balance compares instantaneous boundary rates with a finite-difference storage rate. It closes for the steady fixture; a strongly transient case needs its own time-resolved interpretation.
+- A time-window balance compares instantaneous boundary rates with a finite-difference storage rate. The integrated energy budget is the time-resolved path for a strongly transient case; moving meshes, temperature-dependent material laws, and radiation need their own verification.
 - These checks are independent evidence. They do not replace mesh convergence, solver convergence, or a configured-service qualification run.

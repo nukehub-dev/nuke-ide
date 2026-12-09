@@ -42,6 +42,7 @@ import copy
 import gzip
 import math
 import re
+import shutil
 from pathlib import Path
 
 SOLVER = "chtMultiRegionFoam"
@@ -863,6 +864,343 @@ def _generic_boundaries(
         yield record
 
 
+def _attributed_wall_rows(case: Path) -> list[dict]:
+    """Return every wallHeatFlux row with its owning region resolved."""
+
+    try:
+        known = set(_region_ids(case))
+    except (OSError, ValueError):
+        known = set()
+    rows = []
+    for row in _wall_heat_rows(case):
+        owner = row["region"]
+        if owner is None:
+            prefix = row["patch"].split("_to_", 1)[0]
+            if prefix in known:
+                owner = prefix
+            elif len(known) == 1:
+                owner = next(iter(known))
+        rows.append({**row, "region": owner})
+    return rows
+
+
+def _series_from_history(
+    rows: list[dict], value_key: str, start: float, end: float
+) -> tuple[list[dict], list[float]]:
+    """Deduplicate identical restart rows and expose conflicting timestamps."""
+
+    by_time: dict[float, dict[float, str]] = {}
+    for row in rows:
+        time = row.get("time")
+        value = row.get(value_key)
+        if type(time) not in (int, float) or type(value) not in (int, float):
+            continue
+        if not math.isfinite(time) or not math.isfinite(value):
+            continue
+        if time < start - 1e-9 or time > end + 1e-9:
+            continue
+        time = start if time <= start + 1e-9 else end if time >= end - 1e-9 else time
+        key = round(float(time), 12)
+        by_time.setdefault(key, {}).setdefault(round(float(value), 12), str(row.get("source", "")))
+    samples = []
+    conflicts = []
+    for time in sorted(by_time):
+        values = by_time[time]
+        if len(values) > 1:
+            conflicts.append(time)
+        samples.append({"timeS": time, "valueW": next(iter(values))})
+    return samples, conflicts
+
+
+def _scalar_history(
+    case: Path, directory: Path, filename: str, start: float, end: float
+) -> tuple[list[dict], list[float]]:
+    """Read one scalar function-object report history between two exact writes."""
+
+    by_time: dict[float, dict[float, str]] = {}
+    for file in sorted(directory.glob("*/" + filename)):
+        if not file.is_file() or file.is_symlink():
+            continue
+        with file.open(encoding="utf-8", errors="replace") as source:
+            for line in source:
+                columns = line.split()
+                if len(columns) < 2:
+                    continue
+                try:
+                    time, value = float(columns[0]), float(columns[-1])
+                except ValueError:
+                    continue
+                if not math.isfinite(time) or not math.isfinite(value):
+                    continue
+                if time < start - 1e-9 or time > end + 1e-9:
+                    continue
+                time = start if time <= start + 1e-9 else end if time >= end - 1e-9 else time
+                by_time.setdefault(round(time, 12), {}).setdefault(
+                    round(value, 12), str(file.relative_to(case))
+                )
+    samples = []
+    conflicts = []
+    for time in sorted(by_time):
+        values = by_time[time]
+        if len(values) > 1:
+            conflicts.append(time)
+        samples.append(
+            {"time": time, "value": next(iter(values)), "source": next(iter(values.values()))}
+        )
+    return samples, conflicts
+
+
+def _series_coverage(samples: list[dict], start: float, end: float) -> dict:
+    """Integration coverage summary for one term."""
+
+    times = [entry["timeS"] for entry in samples]
+    spacings = [right - left for left, right in zip(times, times[1:], strict=False)]
+    covered = sum(
+        max(0.0, min(end, right) - max(start, left))
+        for left, right in zip(times, times[1:], strict=False)
+    )
+    duration = end - start
+    return {
+        "sampleCount": len(samples),
+        "largestSpacingS": max(spacings) if spacings else None,
+        "coveredFraction": min(1.0, covered / duration) if duration > 0 else 0.0,
+        "hasFromEndpoint": bool(samples) and abs(times[0] - start) <= 1e-9,
+        "hasToEndpoint": bool(samples) and abs(times[-1] - end) <= 1e-9,
+    }
+
+
+def _boundary_series(
+    case: Path,
+    region: str,
+    from_write: dict,
+    to_write: dict,
+    roles: dict | None,
+    reference_k: float,
+) -> list[dict]:
+    """Build every signed boundary power history for one region."""
+
+    from ffn_fields import _region_path
+    from openfoam_custom import read_boundary
+
+    start, end = from_write["value"], to_write["value"]
+    grouped: dict[str, list[dict]] = {}
+    for row in _attributed_wall_rows(case):
+        if row["region"] == region:
+            grouped.setdefault(row["patch"], []).append(row)
+    boundaries, conditions_file = _temperature_boundary_types(case, region, to_write["id"])
+    report_root = _region_path(case / "postProcessing", region)
+    cp = None
+    terms = []
+    for entry in read_boundary(case, region):
+        patch = entry["name"]
+        role, pair_id = _generic_patch_role(region, patch, roles)
+        term = {
+            "id": f"boundary:{region}:{patch}",
+            "kind": "external-boundary" if role == "external" else role,
+            "region": region,
+            "patch": patch,
+            "unit": "W",
+            "source": "wallHeatFlux report history",
+            "samples": [],
+        }
+        if pair_id is not None:
+            term["pairId"] = pair_id
+        rows = grouped.get(patch, [])
+        if rows:
+            samples, conflicts = _series_from_history(rows, "watts", start, end)
+            term["source"] = str(rows[0].get("source", term["source"]))
+            term["samples"] = samples
+            if conflicts:
+                term["conflictingTimestamps"] = conflicts
+            if role == "insulated":
+                term["zeroBasis"] = (
+                    f"The {patch} boundary uses {boundaries.get(patch, 'a zero-flux condition')} "
+                    f"at {conditions_file}."
+                )
+            term["coverage"] = _series_coverage(samples, start, end)
+            terms.append(term)
+            continue
+        insulated_condition = entry["type"] in ("symmetry", "symmetryPlane", "empty") or (
+            entry["type"] == "wall" and boundaries.get(patch) in ("zeroGradient", "adiabatic")
+        )
+        if role != "interface" and insulated_condition:
+            term.update(
+                role="insulated",
+                source=conditions_file,
+                zeroBasis=(
+                    f"The {patch} boundary uses {boundaries.get(patch, entry['type'])} at "
+                    f"{conditions_file}; it prescribes zero normal heat transfer."
+                ),
+                coverage=_series_coverage([], start, end),
+            )
+            terms.append(term)
+            continue
+        if role != "interface" and entry["type"] == "patch":
+            mass, mass_conflicts = _scalar_history(
+                case, report_root / f"nukeMass_{patch}", "surfaceFieldValue.dat", start, end
+            )
+            flux, flux_conflicts = _scalar_history(
+                case,
+                report_root / f"nukeTemperatureFlux_{patch}",
+                "surfaceFieldValue.dat",
+                start,
+                end,
+            )
+            if mass and flux:
+                if cp is None:
+                    try:
+                        cp = _property_constants(case, region)["Cp"]
+                    except (OSError, ValueError):
+                        cp = None
+                if cp is not None:
+                    flux_by_time = {entry["time"]: entry["value"] for entry in flux}
+                    samples = []
+                    for entry in mass:
+                        if entry["time"] not in flux_by_time:
+                            continue
+                        watts = -cp * (flux_by_time[entry["time"]] - reference_k * entry["value"])
+                        if math.isfinite(watts):
+                            samples.append({"timeS": entry["time"], "valueW": watts})
+                    conflicts = sorted(set(mass_conflicts) | set(flux_conflicts))
+                    term.update(
+                        source=f"{flux[0]['source']} · {mass[0]['source']}",
+                        samples=samples,
+                        coverage=_series_coverage(samples, start, end),
+                        detail=(
+                            "Advected sensible heat from mass-weighted temperature flux and constant "
+                            f"Cp, relative to {reference_k:g} K."
+                        ),
+                    )
+                    if conflicts:
+                        term["conflictingTimestamps"] = conflicts
+                    terms.append(term)
+                    continue
+            term.update(
+                source="Mass and mass-weighted temperature function-object reports",
+                detail="No unambiguous flow and temperature flux history was found for this patch.",
+                coverage=_series_coverage([], start, end),
+            )
+            terms.append(term)
+            continue
+        term.update(
+            source="wallHeatFlux report history",
+            detail="No wall heat report history was found at this patch.",
+            coverage=_series_coverage([], start, end),
+        )
+        terms.append(term)
+    return terms
+
+
+def _source_series(case: Path, region: str, from_write: dict, to_write: dict) -> dict:
+    """Build one signed volumetric-source power history."""
+
+    from ffn_fields import _region_path
+
+    start, end = from_write["value"], to_write["value"]
+    reports = _region_path(case / "postProcessing", region)
+    samples, conflicts = _scalar_history(
+        case, reports / "nukeHeatSource", "volFieldValue.dat", start, end
+    )
+    term = {
+        "id": f"source:{region}",
+        "kind": "volumetric-source",
+        "region": region,
+        "unit": "W",
+        "source": f"volFieldValue integral of qDot ({region})",
+        "samples": [{"timeS": entry["time"], "valueW": entry["value"]} for entry in samples],
+        "coverage": _series_coverage(
+            [{"timeS": entry["time"], "valueW": entry["value"]} for entry in samples], start, end
+        ),
+    }
+    if conflicts:
+        term["conflictingTimestamps"] = conflicts
+    if samples:
+        return term
+    fv_options = [
+        directory / "fvOptions"
+        for folder in ("constant", "system")
+        if (directory := _region_path(case / folder, region)).is_dir()
+        and (directory / "fvOptions").is_file()
+    ]
+    if fv_options:
+        term.update(
+            source=str(fv_options[0].relative_to(case)),
+            detail=(
+                "A fvOptions source exists, but no readable nukeHeatSource history or qDot "
+                "field supplies a power history."
+            ),
+        )
+        return term
+    term.update(
+        source="fvOptions and qDot inspection",
+        zeroBasis="No fvOptions source is configured and no qDot field is written for this region.",
+    )
+    return term
+
+
+def _heat_series(
+    case: Path,
+    request: dict,
+    regions: list[str],
+    write: dict,
+    from_id: str,
+    roles: dict | None,
+    reference_by_region: dict,
+) -> dict:
+    """Build the per-term signed power series for the integrated evaluator."""
+
+    from_time = _resolve_write(case, from_id)
+    if not write["value"] > from_time:
+        raise ValueError(
+            "The integrated heat budget needs a positive interval between two exact writes."
+        )
+    from_write = {"id": from_id, "value": from_time, "unit": "s"}
+    terms = []
+    for region in regions:
+        terms.extend(
+            _boundary_series(case, region, from_write, write, roles, reference_by_region[region])
+        )
+        terms.append(_source_series(case, region, from_write, write))
+    samples = [
+        entry for term in terms for entry in term.get("samples", []) if isinstance(entry, dict)
+    ]
+    cadence_limit = request.get("maxIntegrationStepS")
+    cadence = {
+        "maxStepS": cadence_limit
+        if type(cadence_limit) in (int, float)
+        and math.isfinite(cadence_limit)
+        and cadence_limit > 0
+        else None,
+        "basis": request.get("integrationCadenceBasis")
+        if isinstance(request.get("integrationCadenceBasis"), str)
+        else "",
+    }
+    spacings = []
+    for term in terms:
+        coverage = term.get("coverage", {})
+        value = coverage.get("largestSpacingS") if isinstance(coverage, dict) else None
+        if type(value) in (int, float) and math.isfinite(value):
+            spacings.append(value)
+    return {
+        "from": from_write,
+        "to": write,
+        "terms": terms,
+        "cadence": cadence,
+        "coverage": {
+            "sampleCount": len(samples),
+            "largestSpacingS": max(spacings) if spacings else None,
+            "termCount": len(terms),
+            "termsWithEndpoints": sum(
+                1
+                for term in terms
+                if isinstance(term.get("coverage"), dict)
+                and term["coverage"].get("hasFromEndpoint")
+                and term["coverage"].get("hasToEndpoint")
+            ),
+        },
+    }
+
+
 def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
     """Read a generic heated or CHT heat budget from one exact write.
 
@@ -870,6 +1208,8 @@ def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
     earlier inventory write. Attempt-owned ``wallHeatFlux`` reports supply the
     boundary terms; ``qDot`` supplies a volumetric source when present. The
     returned terms are raw signed measurements for the shared budget model.
+    With ``includeHeatSeries`` the same exact-write pair also returns every
+    per-term solver history for the integrated joule evaluator.
     """
 
     request = request if isinstance(request, dict) else {}
@@ -924,7 +1264,16 @@ def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
                 )
             except (OSError, RuntimeError, KeyError, ValueError) as error:
                 inventory_gaps.append({"region": region, "detail": str(error)})
-    return {
+    thermal_series = None
+    if request.get("includeHeatSeries") is True:
+        if not isinstance(from_id, str) or not from_id or from_id == time_id:
+            raise ValueError("An integrated heat budget needs two distinct exact written times.")
+        thermal_series = _heat_series(
+            case, request, regions, write, from_id, roles, reference_by_region
+        )
+        thermal_series["inventories"] = inventories
+        thermal_series["inventoryGaps"] = inventory_gaps
+    result = {
         "success": True,
         "findings": [],
         "timeUnit": "s",
@@ -936,6 +1285,9 @@ def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
             "inventoryGaps": inventory_gaps,
         },
     }
+    if thermal_series is not None:
+        result["thermalSeries"] = thermal_series
+    return result
 
 
 def _boundary_measurements(case: Path, time: float) -> list[dict]:
@@ -1092,4 +1444,394 @@ def measure_thermal_benchmark(case: Path, request: dict | None = None) -> dict:
             "inventories": inventories,
             "reference": flux["reference"],
         },
+    }
+
+
+TRANSIENT_SLAB_SPEC = {
+    "region": "slab",
+    "length": 0.02,
+    "crossSection": 0.01,
+    "baseTemperature": 300.0,
+    "amplitude": 40.0,
+    "conductivity": 2.0,
+    "density": 1000.0,
+    "heatCapacity": 1000.0,
+    "cells": 20,
+    "leftPatch": "x0",
+    "rightPatch": "xL",
+    "sidesPatch": "sides",
+    "endTime": 40.0,
+    "deltaT": 0.015625,
+    "writeInterval": 0.5,
+    "evaluationTimes": (10.0, 20.0, 40.0),
+    "evaluationWindow": (10.0, 40.0),
+    "profileToleranceK": 0.05,
+    "endHeatRateToleranceW": {"absolute": 0.05, "relative": 0.005},
+    "energyToleranceJ": {"absolute": 5.0, "relative": 0.005},
+}
+
+
+def transient_slab_spec(state: dict | None = None) -> dict:
+    """Return the frozen transient slab constants."""
+
+    return copy.deepcopy(TRANSIENT_SLAB_SPEC)
+
+
+def transient_slab_reference(spec: dict | None = None) -> dict:
+    """Return the analytic first-mode targets for the frozen slab."""
+
+    spec = transient_slab_spec(spec)
+    alpha = spec["conductivity"] / (spec["density"] * spec["heatCapacity"])
+    decay = alpha * (math.pi / spec["length"]) ** 2
+    window_from, window_to = spec["evaluationWindow"]
+
+    def excess(time: float) -> float:
+        return (
+            spec["density"]
+            * spec["heatCapacity"]
+            * spec["crossSection"]
+            * (2 * spec["length"] * spec["amplitude"] / math.pi)
+            * math.exp(-decay * time)
+        )
+
+    def end_rate(time: float) -> float:
+        return (
+            -spec["conductivity"]
+            * spec["crossSection"]
+            * spec["amplitude"]
+            * (math.pi / spec["length"])
+            * math.exp(-decay * time)
+        )
+
+    cadence = spec["writeInterval"]
+    steps = int(round((window_to - window_from) / cadence))
+    trapezoid = 0.0
+    for index in range(steps):
+        left = window_from + index * cadence
+        right = left + cadence
+        trapezoid += 0.5 * (end_rate(left) + end_rate(right)) * cadence
+    return {
+        "diffusivity": alpha,
+        "decayRate": decay,
+        "initialExcessEnergyJ": excess(0.0),
+        "exactEnergyChangeJ": excess(window_to) - excess(window_from),
+        "trapezoidEndRateEnergyJ": 2 * trapezoid,
+        "startEndRateW": end_rate(window_from),
+        "endEndRateW": end_rate(window_to),
+        "cadenceS": cadence,
+        "unit": {
+            "diffusivity": "m2/s",
+            "decayRate": "1/s",
+            "energy": "J",
+            "heatRate": "W",
+            "temperature": "K",
+        },
+    }
+
+
+def _slab_cell_average(lower: float, upper: float, time: float, spec: dict) -> float:
+    length = spec["length"]
+    width = upper - lower
+    if width <= 0:
+        raise ValueError("A slab cell needs a positive thickness.")
+    integral = (length / math.pi) * (
+        math.cos(math.pi * lower / length) - math.cos(math.pi * upper / length)
+    )
+    decay = (
+        spec["conductivity"] / (spec["density"] * spec["heatCapacity"]) * (math.pi / length) ** 2
+    )
+    return spec["baseTemperature"] + spec["amplitude"] * math.exp(-decay * time) * (
+        integral / width
+    )
+
+
+def _transient_block_mesh(spec: dict) -> str:
+    side = math.sqrt(spec["crossSection"])
+    length = spec["length"]
+    vertices = [
+        (0.0, 0.0, 0.0),
+        (side, 0.0, 0.0),
+        (side, side, 0.0),
+        (0.0, side, 0.0),
+        (0.0, 0.0, length),
+        (side, 0.0, length),
+        (side, side, length),
+        (0.0, side, length),
+    ]
+    points = " ".join("(" + " ".join(map(str, point)) + ")" for point in vertices)
+    return f"""scale 1;
+vertices ({points});
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) {spec["region"]} (1 1 {spec["cells"]}) simpleGrading (1 1 1)
+);
+edges ();
+boundary
+(
+    {spec["leftPatch"]} {{ type wall; faces ((0 3 2 1)); }}
+    {spec["rightPatch"]} {{ type wall; faces ((4 5 6 7)); }}
+    {spec["sidesPatch"]} {{ type wall; faces ((0 4 7 3) (1 2 6 5) (0 1 5 4) (3 7 6 2)); }}
+);"""
+
+
+def _transient_control_dict(spec: dict) -> str:
+    region = spec["region"]
+    patches = f"{spec['leftPatch']} {spec['rightPatch']}"
+    return f"""application {SOLVER};
+startFrom startTime;
+startTime 0;
+stopAt endTime;
+endTime {spec["endTime"]};
+deltaT {spec["deltaT"]};
+writeControl runTime;
+writeInterval {spec["writeInterval"]};
+writeFormat ascii;
+writePrecision 14;
+writeCompression off;
+timeFormat general;
+timePrecision 12;
+runTimeModifiable false;
+functions
+{{
+    heatFlux
+    {{
+        type wallHeatFlux;
+        libs (fieldFunctionObjects);
+        region {region};
+        patches ({patches});
+        executeControl writeTime;
+        writeControl writeTime;
+        log false;
+    }}
+}}"""
+
+
+def _slab_temperature_field(spec: dict) -> str:
+    cells = spec["cells"]
+    thickness = spec["length"] / cells
+    values = [
+        _slab_cell_average(index * thickness, (index + 1) * thickness, 0.0, spec)
+        for index in range(cells)
+    ]
+    internal = (
+        f"nonuniform List<scalar>\n{len(values)}\n(\n"
+        + "\n".join(f"{value:.16g}" for value in values)
+        + "\n)"
+    )
+    base = spec["baseTemperature"]
+    return f"""dimensions [0 0 0 1 0 0 0];
+internalField {internal};
+boundaryField
+{{
+    {spec["leftPatch"]} {{ type fixedValue; value uniform {base}; }}
+    {spec["rightPatch"]} {{ type fixedValue; value uniform {base}; }}
+    {spec["sidesPatch"]} {{ type zeroGradient; }}
+}}"""
+
+
+def build_transient_slab_case(case: Path, state: dict | None = None) -> dict:
+    """Write and mesh the dedicated serial single-solid transient slab."""
+
+    from openfoam_custom import _command, _owned_directory, _write
+
+    spec = transient_slab_spec(state)
+    case = Path(case)
+    case.mkdir(parents=True, exist_ok=True)
+    if not _owned_directory(case) or any(case.iterdir()):
+        raise ValueError("Build the transient slab into a new empty case directory.")
+    _write(case, "system/blockMeshDict", _transient_block_mesh(spec))
+    _write(case, "system/controlDict", _transient_control_dict(spec))
+    _write(case, "system/fvSchemes", STATIC_FV_SCHEMES)
+    _write(case, "system/fvSolution", GLOBAL_FV_SOLUTION)
+    _write(
+        case,
+        "constant/g",
+        "dimensions [0 1 -2 0 0 0 0];\nvalue (0 -9.81 0);",
+        "uniformDimensionedVectorField",
+    )
+    logs = [
+        _command(case, "blockMesh"),
+        _command(case, "splitMeshRegions", "-cellZonesOnly", "-overwrite"),
+    ]
+    region = spec["region"]
+    region_mesh = case / "constant" / region / "polyMesh"
+    if not region_mesh.is_dir():
+        shutil.move(str(case / "constant/polyMesh"), str(region_mesh))
+    _write(case, "constant/regionProperties", f"regions ( fluid () solid ({region}) );")
+    layer = {
+        "id": region,
+        "conductivity": spec["conductivity"],
+        "density": spec["density"],
+        "heatCapacity": spec["heatCapacity"],
+    }
+    _write(case, f"constant/{region}/thermophysicalProperties", _solid_thermophysical(layer))
+    _write(case, f"system/{region}/fvSchemes", STATIC_FV_SCHEMES)
+    _write(case, f"system/{region}/fvSolution", SOLID_FV_SOLUTION)
+    _write(case, f"0/{region}/T", _slab_temperature_field(spec), "volScalarField")
+    _write(case, f"0/{region}/p", _pressure_field(), "volScalarField")
+    log = _command(case, "checkMesh", "-region", region)
+    renamed = log.with_name(f"log.checkMesh.{region}")
+    log.rename(renamed)
+    text = renamed.read_text(encoding="utf-8", errors="replace")
+    if "Mesh OK." not in text:
+        raise ValueError(f"The {region} mesh did not pass checkMesh. Inspect {renamed}.")
+    logs.append(renamed)
+    return {
+        "solver": SOLVER,
+        "region": region,
+        "cells": spec["cells"],
+        "logs": [str(entry) for entry in logs],
+        "spec": spec,
+        "reference": transient_slab_reference(spec),
+    }
+
+
+def _written_time_id(case: Path, value: float) -> str:
+    from ffn_fields import written_times
+
+    matches = [entry for entry in written_times(case) if abs(entry[0] - value) <= 1e-9]
+    if len(matches) != 1:
+        raise ValueError(f"Choose the exact written time for {value:g} s.")
+    return matches[0][1]
+
+
+def measure_transient_slab(case: Path, request: dict | None = None) -> dict:
+    """Read the transient slab profiles, signed end histories, and inventories."""
+
+    request = request if isinstance(request, dict) else {}
+    case = Path(case).resolve(strict=True)
+    spec = transient_slab_spec(request)
+    region = spec["region"]
+    regions = _region_ids(case)
+    if regions != [region]:
+        raise ValueError(f"The transient slab needs exactly the {region} region.")
+    window_from, window_to = spec["evaluationWindow"]
+    times = [
+        (value, _written_time_id(case, value))
+        for value in spec["evaluationTimes"]
+        if window_from - 1e-9 <= value <= window_to + 1e-9
+    ]
+    profiles = []
+    energies = []
+    inventory_by_time = {}
+    for value, time_id in times:
+        data = _read_region(case, region, value, time_id)
+        positions = [float(centre[2]) for centre in data["centres"]]
+        profiles.append(
+            {
+                "timeS": value,
+                "positions": positions,
+                "temperaturesK": data["values"],
+                "source": f"{time_id}/{region}/T internalField at cell centres",
+            }
+        )
+        inventory = _inventory(case, region, value, time_id, spec["baseTemperature"])
+        inventory_by_time[value] = inventory
+        energies.append(
+            {
+                "timeS": value,
+                "excessEnergyJ": inventory["energyJ"],
+                "method": inventory["method"],
+                "source": inventory["source"],
+            }
+        )
+    rows = [
+        row
+        for row in _attributed_wall_rows(case)
+        if row["region"] == region and row["patch"] in (spec["leftPatch"], spec["rightPatch"])
+    ]
+    end_rates = []
+    for patch in (spec["leftPatch"], spec["rightPatch"]):
+        samples, conflicts = _series_from_history(
+            [row for row in rows if row["patch"] == patch], "watts", window_from, window_to
+        )
+        entry = {
+            "end": patch,
+            "samples": samples,
+            "source": f"wallHeatFlux report history {region}/{patch}",
+            "coverage": _series_coverage(samples, window_from, window_to),
+        }
+        if conflicts:
+            entry["conflictingTimestamps"] = conflicts
+        end_rates.append(entry)
+    from_write = {"id": _written_time_id(case, window_from), "value": window_from, "unit": "s"}
+    to_write = {"id": _written_time_id(case, window_to), "value": window_to, "unit": "s"}
+    terms = [
+        {
+            "id": f"end:{patch}",
+            "kind": "external-boundary",
+            "region": region,
+            "patch": patch,
+            "unit": "W",
+            "source": f"wallHeatFlux report history {region}/{patch}",
+            "samples": next(entry["samples"] for entry in end_rates if entry["end"] == patch),
+        }
+        for patch in (spec["leftPatch"], spec["rightPatch"])
+    ]
+    terms.append(
+        {
+            "id": f"source:{region}",
+            "kind": "volumetric-source",
+            "region": region,
+            "unit": "W",
+            "source": "fvOptions and qDot inspection",
+            "zeroBasis": ("The transient slab fixture has no fvOptions source and no qDot field."),
+            "samples": [],
+        }
+    )
+    from_inventory = inventory_by_time[window_from]
+    to_inventory = inventory_by_time[window_to]
+    series = {
+        "from": from_write,
+        "to": to_write,
+        "terms": terms,
+        "cadence": {
+            "maxStepS": spec["writeInterval"],
+            "basis": "wallHeatFlux writeTime reports every 0.5 s",
+        },
+        "coverage": {
+            "sampleCount": sum(len(entry.get("samples", [])) for entry in terms),
+            "largestSpacingS": max(
+                (
+                    entry["coverage"]["largestSpacingS"]
+                    for entry in end_rates
+                    if entry["coverage"]["largestSpacingS"] is not None
+                ),
+                default=None,
+            ),
+            "termCount": len(terms),
+            "termsWithEndpoints": sum(
+                1
+                for entry in end_rates
+                if entry["coverage"]["hasFromEndpoint"] and entry["coverage"]["hasToEndpoint"]
+            ),
+        },
+        "inventories": [
+            {
+                "region": region,
+                "from": from_inventory,
+                "to": to_inventory,
+                "intervalS": window_to - window_from,
+            }
+        ],
+        "inventoryGaps": [],
+    }
+    return {
+        "success": True,
+        "findings": [],
+        "timeUnit": "s",
+        "reference": transient_slab_reference(spec),
+        "transientSlab": {
+            "interval": {"fromS": window_from, "toS": window_to},
+            "profiles": profiles,
+            "endRates": end_rates,
+            "energies": energies,
+            "provenance": {
+                "kind": "external-reference",
+                "method": (
+                    "native cell-centre fields, wallHeatFlux end histories, and rho Cp (T - T0) inventories"
+                ),
+            },
+        },
+        "thermalSeries": series,
     }

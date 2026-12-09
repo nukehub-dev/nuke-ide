@@ -47,7 +47,9 @@ import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/c
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { URI } from '@theia/core/lib/common/uri';
 import { NukeEmptyState, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { NativeVtkViewerWidget } from 'nuke-visualizer/lib/browser/plugins/openmc/widgets/native-vtk-viewer-widget';
+import { OpenFOAMEngineeringEvidenceActions } from './openfoam-engineering-evidence-actions';
 import type {
     OpenFOAMMeshInspection,
     OpenFOAMMeshInspectionFailure,
@@ -59,6 +61,7 @@ import {
     formatMeshMetricValue,
     meshInspectionMetric,
     meshInspectionRegion,
+    meshInspectionRegionFingerprint,
     meshInspectionSet,
     meshSelectionKey,
     parseOpenFOAMMeshInspection
@@ -76,7 +79,9 @@ import {
     meshInspectionMetricCountText,
     meshInspectionMetricOptions,
     meshInspectionMetricRange,
+    meshInspectionRegionCheckLabel,
     meshInspectionRegionOptions,
+    meshInspectionSelectedArtifact,
     meshInspectionSelectionCountText,
     meshInspectionSelectionLabel,
     meshInspectionSelectedBuckets,
@@ -88,6 +93,7 @@ import {
     selectMeshInspectionMetric,
     selectMeshInspectionPredicate,
     selectMeshInspectionRegion,
+    selectMeshInspectionSet,
     setMeshInspectionShown,
     withMeshInspectionSelectedCount
 } from './openfoam-mesh-inspection-model';
@@ -103,6 +109,18 @@ export const OPENFOAM_OPEN_MESH_INSPECTION_COMMAND: Command = {
 };
 
 /** Everything the docked inspector needs to target one build. */
+/** Selected mesh evidence handed to the optional AI action. */
+export interface OpenFOAMMeshEngineeringEvidenceSelection {
+    regionId: string;
+    label: string;
+    detail?: string;
+    setId?: string;
+    count?: number;
+    logFile?: string;
+    evidence: OpenFOAMMeshInspection;
+    finding: { code: string; message: string };
+}
+
 export interface OpenFOAMMeshInspectionRequest {
     projectFile?: string;
     meshArtifact?: string;
@@ -112,8 +130,24 @@ export interface OpenFOAMMeshInspectionRequest {
     logFile?: string;
     /** Structured build failure to keep visible when no mesh artifact exists. */
     failure?: OpenFOAMMeshInspectionFailure;
+    /** Region targeted by a verified Run Review finding. */
+    regionId?: string;
+    /** Checker cell set targeted by a verified Run Review finding. */
+    setId?: string;
+    /** Verified membership count carried by the finding. */
+    count?: number;
+    /** Region mesh fingerprint the finding was captured against. */
+    fingerprint?: string;
+    /** Finding identity kept beside the opened region. */
+    finding?: { code: string; message: string };
     /** Control to focus when the inspector closes. */
     origin?: HTMLElement;
+    /** Optional NukeAI action for the selected finding or checker set. */
+    engineeringEvidenceAction?: NukeAskAiActionLike;
+    /** Host capture and dispatch for the selected mesh evidence. */
+    onExplainEngineeringEvidence?(selection: OpenFOAMMeshEngineeringEvidenceSelection): void;
+    /** Host revalidation and navigation for the selected mesh evidence. */
+    onOpenEngineeringEvidence?(selection: OpenFOAMMeshEngineeringEvidenceSelection): void;
 }
 
 interface Notice {
@@ -127,6 +161,19 @@ function findingText(result: { findings: { message: string }[] }): string | unde
         .filter((message) => message.trim().length > 0)
         .join(' ');
     return text.length > 0 ? text : undefined;
+}
+
+function artifactSize(bytes: number | undefined): string | undefined {
+    if (bytes === undefined) {
+        return undefined;
+    }
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KiB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 export interface OpenFOAMMeshInspectionPanelProps {
@@ -145,6 +192,9 @@ export interface OpenFOAMMeshInspectionPanelProps {
     onClearSelection: () => void;
     onOpenFile?: (file: string) => void;
     onRefresh?: () => void;
+    evidenceAction?: NukeAskAiActionLike;
+    onExplainEvidence?(selection: OpenFOAMMeshEngineeringEvidenceSelection): void;
+    onOpenEvidence?(selection: OpenFOAMMeshEngineeringEvidenceSelection): void;
 }
 
 function Histogram({
@@ -221,6 +271,40 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
         Number.isFinite(Number(lower)) &&
         Number.isFinite(Number(upper)) &&
         Number(lower) <= Number(upper);
+    const selectedSetId = view?.selection?.kind === 'set' ? view.selection.setId : undefined;
+    const selectedSet = selectedSetId === undefined ? undefined : region?.checkerSets?.find((set) => set.id === selectedSetId);
+    const evidenceSelection: OpenFOAMMeshEngineeringEvidenceSelection | undefined =
+        selectedSet !== undefined && region !== undefined && evidence !== undefined
+            ? {
+                  regionId: region.id,
+                  label: selectedSet.label,
+                  detail: `${formatMeshCount(selectedSet.count)} cells · ${region.label}`,
+                  setId: selectedSet.id,
+                  count: selectedSet.count,
+                  ...(region.logFile === undefined ? {} : { logFile: region.logFile }),
+                  evidence,
+                  finding: {
+                      code: 'openfoam.mesh-checker-set',
+                      message: `checkMesh reported ${formatMeshCount(selectedSet.count)} ${selectedSet.label} cells in ${region.label}.`
+                  }
+              }
+            : region !== undefined &&
+                evidence !== undefined &&
+                (region.checkerSetsUnavailable !== undefined || (region.checkErrors?.length ?? 0) > 0)
+              ? {
+                    regionId: region.id,
+                    label: `${region.label} mesh check`,
+                    detail: 'aggregate evidence',
+                    ...(region.logFile === undefined ? {} : { logFile: region.logFile }),
+                    evidence,
+                    finding: {
+                        code: 'openfoam.mesh-check',
+                        message:
+                            region.checkerSetsUnavailable?.message ??
+                            `checkMesh reported ${region.checkErrors?.map((error) => `${error.label} (${error.count})`).join(', ') ?? 'aggregate findings'}.`
+                    }
+                }
+              : undefined;
     if (evidence === undefined || view === undefined) {
         return (
             <div className="openfoam-mesh-inspection-panel" data-openfoam-mesh-inspection="empty">
@@ -302,11 +386,53 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                     />
                 </div>
             </div>
+            {region !== undefined && region.available && (region.checkStatus !== undefined || region.meshFingerprint !== undefined) && (
+                <dl className="openfoam-mesh-inspection-counts" data-openfoam-region-metadata>
+                    {region.checkStatus !== undefined && (
+                        <div>
+                            <dt>Check</dt>
+                            <dd>{meshInspectionRegionCheckLabel(region)}</dd>
+                        </div>
+                    )}
+                    {region.meshFingerprint !== undefined && (
+                        <div>
+                            <dt>Region mesh</dt>
+                            <dd>
+                                {region.meshFingerprint.slice(0, 12)}
+                                {artifactSize(region.artifactBytes) === undefined ? '' : ` · ${artifactSize(region.artifactBytes)}`}
+                            </dd>
+                        </div>
+                    )}
+                    {region.checkErrors !== undefined && region.checkErrors.length > 0 && (
+                        <div>
+                            <dt>Failed checks</dt>
+                            <dd>{region.checkErrors.map((entry) => `${entry.label} (${entry.count})`).join(', ')}</dd>
+                        </div>
+                    )}
+                </dl>
+            )}
+            {region?.checkFailure !== undefined && (
+                <p className="openfoam-mesh-inspection-failure" role="status">
+                    {region.checkFailure.message}
+                </p>
+            )}
+            {region?.logFile !== undefined && props.onOpenFile !== undefined && (
+                <div className="openfoam-form-footer">
+                    <button type="button" className="theia-button secondary" onClick={() => props.onOpenFile!(region.logFile!)}>
+                        Open region checkMesh log
+                    </button>
+                </div>
+            )}
             {regionReasons.length > 0 && (
                 <ul className="openfoam-mesh-inspection-unavailable" aria-label="Unavailable regions">
                     {regionReasons.map((reason) => (
                         <li key={reason.regionId}>
                             <strong>{reason.label}</strong> — {reason.message}
+                            {reason.logFile !== undefined && props.onOpenFile !== undefined && (
+                                <button type="button" className="theia-button secondary" onClick={() => props.onOpenFile!(reason.logFile!)}>
+                                    Open log
+                                </button>
+                            )}
                         </li>
                     ))}
                 </ul>
@@ -378,12 +504,12 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                         </button>
                     </div>
                     {region!.sets !== undefined && region!.sets.length > 0 && (
-                        <div className="openfoam-mesh-inspection-sets" role="group" aria-label="Named mesh sets">
-                            <span>Named sets</span>
+                        <div className="openfoam-mesh-inspection-sets" role="group" aria-label="Named Gmsh zones">
+                            <span>Gmsh zones</span>
                             {region!.sets.map((set) => (
                                 <Tooltip
                                     key={set.id}
-                                    content={`Select the ${set.label} cell set (${formatMeshCount(set.count)} cells).`}
+                                    content={`Select the ${set.label} Gmsh cell zone (${formatMeshCount(set.count)} cells).`}
                                     position="bottom"
                                 >
                                     <button type="button" className="theia-button secondary" onClick={() => props.onSelectSet(set.id)}>
@@ -392,6 +518,27 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                                 </Tooltip>
                             ))}
                         </div>
+                    )}
+                    {region!.checkerSets !== undefined && region!.checkerSets.length > 0 && (
+                        <div className="openfoam-mesh-inspection-sets" role="group" aria-label="Checker cell sets">
+                            <span>Checker cell sets</span>
+                            {region!.checkerSets.map((set) => (
+                                <Tooltip
+                                    key={set.id}
+                                    content={`Select the checkMesh ${set.label} cell set (${formatMeshCount(set.count)} cells).`}
+                                    position="bottom"
+                                >
+                                    <button type="button" className="theia-button secondary" onClick={() => props.onSelectSet(set.id)}>
+                                        {set.label} · {formatMeshCount(set.count)}
+                                    </button>
+                                </Tooltip>
+                            ))}
+                        </div>
+                    )}
+                    {region!.checkerSetsUnavailable !== undefined && (
+                        <p className="openfoam-hint" role="status" data-openfoam-checker-unavailable>
+                            {region!.checkerSetsUnavailable.message}
+                        </p>
                     )}
                     {metricReasons.length > 0 && (
                         <details className="openfoam-mesh-inspection-unavailable">
@@ -417,24 +564,29 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                         {(view.selection?.kind === 'predicate' || view.selection?.kind === 'buckets') && (
                             <p className="openfoam-hint">User-selected quality filter; not a checkMesh named cell set.</p>
                         )}
+                        {view.selection?.kind === 'set' && view.selection.setId.startsWith('checker:') && (
+                            <p className="openfoam-hint">checkMesh diagnostic cell set; membership is verified against this build.</p>
+                        )}
                         <div className="openfoam-form-footer">
-                            {view.selection !== undefined && evidence.artifact !== undefined && !view.showSelected && (
-                                <Tooltip
-                                    content="Threshold the native viewer on the selected cells without opening a second mesh."
-                                    position="bottom"
-                                >
-                                    <span tabIndex={0}>
-                                        <button
-                                            type="button"
-                                            className="theia-button secondary"
-                                            disabled={loading || view.selectedCount === 0}
-                                            onClick={props.onShowSelected}
-                                        >
-                                            Show selected cells
-                                        </button>
-                                    </span>
-                                </Tooltip>
-                            )}
+                            {view.selection !== undefined &&
+                                meshInspectionSelectedArtifact(evidence, view) !== undefined &&
+                                !view.showSelected && (
+                                    <Tooltip
+                                        content="Threshold the native viewer on the selected cells without opening a second mesh."
+                                        position="bottom"
+                                    >
+                                        <span tabIndex={0}>
+                                            <button
+                                                type="button"
+                                                className="theia-button secondary"
+                                                disabled={loading || view.selectedCount === 0}
+                                                onClick={props.onShowSelected}
+                                            >
+                                                Show selected cells
+                                            </button>
+                                        </span>
+                                    </Tooltip>
+                                )}
                             {view.showSelected && (
                                 <Tooltip
                                     content="Frame the cells visible in the native viewer under the active threshold."
@@ -463,10 +615,22 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                                 </button>
                             )}
                         </div>
-                        {view.selection !== undefined && evidence.artifact === undefined && (
+                        {view.selection !== undefined && meshInspectionSelectedArtifact(evidence, view) === undefined && (
                             <p className="openfoam-hint">
                                 The retained mesh view is unavailable. The distribution and the owned log remain inspectable.
                             </p>
+                        )}
+                        {evidenceSelection !== undefined && props.onExplainEvidence !== undefined && (
+                            <OpenFOAMEngineeringEvidenceActions
+                                selection={{
+                                    kind: 'mesh',
+                                    label: evidenceSelection.label,
+                                    ...(evidenceSelection.detail === undefined ? {} : { detail: evidenceSelection.detail })
+                                }}
+                                {...(props.evidenceAction === undefined ? {} : { action: props.evidenceAction })}
+                                onExplain={() => props.onExplainEvidence!(evidenceSelection)}
+                                {...(props.onOpenEvidence === undefined ? {} : { onOpen: () => props.onOpenEvidence!(evidenceSelection) })}
+                            />
                         )}
                     </div>
                 </>
@@ -509,11 +673,16 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
     protected logFile?: string;
     protected requestedArtifact?: string;
     protected origin?: HTMLElement;
+    protected engineeringEvidenceAction?: NukeAskAiActionLike;
+    protected onExplainEngineeringEvidence?: (selection: OpenFOAMMeshEngineeringEvidenceSelection) => void;
+    protected onOpenEngineeringEvidence?: (selection: OpenFOAMMeshEngineeringEvidenceSelection) => void;
     protected loading = false;
     protected viewerBusy = false;
     protected notice?: Notice;
     protected loadRevision = 0;
     protected selectionRevision = 0;
+    protected viewerRevision = 0;
+    protected pendingTarget?: { regionId?: string; setId?: string; count?: number; fingerprint?: string };
     protected loadedViewer?: { widget: NativeVtkViewerWidget; artifact: string };
     protected visible = false;
 
@@ -593,9 +762,25 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         this.requestedArtifact = request.meshArtifact;
         this.logFile = request.logFile;
         this.origin = request.origin;
+        this.engineeringEvidenceAction = request.engineeringEvidenceAction;
+        this.onExplainEngineeringEvidence = request.onExplainEngineeringEvidence;
+        this.onOpenEngineeringEvidence = request.onOpenEngineeringEvidence;
+        this.pendingTarget =
+            request.regionId === undefined &&
+            request.setId === undefined &&
+            request.count === undefined &&
+            request.fingerprint === undefined
+                ? undefined
+                : {
+                      ...(request.regionId === undefined ? {} : { regionId: request.regionId }),
+                      ...(request.setId === undefined ? {} : { setId: request.setId }),
+                      ...(request.count === undefined ? {} : { count: request.count }),
+                      ...(request.fingerprint === undefined ? {} : { fingerprint: request.fingerprint })
+                  };
         this.notice = undefined;
         this.loadRevision += 1;
         this.selectionRevision += 1;
+        this.viewerRevision += 1;
         this.evidence = undefined;
         this.view = undefined;
         this.loading = false;
@@ -611,6 +796,7 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
             } else {
                 this.evidence = parsed;
                 this.view = createMeshInspectionView(parsed, project ?? '');
+                this.applyPendingTarget(parsed);
             }
             this.refresh();
             return;
@@ -629,15 +815,67 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         this.projectFile = project;
         this.requestedArtifact = undefined;
         this.logFile = undefined;
+        this.pendingTarget = undefined;
         this.evidence = undefined;
         this.view = undefined;
         this.notice = undefined;
         this.loadRevision += 1;
         this.selectionRevision += 1;
+        this.viewerRevision += 1;
         this.loading = false;
         this.refresh();
         if (this.visible && project !== undefined) {
             void this.loadRetained();
+        }
+    }
+
+    /** Apply a Run Review target only when the retained build still verifies. */
+    protected applyPendingTarget(evidence: OpenFOAMMeshInspection): void {
+        const target = this.pendingTarget;
+        this.pendingTarget = undefined;
+        if (target === undefined || this.view === undefined) {
+            return;
+        }
+        const regionId = target.regionId ?? this.view.regionId;
+        if (target.fingerprint !== undefined) {
+            const actual = meshInspectionRegionFingerprint(evidence, regionId);
+            if (actual !== target.fingerprint) {
+                this.notice = {
+                    tone: 'error',
+                    text: 'The retained region mesh no longer matches this finding. Rebuild or reopen the matching build.'
+                };
+                return;
+            }
+        }
+        if (target.regionId !== undefined) {
+            const region = meshInspectionRegion(evidence, target.regionId);
+            if (region === undefined) {
+                this.notice = { tone: 'error', text: 'The retained build no longer contains the finding region.' };
+                return;
+            }
+            if (!region.available) {
+                this.notice = {
+                    tone: 'error',
+                    text: `${region.label} is unavailable: ${region.unavailable?.message ?? 'no readable mesh'}`
+                };
+                return;
+            }
+            this.view = selectMeshInspectionRegion(evidence, this.view, target.regionId);
+        }
+        if (target.setId !== undefined) {
+            const region = meshInspectionRegion(evidence, this.view.regionId);
+            const set = region === undefined ? undefined : meshInspectionSet(region, target.setId);
+            if (set === undefined || (target.count !== undefined && target.count !== set.count)) {
+                this.notice = { tone: 'error', text: "The finding's checker cell set is not verified for this mesh." };
+                return;
+            }
+            const next = selectMeshInspectionSet(evidence, this.view, target.setId);
+            if (next === this.view) {
+                this.notice = { tone: 'error', text: "The finding's checker cell set is not verified for this mesh." };
+                return;
+            }
+            this.view = next;
+            this.selectionRevision += 1;
         }
     }
 
@@ -675,6 +913,7 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
             }
             this.evidence = parsed;
             this.view = createMeshInspectionView(parsed, project);
+            this.applyPendingTarget(parsed);
             this.requestedArtifact = result.meshArtifact ?? this.requestedArtifact;
             if (result.inspectionWarning !== undefined) {
                 this.notice = { tone: 'error', text: result.inspectionWarning };
@@ -704,8 +943,13 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         }
         this.view = next;
         this.selectionRevision += 1;
+        this.viewerRevision += 1;
         if (wasShown) {
             this.clearViewerThreshold();
+        }
+        const artifact = meshInspectionSelectedArtifact(this.evidence, next);
+        if (artifact !== undefined && this.loadedViewer !== undefined && !this.loadedViewer.widget.isDisposed) {
+            void this.loadViewerArtifact(artifact);
         }
         this.refresh();
     }
@@ -769,18 +1013,13 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         if (this.evidence === undefined || this.view === undefined) {
             return;
         }
-        const region = meshInspectionRegion(this.evidence, this.view.regionId);
-        const set = region === undefined ? undefined : meshInspectionSet(region, setId);
-        if (region === undefined || set === undefined) {
+        const next = selectMeshInspectionSet(this.evidence, this.view, setId);
+        if (next === this.view) {
             return;
         }
-        this.view = {
-            ...this.view,
-            selection: { kind: 'set', region: region.id, setId: set.id },
-            selectedCount: set.count
-        };
+        this.view = next;
         this.selectionRevision += 1;
-        if (this.view.showSelected) {
+        if (next.showSelected) {
             this.applySelectionToViewer();
         }
         this.refresh();
@@ -789,7 +1028,8 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
     protected async loadSelectionCount(selection: NonNullable<OpenFOAMMeshInspectionView['selection']>): Promise<void> {
         const project = this.projectFile;
         const evidence = this.evidence;
-        const artifact = evidence?.artifact;
+        const artifact =
+            evidence === undefined || this.view === undefined ? undefined : meshInspectionSelectedArtifact(evidence, this.view);
         if (project === undefined || evidence === undefined || artifact === undefined) {
             return;
         }
@@ -832,16 +1072,23 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
     protected async showSelected(): Promise<void> {
         const evidence = this.evidence;
         const view = this.view;
-        if (evidence?.artifact === undefined || view?.selection === undefined || view.showSelected) {
+        if (evidence === undefined || view?.selection === undefined || view.showSelected) {
             return;
         }
+        const artifact = meshInspectionSelectedArtifact(evidence, view);
+        if (artifact === undefined) {
+            return;
+        }
+        const revision = ++this.viewerRevision;
         this.viewerBusy = true;
         this.refresh();
         try {
-            const viewer = await this.viewerFor(evidence.artifact);
+            const viewer = await this.viewerFor(artifact);
             if (
+                revision !== this.viewerRevision ||
                 this.evidence !== evidence ||
                 this.view === undefined ||
+                this.view.regionId !== view.regionId ||
                 meshSelectionKey(this.view.selection) !== meshSelectionKey(view.selection)
             ) {
                 return;
@@ -863,6 +1110,27 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         } finally {
             this.viewerBusy = false;
             this.refresh();
+        }
+    }
+
+    /** Reload the shared viewport for a region switch without opening another tab. */
+    protected async loadViewerArtifact(artifact: string): Promise<void> {
+        const evidence = this.evidence;
+        if (evidence === undefined) {
+            return;
+        }
+        const revision = ++this.viewerRevision;
+        try {
+            const viewer = await this.viewerFor(artifact);
+            if (revision !== this.viewerRevision || this.evidence !== evidence) {
+                return;
+            }
+            viewer.applyProps({ thresholdEnabled: false });
+        } catch (error) {
+            if (revision === this.viewerRevision) {
+                this.notice = { tone: 'error', text: `Could not load the selected region mesh: ${String(error)}` };
+                this.refresh();
+            }
         }
     }
 
@@ -917,7 +1185,8 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
     }
 
     protected async viewerFor(artifact: string): Promise<NativeVtkViewerWidget> {
-        const id = `${NativeVtkViewerWidget.ID}:${artifact}`;
+        const revision = this.viewerRevision;
+        const id = `${NativeVtkViewerWidget.ID}:openfoam-mesh:${this.projectFile ?? 'workspace'}`;
         const viewer = await this.widgetManager.getOrCreateWidget<NativeVtkViewerWidget>(NativeVtkViewerWidget.ID, { id });
         if (!viewer.isAttached) {
             await this.shell.addWidget(viewer, { area: 'main' });
@@ -926,7 +1195,13 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
             await this.shell.activateWidget(viewer.id);
             return viewer;
         }
+        if (revision !== this.viewerRevision) {
+            return viewer;
+        }
         await viewer.setVtkFile(FileUri.create(artifact), { retainVolumeCellFaces: true, keepNonFiniteThresholdValues: false });
+        if (revision !== this.viewerRevision) {
+            return viewer;
+        }
         this.loadedViewer = { widget: viewer, artifact };
         await this.shell.activateWidget(viewer.id);
         return viewer;
@@ -976,6 +1251,9 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
                     onClearSelection={() => this.clearSelection()}
                     onOpenFile={(file) => void this.openFile(file)}
                     onRefresh={() => void this.loadRetained()}
+                    {...(this.engineeringEvidenceAction === undefined ? {} : { evidenceAction: this.engineeringEvidenceAction })}
+                    {...(this.onExplainEngineeringEvidence === undefined ? {} : { onExplainEvidence: this.onExplainEngineeringEvidence })}
+                    {...(this.onOpenEngineeringEvidence === undefined ? {} : { onOpenEvidence: this.onOpenEngineeringEvidence })}
                 />
                 <div className="openfoam-mesh-inspection-footer">
                     <button

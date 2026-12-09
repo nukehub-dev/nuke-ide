@@ -66,6 +66,7 @@ import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { OpenFOAMToolchainStatusService } from '../openfoam-toolchain-status';
 import { createDefaultOpenFOAMState, validateOpenFOAMState } from '../../common/openfoam-state-schema';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from '../../common/openfoam-state-schema';
+import type { OpenFOAMExactWrite } from '../../common/openfoam-evidence';
 import type { FfnEnvironmentStatus, FfnTemplateParameter, SavedFfnRun } from '../../common/openfoam-studio-protocol';
 import { partitionTemplates } from '../widgets/openfoam-dashboard-model';
 import type { OpenFOAMTemplateCard } from '../widgets/openfoam-dashboard-model';
@@ -79,6 +80,8 @@ import {
 import type { OpenFOAMTemplateParameterValue, OpenFOAMTemplateParameterValues } from '../widgets/openfoam-template-parameters';
 import { savedRunLabel } from '../widgets/openfoam-results-model';
 import { OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL, OpenFOAMUiContextService } from './openfoam-ui-context-service';
+import { parseOpenFOAMMeshInspection } from '../../common/openfoam-mesh-inspection';
+import { OpenFOAMEngineeringEvidenceResolver, type OpenFOAMEngineeringEvidenceResolution } from './openfoam-engineering-evidence';
 import {
     OPENFOAM_EVIDENCE_MAX_FINDINGS,
     OPENFOAM_EVIDENCE_MAX_STUDY_ROWS,
@@ -102,6 +105,7 @@ export const OPENFOAM_APPLY_TEMPLATE_PARAMETERS_CAPABILITY = 'nuke.openfoam.appl
 export const OPENFOAM_CREATE_PROJECT_CAPABILITY = 'nuke.openfoam.createProject';
 export const OPENFOAM_READ_REVIEW_CAPABILITY = 'nuke.openfoam.readReview';
 export const OPENFOAM_READ_STUDY_CAPABILITY = 'nuke.openfoam.readStudy';
+export const OPENFOAM_READ_ENGINEERING_EVIDENCE_CAPABILITY = 'nuke.openfoam.readEngineeringEvidence';
 export const OPENFOAM_PREVIEW_RUN_PLAN_CAPABILITY = 'nuke.openfoam.previewRunPlan';
 export const OPENFOAM_PREVIEW_VIEW_RECIPE_CAPABILITY = 'nuke.openfoam.previewViewRecipe';
 
@@ -619,6 +623,27 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
             annotations: deriveAnnotations('read'),
             when: whenDashboard,
             invoke: (input) => this.guard(() => this.readStudy(input))
+        });
+
+        registry.register({
+            id: OPENFOAM_READ_ENGINEERING_EVIDENCE_CAPABILITY,
+            title: 'Read OpenFOAM engineering evidence',
+            description:
+                'Read one captured mesh finding or thermal term or gap selected in OpenFOAM Studio. Revalidates the active project, build or attempt revision, region fingerprint, verified membership, and audited interval before returning bounded facts. Read-only.',
+            version: 1,
+            category: ['OpenFOAM', 'Review'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    evidenceId: { type: 'string', description: 'Captured engineering evidence id supplied by the selected row.' }
+                },
+                required: ['evidenceId'],
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.readEngineeringEvidence(input))
         });
 
         registry.register({
@@ -1402,6 +1427,86 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                 'This study evidence expired or belongs to another project. Open the study again from Studio.'
             )
         );
+    }
+
+    /**
+     * Build the shared resolver for a capability read or a user-activated
+     * evidence link. Both paths re-read the retained source and use the same
+     * identity checks.
+     */
+    engineeringEvidenceResolver(): OpenFOAMEngineeringEvidenceResolver {
+        return new OpenFOAMEngineeringEvidenceResolver({
+            project: () => {
+                const key = this.projectKey();
+                if (key === undefined) {
+                    return undefined;
+                }
+                const file = this.stateManager.projectPath;
+                return { key, ...(file === undefined ? {} : { file }) };
+            },
+            read: (evidenceId, project) => this.uiContext.evidence.readEngineering(evidenceId, project),
+            inspectMesh: async (projectFile) => {
+                try {
+                    const result = await this.frontendService.customCase({ operation: 'inspectMesh', projectFile });
+                    return result.success && result.meshInspection !== undefined
+                        ? parseOpenFOAMMeshInspection(result.meshInspection)
+                        : undefined;
+                } catch {
+                    return undefined;
+                }
+            },
+            findAttempt: (projectFile, runId) => this.findSavedRun(projectFile, runId),
+            writes: async (projectFile, runId) => {
+                try {
+                    const inventory = await this.frontendService.listRunFields({ projectFile, runId });
+                    if (!inventory.success || inventory.timeUnit === undefined) {
+                        return undefined;
+                    }
+                    const unit = inventory.timeUnit;
+                    const writes = new Map<string, OpenFOAMExactWrite>();
+                    for (const region of inventory.regions) {
+                        for (const time of region.times) {
+                            const key = `${time.id}|${time.value}|${unit}`;
+                            if (!writes.has(key)) {
+                                writes.set(key, { id: time.id, value: time.value, unit });
+                            }
+                        }
+                    }
+                    return [...writes.values()];
+                } catch {
+                    return undefined;
+                }
+            }
+        });
+    }
+
+    /** Resolve one selected engineering evidence item for the user's open action. */
+    async resolveEngineeringEvidence(evidenceId: string): Promise<OpenFOAMEngineeringEvidenceResolution> {
+        return this.engineeringEvidenceResolver().resolve(evidenceId);
+    }
+
+    /** Read one captured mesh finding or thermal term or gap. */
+    async readEngineeringEvidence(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, ['evidenceId']);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, `Unknown input field "${unknown.slice(0, 64)}". Provide evidenceId.`);
+        }
+        const evidenceId = readString(record, 'evidenceId')?.trim();
+        if (evidenceId === undefined || evidenceId.length === 0 || evidenceId.length > 160) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'An engineering evidenceId captured by OpenFOAM Studio is required.');
+        }
+        const resolution = await this.resolveEngineeringEvidence(evidenceId);
+        if (!resolution.ok) {
+            return this.evidenceFailure(resolution.code, resolution.message, {
+                ...(resolution.kind === undefined ? {} : { kind: resolution.kind })
+            });
+        }
+        return {
+            ok: true,
+            message: resolution.message,
+            data: resolution.payload
+        };
     }
 
     /** Prepare a write-free, launch-free run plan against a captured draft review. */

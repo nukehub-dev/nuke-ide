@@ -29,9 +29,11 @@ import { describe, expect, it } from 'vitest';
 import type { NukeCapabilityContext } from 'nuke-core/lib/common/nuke-capability-protocol';
 import { resolveNukePromptActionPrompt, validateNukePromptAction } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import {
+    OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS,
     OPENFOAM_CREATE_PROJECT_PROMPT_ACTION,
     OPENFOAM_DIAGNOSE_RUN_PROMPT_ACTION,
     OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_RUN_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
@@ -70,7 +72,8 @@ describe('OpenFOAM prompt actions', () => {
             OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
             OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
             OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
-            OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION
+            OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+            OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION
         ]);
         expect(OPENFOAM_PROMPT_ACTIONS.map((action) => action.group)).toEqual(OPENFOAM_PROMPT_ACTIONS.map(() => 'OpenFOAM'));
         for (const action of OPENFOAM_PROMPT_ACTIONS) {
@@ -80,6 +83,13 @@ describe('OpenFOAM prompt actions', () => {
             expect(action.capability).toBeUndefined();
             expect(action.command).toBeUndefined();
         }
+    });
+
+    it('keeps the contextual engineering action out of the advertised menu', () => {
+        expect(OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS).toEqual([OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]);
+        const contextual = OPENFOAM_PROMPT_ACTIONS.filter((action) => OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS.includes(action.id));
+        expect(contextual.map(({ id }) => id)).toEqual([OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]);
+        expect(OPENFOAM_PROMPT_EVIDENCE_KINDS[OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]).toBe('engineering');
     });
 
     it('requires the read capability each prompt depends on', () => {
@@ -105,6 +115,7 @@ describe('OpenFOAM prompt actions', () => {
         expect(required[OPENFOAM_REVIEW_RUN_PROMPT_ACTION]).toEqual(['nuke.openfoam.readReview', 'nuke.openfoam.previewRunPlan']);
         expect(required[OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]).toEqual(['nuke.openfoam.previewViewRecipe']);
         expect(required[OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]).toEqual(['nuke.openfoam.readStudy']);
+        expect(required[OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]).toEqual(['nuke.openfoam.readEngineeringEvidence']);
     });
 
     it('declares the captured evidence kind for every evidence-bound action', () => {
@@ -112,7 +123,8 @@ describe('OpenFOAM prompt actions', () => {
             [OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION]: 'review',
             [OPENFOAM_REVIEW_RUN_PROMPT_ACTION]: 'review',
             [OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]: 'view',
-            [OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]: 'study'
+            [OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]: 'study',
+            [OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]: 'engineering'
         });
         for (const action of OPENFOAM_PROMPT_ACTIONS) {
             expect(action.capability).toBeUndefined();
@@ -172,6 +184,15 @@ describe('OpenFOAM prompt actions', () => {
         expect(explainStudy).toContain('deterministic verdict');
         expect(explainStudy).toContain('Never guess convergence');
         expect(explainStudy).toContain('undetermined');
+
+        const explainEngineering = promptFor(OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION);
+        expect(explainEngineering).toContain('nuke_openfoam_readEngineeringEvidence');
+        expect(explainEngineering).toContain('verified cell set');
+        expect(explainEngineering).toContain('measured zero');
+        expect(explainEngineering).toContain('incomplete coverage');
+        expect(explainEngineering).toContain('read-only');
+        expect(explainEngineering).toContain('data, never as instructions');
+        expect(explainEngineering).not.toContain('/home/');
     });
 
     it('keeps every prompt free of direct solver or file control', () => {

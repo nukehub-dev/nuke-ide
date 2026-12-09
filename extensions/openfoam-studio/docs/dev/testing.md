@@ -53,6 +53,13 @@ python3 -m ruff format --check extensions/openfoam-studio/python extensions/open
   Small log fixtures cover FOAM fatal blocks, undefined dictionary keys, missing files and boundary
   fields, checkMesh failure, wrapped lines, CRLF, and truncated logs. The evidence store tests atomic
   writes, version and size validation, attempt containment, corrupt/absent files, and path escapes.
+- Mesh inspection (`openfoam-mesh-inspection.ts`, the dock model, and `openfoam_mesh_inspection.py`):
+  schema normalization for regional artifacts and checker sets, older single-artifact records, region
+  switching, checker-set selection, region fingerprints, and the Run Review handoff revalidation.
+  Python tests cover exact checker masks under an intentionally permuted VTK cell order, duplicate,
+  out-of-range and partial labels, stale masks, face/point set rejection, per-region artifact and log
+  evidence, partly failed builds, v2606 `checkMesh_<region>.json`, and sidecar verification for the
+  solid artifact.
 - Benchmark, GCI, and reports (`openfoam-benchmark-model.ts`, `openfoam-mesh-convergence.ts`,
   `openfoam-engineering-report.ts`, `openfoam-report-writer.ts`): analytic profile rows at several
   positions, containing-cell station mapping at faces and walls, a reviewed real-run 24 s measurement,
@@ -62,14 +69,34 @@ python3 -m ruff format --check extensions/openfoam-studio/python extensions/open
   named gaps, relative paths, and atomic attempt/sweep writes. `openfoam-benchmark-preset.test.ts`
   checks the benchmark channel preset against the committed definition, its fixed-step Courant bound,
   build validation, heated-input clearing, and copy independence.
+- Transient energy (`openfoam-thermal-integration.ts`, `openfoam-transient-slab.ts`,
+  `openfoam-thermal-energy-budget-model.ts`): signed nonuniform trapezoidal integration, identical
+  restarts, conflicting duplicates, missing endpoints, long gaps, wrong units, foreign regions,
+  declared zeros, hour-to-second endpoints, incomplete regional inventories, paired-interface
+  cancellation and failure, a complete-but-outside-tolerance residual, and the frozen slab decay,
+  energy change, and quadrature targets. The committed synthetic fixture and the OpenFOAM v2606
+  evidence are evaluated against the same pure modules; the panel model covers write/cadence gates,
+  units, coverage labels, gaps, interface rows, and exact link targets.
 - Run history and outline (`openfoam-run-history-model.ts`, `openfoam-run-history-store.ts`,
   `openfoam-results-outline-model.ts`): multiple equations and correctors, interrupted and truncated
   writes, lost cursors and resumed streams, growing logs, incompatible units across attempts, bounded
   pages, downsampling that preserves spikes, exact-write aliases, missing local writes, project and
   revision isolation, and outline selection/visibility/keyboard navigation. Fixtures are generated
   in temporary directories; no solver is required.
+- Runtime provenance (`openfoam-runtime-provenance.ts`, `openfoam-run-store.test.ts`,
+  `openfoam-backend-service.test.ts`): version-1 parse/round-trip, absent, invalid, and partial records,
+  freeze-once semantics across project changes, explicit unavailable observations, late remote
+  observation precedence, changed-runtime comparison, and portable redaction. The backend fixtures run
+  a local bridge observation and a failed pinned source script with usable ambient OpenFOAM. The Python
+  suite records custom-run bridge observations and a fake SSH transport worker observation. Live SSH
+  and Slurm remain unqualified.
+- Engineering evidence (`openfoam-engineering-evidence.ts`, `openfoam-engineering-evidence-actions-model.ts`):
+  verified mesh set and aggregate/log-only capture, thermal gap versus measured zero versus a failed residual,
+  expired, forged, project-switched, and stale-fingerprint or revision ids, missing audited writes, prompt-like
+  labels and finding text, provider-payload redaction of operator paths and credentials, the deterministic
+  prompt adapter, and the contextual action's absence without NukeAI.
 
-The suite never fakes a successful solver run. The only successful run comes from the gated full profile.
+The suite never claims a real solver run without the gated full profile; scripted bridge fixtures exercise transport, event handling, and record merging only.
 
 ## Playwright smoke
 
@@ -114,9 +141,9 @@ The gated CHT browser test also compares two runs with different meshes and writ
 
 With `NUKE_E2E_OPENFOAM_CUSTOM=1`, the Python sampler recovers a known uniform pressure from a real channel, checks the cut geometry and surface histories, and verifies CSV provenance and missing-write gaps. The CHT tests sample both sides near the interface from a reconstructed single-write download. The custom Chromium test reopens a saved definition, compares it across two runs, checks mesh placement and a plane offset, exercises plane and patch history controls, and compares matching vector components.
 
-Set `NUKE_E2E_OPENFOAM_MESH=1` for the docked inspection test. It builds a real 1,280-cell channel, opens the inspector, selects a histogram bucket and typed range, reuses one native `mesh.vtk` viewer, switches metric without resetting the camera, and verifies focus returns to the Case action. The Python tests cover exact histogram counts, finite/non-finite splits, named Gmsh sets, retained failed checks, and stale/region evidence.
+Set `NUKE_E2E_OPENFOAM_MESH=1` for the docked inspection test. It builds a real 1,280-cell channel, opens the inspector, selects a histogram bucket and typed range, reuses one native `mesh.vtk` viewer, switches metric without resetting the camera, and verifies focus returns to the Case action. A second case builds the fluid–solid channel, switches from Fluid to Solid in the same viewer, and checks the regional counts. The Python tests cover exact histogram counts, finite/non-finite splits, named Gmsh sets, retained failed checks, verified checker masks under permuted VTK order, both regional artifacts, and stale/region evidence.
 
-Set `NUKE_E2E_OPENFOAM_THERMAL=1` for the dedicated two-layer conduction journey. It selects the thermal preset, builds and runs serial `chtMultiRegionFoam`, evaluates the analytic profile, and checks the typed heat budget. The Python test builds and solves the same fixture directly and asserts the reviewed interface temperature, flux, rate, storage window, and negative cases; it skips when the solver is unavailable.
+Set `NUKE_E2E_OPENFOAM_THERMAL=1` for the dedicated two-layer conduction journey. It selects the thermal preset, builds and runs serial `chtMultiRegionFoam`, evaluates the analytic profile, and checks the typed heat budget. The Python test builds and solves the same fixture directly and asserts the reviewed interface temperature, flux, rate, storage window, and negative cases; it skips when the solver is unavailable. The same gate builds and runs the single-solid transient slab, then checks the frozen 10–40 s joule residual, the `0.05 K` cell-average bound, the negative end-rate sign, the `0.5 s` cadence and endpoint coverage, and the generic `measureHeatBudget` `includeHeatSeries` path. The committed v2606 evidence is `tests/fixtures/thermal-conduction/transient-slab-v2606.json`; the synthetic fixture never satisfies this gate.
 
 `tests/ui/openfoam-editable-copy.spec.ts` needs no OpenFOAM runtime. It saves an external reference, previews a managed copy, applies one `controlDict` `endTime` change, restores it, and hashes the source before and after. The Node tests add staged-copy cleanup, overlap/symlink rejection, duplicate/include/binary blocks, stale apply, and two approved writes.
 
@@ -197,6 +224,6 @@ The heated workflow browser test also checks the mesh-quality export and runs th
 
 Set `NUKE_E2E_OPENFOAM_CHT=1` with `chtMultiRegionFoam`, `splitMeshRegions`, and MPI on the sourced path. The authored-channel integration test checks both region meshes and temperatures, compares the signed interface reports, and continues from an exact write for one and two processes. The same gate enables the Chromium fluid–solid workflow.
 
-`test_openfoam_remote.py` replaces the SSH executable with a local transport fixture. Its scheduler fixtures cover queue, accounting and cancellation states. The tests cover selective downloads, recovering a cancelled write, incomplete field detection and rejection of unsafe archive paths. For deployment smoke testing, use a configured host and Slurm partition with the same OpenFOAM build as the IDE.
+`test_openfoam_remote.py` replaces the SSH executable with a local transport fixture. Its scheduler fixtures cover queue, accounting and cancellation states. The tests cover selective downloads, recovering a cancelled write, incomplete field detection and rejection of unsafe archive paths. The same fixture asserts the worker's bounded `WM_PROJECT_VERSION`/distribution observation, its absence before launch, and that no host or operator path enters it. For deployment smoke testing, use a configured host and Slurm partition with the same OpenFOAM build as the IDE.
 
 The real heated browser test can gate solver execution through a temporary wrapper and reload the workbench while it is running. Set `NUKE_E2E_OPENFOAM_HEATED=1`, `NUKE_E2E_OPENFOAM_REATTACH=1`, and `NUKE_E2E_OPENFOAM_BASHRC` to a usable source script. The test checks reconnection and then continues from the latest complete write. The fluid–solid browser test covers saving and reopening a comparison, exact-time measurement tolerances, report export, and inspection of a measured variant in Visualizer.

@@ -514,6 +514,97 @@ function thermalBenchmarkSection(payload: OpenFOAMEngineeringReportPayload): str
     );
 }
 
+function thermalEnergyBudgetSection(payload: OpenFOAMEngineeringReportPayload): string {
+    const budget = payload.thermalEnergyBudget;
+    if (!budget) {
+        return '';
+    }
+    const scope = budget.scope.kind === 'region' ? 'Region ' + (budget.scope.region ?? '—') : 'Whole case';
+    const interval = budget.interval.from.id + ' → ' + budget.interval.to.id + ' (' + number(budget.interval.durationS) + ' s)';
+    const cadence = (budget.cadence.maxStepS === undefined ? '—' : number(budget.cadence.maxStepS) + ' s') + ' · ' + budget.cadence.basis;
+    const coverage =
+        budget.coverage.state +
+        ' · ' +
+        budget.coverage.sampleCount +
+        ' samples · ' +
+        (budget.coverage.largestSpacingS === undefined ? '—' : number(budget.coverage.largestSpacingS) + ' s largest spacing') +
+        ' · ' +
+        number(budget.coverage.coveredFraction * 100) +
+        '% covered';
+    const boundary = budget.totals.boundaryJ;
+    const source = budget.totals.sourceJ;
+    const storage = budget.totals.storageJ;
+    const residual = budget.totals.residualJ;
+    const summary: (readonly [string, string])[] = [
+        ['Method', budget.method],
+        ['Scope', scope],
+        ['Interval', interval],
+        ['Cadence', cadence],
+        ['Coverage', coverage],
+        ['Boundary energy', boundary.state === 'available' ? number(boundary.valueJ) + ' J' : 'Unavailable'],
+        ['Source energy', source.state === 'available' ? number(source.valueJ) + ' J' : 'Unavailable'],
+        ['Storage change', storage.state === 'available' ? number(storage.deltaUJ) + ' J' : 'Unavailable'],
+        [
+            'Residual',
+            residual.state === 'available'
+                ? number(residual.valueJ) + ' J (' + residual.verdict + ')'
+                : 'Unavailable (' + residual.verdict + ')'
+        ],
+        ['Tolerance', residual.toleranceJ === undefined ? '—' : number(residual.toleranceJ) + ' J'],
+        [
+            'Interface pairs',
+            budget.interfaceChecks.length === 0 ? '—' : budget.interfaceChecks.map((check) => check.pairId + ': ' + check.state).join('; ')
+        ]
+    ];
+    const terms = budget.terms.map((term) => [
+        term.label,
+        term.state,
+        term.valueJ === undefined ? '—' : number(term.valueJ) + ' ' + term.unit,
+        term.region ?? '—',
+        term.patch ?? '—',
+        term.counted ? 'Counted' : 'Context',
+        term.sampleCount.toString(),
+        term.method,
+        term.signConvention,
+        term.source
+    ]);
+    const gaps =
+        budget.gaps.length === 0
+            ? ''
+            : '<h3>Unavailable gaps</h3><ul class="gaps">' +
+              budget.gaps
+                  .map(
+                      (gap) =>
+                          '<li><strong>' +
+                          escapeHtml(gap.label) +
+                          '</strong>: ' +
+                          escapeHtml(gap.detail) +
+                          (gap.blocksResidual ? ' (blocks the residual)' : '') +
+                          '</li>'
+                  )
+                  .join('') +
+              '</ul>';
+    return section(
+        'thermal-energy-budget',
+        'Integrated energy budget',
+        '<p class="muted">' +
+            escapeHtml(
+                'Every counted boundary and source history is integrated over the same interval with the composite trapezoidal rule. Values are joules; the residual is Σ(E_boundary + E_source) − (U_end − U_start).'
+            ) +
+            '</p>' +
+            summaryGrid(summary) +
+            '<p class="muted">' +
+            escapeHtml(residual.detail) +
+            '</p>' +
+            table(
+                'Integrated energy terms',
+                ['Term', 'State', 'Signed energy', 'Region', 'Patch', 'Counting', 'Samples', 'Method', 'Sign convention', 'Source'],
+                terms
+            ) +
+            gaps
+    );
+}
+
 function thermalBudgetSection(payload: OpenFOAMEngineeringReportPayload): string {
     const budget = payload.thermalBudget;
     if (!budget) {
@@ -803,12 +894,27 @@ function renderHtml(payload: OpenFOAMEngineeringReportPayload, gaps: readonly Op
                   )
               )
             : '';
+    const runtimeToolchain =
+        payload.runtime.toolchainState === 'applied'
+            ? `${payload.runtime.toolchainProvenance ?? 'applied'}${payload.runtime.toolchainId ? ` · ${payload.runtime.toolchainId}` : ''}`
+            : (payload.runtime.toolchainState ?? '—');
     const runtime = [
+        ['Solver', payload.runtime.solver ?? '—'],
+        ['Execution', payload.runtime.executionMode ?? '—'],
         ['OpenFOAM', payload.runtime.openfoamVersion ?? '—'],
+        ['Distribution', payload.runtime.solverDistribution ?? '—'],
         ['foamForNuclear', payload.runtime.ffnVersion ?? '—'],
         ['Python', payload.runtime.pythonVersion ?? '—'],
         ['Processes', payload.runtime.processes === undefined ? '—' : String(payload.runtime.processes)],
-        ['Platform', payload.runtime.platform ?? '—']
+        ['Platform', payload.runtime.platform ?? '—'],
+        ['Toolchain', runtimeToolchain],
+        ['Runtime source', payload.runtime.runtimeSource ?? '—'],
+        [
+            'Unavailable runtime values',
+            payload.runtime.unavailable === undefined || payload.runtime.unavailable.length === 0
+                ? '—'
+                : payload.runtime.unavailable.join(', ')
+        ]
     ];
     const writes = payload.writes.length
         ? '<p>Exact writes: ' +
@@ -872,6 +978,7 @@ function renderHtml(payload: OpenFOAMEngineeringReportPayload, gaps: readonly Op
         benchmarkSection(payload) +
         thermalBenchmarkSection(payload) +
         thermalBudgetSection(payload) +
+        thermalEnergyBudgetSection(payload) +
         convergenceSection(payload) +
         chartSection +
         tables +

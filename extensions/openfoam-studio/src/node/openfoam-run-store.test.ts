@@ -30,12 +30,18 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { RunFfnCaseResult } from '../common/openfoam-studio-protocol';
+import { unavailableOpenFOAMRuntimeObservations } from '../common/openfoam-runtime-provenance';
+import type { OpenFOAMRuntimeObservationReport } from '../common/openfoam-runtime-provenance';
 import {
     compareRunInputs,
     finishSavedRun,
+    freezeAttemptRuntime,
     listSavedRuns,
     prepareSavedRun,
+    readPendingRunState,
+    readRemoteAttempt,
     readSavedRunEngineeringInputs,
+    recordAttemptRuntimeObservation,
     updateRunDisplay
 } from './openfoam-run-store';
 
@@ -251,5 +257,198 @@ describe('saved-run display metadata', () => {
         fs.writeFileSync(other, '{}');
         expect(updateRunDisplay({ projectFile: other, runId: path.basename(attempt), name: 'x' }).success).toBe(false);
         expect(updateRunDisplay({ projectFile: path.join(parent, 'missing.nuke-openfoam'), runId: 'x', name: 'x' }).success).toBe(false);
+    });
+});
+
+describe('attempt runtime provenance', () => {
+    function observedReport(overrides: Partial<OpenFOAMRuntimeObservationReport> = {}): OpenFOAMRuntimeObservationReport {
+        return {
+            version: 1,
+            source: 'bridge',
+            capturedAt: '2026-12-09T10:00:05.000Z',
+            solverDistribution: { status: 'observed', value: 'esi' },
+            solverVersion: { status: 'observed', value: 'v2606' },
+            pythonBridge: {
+                pythonVersion: { status: 'observed', value: '3.13.5' },
+                ffnVersion: { status: 'observed', value: 'v2512' }
+            },
+            ...overrides
+        };
+    }
+
+    const launch = {
+        solver: 'GeN-Foam',
+        executionMode: 'local',
+        processes: 1,
+        toolchain: { state: 'ambient' }
+    } as const;
+
+    it('freezes the launch once and preserves it across finish and project changes', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        const state = readPendingRunState(attempt);
+        expect('templateId' in state ? state.templateId : undefined).toBe('2d-fftf');
+        expect(freezeAttemptRuntime(attempt, launch, '2026-12-09T10:00:00.000Z')).toBe(true);
+        expect(freezeAttemptRuntime(attempt, { ...launch, processes: 4 })).toBe(false);
+
+        const payload = JSON.parse(fs.readFileSync(project, 'utf8'));
+        payload.state.run.processes = 8;
+        payload.state.toolchainId = 'openfoam-v2506';
+        fs.writeFileSync(project, JSON.stringify(payload));
+
+        finishSavedRun(attempt, {
+            success: true,
+            logTail: '',
+            artifacts: [],
+            findings: [],
+            runtimeObservation: observedReport()
+        });
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime).toMatchObject({
+            version: 1,
+            capturedAt: '2026-12-09T10:00:00.000Z',
+            launch,
+            observations: observedReport()
+        });
+        expect(readSavedRunEngineeringInputs(run).runtime).toEqual(run.runtime);
+    });
+
+    it('keeps older attempts without a runtime record readable', () => {
+        const project = projectFile(temporaryDirectory());
+        savedAttempt(project);
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime).toBeUndefined();
+        expect(run.status).toBe('succeeded');
+        expect(run.result).toBeDefined();
+        expect(listSavedRuns(project, normalizeResult).success).toBe(true);
+    });
+
+    it('ignores an invalid runtime record without hiding the attempt', () => {
+        const project = projectFile(temporaryDirectory());
+        const directory = savedAttempt(project);
+        const file = path.join(directory, 'run.json');
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        record.runtime = { version: 99, capturedAt: '2026-12-09T10:00:00.000Z', launch };
+        fs.writeFileSync(file, JSON.stringify(record));
+
+        const result = listSavedRuns(project, normalizeResult);
+        expect(result.success).toBe(true);
+        expect(result.runs).toHaveLength(1);
+        expect(result.runs[0].runtime).toBeUndefined();
+        expect(result.runs[0].result).toBeDefined();
+        expect(result.findings).toContainEqual(
+            expect.objectContaining({ severity: 'warning', code: 'openfoam.runtime-record-unreadable' })
+        );
+    });
+
+    it('drops an invalid runtime record when reconnecting without losing the attempt', () => {
+        const project = projectFile(temporaryDirectory());
+        fs.writeFileSync(
+            project,
+            JSON.stringify({
+                version: '0.1.0',
+                state: {
+                    kind: 'custom',
+                    solver: 'icoFoam',
+                    processes: 1,
+                    metadata: { name: 'remote' },
+                    artifacts: { caseDirectory: 'case' }
+                }
+            })
+        );
+        const target = { host: 'cluster-a', mode: 'ssh' } as const;
+        const attempt = prepareSavedRun(project, undefined, target);
+        const file = path.join(attempt.directory, 'run.json');
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        record.runtime = { version: 1, launch: { executionMode: 'local' } };
+        fs.writeFileSync(file, JSON.stringify(record));
+
+        const reopened = readRemoteAttempt(project, path.basename(attempt.directory), target);
+        expect(reopened.record.runtime).toBeUndefined();
+        finishSavedRun(reopened, { success: false, logTail: '', artifacts: [], findings: [] });
+        expect(listSavedRuns(project, normalizeResult).runs).toHaveLength(1);
+    });
+
+    it('reads a partial launch record without inventing observations', () => {
+        const project = projectFile(temporaryDirectory());
+        const directory = savedAttempt(project);
+        const file = path.join(directory, 'run.json');
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        record.runtime = { version: 1, capturedAt: '2026-12-09T10:00:00.000Z', launch };
+        fs.writeFileSync(file, JSON.stringify(record));
+
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime?.launch).toEqual(launch);
+        expect(run.runtime?.observations).toBeUndefined();
+    });
+
+    it('attaches a late remote observation only to the matching frozen attempt', () => {
+        const project = projectFile(temporaryDirectory());
+        const remoteState = {
+            version: '0.1.0',
+            state: { kind: 'custom', solver: 'icoFoam', processes: 1, metadata: { name: 'remote' }, artifacts: { caseDirectory: 'case' } }
+        };
+        fs.writeFileSync(project, JSON.stringify(remoteState));
+        const attempt = prepareSavedRun(project, undefined, { host: 'cluster-a', mode: 'slurm' });
+        const remoteLaunch = { ...launch, executionMode: 'slurm' } as const;
+        freezeAttemptRuntime(attempt, remoteLaunch, '2026-12-09T10:00:00.000Z');
+
+        expect(recordAttemptRuntimeObservation(attempt, { version: 1 })).toBe(false);
+        expect(recordAttemptRuntimeObservation(attempt, unavailableOpenFOAMRuntimeObservations('not-collected', 'remote-job'))).toBe(true);
+        const remote = observedReport({
+            source: 'remote-job',
+            capturedAt: '2026-12-09T10:01:00.000Z',
+            pythonBridge: {
+                pythonVersion: { status: 'unavailable', reason: 'not-collected' },
+                ffnVersion: { status: 'unavailable', reason: 'not-collected' }
+            }
+        });
+        expect(recordAttemptRuntimeObservation(attempt, remote)).toBe(true);
+
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime?.launch).toEqual(remoteLaunch);
+        expect(run.runtime?.observations).toEqual(remote);
+    });
+
+    it('records explicit unavailable observations for a finish without a report', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        freezeAttemptRuntime(attempt, launch);
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime?.observations).toMatchObject({
+            source: 'bridge',
+            solverDistribution: { status: 'unavailable', reason: 'not-reported' },
+            solverVersion: { status: 'unavailable', reason: 'not-reported' }
+        });
+    });
+
+    it('marks a launch failure without fabricating the ambient environment', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        freezeAttemptRuntime(attempt, launch);
+        finishSavedRun(attempt, {
+            success: false,
+            logTail: '',
+            artifacts: [],
+            findings: [{ severity: 'error', code: 'openfoam.source-script-failed', message: 'source failed' }]
+        });
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.status).toBe('failed');
+        expect(run.runtime?.observations?.solverVersion).toEqual({ status: 'unavailable', reason: 'launch-failed' });
+    });
+
+    it('never creates a runtime record for a historical attempt at finish time', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        finishSavedRun(attempt, {
+            success: false,
+            logTail: '',
+            artifacts: [],
+            findings: [{ severity: 'error', code: 'openfoam.source-script-failed', message: 'source failed' }]
+        });
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.runtime).toBeUndefined();
     });
 });
