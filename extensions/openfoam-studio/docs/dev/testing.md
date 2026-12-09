@@ -82,6 +82,8 @@ and converter failures. The gated Python cases export real FFTF and OFFBEAT fiel
 cell arrays and components. `NUKE_E2E_OPENFOAM_SAVED_RUNS=1` also exercises the Results selectors on
 an earlier FFTF attempt, compares it to another saved result, then opens a vector field after a missing scalar file. Model metric tests cover face-area weighting, time-scoped wedge power, fuel-zone restriction, and displacement magnitude.
 
+Run playback tests cover exact written-time names, field compatibility, bounded cache eviction, and attempt-owned exports. With `NUKE_E2E_OPENFOAM_CHT=1`, the Python tests compare regional temperatures from serial, local MPI, and reconstructed single-write case layouts. The browser test opens the authored fluid–solid run, changes the visible regions and field, and verifies that stepping preserves the clip plane and fixed range.
+
 Artifact opening needs a real run: with artifacts present, Run and Results render each row as
 `.openfoam-artifact-button` with `aria-label="Open <absolute path>"` and open through
 `OpenerService`.
@@ -136,3 +138,11 @@ Run the Python tests with `NUKE_E2E_OPENFOAM_CUSTOM=1` under the configured Open
 Set `NUKE_E2E_OPENFOAM_HEATED=1` with ESI OpenFOAM sourced and `buoyantPimpleFoam` available. The custom Python suite checks spatial power transfer, mass and sensible heat closure, FESTIM snapshot eligibility and continuation on a 160-cell channel. The overlap unit test runs with NumPy alone. The TypeScript tests check run isolation, restart provenance and interpreter selection.
 
 The same gate enables the Playwright test **continues a heated OpenFOAM run after showing the mass and heat balance**. Set `NUKE_E2E_OPENFOAM_BASHRC` to exercise the per-project source script picker. Set `NUKE_E2E_OPENFOAM_HEATING_STATEPOINT` to exercise OpenMC preview and apply with a fixed-source `heating` tally at ID 15 covering `[0, 20] × [0, 5] × [0, 5]` cm.
+
+The heated workflow browser test also checks the mesh-quality export and runs three mesh refinements with a common recorded time. For local MPI smoke runs, use a sourced runtime with `decomposePar`, `mpirun`, and `reconstructPar`. The tetrahedral overlap regression checks mapped and unmapped power against a known clipped volume.
+
+## Conjugate heat and remote jobs
+
+Set `NUKE_E2E_OPENFOAM_CHT=1` with `chtMultiRegionFoam`, `splitMeshRegions`, and MPI on the sourced path. The authored-channel integration test checks both region meshes and temperatures, compares the signed interface reports, and continues from an exact write for one and two processes. The same gate enables the Chromium fluid–solid workflow.
+
+`test_openfoam_remote.py` replaces the SSH executable with a local transport fixture. Its scheduler fixtures cover queue, accounting and cancellation states. The tests cover selective downloads, recovering a cancelled write, incomplete field detection and rejection of unsafe archive paths. For deployment smoke testing, use a configured host and Slurm partition with the same OpenFOAM build as the IDE.

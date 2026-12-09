@@ -1,0 +1,305 @@
+# *****************************************************************************
+# Copyright (C) 2024 NukeHub and others.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+# SPDX-License-Identifier: BSD-2-Clause
+# *****************************************************************************
+"""Author one conformal fluid channel and a conducting solid cover."""
+
+from __future__ import annotations
+
+import math
+import shutil
+import tempfile
+from pathlib import Path
+
+SOLVER = "chtMultiRegionFoam"
+FLUID = "fluid"
+SOLID = "solid"
+EXTERIOR = "solidExterior"
+INTERFACE = ("fluid_to_solid", "solid_to_fluid")
+
+
+def _boundary_condition(method, temperature):
+    return (
+        "compressible::turbulentTemperatureCoupledBaffleMixed; "
+        f"Tnbr T; kappaMethod {method}; value uniform {temperature};"
+    )
+
+
+def build_layered_case(case: Path, state: dict, patches: dict, quality_args: tuple) -> dict:
+    from openfoam_custom import (
+        _command,
+        _control,
+        _fields,
+        _numeric,
+        _tuple,
+        _vector,
+        _write,
+        read_boundary,
+    )
+    from openfoam_thermal import write_thermal_case
+
+    mesh = state["mesh"]
+    layer = state.get("solidLayer")
+    if mesh["kind"] != "block" or not isinstance(layer, dict):
+        raise ValueError("Choose a rectangular channel and enter the solid cover properties.")
+    if tuple(patches.values()) != ("inlet", "outlet", "wall") or any(
+        name in patches for name in (*INTERFACE, EXTERIOR)
+    ):
+        raise ValueError(
+            "Assign inlet, outlet, and wall to the three channel patches, in that order, using distinct names."
+        )
+    if state.get("heating") is not None:
+        raise ValueError("Choose uniform volumetric heating for the fluid–solid profile.")
+    x, y, z = _vector(mesh.get("size"), positive=True)
+    nx, ny, nz = _vector(mesh.get("cells"), positive=True)
+    thickness, density, cp, conductivity, initial, exterior = (
+        _numeric(layer.get(key), positive=True)
+        for key in (
+            "thickness",
+            "density",
+            "heatCapacity",
+            "conductivity",
+            "initialTemperature",
+            "exteriorTemperature",
+        )
+    )
+    layers = layer.get("cells")
+    if (
+        any(type(count) is not int or count < 1 for count in (nx, ny, nz, layers))
+        or nx * ny * (nz + layers) > 2_000_000
+    ):
+        raise ValueError(
+            "Specify integer cell counts totaling no more than two million for both regions."
+        )
+    _control(case, state)
+    points = " ".join(
+        _tuple((px, py, pz))
+        for pz in (0, z, z + thickness)
+        for px, py in ((0, 0), (x, 0), (x, y), (0, y))
+    )
+    inlet, outlet, wall = patches
+    _write(
+        case,
+        "system/blockMeshDict",
+        f"""
+scale 1;
+vertices ({points});
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) fluid ({nx} {ny} {nz}) simpleGrading (1 1 1)
+    hex (4 5 6 7 8 9 10 11) solid ({nx} {ny} {layers}) simpleGrading (1 1 1)
+);
+edges ();
+boundary
+(
+    {inlet} {{ type patch; faces ((0 4 7 3)); }}
+    {outlet} {{ type patch; faces ((1 2 6 5)); }}
+    {wall} {{ type wall; faces ((0 1 5 4) (3 7 6 2) (0 3 2 1)); }}
+    solidExterior {{ type wall; faces ((4 8 11 7) (5 6 10 9) (4 5 9 8) (7 11 10 6) (8 9 10 11)); }}
+);
+""",
+    )
+    _command(case, "blockMesh")
+    split_log = _command(case, "splitMeshRegions", "-cellZonesOnly", "-overwrite")
+    _write(case, "constant/regionProperties", "regions (fluid (fluid) solid (solid));")
+    checks = []
+    for region in (FLUID, SOLID):
+        log = _command(case, "checkMesh", "-region", region, *quality_args)
+        renamed = log.with_name(f"log.checkMesh.{region}")
+        log.rename(renamed)
+        checks.append(str(renamed))
+        if "Mesh OK." not in renamed.read_text(encoding="utf-8", errors="replace"):
+            raise ValueError(f"The {region} mesh did not pass checkMesh. Inspect {renamed}.")
+    channel_patches = {**patches, INTERFACE[0]: "wall"}
+    fluid_temperature = state.get("thermal", {}).get("initialTemperature")
+    with tempfile.TemporaryDirectory(dir=case) as folder:
+        staging = Path(folder)
+        _control(staging, state)
+        _fields(staging, state, channel_patches)
+        write_thermal_case(
+            staging,
+            state,
+            channel_patches,
+            {INTERFACE[0]: _boundary_condition("fluidThermo", fluid_temperature)},
+        )
+        shutil.copyfile(staging / "constant/g", case / "constant/g")
+        for group, fields in (
+            ("0", ("U", "p", "p_rgh", "T", "k", "omega", "nut", "alphat")),
+            ("constant", ("thermophysicalProperties", "turbulenceProperties")),
+            ("system", ("fvSchemes", "fvSolution")),
+        ):
+            target = case / group / FLUID
+            target.mkdir(parents=True, exist_ok=True)
+            for field in fields:
+                shutil.copyfile(staging / group / field, target / field)
+
+    heat = _numeric(state["thermal"].get("powerDensity", 0))
+    _write(
+        case,
+        "constant/fluid/fvOptions",
+        f"""
+heatInput
+{{
+    type scalarSemiImplicitSource;
+    selectionMode all;
+    volumeMode specific;
+    sources {{ h {{ explicit constant {heat}; implicit none; }} }}
+}}
+""",
+    )
+    _write(
+        case,
+        "constant/solid/thermophysicalProperties",
+        f"""
+thermoType
+{{
+    type heSolidThermo;
+    mixture pureMixture;
+    transport constIso;
+    thermo hConst;
+    equationOfState rhoConst;
+    specie specie;
+    energy sensibleEnthalpy;
+}}
+mixture
+{{
+    specie {{ molWeight 50; }}
+    transport {{ kappa {conductivity}; }}
+    thermodynamics {{ Cp {cp}; Hf 0; }}
+    equationOfState {{ rho {density}; }}
+}}
+""",
+    )
+    _write(
+        case,
+        "0/solid/T",
+        f"""
+dimensions [0 0 0 1 0 0 0];
+internalField uniform {initial};
+boundaryField
+{{
+    solid_to_fluid {{ type {_boundary_condition("solidThermo", initial)} }}
+    solidExterior {{ type fixedValue; value uniform {exterior}; }}
+}}
+""",
+        "volScalarField",
+    )
+    _write(
+        case,
+        "0/solid/p",
+        """
+dimensions [1 -1 -2 0 0 0 0];
+internalField uniform 100000;
+boundaryField
+{
+    solid_to_fluid { type calculated; value uniform 100000; }
+    solidExterior { type calculated; value uniform 100000; }
+}
+""",
+        "volScalarField",
+    )
+    _write(
+        case,
+        "system/solid/fvSchemes",
+        """
+ddtSchemes { default Euler; }
+gradSchemes { default Gauss linear; }
+divSchemes { default none; }
+laplacianSchemes { default Gauss linear corrected; }
+interpolationSchemes { default linear; }
+snGradSchemes { default corrected; }
+""",
+    )
+    _write(
+        case,
+        "system/solid/fvSolution",
+        """
+solvers
+{
+    h { solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0; }
+    hFinal { $h; }
+}
+PIMPLE { nNonOrthogonalCorrectors 1; }
+""",
+    )
+    with (case / "system/fvSolution").open("a", encoding="utf-8") as solution:
+        solution.write("\nPIMPLE { nOuterCorrectors 5; }\n")
+    with (case / "system/controlDict").open("a", encoding="utf-8") as control:
+        control.write("\nfunctions\n{\n")
+        for region, patch in zip((FLUID, SOLID), INTERFACE, strict=True):
+            control.write(f"""
+    interfaceHeat_{region}
+    {{
+        type wallHeatFlux;
+        libs (fieldFunctionObjects);
+        region {region};
+        patches ({patch});
+        executeControl writeTime;
+        writeControl writeTime;
+        log false;
+    }}
+""")
+        control.write("}\n")
+    return {
+        "patches": read_boundary(case, FLUID),
+        "log": checks[0],
+        "logs": [str(split_log), *checks],
+    }
+
+
+def interface_history(case: Path) -> list[dict]:
+    """Report signed interface fluxes at common written times."""
+
+    def series(region, patch):
+        samples = {}
+        for file in sorted(
+            (case / "postProcessing").glob(f"**/interfaceHeat_{region}/*/wallHeatFlux.dat")
+        ):
+            if not file.is_file() or file.is_symlink():
+                continue
+            with file.open(encoding="utf-8", errors="replace") as source:
+                for line in source:
+                    columns = line.split()
+                    if len(columns) != 5 or columns[1] != patch:
+                        continue
+                    try:
+                        time, watts = float(columns[0]), float(columns[4])
+                    except ValueError:
+                        continue
+                    if time > 0 and math.isfinite(time) and math.isfinite(watts):
+                        samples[time] = watts
+        return samples
+
+    fluid = series(FLUID, INTERFACE[0])
+    solid = series(SOLID, INTERFACE[1])
+    return [
+        {
+            "time": time,
+            "fluidWatts": fluid[time],
+            "solidWatts": solid[time],
+            "imbalanceWatts": fluid[time] + solid[time],
+        }
+        for time in sorted(fluid.keys() & solid.keys())[-200:]
+    ]

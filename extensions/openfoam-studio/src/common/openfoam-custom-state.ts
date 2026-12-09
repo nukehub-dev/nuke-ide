@@ -32,6 +32,7 @@ export type PatchRole = 'inlet' | 'outlet' | 'wall' | 'symmetry';
 export interface CustomPatch {
     name: string;
     role: PatchRole;
+    thermal?: { kind: 'temperature' | 'heatFlux'; value?: number };
 }
 
 export type CustomMesh = { kind: 'block'; size?: Vector3; cells?: Vector3 } | { kind: 'gmsh'; file?: string; units?: 'm' | 'mm' };
@@ -39,9 +40,48 @@ export type CustomMesh = { kind: 'block'; size?: Vector3; cells?: Vector3 } | { 
 export interface OpenFOAMRuntimeProfile {
     pythonPath?: string;
     bashrc?: string;
+    remote?: OpenFOAMRemoteProfile;
 }
 
-export type CustomSolver = 'icoFoam' | 'buoyantPimpleFoam';
+export type CustomSolver = 'icoFoam' | 'buoyantPimpleFoam' | 'chtMultiRegionFoam';
+
+export interface OpenFOAMSolidLayer {
+    thickness?: number;
+    cells?: number;
+    density?: number;
+    heatCapacity?: number;
+    conductivity?: number;
+    initialTemperature?: number;
+    exteriorTemperature?: number;
+}
+
+export interface OpenFOAMRemoteProfile {
+    mode: 'ssh' | 'slurm';
+    host: string;
+    bashrc?: string;
+    partition?: string;
+    minutes?: number;
+}
+
+export function remoteProfileProblem(profile?: OpenFOAMRemoteProfile): string | undefined {
+    if (
+        !profile ||
+        !['ssh', 'slurm'].includes(profile.mode) ||
+        !/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$/.test(profile.host ?? '')
+    ) {
+        return 'Enter a configured SSH alias or user@host.';
+    }
+    if (profile.bashrc && (!profile.bashrc.startsWith('/') || /[\u0000-\u001f]/.test(profile.bashrc) || profile.bashrc.length > 1024)) {
+        return 'Enter an absolute path to the remote OpenFOAM setup script.';
+    }
+    if (profile.minutes !== undefined && (!Number.isInteger(profile.minutes) || profile.minutes < 1 || profile.minutes > 10_080)) {
+        return 'Enter a whole-number Slurm time limit of 1 to 10,080 minutes.';
+    }
+    if (profile.partition && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(profile.partition)) {
+        return 'Enter one Slurm partition name.';
+    }
+    return undefined;
+}
 
 export interface ThermalFlowInputs {
     density?: number;
@@ -49,6 +89,7 @@ export interface ThermalFlowInputs {
     conductivity?: number;
     initialTemperature?: number;
     inletTemperature?: number;
+    inletRamp?: { endTime?: number; endTemperature?: number };
     inletK?: number;
     inletOmega?: number;
     powerDensity?: number;
@@ -64,6 +105,7 @@ export interface OpenMCHeatingMap {
     upper: [number, number, number];
     watts: number[];
     maxRelativeError?: number | null;
+    target?: 'tetrahedral';
 }
 
 export interface OpenFOAMRestartPoint {
@@ -77,6 +119,7 @@ export interface OpenFOAMCustomCase {
     metadata: OpenFOAMCaseMetadata;
     solver?: CustomSolver;
     thermal?: ThermalFlowInputs;
+    solidLayer?: OpenFOAMSolidLayer;
     heating?: OpenMCHeatingMap;
     mesh?: CustomMesh;
     patches?: CustomPatch[];
@@ -85,6 +128,7 @@ export interface OpenFOAMCustomCase {
     initialPressure?: number;
     inletVelocity?: Vector3;
     outletPressure?: number;
+    processes?: number;
     endTime?: number;
     deltaT?: number;
     writeInterval?: number;
@@ -120,6 +164,7 @@ const nonempty = (value: unknown): value is string => typeof value === 'string' 
 function validHeating(map: OpenMCHeatingMap): boolean {
     return (
         !!map &&
+        (map.target === undefined || map.target === 'tetrahedral') &&
         nonempty(map.statepoint) &&
         positive(map.sourceRate) &&
         Number.isInteger(map.tallyId) &&
@@ -155,7 +200,7 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
         }
         return findings;
     }
-    if ((build || state.solver !== undefined) && state.solver !== 'icoFoam' && state.solver !== 'buoyantPimpleFoam') {
+    if ((build || state.solver !== undefined) && !['icoFoam', 'buoyantPimpleFoam', 'chtMultiRegionFoam'].includes(state.solver ?? '')) {
         findings.push(finding('Choose a supported flow solver.'));
     }
     const mesh = state.mesh;
@@ -230,7 +275,10 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
             findings.push(finding(`${label} must be finite.`));
         }
     }
-    if (state.solver === 'buoyantPimpleFoam') {
+    if (state.processes !== undefined && (!Number.isInteger(state.processes) || state.processes < 1 || state.processes > 64)) {
+        findings.push(finding('Choose an integer process count between 1 and 64.'));
+    }
+    if (state.solver === 'buoyantPimpleFoam' || state.solver === 'chtMultiRegionFoam') {
         const spec = state.thermal;
         for (const [label, value] of Object.entries({
             Density: spec?.density,
@@ -247,15 +295,73 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
                 findings.push(finding(`${label} must be positive.`));
             }
         }
+        if (
+            spec?.inletRamp &&
+            (((build || spec.inletRamp.endTime !== undefined) && !positive(spec.inletRamp.endTime)) ||
+                ((build || spec.inletRamp.endTemperature !== undefined) && !positive(spec.inletRamp.endTemperature)))
+        ) {
+            findings.push(finding('Enter a positive inlet ramp duration and target temperature.'));
+        }
+        for (const patch of Array.isArray(patches) ? patches : []) {
+            if (patch?.role !== 'wall' || patch.thermal === undefined) {
+                continue;
+            }
+            const { kind, value } = patch.thermal ?? {};
+            if (
+                (kind !== 'temperature' && kind !== 'heatFlux') ||
+                ((build || value !== undefined) && (!Number.isFinite(value) || (kind === 'temperature' && !positive(value))))
+            ) {
+                findings.push(finding('Enter a valid thermal boundary value for ' + patch.name + '.'));
+            }
+        }
         if (spec?.powerDensity !== undefined && (!Number.isFinite(spec.powerDensity) || spec.powerDensity < 0)) {
             findings.push(finding('Volumetric heating must be nonnegative.'));
+        }
+    }
+    if (state.solver === 'chtMultiRegionFoam') {
+        const layer = state.solidLayer;
+        if (
+            build &&
+            (mesh?.kind !== 'block' ||
+                patches?.length !== 3 ||
+                !['inlet', 'outlet', 'wall'].every((role, i) => patches?.[i]?.role === role) ||
+                patches?.some((patch) => ['fluid_to_solid', 'solid_to_fluid', 'solidExterior'].includes(patch.name)))
+        ) {
+            findings.push(finding('Use a rectangular channel with inlet, outlet and wall patch roles in that order.'));
+        }
+        for (const [label, value] of Object.entries({
+            'Solid thickness': layer?.thickness,
+            'Solid density': layer?.density,
+            'Solid heat capacity': layer?.heatCapacity,
+            'Solid conductivity': layer?.conductivity,
+            'Initial solid temperature': layer?.initialTemperature,
+            'Exterior solid temperature': layer?.exteriorTemperature
+        })) {
+            if ((build || value !== undefined) && !positive(value)) {
+                findings.push(finding(`${label} must be positive.`));
+            }
+        }
+        if ((build || layer?.cells !== undefined) && (!positive(layer?.cells) || !Number.isInteger(layer?.cells))) {
+            findings.push(finding('Enter a positive integer number of cells through the solid.'));
+        }
+        if (
+            build &&
+            mesh?.kind === 'block' &&
+            mesh.cells &&
+            layer?.cells &&
+            (mesh.cells[0] ?? 0) * (mesh.cells[1] ?? 0) * ((mesh.cells[2] ?? 0) + layer.cells) > 2_000_000
+        ) {
+            findings.push(finding('Keep both regions within two million cells in total.'));
         }
     }
     if (state.heating !== undefined) {
         if (!validHeating(state.heating) || state.solver !== 'buoyantPimpleFoam') {
             findings.push(finding('Preview and apply a valid OpenMC heating map for the heated solver.'));
+        } else if (build && (state.heating.target === 'tetrahedral' ? mesh?.kind !== 'gmsh' : mesh?.kind !== 'block')) {
+            findings.push(finding('Preview the OpenMC heat source for the current mesh.'));
         } else if (
             build &&
+            state.heating.target !== 'tetrahedral' &&
             (mesh?.kind !== 'block' ||
                 !mesh.size ||
                 state.heating.lower.some((n) => Math.abs(n) > 1e-9) ||

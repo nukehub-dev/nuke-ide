@@ -34,8 +34,9 @@ import shutil
 from pathlib import Path
 
 import pytest
-from ffn_fields import export_run_field, list_run_fields
+from ffn_fields import export_run_field, export_run_frame, list_run_fields
 from ffn_service import run_case, run_case_stream
+from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
     inspect_external,
@@ -44,6 +45,7 @@ from openfoam_custom import (
     sample_case,
 )
 from openfoam_heating import map_block_heating
+from openfoam_tetra_heating import map_tetra_heating
 
 
 def channel_state() -> dict:
@@ -69,7 +71,7 @@ def channel_state() -> dict:
 
 def test_incomplete_draft_does_not_build(tmp_path):
     case = tmp_path / "case"
-    with pytest.raises(ValueError, match="Choose icoFoam or buoyantPimpleFoam"):
+    with pytest.raises(ValueError, match="Choose icoFoam"):
         build_custom_case({"kind": "custom"}, case, tmp_path)
     assert not case.exists()
 
@@ -87,6 +89,19 @@ def test_heating_overlap_preserves_power_and_uses_cfd_cell_order():
     assert density == pytest.approx([6, 2, 4])
     with pytest.raises(ValueError, match="cover the entire"):
         map_block_heating(heating, [2, 1, 1], [3, 1, 1])
+
+
+def test_tetrahedral_heating_reports_power_outside_the_cfd_mesh():
+    np = pytest.importorskip("numpy")
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("scipy")
+    vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    mesh = pv.UnstructuredGrid(np.array([4, 0, 1, 2, 3]), np.array([10]), vertices)
+    heating = {"lower": [0, 0, 0], "upper": [1, 1, 1], "dimensions": [2, 1, 1], "watts": [0, 6]}
+    metrics, density = map_tetra_heating(heating, mesh)
+    assert metrics["mappedWatts"] == pytest.approx(0.25)
+    assert metrics["unmappedWatts"] == pytest.approx(5.75)
+    assert density == pytest.approx([1.5])
 
 
 @pytest.mark.skipif(
@@ -133,16 +148,19 @@ def test_heated_channel_maps_power_balances_and_restarts(tmp_path):
     ][0]
     assert fields["id"] == "0.1"
     assert {"T", "U", "p", "nut"} <= {field["name"] for field in fields["fields"]}
-    assert Path(
-        prepare_festim(
-            case,
-            {
-                "region": "default",
-                "timeId": "0.1",
-                "fieldOutputDirectory": str(tmp_path / "handoff"),
-            },
-        )["foamFile"]
-    ).is_file()
+    producer = {"project": "channel.nuke-openfoam", "runId": "heated", "timeId": "0.1"}
+    handoff = prepare_festim(
+        case,
+        {
+            "region": "default",
+            "timeId": "0.1",
+            "fieldOutputDirectory": str(tmp_path / "handoff"),
+            "producer": producer,
+        },
+    )
+    assert Path(handoff["foamFile"]).is_file()
+    assert handoff["producer"] | producer == handoff["producer"]
+    assert len(handoff["producer"]["meshSha256"]) == 64
     row = sample_case(
         case,
         {
@@ -152,7 +170,10 @@ def test_heated_channel_maps_power_balances_and_restarts(tmp_path):
             "thermalBalance": {**thermal, "mappedPower": 100},
         },
     )["series"][-1]["values"]
-    assert row["Added heat (W)"] == 100
+    assert row["Added heat (W)"] == pytest.approx(100, rel=1e-6)
+    assert row["drain outward mass flow (kg/s)"] > 0
+    assert result["cfdMetrics"]["time"] == 0.1
+    assert result["cfdMetrics"]["peakTemperature"] > 300
     assert row["Bulk temperature rise (K)"] > 0
     assert abs(row["Net outward mass flow (kg/s)"]) < 1e-7
     assert abs(row["Sensible heat balance residual (W)"]) < 4
@@ -278,3 +299,104 @@ def test_named_gmsh_41_roundtrip_preserves_patches_and_units(tmp_path):
     (tmp_path / "case").rename(tmp_path / "mesh-check")
     result = run_case({"projectFile": str(project)})
     assert result["success"], result
+
+
+@pytest.mark.skipif(
+    os.environ.get("NUKE_E2E_OPENFOAM_CHT") != "1",
+    reason="Requires OpenFOAM with conjugate heat transfer and MPI.",
+)
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
+    state = {
+        **channel_state(),
+        "solver": "chtMultiRegionFoam",
+        "mesh": {"kind": "block", "size": [0.2, 0.05, 0.05], "cells": [10, 4, 4]},
+        "thermal": {
+            "density": 1000,
+            "heatCapacity": 4200,
+            "conductivity": 0.6,
+            "initialTemperature": 300,
+            "inletTemperature": 300,
+            "inletK": 1e-5,
+            "inletOmega": 1,
+            "powerDensity": 20000,
+        },
+        "solidLayer": {
+            "thickness": 0.01,
+            "cells": 3,
+            "density": 8000,
+            "heatCapacity": 450,
+            "conductivity": 80,
+            "initialTemperature": 330,
+            "exteriorTemperature": 330,
+        },
+        "viscosity": 1e-6,
+        "initialPressure": 100000,
+        "outletPressure": 100000,
+        "initialVelocity": [0.1, 0, 0],
+        "inletVelocity": [0.1, 0, 0],
+        "endTime": 0.1,
+        "writeInterval": 0.05,
+        "processes": ranks,
+    }
+    project = tmp_path / "input.json"
+    project.write_text(json.dumps({"state": state}))
+    result = run_case({"projectFile": str(project)})
+    assert result["success"], result
+    case = tmp_path / "case"
+    assert all(
+        "Mesh OK." in (case / f"log.checkMesh.{region}").read_text()
+        for region in ("fluid", "solid")
+    )
+    inventory = list_run_fields({"caseDirectory": str(case), "templateId": "custom"})
+    regions = {region["id"]: region["times"] for region in inventory["regions"]}
+    assert set(regions) == {"fluid", "solid"}
+    assert all(any(time["id"] == "0.1" for time in times) for times in regions.values())
+    pyvista = pytest.importorskip("pyvista")
+    frame = {
+        "caseDirectory": str(case),
+        "templateId": "custom",
+        "processes": ranks,
+        "regions": ["fluid", "solid"],
+        "components": 1,
+        "dimensions": [0, 0, 0, 1, 0, 0, 0],
+        "name": "T",
+    }
+    for time in ("0.05", "0.1"):
+        response = export_run_frame({**frame, "timeId": time})
+        assert response["success"], response
+        dataset = pyvista.read(response["artifact"])
+        assert dataset.n_cells == 280
+        assert len(dataset.cell_data["T"]) == 280
+        assert min(dataset.cell_data["T"]) < 310
+        assert max(dataset.cell_data["T"]) > 320
+        assert export_run_frame({**frame, "timeId": time})["artifact"] == response["artifact"]
+    assert not export_run_frame({**frame, "timeId": "0.10"})["success"]
+    assert not export_run_frame({**frame, "timeId": "0.1", "components": 3})["success"]
+    series = interface_history(case)
+    assert [row["time"] for row in series] == [0.05, 0.1]
+    assert series[-1]["fluidWatts"] > 10
+    assert series[-1]["fluidWatts"] == pytest.approx(-series[-1]["solidWatts"])
+
+    # The remote download layout contains only the reconstructed selected write.
+    checkpoint = tmp_path / "download" / "case"
+    for folder in ("constant", "0.1"):
+        shutil.copytree(case / folder, checkpoint / folder)
+    download = {**frame, "caseDirectory": str(checkpoint), "timeId": "0.1"}
+    downloaded_fields = list_run_fields(download)["regions"]
+    assert all([step["id"] for step in region["times"]] == ["0.1"] for region in downloaded_fields)
+    downloaded_frame = export_run_frame(download)
+    assert downloaded_frame["success"], downloaded_frame
+    assert pyvista.read(downloaded_frame["artifact"]).n_cells == 280
+
+    restart = tmp_path / "restart"
+    for folder in ("0", "0.1", "constant", "system"):
+        shutil.copytree(case / folder, restart / "case" / folder)
+    restarted = restart / project.name
+    shutil.copyfile(project, restarted)
+    result = run_case({"projectFile": str(restarted), "restart": {"timeId": "0.1", "endTime": 0.2}})
+    assert result["success"], result
+    assert not (case / "0.2").exists()
+    assert (restart / "case/0.2/fluid/T").is_file()
+    assert (restart / "case/0.2/solid/T").is_file()
+    assert interface_history(restart / "case")[-1]["imbalanceWatts"] == pytest.approx(0, abs=1e-7)

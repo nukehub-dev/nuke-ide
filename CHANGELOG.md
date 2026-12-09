@@ -97,6 +97,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: view and export mass and sensible heat balance histories for custom heated runs
 - openfoam-studio: configure a Python environment and OpenFOAM source script per project
 - openfoam-studio: continue a stopped custom run from a written time as a separate attempt
+- openfoam-studio: inspect mesh quality fields and see peak Courant number during custom runs
+- openfoam-studio: read per-patch fluxes from the solver and compare heated cases across meshes or time steps
+- openfoam-studio: set heated wall temperature or heat flux and ramp inlet temperature
+- openfoam-studio: map OpenMC heating to checked tetrahedral CAD meshes and report unmapped power
+- openfoam-studio: run custom cases with local MPI and reconstruct their written fields
+- openfoam-studio: carry the CFD attempt, mesh checksum, saved time, and OpenMC tally into FESTIM
+- openfoam-studio: build fluid–solid heat transfer cases and inspect regional fields and interface heat balance
+- openfoam-studio: submit custom cases over SSH or Slurm, reconnect to jobs, and download individual checkpoints
+- openfoam-studio: play saved fields in Nuke Visualizer with region visibility, clipping, and a fixed color range
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions

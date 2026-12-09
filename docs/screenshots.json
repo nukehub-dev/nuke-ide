@@ -228,7 +228,13 @@
       "id": "openfoam-custom-draft",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-custom-draft.png",
       "title": "OpenFOAM Studio custom case setup",
-      "description": "The Case tab showing a heated flow case with a rectangular mesh, named patch roles, thermal inputs, and OpenMC heating controls."
+      "description": "The Case tab showing a heated flow case with a rectangular mesh, named thermal patch roles, inlet temperature profile, MPI controls, and OpenMC heating."
+    },
+    {
+      "id": "openfoam-solid-cover",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-solid-cover.png",
+      "title": "OpenFOAM Studio solid cover",
+      "description": "Conducting cover dimensions, solid material properties, and initial and exterior temperatures in a conjugate case."
     },
     {
       "id": "openfoam-sweeps",
@@ -246,7 +252,7 @@
       "id": "openfoam-fields",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-fields.png",
       "title": "OpenFOAM Studio saved run fields",
-      "description": "The saved FFTF run controls and the region, written time, and field selectors in Results."
+      "description": "Results for a saved FFTF run, with region, written time, and field selectors and the Open run in Visualizer action."
     },
     {
       "id": "openfoam-model-metrics",

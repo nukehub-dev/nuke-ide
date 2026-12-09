@@ -34,7 +34,9 @@ SOLVER = "buoyantPimpleFoam"
 THERMAL_FIELDS = ("U", "p", "p_rgh", "T", "k", "omega", "nut", "alphat")
 
 
-def write_thermal_case(case: Path, state: dict, patches: dict[str, str]) -> None:
+def write_thermal_case(
+    case: Path, state: dict, patches: dict[str, str], temperature_overrides=None
+) -> None:
     from ffn_fields import read_case_blocks
     from openfoam_custom import _numeric, _write
     from openfoam_heating import map_block_heating
@@ -133,8 +135,35 @@ solvers
 PIMPLE { nOuterCorrectors 2; nCorrectors 2; nNonOrthogonalCorrectors 1; }
 """,
     )
+    inlet_condition = f"fixedValue; value uniform {inlet};"
+    ramp = spec.get("inletRamp")
+    if ramp is not None:
+        ramp_time = _numeric(ramp.get("endTime"), positive=True)
+        target = _numeric(ramp.get("endTemperature"), positive=True)
+        inlet_condition = f"uniformFixedValue; uniformValue table ((0 {inlet}) ({ramp_time} {target})); value uniform {inlet};"
+    walls = {}
+    for patch in state["patches"]:
+        thermal = patch.get("thermal")
+        if patch["role"] != "wall" or thermal is None:
+            continue
+        value = _numeric(thermal.get("value"), positive=thermal.get("kind") == "temperature")
+        if thermal.get("kind") == "temperature":
+            walls[patch["name"]] = f"fixedValue; value uniform {value};"
+        elif thermal.get("kind") == "heatFlux":
+            walls[patch["name"]] = (
+                f"externalWallHeatFluxTemperature; mode flux; q uniform {value}; "
+                f"kappaMethod fluidThermo; value uniform {temperature};"
+            )
+        else:
+            raise ValueError("Choose a supported wall temperature or heat flux condition.")
     _write_scalar(
-        case, patches, "T", "[0 0 0 1 0 0 0]", temperature, f"fixedValue; value uniform {inlet};"
+        case,
+        patches,
+        "T",
+        "[0 0 0 1 0 0 0]",
+        temperature,
+        inlet_condition,
+        overrides={**walls, **(temperature_overrides or {})},
     )
     for name in ("p", "p_rgh"):
         other = (
@@ -192,19 +221,26 @@ PIMPLE { nOuterCorrectors 2; nCorrectors 2; nNonOrthogonalCorrectors 1; }
     )
     heating = state.get("heating")
     if heating is not None:
-        if not isinstance(heating, dict) or state["mesh"]["kind"] != "block":
-            raise ValueError("A spatial heating map requires a rectangular block mesh.")
+        if not isinstance(heating, dict):
+            raise ValueError("The OpenMC heating source is invalid.")
         mesh = read_case_blocks(case, [case], 0, ("internalMesh",), (), double_precision=True)[
             "internalMesh"
         ]
-        sizes = mesh.compute_cell_sizes(length=False, area=False).cell_data["Volume"]
-        _, mapped = map_block_heating(
-            heating,
-            state["mesh"]["size"],
-            state["mesh"]["cells"],
-            mesh.cell_centers().points,
-            sizes,
-        )
+        if state["mesh"]["kind"] == "block" and heating.get("target") != "tetrahedral":
+            sizes = mesh.compute_cell_sizes(length=False, area=False).cell_data["Volume"]
+            _, mapped = map_block_heating(
+                heating,
+                state["mesh"]["size"],
+                state["mesh"]["cells"],
+                mesh.cell_centers().points,
+                sizes,
+            )
+        elif state["mesh"]["kind"] == "gmsh" and heating.get("target") == "tetrahedral":
+            from openfoam_tetra_heating import map_tetra_heating
+
+            _, mapped = map_tetra_heating(heating, mesh)
+        else:
+            raise ValueError("Preview the OpenMC heat source for the current mesh.")
         density = (
             f"nonuniform List<scalar>\n{len(mapped)}\n(\n"
             + "\n".join(f"{v:.16g}" for v in mapped)
@@ -252,18 +288,87 @@ functions
         libs (fieldFunctionObjects);
         fields (qDot);
     }
+""")
+        for patch in patches:
+            for name, operation, field in (
+                ("Mass", "sum", "phi"),
+                ("AbsoluteMass", "sumMag", "phi"),
+                ("TemperatureFlux", "weightedSum", "T"),
+                ("Pressure", "areaAverage", "p"),
+            ):
+                weight = "weightField phi;" if operation == "weightedSum" else ""
+                control.write(f"""
+    nuke{name}_{patch}
+    {{
+        type surfaceFieldValue;
+        libs (fieldFunctionObjects);
+        regionType patch;
+        name {patch};
+        operation {operation};
+        fields ({field});
+        {weight}
+        writeFields false;
+        log false;
+        writeControl writeTime;
+    }}
+""")
+        if walls:
+            control.write(f"""
+    nukeWallHeat
+    {{
+        type wallHeatFlux;
+        libs (fieldFunctionObjects);
+        patches ({" ".join(walls)});
+        executeControl writeTime;
+        log false;
+        writeControl writeTime;
+    }}
+""")
+        control.write("""
+    nukePeakTemperature
+    {
+        type volFieldValue;
+        libs (fieldFunctionObjects);
+        regionType all;
+        operation max;
+        fields (T);
+        writeFields false;
+        log false;
+        writeControl writeTime;
+    }
+    nukeHeatSource
+    {
+        type volFieldValue;
+        libs (fieldFunctionObjects);
+        regionType all;
+        operation volIntegrate;
+        fields (qDot);
+        writeFields false;
+        log false;
+        writeControl writeTime;
+    }
 }
 """)
 
 
 def _write_scalar(
-    case, patches, name, dimensions, initial, inlet, *, outlet="zeroGradient;", wall="zeroGradient;"
+    case,
+    patches,
+    name,
+    dimensions,
+    initial,
+    inlet,
+    *,
+    outlet="zeroGradient;",
+    wall="zeroGradient;",
+    overrides=None,
 ):
     from openfoam_custom import _write
 
     by_role = {"inlet": inlet, "outlet": outlet, "wall": wall, "symmetry": "symmetryPlane;"}
     assignments = "\n".join(
-        f"    {name} {{ type {by_role[role]} }}" for name, role in patches.items()
+        f"    {name} {{ type {(overrides or {}).get(name, by_role[role])} }}"
+        for name, role in patches.items()
     )
     _write(
         case,

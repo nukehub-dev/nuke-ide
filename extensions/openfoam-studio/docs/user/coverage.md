@@ -24,7 +24,7 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - Project lifecycle: open, save, save as, new, recent paths, unsaved marker, validation, and `.nuke-openfoam` open handling.
 - Environment checklist for foamForNuclear, foamlib, ESI OpenFOAM, the active template's GeN-Foam or OFFBEAT executable, MPI, and OpenMC.
 - Blank custom projects save and reopen before choosing a solver. Structured authoring covers serial laminar incompressible `icoFoam`, rectangular blocks, and first-order Gmsh meshes with named patch assignments.
-- Custom builds check the mesh and can open it in the native viewer. The runtime probe reports the chosen mesher, `checkMesh`, and `icoFoam`.
+- Custom builds check the mesh and can open it in the native viewer. The runtime probe reports the chosen mesher, `checkMesh`, and the selected solver. Built meshes expose per-cell quality fields. Custom runs support local MPI and field reconstruction.
 - Existing case folders and `.foam` markers open as read-only references. Supported scalar/vector volume fields, patch history, and logs are available from Results. A compatible serial single-region snapshot can prefill the FESTIM import.
 - Buildable templates: guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr`, each with a fixed descriptor-driven parameter surface and a one-click **Use template** card on the landing page that creates an unsaved default-named project.
 - Reference-only templates: `3d-small-esfr`, `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark`.
@@ -33,9 +33,9 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - Generic PWR build: fixed 2D r-z fuel rod, UO2/MOX and Zircaloy/SiC cards, ramp/constant power history, Lassmann/FBR burnup, and SCIANTIX fission-gas release.
 - Run from `.nuke-openfoam`: rebuild, export, preprocessing, solve, streamed status/log/residuals, cancellation, and artifact collection.
 - Results: GeN-Foam k-eff and power, OFFBEAT fission gas released when reported, residuals, session history, comparison, and artifact opening. The Markdown report `<project>-results.md` records the solver metrics, residuals, and artifacts beside the project file.
-- Saved runs retain the input snapshot, case, solver log, and summary for each individual attempt. Completed FFTF and OFFBEAT runs expose supported cell fields by region and written time. Exports keep scalar or vector arrays and volume cells for the native viewer.
+- Saved runs retain the input snapshot, case, solver log, and summary for each individual attempt. Completed FFTF and OFFBEAT runs expose supported cell fields by region and written time. Exports keep scalar or vector arrays and volume cells for the native viewer. **Open run in Visualizer** plays written times for saved custom, FFTF, and OFFBEAT attempts, with regional visibility, clipping, and a fixed color range.
 - Model metrics compare saved FFTF coolant and wedge power values or OFFBEAT fuel temperature and rod displacement at each run’s latest complete write.
-- Saved sweeps compare up to five values for one guided-slab parameter or FFTF coolant inlet temperature or primary mass flow. Completed attempts remain available in Results. Retry a failed or interrupted variant and export the comparison as CSV or JSON.
+- Saved sweeps compare up to five values for guided-slab inputs, FFTF coolant conditions, or heated-block mesh refinements and time steps. Completed attempts remain available in Results. Retry a failed or interrupted variant and export the comparison as CSV or JSON.
 - OpenMC to FFN nuclear-data handoff: auto-detect cells, materials, or universes from model XML, map them onto FFN zones, preview removal/nu-fission/diffusion ranges, then apply to a patched `.nuke-openfoam` copy with provenance. The apply never overwrites the original and never runs OpenFOAM.
 - OpenMC Studio **Send to OpenFOAM Studio** seam from a completed run's statepoint.
 - Project validation: solver and template identity, positive mesh/run values, matching group-vector lengths, unique patch names, supported boundary classes, and non-empty provenance paths when present.
@@ -52,8 +52,10 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - The OpenMC handoff requires the statepoint's foamForNuclear multi-group tallies and matching energy and delayed group vectors. It does not run OpenMC transport; it only reads an existing statepoint.
 - OFFBEAT and GeN-Foam runtime behavior is only covered where the selected environment provides the built executables.
 - No Docker image with FFN or ESI OpenFOAM; the supported path is a local source install.
-- Structured custom builds target serial `icoFoam` and `buoyantPimpleFoam`. The heated profile uses constant properties, k–ω SST, adiabatic walls and zero gravity.
-- Spatial heating accepts fixed-source OpenMC `heating` or `heating-local` on a regular 3D mesh covering the rectangular CFD block. Results estimates mass and sensible energy balance from written fields.
+- Structured custom builds target `icoFoam`, `buoyantPimpleFoam`, and `chtMultiRegionFoam`. Heated cases use constant fluid properties, k–ω SST, zero gravity, and configurable wall heat or inlet-temperature ramps.
+- Conjugate authoring covers one rectangular fluid channel and one conformal, isotropic solid layer with a fixed external temperature. It supports uniform fluid heating, local MPI, regional results, and heat balance across the shared interface.
+- Remote runs cover newly generated custom cases and one configured SSH host or Slurm cluster per submission. Checkpoint downloads require a stopped job and a complete written time. Continue a downloaded checkpoint locally from Results.
+- Spatial heating accepts fixed-source OpenMC `heating` or `heating-local` on a regular 3D mesh matching the rectangular CFD block or overlapping a first-order tetrahedral CFD mesh. The tetrahedral preview reports unmapped watts. Results uses native solver reports when available.
 - Continuation uses a complete written time from a stopped custom attempt. Runtime selections for saved projects live in local IDE settings.
 - Sweep variants run sequentially. After reopening the project, let any running variant finish and select **Resume sweep** or **Retry variant** to continue.
 - The Run tab's live-history table is session-scoped. Results and Sweeps read durable attempts from `<stem>.runs/`.

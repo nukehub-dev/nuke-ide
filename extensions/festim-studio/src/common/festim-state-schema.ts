@@ -1304,6 +1304,19 @@ export interface FestimCoupledProblem {
 // CFD Field Import
 // ============================================================================
 
+export interface FestimCfdProducer {
+    project: string;
+    runId: string;
+    timeId: string;
+    meshSha256: string;
+    heating?: {
+        statepoint: string;
+        tallyId: number;
+        score: string;
+        sourceRate: number;
+    };
+}
+
 /**
  * Same-mesh CFD field import provenance (at most one entry). The CFD mesh is
  * `mesh[0]`; its volume/facet XDMF pair and one HDF5 checkpoint supply the
@@ -1311,6 +1324,7 @@ export interface FestimCoupledProblem {
  * OpenFOAM at FESTIM run time.
  */
 export interface FestimCfdImport {
+    producer?: FestimCfdProducer;
     /** Unique id. */
     id: number;
     /** Project-relative `.foam` path. */

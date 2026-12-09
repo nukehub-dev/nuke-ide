@@ -66,6 +66,10 @@ cancellation, and failure settle one inline dismissible notice, and the pre-expo
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
 
+### Managed native field series
+
+`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Managed playback stays out of the generic file comparison picker.
+
 ### XDMF / VTKHDF / VTX Field Exports
 
 `XdmfViewerContribution` (`src/browser/contributions/xdmf-viewer-contribution.ts`) claims `*.xdmf`/`*.xmf` and

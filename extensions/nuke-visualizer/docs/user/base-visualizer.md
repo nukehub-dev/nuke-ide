@@ -315,6 +315,12 @@ dependency shows an error instead of a partial file.
 
 ---
 
+## OpenFOAM run playback
+
+From an attempt in [OpenFOAM Studio Results](../../../openfoam-studio/docs/user/getting-started.md#play-saved-fields-in-nuke-visualizer), choose **Open run in Visualizer**. Use **Run field** and the region checkboxes to select the quantity and meshes. The timeline shows the exact written times and units. **Play** steps through those writes. The canvas badge identifies the displayed time and regions, including the previous frame while a new selection is loading or unavailable.
+
+Use **Fixed color range** to keep the current scale as you play. The native camera and clipping controls stay in place while the frames change. **Viewer Settings** lets you choose a vector component or edit the fixed scale.
+
 ## Exodus Time Series
 
 Opening a `.e` / `.exo*` file loads its steps into the **time-slider

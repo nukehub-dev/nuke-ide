@@ -79,6 +79,7 @@ export interface ComparisonSession {
  */
 export interface ComparisonViewHost {
     readonly id: string;
+    readonly supportsComparison?: boolean;
     joinComparison(options: ComparisonViewOptions): void;
     leaveComparison(): void;
     getComparisonView(): ComparisonViewOptions | undefined;
@@ -92,6 +93,7 @@ export function isComparisonViewHost(value: unknown): value is ComparisonViewHos
     }
     const host = value as Partial<ComparisonViewHost>;
     return (
+        host.supportsComparison !== false &&
         typeof host.id === 'string' &&
         typeof host.joinComparison === 'function' &&
         typeof host.leaveComparison === 'function' &&

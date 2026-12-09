@@ -122,7 +122,10 @@ export function OpenFOAMPatchHistory({ projectFile, runId, region, service, open
             <p className="openfoam-hint">Pressure and temperature use face-area averages. Flow is signed outward through the outlet.</p>
             {names.includes('Added heat (W)') && (
                 <p className="openfoam-hint">
-                    The mass and sensible heat balance uses all boundary faces. The storage rate comes from successive written times.
+                    {result?.solverFluxSamples
+                        ? `Solver face fluxes were available for ${result.solverFluxSamples} of ${rows.length} samples.`
+                        : 'The balance estimates boundary flow from written velocity fields.'}{' '}
+                    Storage uses successive written times.
                 </p>
             )}
             {options.length > 1 && (

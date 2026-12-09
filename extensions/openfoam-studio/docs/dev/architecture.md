@@ -54,7 +54,7 @@ The public methods are:
 | `previewOpenMcNuclearData` | `FfnOpenMcPreviewResult`         |
 | `applyOpenMcNuclearData`   | `FfnOpenMcApplyResult`           |
 
-Custom case operations include a read-only `previewHeating` call that accepts a separate Python interpreter for OpenMC. The frontend applies the returned power grid to the draft after user selection. A continuation carries a saved run ID, an exact time-directory name and a later end time. Node stages fresh copies of the selected time, initial fields, mesh and case dictionaries. The new run record stores the continuation point.
+Custom case operations include a `previewHeating` call that accepts a separate Python interpreter for OpenMC. For tetrahedral mapping the request carries a checked VTK mesh export owned by the saved project and writes a derived heating preview in the same build folder. The frontend applies the returned power grid to the draft after user selection. `prepareFestim` returns the active attempt ID, exact time directory, mesh checksum and optional heating tally metadata with its case marker. A continuation carries a saved run ID, an exact time-directory name and a later end time. Node stages fresh copies of the selected time, initial fields, mesh and case dictionaries. The new run record stores the continuation point.
 
 Every method returns a result object with `success`, `findings`, and an optional `error`; missing scripts or interpreters are reported before a process is spawned. `runCaseStream`, `runCaseStreamEvents`, and `cancelRun` are optional interface methods so a browser bundle can degrade to blocking `runCase` when an older backend lacks them.
 
@@ -86,9 +86,15 @@ Every method returns a result object with `success`, `findings`, and an optional
 
 ## Custom and existing cases
 
-The project envelope accepts template states and two additive project kinds. A `custom` state stores structured laminar flow inputs, some of which may be absent in a saved draft. An `external` state stores a case folder or marker reference. Save and open validate the document; the custom build and run paths validate complete inputs. The guided builder and NukeAI template authoring keep their existing state.
+The project envelope accepts template states and two additive project kinds. A `custom` state stores structured flow, thermal, and optional solid layer inputs, some of which may be absent in a saved draft. An `external` state stores a case folder or marker reference. Save and open validate the document; the custom build and run paths validate complete inputs. The guided builder and NukeAI template authoring keep their existing state.
 
-The `customCase` RPC probes tools, inspects a Gmsh mesh, builds and checks an authored case, reads external case metadata, samples patch history, or prepares a FESTIM handoff. Node resolves the saved project or owned run ID and chooses derived artifact paths. Custom attempts use the existing managed run stream and isolated run store. A Gmsh mesh is copied into the attempt and referenced from its frozen input snapshot.
+The `customCase` RPC probes tools, inspects a Gmsh mesh, builds and checks an authored case, reads external case metadata, samples patch or fluid–solid interface history, or prepares a FESTIM handoff. Node resolves the saved project or owned run ID and chooses derived artifact paths. Custom attempts use the existing managed run stream and isolated run store. A Gmsh mesh is copied into the attempt and referenced from its frozen input snapshot.
+
+### Remote custom attempts
+
+The `remoteJob` RPC supports submit, status, cancel and exact-time fetch. Node creates an owned saved attempt before making a connection and records its original SSH host and launcher. Status and cancel use that pair and the saved attempt ID, so reconnecting requires no live frontend state. The remote profile lives alongside the IDE-local runtime settings. The portable project state carries the case and process count.
+
+Python generates and checks the case locally, ships the generated case and a fixed worker over SSH, and stores remote output by attempt ID. Downloads validate staged fields before publishing a checkpoint in the saved case. A fetched write from a failed or cancelled job retains that outcome in Results. Continuation uses a new local run and its own snapshot.
 
 External field inventory and export reuse the written-field RPC with the external case reference as source. The reader uses the original marker or a temporary read-only view of its folders. Results opens the FESTIM command via the neutral registry, passing the marker and exact written time. See [Python backends](python-backends.md).
 
@@ -97,6 +103,8 @@ External field inventory and export reuse the written-field RPC with the externa
 The Dashboard sends `saveRun` on both streamed and blocking Run requests. The Node run store snapshots the submitted project into `<stem>.runs/<run-id>/input.json`, sets the snapshot's case directory to `case/`, and updates the versioned `run.json` atomically at completion. The unique directory isolates artifacts from retries and concurrent launches. Logs and artifact references in the record are relative to the run. The list operation resolves only existing paths owned by that directory and reports unreadable records independently.
 
 `listSavedRuns` restores the records without a Python process. The Results selector loads the selected run's summary and opens its snapshot and log. `listRunFields` and `exportRunField` resolve the saved attempt on the backend and reject unfinished or unsupported runs. Field selectors use the exact written time directory ID. The backend validates that the returned file belongs to the attempt's `fields/` directory before using the standard opener. The older `exportRunTemperature` surface RPC is retained for existing callers. See [Python backends](python-backends.md) for discovery and export.
+
+The run viewer source assigns opaque references to the reviewed inventory of a single attempt. It groups cell fields only when their name, dimensions, component count, and units agree, and sends the exact written time and selected regions through `exportRunFrame`. Node uses the same owned-run resolution and checks the returned VTK file against that attempt's `frames/` directory. The Visualizer owns time, visibility, and display controls. External case references continue to use the individual field picker.
 
 `summarizeRunModel` measures supported saved FFTF and OFFBEAT cases read-only. It uses the same run ownership and Python reader checks as field export. Node supplies the FFTF wedge angle and power from the immutable input snapshot. The Results comparison loads the selected attempt and one same-template reference independently and computes deltas from available metrics. A missing measurement leaves the solver result and other metrics accessible.
 

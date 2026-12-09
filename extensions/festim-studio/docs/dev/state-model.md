@@ -60,7 +60,7 @@ Time-only expressions (`tCallable`/`expr`, emitted as `lambda t: (expr)`) must r
 
 ## CFD field handoff
 
-A same-mesh OpenFOAM import adds one optional `cfd` entry and one material override; both are additive and absent means "not imported", so no migration is required.
+A same-mesh OpenFOAM import adds one optional `cfd` entry and one material override. A saved OpenFOAM Studio attempt may attach `producer` metadata with the project name, run ID, exact written time ID, mesh SHA-256, and optional OpenMC score, tally ID, source rate and statepoint name. The dialog carries this metadata through Apply when the prefilled source and time are selected. The metadata is for traceability. The import fields and material override are both additive and absent means "not imported", so no migration is required.
 
 `cfd[0]` (`FestimCfdImport`) carries `id`, `casePath` (project-relative `.foam`), `sourceTime`, optional `region`, `cellType` (`hexahedron`/`tetrahedron`), `cellCount`, `meshFile`/`facetFile`/`checkpointFile`, `fields` (`velocity: 'U'`, `temperature: 'T'`, `turbulentViscosity: 'nut'`, optional `source`, `diffusivity: 'D_eff'`), optional `source` (`kind`, checkpoint `name`, `unit`, `scale`, species/volume target), `diffusivity` (`materialId`, `speciesId`, `turbulentSchmidtNumber`, `stabilizationDelta`, `includeStabilization`), `patches[]` (`name`, `type`, positive `tag`), and `importedAt`. The import writes `mesh[0]` as the XDMF pair with `mesh`/`mesh_tags`, volume subdomain `1`, one surface per patch tag, one `AdvectionTerm` with the `U` checkpoint, a `temperature` checkpoint `T`, the selected source checkpoint, and the material override.
 

@@ -67,12 +67,14 @@ import {
     type CfdHandoffForm,
     type CfdSourceKind
 } from './cfd-handoff-model';
+import type { FestimCfdProducer } from '../../../../common/festim-state-schema';
 import './cfd-handoff.css';
 
 /** Snapshot selected by OpenFOAM Studio. */
 export interface CfdHandoffPrefill {
     foamFile: string;
     sourceTime: number;
+    producer?: FestimCfdProducer;
 }
 
 /** Props for {@link CfdHandoffDialog}. */
@@ -469,6 +471,16 @@ export function CfdHandoffDialog(props: CfdHandoffDialogProps): React.ReactEleme
             const result = await props.apply(request);
             setApplyResult(result);
             if (result.success) {
+                const producer = props.prefill?.producer;
+                const entry = result.state?.cfd?.[0];
+                if (
+                    producer &&
+                    entry &&
+                    form.casePath === props.prefill?.foamFile &&
+                    Number(form.sourceTime) === props.prefill?.sourceTime
+                ) {
+                    entry.producer = producer;
+                }
                 props.onApplied(result);
             } else {
                 setError(result.error ?? 'The CFD import apply failed.');

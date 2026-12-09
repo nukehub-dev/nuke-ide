@@ -859,6 +859,12 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                             </div>
                             <div className="festim-cfd-import-meta">
                                 <span>Source time {cfd.sourceTime} s</span>
+                                {cfd.producer && (
+                                    <span>
+                                        OpenFOAM attempt {cfd.producer.runId} · {cfd.producer.project}
+                                        {cfd.producer.heating && ` · OpenMC tally ${cfd.producer.heating.tallyId}`}
+                                    </span>
+                                )}
                                 {cfd.region !== undefined && <span>Region {cfd.region}</span>}
                                 <span>Checkpoint {cadSourceBasename(cfd.checkpointFile)}</span>
                             </div>

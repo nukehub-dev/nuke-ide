@@ -25,7 +25,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
-import { isCustomProject } from '../common/openfoam-custom-state';
+import { customProjectFindings, isCustomProject } from '../common/openfoam-custom-state';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -54,12 +54,14 @@ import type {
 import { ensureOwnedDirectory, prepareRunSnapshot, runsDirectory, savedProjectState } from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
 
+import type { OpenFOAMProjectState, Vector3 } from '../common/openfoam-custom-state';
+
 interface SweepPlan {
     version: 1;
     parameter: OpenFOAMSweepParameter;
     values: number[];
     createdAt: string;
-    base: OpenFOAMCaseState;
+    base: OpenFOAMProjectState;
 }
 
 const sweepIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -98,8 +100,7 @@ function readPlan(directory: string): SweepPlan {
         !isSweepParameter(plan.parameter) ||
         !Array.isArray(plan.values) ||
         sweepValueFindings(plan.parameter, plan.values).length > 0 ||
-        validateOpenFOAMState(plan.base).length > 0 ||
-        plan.base.templateId !== OPENFOAM_SWEEP_PARAMETERS[plan.parameter].templateId
+        sweepBaseFindings(plan.base, plan.parameter, plan.values).length > 0
     ) {
         throw new Error('The sweep plan is invalid or has an unsupported version.');
     }
@@ -110,24 +111,63 @@ function sweepFinding(code: string, error: unknown, severity: 'error' | 'warning
     return { severity, code: 'openfoam.' + code, message: error instanceof Error ? error.message : String(error) };
 }
 
+function sweepBaseFindings(base: OpenFOAMProjectState, parameter: OpenFOAMSweepParameter, values: number[]): FfnFinding[] {
+    const unavailable = () => [sweepFinding('sweep-parameter-unavailable', 'The sweep parameter is unavailable for this project.')];
+    if (OPENFOAM_SWEEP_PARAMETERS[parameter].templateId === 'custom') {
+        if (!isCustomProject(base) || base.kind !== 'custom' || base.solver !== 'buoyantPimpleFoam' || base.mesh?.kind !== 'block') {
+            return [sweepFinding('sweep-custom-block', 'Convergence studies require a heated rectangular block case.')];
+        }
+        const findings = customProjectFindings(base, true);
+        if (findings.length) {
+            return findings;
+        }
+        if (
+            base.patches?.filter((patch) => patch.role === 'inlet').length !== 1 ||
+            base.patches?.filter((patch) => patch.role === 'outlet').length !== 1
+        ) {
+            return [sweepFinding('sweep-patches', 'Convergence studies require one inlet and one outlet.')];
+        }
+        const cellCount = base.mesh.cells!.reduce<number>((total, count) => total * count!, 1);
+        const divisible = (duration: number, step: number) => {
+            const steps = duration / step;
+            return steps >= 1 && Math.abs(steps - Math.round(steps)) <= 1e-8;
+        };
+        if (parameter === 'meshRefinement' && values.some((factor) => cellCount * factor ** 3 > 2_000_000)) {
+            return [sweepFinding('sweep-cell-limit', 'Keep every refined mesh within two million cells.')];
+        }
+        const steps = parameter === 'timeStep' ? values : [base.deltaT!];
+        if (!divisible(base.endTime!, base.writeInterval!) || steps.some((step) => !divisible(base.writeInterval!, step))) {
+            return [
+                sweepFinding(
+                    'sweep-common-time',
+                    'Choose time steps that divide the write interval and a write interval that divides the end time.'
+                )
+            ];
+        }
+        return [];
+    }
+    return !isCustomProject(base) && base.templateId === OPENFOAM_SWEEP_PARAMETERS[parameter].templateId
+        ? validateOpenFOAMState(base)
+        : unavailable();
+}
+
 export function createSweep(request: CreateFfnSweepRequest): FfnSweepResult {
     try {
         const base = savedProjectState(request.projectFile);
-        if (
-            isCustomProject(base) ||
-            !isSweepParameter(request.parameter) ||
-            base.templateId !== OPENFOAM_SWEEP_PARAMETERS[request.parameter].templateId
-        ) {
-            throw new Error('The selected parameter is unavailable for this project template.');
+        if (!isSweepParameter(request.parameter)) {
+            throw new Error('Choose a supported sweep parameter.');
         }
         if (!Array.isArray(request.values)) {
             throw new Error('Sweep values must be a list of numbers.');
         }
-        const findings = [...validateOpenFOAMState(base), ...sweepValueFindings(request.parameter, request.values)];
+        const findings = [
+            ...sweepValueFindings(request.parameter, request.values),
+            ...sweepBaseFindings(base, request.parameter, request.values)
+        ];
         if (findings.length > 0) {
             return { success: false, findings };
         }
-        if (sweepBaseNeedsBuild(base)) {
+        if (!isCustomProject(base) && sweepBaseNeedsBuild(base)) {
             return { success: false, findings: [sweepFinding('sweep-base-needs-build', 'Build the FFTF case before saving a sweep.')] };
         }
         base.artifacts = {};
@@ -169,6 +209,7 @@ function sweepAttempts(runs: readonly SavedFfnRun[], id: string, index: number) 
             status: run.status,
             keff: run.result?.keff,
             power: run.result?.power,
+            cfdMetrics: run.result?.cfdMetrics,
             error: run.result?.error ?? run.result?.findings.find((finding) => finding.severity === 'error')?.message
         }));
 }
@@ -193,7 +234,7 @@ function summarizeSweep(id: string, plan: SweepPlan, runs: readonly SavedFfnRun[
         id,
         createdAt: plan.createdAt,
         parameter: plan.parameter,
-        processes: plan.base.run.processes,
+        processes: isCustomProject(plan.base) ? (plan.base.kind === 'custom' ? (plan.base.processes ?? 1) : 1) : plan.base.run.processes,
         baseName: plan.base.metadata.name,
         variants,
         baselineIndex: baseline?.variant.index,
@@ -229,7 +270,18 @@ export function listSweeps(projectFile: string, readRuns: () => ListSavedFfnRuns
     }
 }
 
-function applyVariant(state: OpenFOAMCaseState, parameter: OpenFOAMSweepParameter, value: number): void {
+function applyVariant(state: OpenFOAMProjectState, parameter: OpenFOAMSweepParameter, value: number): void {
+    if (isCustomProject(state)) {
+        if (state.kind !== 'custom' || state.mesh?.kind !== 'block' || !state.mesh.cells) {
+            throw new Error('The saved convergence study requires a rectangular block.');
+        }
+        if (parameter === 'meshRefinement') {
+            state.mesh.cells = state.mesh.cells.map((count) => count! * value) as Vector3;
+        } else if (parameter === 'timeStep') {
+            state.deltaT = value;
+        }
+        return;
+    }
     switch (parameter) {
         case 'slabHeight':
             state.mesh.length = value;
@@ -288,19 +340,32 @@ export function exportSweep(request: FfnSweepExportRequest, readRuns: () => List
         }
         const sweep = summarizeSweep(sweepId, plan, runs);
         const { label, unit } = OPENFOAM_SWEEP_PARAMETERS[sweep.parameter];
-        const columns = ['index', 'value', 'status', 'attempt', 'runId', 'keff', 'power', 'baselineIndex', 'deltaKeff', 'record'] as const;
+        const columns = [
+            'index',
+            'value',
+            'status',
+            'attempt',
+            'runId',
+            'keff',
+            'power',
+            'baselineIndex',
+            'deltaKeff',
+            'record',
+            ...(isCustomProject(plan.base) ? (['time', 'pressureDrop', 'outletTemperature', 'peakTemperature'] as const) : [])
+        ] as const;
         const rows = sweep.variants.flatMap<Partial<Record<(typeof columns)[number], string | number>>>((variant) => {
             const common = { index: variant.index, value: variant.value, baselineIndex: sweep.baselineIndex };
             if (variant.attempts.length === 0) {
                 return [{ ...common, status: 'queued' }];
             }
-            return variant.attempts.map(({ runId, status, keff, power }, idx) => ({
+            return variant.attempts.map(({ runId, status, keff, power, cfdMetrics }, idx) => ({
                 ...common,
                 status,
                 attempt: idx + 1,
                 runId,
                 keff,
                 power,
+                ...cfdMetrics,
                 deltaKeff: idx + 1 === variant.attempts.length ? variant.deltaKeff : undefined,
                 record: '../../' + runId + '/run.json'
             }));

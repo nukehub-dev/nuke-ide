@@ -41,6 +41,9 @@
 import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
+import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
+import { NativeFieldSeriesWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series-widget';
 import { ConfirmDialog, SingleTextInputDialog } from '@theia/core/lib/browser/dialogs';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { QuickPickService } from '@theia/core/lib/browser/quick-input';
@@ -177,7 +180,10 @@ import type { OpenFOAMCustomCase, OpenFOAMCustomState, OpenFOAMRestartPoint } fr
 import type { OpenFOAMCaseOperationResult } from '../../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../../common/openfoam-studio-protocol';
 import { OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
+import { createRunViewerSource } from './openfoam-run-viewer-source';
 import { OpenFOAMPatchHistory } from './openfoam-patch-history';
+import { OpenFOAMInterfaceHistory } from './openfoam-interface-history';
+import { OpenFOAMRemoteJobs } from './openfoam-remote-jobs';
 import { OpenFOAMModelMetricsSection } from './openfoam-model-metrics-section';
 import { OpenFOAMOpenMcHandoffDialog } from './openfoam-openmc-handoff-dialog';
 import { openMcHandoffGate } from './openfoam-openmc-handoff-model';
@@ -242,6 +248,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     @inject(OpenFOAMStateManager)
     protected readonly stateManager: OpenFOAMStateManager;
+
+    @inject(ApplicationShell)
+    protected readonly shell!: ApplicationShell;
+
+    @inject(WidgetManager)
+    protected readonly widgetManager!: WidgetManager;
 
     @inject(OpenerService)
     protected readonly openerService: OpenerService;
@@ -676,7 +688,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             ? 'Check the custom toolchain for the selected solver.'
                             : !this.customTools.checkMesh || !this.customTools[custom.mesh?.kind === 'gmsh' ? 'gmshToFoam' : 'blockMesh']
                               ? 'Check the custom toolchain for the selected mesher and checkMesh.'
-                              : undefined));
+                              : custom.solver === 'chtMultiRegionFoam' && !this.customTools.splitMeshRegions
+                                ? 'Check splitMeshRegions for the fluid–solid mesh.'
+                                : (custom.processes ?? 1) > 1 &&
+                                    ['decomposePar', 'mpirun', 'reconstructPar'].some((tool) => !this.customTools?.[tool])
+                                  ? 'Check decomposePar, mpirun and reconstructPar for parallel runs.'
+                                  : undefined));
             return reason ? { enabled: false, reason } : { enabled: true };
         }
         if (!this.activeTemplateBuilt()) {
@@ -977,7 +994,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const custom = this.customProject;
         return custom
             ? OPENFOAM_DASHBOARD_TABS.filter(
-                  (tab) => tab.id === 'case' || tab.id === 'results' || (tab.id === 'run' && custom.kind === 'custom')
+                  (tab) =>
+                      tab.id === 'case' ||
+                      tab.id === 'results' ||
+                      (tab.id === 'run' && custom.kind === 'custom') ||
+                      (tab.id === 'sweeps' &&
+                          custom.kind === 'custom' &&
+                          custom.solver === 'buoyantPimpleFoam' &&
+                          custom.mesh?.kind === 'block')
               )
             : OPENFOAM_DASHBOARD_TABS;
     }
@@ -1748,7 +1772,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.savedRuns = runs;
             this.savedRunFindings = findings;
             if (!this.runBusy && (selectLatest || (this.selectedSavedRunId === undefined && this.summaryResult === undefined))) {
-                this.selectedSavedRunId = runs.find((run) => run.result !== undefined)?.id;
+                this.selectedSavedRunId = runs.find((run) => run.result && (!run.remote || run.caseDirectory))?.id;
             }
             if (this.activeTab === 'results') {
                 void this.loadSavedFields();
@@ -1825,6 +1849,47 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.fieldSelection = region && time && field ? { region: region.id, timeId: time.id, name: field.name } : undefined;
         this.fieldExportFindings = [];
         this.refresh();
+    }
+
+    protected async openSavedRunViewer(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        const inventory = this.fieldInventory;
+        if (
+            !projectFile ||
+            !inventory?.success ||
+            !inventory.regions.some((region) => region.times.length) ||
+            run.id !== this.fieldRunId ||
+            run.templateId === 'external'
+        ) {
+            return;
+        }
+        const request = this.fieldRequest;
+        try {
+            const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
+                id: `${NativeFieldSeriesWidget.ID}:${projectFile}:${run.id}`
+            });
+            if (this.isDisposed || request !== this.fieldRequest) {
+                return;
+            }
+            const source = createRunViewerSource(
+                projectFile,
+                run.id,
+                `${new URI(projectFile).path.name} · ${run.id}`,
+                run.templateId === 'generic-pwr' ? 'h' : 's',
+                inventory.regions,
+                (selection) => this.frontendService.exportRunFrame(selection)
+            );
+            widget.setSource(source);
+            if (!widget.isAttached) {
+                await this.shell.addWidget(widget, { area: 'main' });
+            }
+            await this.shell.activateWidget(widget.id);
+        } catch (error) {
+            if (request === this.fieldRequest && !this.isDisposed) {
+                this.fieldExportFindings = [{ code: 'openfoam.frame-export-failed', severity: 'error', message: this.errorMessage(error) }];
+                this.refresh();
+            }
+        }
     }
 
     protected async openSavedField(run: SavedFfnRun): Promise<void> {
@@ -2314,6 +2379,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 busy={this.customBusy || this.runBusy}
                 tools={this.customTools}
                 build={this.customBuild}
+                projectFile={this.projectFile()}
                 browse={() => void this.browseCustomMesh()}
                 inspect={() => void this.customBuildAction('inspectGmsh')}
                 check={() => void this.checkCustomTools()}
@@ -2339,6 +2405,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected renderCustomRun(reason?: string): React.ReactNode {
+        const projectFile = this.projectFile();
         return (
             <div className="openfoam-tab-stack">
                 <NukeSection title="Run custom case" icon="play" className="openfoam-section">
@@ -2368,7 +2435,34 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         )}
                     </div>
                 </NukeSection>
+                {projectFile && this.customProject?.kind === 'custom' ? (
+                    <OpenFOAMRemoteJobs
+                        key={projectFile}
+                        projectFile={projectFile}
+                        canSubmit={!this.customBusy && customProjectFindings(this.customProject, true).length === 0}
+                        service={this.frontendService}
+                        stateManager={this.stateManager}
+                        runs={this.savedRuns}
+                        save={() => this.saveProject()}
+                        refresh={async (runId) => {
+                            if (runId && this.projectFile() === projectFile) {
+                                this.selectedSavedRunId = runId;
+                            }
+                            await this.loadSavedRuns();
+                        }}
+                    />
+                ) : (
+                    <NukeSection title="Remote runs" icon="remote" className="openfoam-section">
+                        <p className="openfoam-hint">Save the authored case to configure a remote run.</p>
+                    </NukeSection>
+                )}
                 <NukeSection title="Solver log" icon="terminal" className="openfoam-section">
+                    {this.streamSnapshot.peakCourant !== undefined && (
+                        <p className="openfoam-hint">
+                            Peak Courant number {this.streamSnapshot.peakCourant.toPrecision(4)}
+                            {this.streamSnapshot.peakCourant > 1 && ' · Above 1. Review the time step and mesh.'}
+                        </p>
+                    )}
                     <pre className="openfoam-log">
                         {streamLogText(this.streamSnapshot) || this.runResult?.logTail || 'Solver output appears here after a run starts.'}
                     </pre>
@@ -2399,6 +2493,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     this.renderSavedRuns(saved, this.runBusy)
                 )}
                 {this.renderSavedRunFields(saved)}
+                {saved?.solver === 'chtMultiRegionFoam' && saved.status === 'succeeded' && projectFile && (
+                    <OpenFOAMInterfaceHistory
+                        key={projectFile + saved.id}
+                        projectFile={projectFile}
+                        runId={saved.id}
+                        service={this.frontendService}
+                    />
+                )}
                 {saved && projectFile && this.fieldSelection && saved.status === 'succeeded' && (
                     <OpenFOAMPatchHistory
                         key={projectFile + saved.id + this.fieldSelection.region}
@@ -2481,7 +2583,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected draftSweepParameter(): OpenFOAMSweepParameter | undefined {
-        const options = sweepParameterOptions(this.activeTemplateId);
+        const options = sweepParameterOptions(this.customProject ? 'custom' : this.activeTemplateId);
         return options.find((option) => option === this.sweepParameter) ?? options[0];
     }
 
@@ -2584,6 +2686,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const variant = nextSweepVariant(sweep);
         if (variant === undefined) {
             return 'All sweep variants completed.';
+        }
+        if (OPENFOAM_SWEEP_PARAMETERS[sweep.parameter].templateId === 'custom') {
+            if (this.runBusy || this.customBusy || this.sweepBusy || variant.attempts.at(-1)?.status === 'running') {
+                return 'Wait for the current solver operation.';
+            }
+            if (!this.customTools?.buoyantPimpleFoam || !this.customTools.blockMesh || !this.customTools.checkMesh) {
+                return 'Check the heated case tools in Case.';
+            }
+            return undefined;
         }
         return runSweepGate({
             hasPlan: true,
@@ -4494,7 +4605,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             }
             this.fieldExportFindings = result.findings;
             if (result.success && result.foamFile) {
-                await this.commands.executeCommand(command, { foamFile: result.foamFile, sourceTime: Number(selection.timeId) });
+                await this.commands.executeCommand(command, {
+                    foamFile: result.foamFile,
+                    sourceTime: Number(selection.timeId),
+                    producer: result.producer
+                });
             }
         } catch (error) {
             this.fieldExportFindings = [{ severity: 'error', code: 'openfoam.festim-handoff-failed', message: this.errorMessage(error) }];
@@ -4522,7 +4637,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.commands.getCommand('nuke.festim.importCfdFields') !== undefined;
         const canContinue =
             run.templateId === 'custom' &&
-            region?.id === 'default' &&
+            (run.solver === 'chtMultiRegionFoam' ? region?.id === 'fluid' : region?.id === 'default') &&
             !!time &&
             ['U', 'p'].every((name) => time.fields.some((field) => field.name === name));
         return (
@@ -4610,10 +4725,20 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 Continue from this time
                             </button>
                         )}
-                        {region && time && (
+                        {region && time && run.templateId !== 'external' && (
                             <button
                                 type="button"
                                 className="theia-button primary"
+                                disabled={busy}
+                                onClick={() => void this.openSavedRunViewer(run)}
+                            >
+                                Open run in Visualizer
+                            </button>
+                        )}
+                        {region && time && (
+                            <button
+                                type="button"
+                                className={`theia-button ${run.templateId === 'external' ? 'primary' : 'secondary'}`}
                                 disabled={busy}
                                 aria-busy={busy}
                                 onClick={() => void this.openSavedField(run)}
@@ -5037,12 +5162,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         if (parameter === undefined) {
             return <p className="openfoam-hint">Sweeps are available for the guided slab and 2D FFTF core.</p>;
         }
-        const options = sweepParameterOptions(this.activeTemplateId).map((key) => ({
+        const options = sweepParameterOptions(this.customProject ? 'custom' : this.activeTemplateId).map((key) => ({
             value: key,
             label: OPENFOAM_SWEEP_PARAMETERS[key].label
         }));
         const { unit } = OPENFOAM_SWEEP_PARAMETERS[parameter];
-        const needsBuild = sweepBaseNeedsBuild(this.legacyState);
+        const needsBuild = !this.customProject && sweepBaseNeedsBuild(this.legacyState);
         const canSave = !needsBuild && this.stateManager.projectPath !== undefined && !this.stateManager.dirty;
         return (
             <>
@@ -5217,7 +5342,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         rows: readonly FfnSweepVariant[],
         sweep: SavedFfnSweep | undefined
     ): React.ReactNode {
-        const { label, unit } = OPENFOAM_SWEEP_PARAMETERS[parameter];
+        const { label, unit, templateId } = OPENFOAM_SWEEP_PARAMETERS[parameter];
+        const cfd = templateId === 'custom';
+        const cfdColumns = [
+            { field: 'time', label: 'Sample time (s)' },
+            { field: 'pressureDrop', label: 'Pressure drop (Pa)' },
+            { field: 'outletTemperature', label: 'Outlet temperature (K)' },
+            { field: 'peakTemperature', label: 'Peak temperature (K)' }
+        ] as const;
         return (
             <NukeSection title="Sweep comparison" icon="table" className="openfoam-section">
                 {sweep?.baselineIndex !== undefined && (
@@ -5233,9 +5365,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 <th scope="col">Variant</th>
                                 <th scope="col">{unit ? 'Value (' + unit + ')' : 'Value'}</th>
                                 <th scope="col">Status</th>
-                                <th scope="col">k-eff</th>
-                                <th scope="col">Power (reported)</th>
-                                <th scope="col">Δk-eff</th>
+                                {cfd ? (
+                                    cfdColumns.map(({ field, label }) => (
+                                        <th key={field} scope="col">
+                                            {label}
+                                        </th>
+                                    ))
+                                ) : (
+                                    <>
+                                        <th scope="col">k-eff</th>
+                                        <th scope="col">Power (reported)</th>
+                                        <th scope="col">Δk-eff</th>
+                                    </>
+                                )}
                                 {sweep && <th scope="col">Attempts</th>}
                             </tr>
                         </thead>
@@ -5253,9 +5395,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                             </NukeBadge>
                                             {attempt?.error && <span className="openfoam-sweep-row-error">{attempt.error}</span>}
                                         </td>
-                                        <td>{formatKeff(attempt?.keff)}</td>
-                                        <td>{formatPower(attempt?.power)}</td>
-                                        <td>{formatSweepDeltaKeff(row.deltaKeff)}</td>
+                                        {cfd ? (
+                                            cfdColumns.map(({ field }) => (
+                                                <td key={field}>{attempt?.cfdMetrics?.[field]?.toPrecision(7) ?? '—'}</td>
+                                            ))
+                                        ) : (
+                                            <>
+                                                <td>{formatKeff(attempt?.keff)}</td>
+                                                <td>{formatPower(attempt?.power)}</td>
+                                                <td>{formatSweepDeltaKeff(row.deltaKeff)}</td>
+                                            </>
+                                        )}
                                         {sweep && (
                                             <td>
                                                 <div className="openfoam-sweep-actions">

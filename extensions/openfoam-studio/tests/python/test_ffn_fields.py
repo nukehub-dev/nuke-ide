@@ -147,6 +147,49 @@ def test_cache_tracks_selected_field_and_mesh_sources(tmp_path, monkeypatch):
     assert len(calls) == 3
 
 
+def test_frame_cache_rejects_ambiguous_or_changed_writes_and_evicts_older_entries(
+    tmp_path, monkeypatch
+):
+    case = tmp_path / "case"
+    mesh = case / "constant/polyMesh"
+    mesh.mkdir(parents=True)
+    for name in ("points", "faces", "owner", "neighbour", "boundary"):
+        (mesh / name).write_text(name)
+
+    class Grid:
+        def save(self, path, *, binary):
+            assert not binary
+            path.write_text(
+                "# vtk DataFile Version 5.1\ntest VTK\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 1 float\n"
+            )
+
+    monkeypatch.setattr(ffn_fields, "_read_grid", lambda *args, **kwargs: Grid())
+    request = {
+        "caseDirectory": str(case),
+        "templateId": "generic-pwr",
+        "regions": ["default"],
+        "name": "T",
+        "components": 1,
+        "dimensions": [0, 0, 0, 1, 0, 0, 0],
+    }
+    initial_artifact = None
+    for time in range(1, 18):
+        write_field(case / str(time), "T", "0 0 0 1 0 0 0")
+        response = ffn_fields.export_run_frame({**request, "timeId": str(time)})
+        assert response["success"], response
+        initial_artifact = initial_artifact or Path(response["artifact"])
+    assert len(list((tmp_path / "frames").glob("*.vtk"))) == 16
+    assert not initial_artifact.exists()
+    alias = write_field(case / "17.0", "T", "0 0 0 1 0 0 0")
+    result = ffn_fields.export_run_frame({**request, "timeId": "17"})
+    assert "exact written time" in result["findings"][0]["message"]
+    alias.unlink()
+    alias.parent.rmdir()
+    write_field(case / "17", "T", "0 1 0 0 0 0 0")
+    result = ffn_fields.export_run_frame({**request, "timeId": "17"})
+    assert "has changed" in result["findings"][0]["message"]
+
+
 def test_converter_error_preserves_inventory_and_writes_no_artifact(tmp_path, monkeypatch):
     case = tmp_path / "case"
     write_field(case / "1", "D", "0 1 0 0 0 0 0", vector=True)

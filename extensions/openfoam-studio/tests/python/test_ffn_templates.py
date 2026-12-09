@@ -441,3 +441,22 @@ def test_run_reactor_and_fuel_templates(
             assert values.shape == (
                 (volume.n_cells, 3) if name in ("U", "D") else (volume.n_cells,)
             )
+            definition = next(
+                field
+                for item in inventory["regions"]
+                if item["id"] == selection["region"]
+                for step in item["times"]
+                if step["id"] == earlier_time
+                for field in step["fields"]
+                if field["name"] == name
+            )
+            frame = ffn_service.export_run_frame(
+                {
+                    **selection,
+                    "regions": [selection["region"]],
+                    "components": definition["components"],
+                    "dimensions": definition["dimensions"],
+                }
+            )
+            assert frame["success"], frame["findings"]
+            assert pyvista.read(frame["artifact"]).cell_data[name] == pytest.approx(values)

@@ -1,0 +1,522 @@
+# *****************************************************************************
+# Copyright (C) 2024 NukeHub and others.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+# SPDX-License-Identifier: BSD-2-Clause
+# *****************************************************************************
+"""Run generated OpenFOAM cases through a configured SSH host or Slurm."""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import shlex
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+from ffn_fields import _time, discover_field
+
+_SOLVERS = {"icoFoam", "buoyantPimpleFoam", "chtMultiRegionFoam"}
+_RUN_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+_HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,252}")
+_PARTITION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_ARCHIVE_LIMIT = 2 * 1024**3
+_LOGS = ("solver.log", "decompose.log", "reconstruct.log", "scheduler.log", "checkpoint.log")
+
+
+class RemotePreparationError(ValueError):
+    """The local case failed to build before contacting the host."""
+
+
+_WORKER = r"""#!/bin/bash
+set -eu
+solver=$1
+ranks=$2
+mode=$3
+setup=$4
+job_dir=$PWD
+
+complete() {
+    code=$?
+    trap - EXIT
+    if [ "$code" -eq 0 ]; then result=succeeded
+    elif [ "$code" -eq 143 ] || [ "$code" -eq 130 ]; then result=cancelled
+    else result=failed
+    fi
+    printf '%s\n' "$result" > "$job_dir/status.tmp"
+    mv "$job_dir/status.tmp" "$job_dir/status"
+    exit "$code"
+}
+trap complete EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+exec >> "$job_dir/solver.log" 2>&1
+if [ "$mode" = ssh ]; then
+    birth=$(awk '{print $22}' "/proc/$$/stat")
+    printf '%s %s\n' "$$" "$birth" > "$job_dir/identity.tmp"
+    mv "$job_dir/identity.tmp" "$job_dir/identity"
+fi
+printf 'running\n' > "$job_dir/status.tmp"
+mv "$job_dir/status.tmp" "$job_dir/status"
+cd "$job_dir/case"
+if [ -n "$setup" ]; then
+    set --
+    set +u
+    source "$setup"
+    set -eu
+fi
+tools=("$solver")
+launcher=()
+if [ "$ranks" -gt 1 ]; then
+    if [ "$mode" = slurm ]; then
+        launcher=(srun "--ntasks=$ranks")
+    else
+        launcher=(mpirun -np "$ranks")
+    fi
+    tools+=(decomposePar reconstructPar "${launcher[0]}")
+fi
+for tool in "${tools[@]}"; do
+    if ! command -v "$tool" >/dev/null; then
+        printf '%s is missing from the remote OpenFOAM runtime. Check the remote setup script.\n' "$tool" >&2
+        exit 127
+    fi
+done
+if [ "$ranks" -gt 1 ]; then
+    flags=()
+    if [ "$solver" = chtMultiRegionFoam ]; then flags=(-allRegions); fi
+    decomposePar -time 0 "${flags[@]}" > "$job_dir/decompose.log" 2>&1
+    "${launcher[@]}" "$solver" -parallel
+    reconstructPar -newTimes "${flags[@]}" > "$job_dir/reconstruct.log" 2>&1
+else
+    "$solver"
+fi
+"""
+
+_REMOTE = r"""
+set -eu -o pipefail
+umask 077
+action=$1
+id=$2
+shift 2
+base="$HOME/.cache/nuke-openfoam"
+directory="$base/$id"
+if [ "$action" = stage ]; then
+    mkdir -p "$base"
+    mkdir "$directory"
+    cd "$directory"
+    tar -xzf -
+    test -f worker.bash
+    printf 'staged\n' > status
+    exit
+fi
+if [ ! -d "$directory" ]; then
+    if [ "$action" = status ]; then printf 'missing\n\n---\n'; exit; fi
+    exit 3
+fi
+cd "$directory"
+job_state() {
+    local mode=$1 scheduler pid birth current unused
+    if [ -s status ]; then state=$(cat status); else state=unknown; fi
+    job=''
+    if [ "$mode" = slurm ]; then
+        if [ -s job ]; then
+            IFS=';' read -r job unused < job
+        elif [ -d submitted ]; then
+            job=$(squeue --noheader --name "nuke-$id" --format '%i' | awk 'NR == 1 {print}') || job=''
+        fi
+        case "$job" in ''|*[!0-9]*) job='';; esac
+        if [ -n "$job" ]; then
+            case "$state" in
+            staged|running)
+                scheduler=$(squeue --noheader --jobs "$job" --format '%T' | awk 'NR == 1 {print}') || scheduler=''
+                if [ -z "$scheduler" ]; then
+                    scheduler=$(sacct -nX -P --jobs "$job" --format State | awk 'NR == 1 {print}') || scheduler=''
+                fi
+                case "$scheduler" in
+                    PENDING*|CONFIGURING*|REQUEUED*) state=queued;;
+                    RUNNING*|COMPLETING*|SUSPENDED*) state=running;;
+                    CANCELLED*) state=cancelled;;
+                    FAILED*|TIMEOUT*|NODE_FAIL*|OUT_OF_MEMORY*|PREEMPTED*|BOOT_FAIL*|DEADLINE*) state=failed;;
+                    COMPLETED*)
+                        state=$(cat status)
+                        case "$state" in staged|running) state=unknown;; esac
+                        ;;
+                    *) state=unknown;;
+                esac
+                ;;
+            esac
+        elif [ -d submitted ]; then state=unknown
+        fi
+    elif [ "$state" = running ]; then
+        if [ -s identity ]; then
+            read -r pid birth < identity
+            current=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null || true)
+            if [ "$birth" != "$current" ]; then state=unknown; fi
+        fi
+    elif [ "$state" = staged ] && [ -d submitted ]; then state=queued
+    fi
+}
+case "$action" in
+launch)
+    mode=$1
+    solver=$2
+    ranks=$3
+    minutes=$4
+    partition=$5
+    setup=$6
+    mkdir submitted
+    printf '%s\n' "$setup" > submitted/setup
+    printf '%s\n' "$solver" > submitted/solver
+    if [ "$mode" = slurm ]; then
+        args=(--parsable "--job-name=nuke-$id" "--ntasks=$ranks" "--time=$minutes" --output=scheduler.log)
+        if [ -n "$partition" ]; then args+=("--partition=$partition"); fi
+        if ! job=$(sbatch "${args[@]}" worker.bash "$solver" "$ranks" "$mode" "$setup" 2>submission.log); then
+            printf 'failed\n' > status
+            cat submission.log >&2
+            exit 8
+        fi
+        printf '%s\n' "$job" > job.tmp
+        mv job.tmp job
+    else
+        if ! command -v setsid >/dev/null || [ ! -r /proc/self/stat ]; then
+            printf '%s\n' 'The direct SSH launcher needs Linux process information and setsid.' > submission.log
+            printf 'failed\n' > status
+            cat submission.log >&2
+            exit 8
+        fi
+        nohup setsid bash worker.bash "$solver" "$ranks" "$mode" "$setup" </dev/null >/dev/null 2>&1 &
+    fi
+    ;;
+status)
+    job_state "$1"
+    printf '%s\n%s\n' "$state" "$job"
+    for entry in case/*; do
+        if [ -d "$entry" ]; then printf '%s\n' "$(basename "$entry")"; fi
+    done
+    case "$state" in
+    failed|cancelled)
+        for entry in case/processor0/*; do
+            if [ -d "$entry" ]; then printf '%s\n' "$(basename "$entry")"; fi
+        done
+        ;;
+    esac
+    printf '%s\n' '---'
+    for file in solver.log reconstruct.log decompose.log scheduler.log submission.log; do
+        if [ -s "$file" ]; then
+            tail -c 8000 "$file"
+            break
+        fi
+    done
+    ;;
+cancel)
+    mode=$1
+    job_state "$mode"
+    case "$state" in queued|running) ;; *) exit 5;; esac
+    if [ "$mode" = slurm ]; then
+        test -n "$job"
+        scancel "$job"
+    else
+        read -r pid birth < identity
+        case "$pid" in ''|*[!0-9]*) exit 5;; esac
+        if [ "$pid" -lt 2 ]; then exit 5; fi
+        current=$(awk '{print $22}' "/proc/$pid/stat")
+        if [ "$birth" != "$current" ]; then exit 5; fi
+        kill -TERM -- "-$pid"
+    fi
+    ;;
+fetch)
+    mode=$1
+    selected=$2
+    job_state "$mode"
+    case "$state" in succeeded|failed|cancelled) ;; *) exit 6;; esac
+    if [ "$state" != succeeded ] && [ -d "case/processor0/$selected" ]; then
+        exec 8>recovery.lock
+        flock -x 8
+        setup=$(cat submitted/setup)
+        solver=$(cat submitted/solver)
+        (
+            cd case
+            flags=()
+            if [ "$solver" = chtMultiRegionFoam ]; then flags=(-allRegions); fi
+            if [ -n "$setup" ]; then
+                set --
+                set +u
+                source "$setup"
+                set -eu
+            fi
+            reconstructPar -time "$selected" "${flags[@]}"
+        ) > checkpoint.log 2>&1 || { tail -c 6000 checkpoint.log >&2; exit 7; }
+    fi
+    test -d "case/$selected"
+    args=("case/$selected")
+    for file in solver.log decompose.log reconstruct.log scheduler.log checkpoint.log; do
+        if [ -f "$file" ]; then args+=("$file"); fi
+    done
+    if [ -d case/postProcessing ]; then args+=(case/postProcessing); fi
+    tar -czf - "${args[@]}"
+    ;;
+*) exit 2;;
+esac
+"""
+
+
+def validate_profile(profile):
+    if not isinstance(profile, dict):
+        raise ValueError("Configure an SSH or Slurm runtime for the saved project.")
+    host, mode = profile.get("host"), profile.get("mode")
+    if not isinstance(host, str) or not _HOST.fullmatch(host) or mode not in ("ssh", "slurm"):
+        raise ValueError("Enter a configured SSH alias or user@host and choose SSH or Slurm.")
+    setup = profile.get("bashrc", "")
+    if (
+        not isinstance(setup, str)
+        or len(setup) > 1024
+        or (setup and (not setup.startswith("/") or any(ord(char) < 32 for char in setup)))
+    ):
+        raise ValueError("Enter an absolute remote OpenFOAM setup script path.")
+    minutes = profile.get("minutes", 60)
+    partition = profile.get("partition", "")
+    if type(minutes) is not int or not 1 <= minutes <= 10080:
+        raise ValueError("Enter a whole-number Slurm time limit of 1 to 10,080 minutes.")
+    if not isinstance(partition, str) or (partition and not _PARTITION.fullmatch(partition)):
+        raise ValueError("Enter one Slurm partition name.")
+    return host, mode, setup, minutes, partition
+
+
+def _ssh(profile, attempt, action, *args, source=None, sink=subprocess.PIPE):
+    host, _, _, _, _ = validate_profile(profile)
+    if not isinstance(attempt, str) or not _RUN_ID.fullmatch(attempt):
+        raise ValueError("Expected a saved remote attempt identifier.")
+    command = shlex.join(("bash", "-c", _REMOTE, "nuke-openfoam", action, attempt, *args))
+    try:
+        result = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "--",
+                host,
+                command,
+            ],
+            stdin=source if source is not None else subprocess.DEVNULL,
+            stdout=sink,
+            stderr=subprocess.PIPE,
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(
+            "The remote request timed out. Refresh this attempt before submitting again."
+        ) from error
+    if result.returncode:
+        detail = result.stderr.decode(errors="replace").strip()[-2400:]
+        raise ValueError(
+            detail or f"The remote {action} request failed (exit {result.returncode})."
+        )
+    return result.stdout
+
+
+def submit(snapshot, profile):
+    from ffn_service import _load_project
+    from openfoam_custom import build_custom_case, write_decomposition
+
+    _, mode, setup, minutes, partition = validate_profile(profile)
+    state = _load_project(snapshot)
+    solver = state.get("solver")
+    ranks = state.get("processes", 1)
+    if (
+        state.get("kind") != "custom"
+        or solver not in _SOLVERS
+        or type(ranks) is not int
+        or not 1 <= ranks <= 64
+    ):
+        raise ValueError("Save a supported authored OpenFOAM case first.")
+    case = snapshot.parent / "case"
+    try:
+        build_custom_case(state, case, snapshot.parent)
+        if ranks > 1:
+            write_decomposition(case, solver, ranks)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise RemotePreparationError(str(error)) from error
+    with tempfile.TemporaryFile() as archive:
+        with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
+            bundle.add(case, arcname="case")
+            worker = _WORKER.encode()
+            member = tarfile.TarInfo("worker.bash")
+            member.size = len(worker)
+            member.mode = 0o700
+            bundle.addfile(member, io.BytesIO(worker))
+        archive.seek(0)
+        _ssh(profile, snapshot.parent.name, "stage", source=archive)
+    _ssh(
+        profile,
+        snapshot.parent.name,
+        "launch",
+        mode,
+        solver,
+        str(ranks),
+        str(minutes),
+        partition,
+        setup,
+    )
+    return status(snapshot, profile)
+
+
+def status(snapshot, profile):
+    _, mode, _, _, _ = validate_profile(profile)
+    output = _ssh(profile, snapshot.parent.name, "status", mode).decode(errors="replace")
+    head, separator, log = output.partition("\n---\n")
+    if not separator:
+        raise ValueError("The remote status reply was incomplete.")
+    lines = head.split("\n")
+    state = lines[0]
+    if state not in (
+        "missing",
+        "staged",
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "unknown",
+    ):
+        raise ValueError("The remote executor returned an unsupported job state.")
+    times = sorted({line for line in lines[2:] if _time(line) is not None}, key=float)
+    return {
+        "state": state,
+        "jobId": lines[1] or None,
+        "times": times[-200:],
+        "logTail": log[-8000:],
+    }
+
+
+def cancel(snapshot, profile):
+    _, mode, _, _, _ = validate_profile(profile)
+    _ssh(profile, snapshot.parent.name, "cancel", mode)
+    return status(snapshot, profile)
+
+
+def _unpack(archive, staging, time_id):
+    total = 0
+    with tarfile.open(fileobj=archive, mode="r:gz") as bundle:
+        for index, member in enumerate(bundle):
+            root = Path(member.name).parts
+            allowed = (len(root) == 1 and root[0] in _LOGS) or (
+                len(root) >= 2 and root[:2] in (("case", time_id), ("case", "postProcessing"))
+            )
+            total += member.size
+            if (
+                not allowed
+                or ".." in root
+                or index > 10_000
+                or total > _ARCHIVE_LIMIT
+                or not (member.isfile() or member.isdir())
+            ):
+                raise ValueError("The remote archive has an unsupported file, path, or size.")
+            bundle.extract(member, staging, filter="data")
+
+
+def _complete_field(case, region, time_id, name):
+    if discover_field(case, region, time_id, name) is None:
+        return False
+    folder = case / time_id
+    if region != "default":
+        folder /= region
+    with (folder / name).open("rb") as field:
+        field.seek(max(0, os.fstat(field.fileno()).st_size - 512))
+        return (
+            field.read()
+            .rstrip()
+            .endswith(
+                b"// ************************************************************************* //"
+            )
+        )
+
+
+def fetch(snapshot, profile, time_id):
+    from ffn_service import _load_project, _log_tail
+
+    time = _time(time_id)
+    if time is None or time <= 0:
+        raise ValueError("Choose an exact written solver time to download.")
+    from openfoam_thermal import THERMAL_FIELDS
+
+    _, mode, _, _, _ = validate_profile(profile)
+    job = status(snapshot, profile)
+    if job["state"] not in ("succeeded", "failed", "cancelled") or time_id not in job["times"]:
+        raise ValueError("Choose a written time from a stopped remote job.")
+    solver = _load_project(snapshot).get("solver")
+    if solver not in _SOLVERS:
+        raise ValueError("The saved solver is unsupported.")
+    case = snapshot.parent / "case"
+    if not case.is_dir() or case.is_symlink():
+        raise ValueError("The original locally built case is unavailable.")
+    with (
+        tempfile.TemporaryDirectory(prefix=".remote-", dir=snapshot.parent) as folder,
+        tempfile.TemporaryFile() as archive,
+    ):
+        staging = Path(folder)
+        _ssh(profile, snapshot.parent.name, "fetch", mode, time_id, sink=archive)
+        if archive.tell() > _ARCHIVE_LIMIT:
+            raise ValueError("The selected remote output exceeds the download limit.")
+        archive.seek(0)
+        _unpack(archive, staging, time_id)
+        field = staging / "case" / time_id
+        if solver == "chtMultiRegionFoam":
+            required = {"fluid": THERMAL_FIELDS, "solid": ("p", "T")}
+        else:
+            required = {"default": THERMAL_FIELDS if solver == "buoyantPimpleFoam" else ("U", "p")}
+        if any(
+            not _complete_field(staging / "case", region, time_id, name)
+            for region, fields in required.items()
+            for name in fields
+        ):
+            raise ValueError(
+                "The downloaded time is missing required restart fields. Choose an earlier complete write."
+            )
+        destination = case / time_id
+        if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+            raise ValueError("The selected time conflicts with a local artifact.")
+        if not destination.exists():
+            os.rename(field, destination)
+        reports = staging / "case/postProcessing"
+        if reports.is_dir() and not (case / "postProcessing").exists():
+            os.rename(reports, case / "postProcessing")
+        for name in _LOGS:
+            file = staging / name
+            if file.is_file():
+                os.replace(file, case / f"log.{solver if name == 'solver.log' else file.stem}")
+    log = case / f"log.{solver}"
+    return {
+        "logFile": str(log),
+        "logTail": _log_tail(log),
+        "artifacts": [str(log)] if log.is_file() else [],
+        "downloadedTime": time_id,
+        "job": job,
+    }

@@ -17,9 +17,9 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - RPC (`src/common/openfoam-studio-protocol.ts`): `OpenFOAMStudioBackendService` (Symbol) at
   `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`,
   `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
-  `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `summarizeRunModel`, `createSweep`,
+  `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `createSweep`,
   `listSweeps`, `startSweepVariant`, `exportSweep`, `summarizeResults`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, and
-  `applyOpenMcNuclearData`, and `customCase`. Every result carries `success`, `findings`, and an optional `error`.
+  `applyOpenMcNuclearData`, `customCase`, and `remoteJob`. Every result carries `success`, `findings`, and an optional `error`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
   suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
   data, boundary conditions, run settings, and artifacts. `createDefaultOpenFOAMState()` returns
@@ -46,7 +46,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Dashboard runs preserve each attempt in `<stem>.runs/` and recover its summary, input, and log in
   Results. Completed FFTF and OFFBEAT runs expose written region, time, and cell-field selections.
   Exports live inside the saved attempt. Legacy `exportRunTemperature` still exports the FFTF surface.
-  See `docs/dev/architecture.md`.
+  Run playback serves exact times and compatible cell quantities to Nuke Visualizer. See `docs/dev/architecture.md`.
 - Results compares metrics from the latest complete writes of two saved runs with the same template.
   Sampling, scope, and units are defined in `docs/dev/python-backends.md`.
 - OpenMC handoff (`widgets/openfoam-openmc-handoff-model.ts`, `openfoam-openmc-handoff-dialog.tsx`):
@@ -57,9 +57,16 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   is never overwritten and the solver never runs. OpenMC Studio reaches the same dialog through
   `nuke.openmc.sendToOpenFoam`; only `.nuke-openfoam` targets are accepted.
 - The landing and New project picker offer blank drafts and templates. Incomplete custom drafts save and reopen.
-  Custom cases run icoFoam or buoyantPimpleFoam on checked block or named Gmsh meshes. See `docs/dev/python-backends.md`.
-- Heated runs expose sensible heat and mass balances. Regular OpenMC heating maps are previewed before the source is
-  saved into the case. Continuations seed a separate saved attempt from an exact written custom case time.
+  Custom cases support icoFoam and buoyantPimpleFoam on checked block or named Gmsh meshes, and chtMultiRegionFoam on a
+  rectangular fluid–solid channel. See `docs/dev/python-backends.md`.
+- The fluid–solid profile checks both regions and saves interface heat history. Continuation requires matching fluid and solid fields.
+- Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm.
+  Downloads keep the selected time and preserve the remote outcome. See `docs/dev/architecture.md`.
+- Heated custom cases support thermal wall conditions, inlet ramps, local MPI, and saved block convergence sweeps.
+  The solver writes boundary fluxes, volumetric heat and comparison metrics. See `docs/dev/python-backends.md`.
+- Heating maps preview power coverage for regular blocks or tetrahedral CFD cells. Saved CFD handoffs carry the
+  mesh checksum, run and time identifiers, and optional OpenMC tally provenance. See `docs/dev/architecture.md`.
+- Continuations seed a separate saved attempt from an exact written custom case time.
 - External cases use read-only source references. Generic fields, patch histories and FESTIM snapshot
   handoff share saved source resolution with Results. See `docs/dev/architecture.md`.
 - The Case tab guides review, save, and build for the active project through a dismissible quick

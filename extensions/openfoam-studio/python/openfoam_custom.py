@@ -38,6 +38,8 @@ import tempfile
 from pathlib import Path
 
 from ffn_fields import _owned_directory, read_case_blocks
+from openfoam_cht import SOLVER as CHT_SOLVER
+from openfoam_cht import build_layered_case
 from openfoam_thermal import SOLVER as HEATED_SOLVER
 from openfoam_thermal import write_thermal_case
 
@@ -45,12 +47,31 @@ _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _BOUNDARY = re.compile(r"(?m)^\s*([A-Za-z][\w.-]*)\s*\{([^{}]*)\}")
 _ROLES = {"inlet": "patch", "outlet": "patch", "wall": "wall", "symmetry": "symmetryPlane"}
 _BLOCK_FACES = ("(0 4 7 3)", "(1 2 6 5)", "(0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7)")
+_QUALITY_FIELDS = ("nonOrthoAngle", "skewness", "cellVolume", "cellVolumeRatio")
+_QUALITY_METRICS = {
+    "maxAspectRatio": r"Max aspect ratio = (\S+)",
+    "maxNonOrthogonality": r"Mesh non-orthogonality Max: (\S+)",
+    "maxSkewness": r"Max skewness = (\S+)",
+    "minCellVolume": r"Min volume = (\S+)",
+    "maxCellVolume": r"Max volume = (\S+)",
+}
 
 
 def environment() -> dict:
     return {
         name: shutil.which(name) is not None
-        for name in ("blockMesh", "gmshToFoam", "checkMesh", "icoFoam", HEATED_SOLVER)
+        for name in (
+            "blockMesh",
+            "gmshToFoam",
+            "checkMesh",
+            "icoFoam",
+            HEATED_SOLVER,
+            "decomposePar",
+            "reconstructPar",
+            CHT_SOLVER,
+            "splitMeshRegions",
+            "mpirun",
+        )
     }
 
 
@@ -335,9 +356,24 @@ def _fields(case, state, patches):
         )
 
 
-def build_custom_case(state: dict, case: Path, project_directory: Path) -> dict:
-    if state.get("solver") not in ("icoFoam", HEATED_SOLVER):
-        raise ValueError("Choose icoFoam or buoyantPimpleFoam for the custom case.")
+def write_decomposition(case, solver, ranks):
+    data = (
+        f"numberOfSubdomains {ranks};\nmethod simple;\n"
+        f"simpleCoeffs {{ n ({ranks} 1 1); delta 0.001; }}"
+    )
+    _write(case, "system/decomposeParDict", data)
+    if solver == CHT_SOLVER:
+        for region in ("fluid", "solid"):
+            _write(case, f"system/{region}/decomposeParDict", data)
+
+
+def build_custom_case(
+    state: dict, case: Path, project_directory: Path, *, inspect_quality: bool = False
+) -> dict:
+    if state.get("solver") not in ("icoFoam", HEATED_SOLVER, CHT_SOLVER):
+        raise ValueError(
+            "Choose icoFoam, buoyantPimpleFoam or chtMultiRegionFoam for the custom case."
+        )
     mesh = state.get("mesh")
     if not isinstance(mesh, dict) or mesh.get("kind") not in ("block", "gmsh"):
         raise ValueError("Choose a rectangular block or Gmsh mesh.")
@@ -356,6 +392,9 @@ def build_custom_case(state: dict, case: Path, project_directory: Path) -> dict:
     case.mkdir(parents=True, exist_ok=True)
     if not _owned_directory(case) or any(case.iterdir()):
         raise ValueError("Build into a new empty case directory.")
+    args = ("-writeFields", "(" + " ".join(_QUALITY_FIELDS) + ")") if inspect_quality else ()
+    if state["solver"] == CHT_SOLVER:
+        return build_layered_case(case, state, patches, args)
     _control(case, state)
     if mesh["kind"] == "block":
         _block(case, mesh, patches)
@@ -367,14 +406,39 @@ def build_custom_case(state: dict, case: Path, project_directory: Path) -> dict:
     actual = read_boundary(case)
     if set(patches) != {entry["name"] for entry in actual}:
         raise ValueError("The mesher did not preserve every assigned patch.")
-    log = _command(case, "checkMesh")
+    log = _command(case, "checkMesh", *args)
     text = log.read_text(encoding="utf-8", errors="replace")
     if "Mesh OK." not in text:
         raise ValueError(f"The mesh did not pass checkMesh. Inspect {log}.")
     _fields(case, state, patches)
     if state["solver"] == HEATED_SOLVER:
         write_thermal_case(case, state, patches)
-    return {"patches": actual, "log": str(log)}
+    quality = {
+        name: float(match[1].rstrip("."))
+        for name, pattern in _QUALITY_METRICS.items()
+        if (match := re.search(pattern, text)) and math.isfinite(float(match[1].rstrip(".")))
+    }
+    return {"patches": actual, "log": str(log), "quality": quality}
+
+
+def _attach_cell_zones(case, mesh):
+    import numpy as np
+
+    file = case / "constant/polyMesh/cellZones"
+    if not file.is_file():
+        return
+    text = file.read_text(encoding="utf-8")
+    for match in re.finditer(
+        r"(?m)^([A-Za-z][A-Za-z0-9_.-]*)\s*\{\s*type\s+cellZone;\s*cellLabels\s+(?:List<label>\s+)?(\d+)\s*\(([\s\d]+)\)",
+        text,
+    ):
+        name, count, labels = match.groups()
+        ids = np.fromstring(labels, sep=" ", dtype=np.intp)
+        if len(ids) != int(count) or np.any(ids >= mesh.n_cells):
+            raise ValueError("A named Gmsh cell zone does not match the checked mesh.")
+        mask = np.zeros(mesh.n_cells, dtype=np.uint8)
+        mask[ids] = 1
+        mesh.cell_data[f"nukeZone_{name}"] = mask
 
 
 def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
@@ -382,11 +446,17 @@ def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
     if not _owned_directory(root):
         raise ValueError("The build directory must belong to this project.")
     case = Path(tempfile.mkdtemp(prefix="case-", dir=root))
-    built = build_custom_case(state, case, project_directory)
+    built = build_custom_case(state, case, project_directory, inspect_quality=True)
     result = {"caseDirectory": str(case), **built}
     try:
-        blocks = read_case_blocks(case, [case], 0, ("internalMesh",), ())
-        mesh = blocks["internalMesh"]
+        if state["solver"] == CHT_SOLVER:
+            blocks = read_case_blocks(case, [case], 0, ("/fluid/internalMesh",), _QUALITY_FIELDS)
+            mesh = blocks["fluid"]["internalMesh"]
+        else:
+            blocks = read_case_blocks(case, [case], 0, ("internalMesh",), _QUALITY_FIELDS)
+            mesh = blocks["internalMesh"]
+        if state["mesh"]["kind"] == "gmsh":
+            _attach_cell_zones(case, mesh)
         artifact = case / "mesh.vtk"
         mesh.save(artifact, binary=False)
         if artifact.stat().st_size > 256 * 1024 * 1024:
@@ -427,7 +497,91 @@ def _selected_patches(case, shards, region, time, names, arrays):
     return blocks["boundary"] if region == "default" else blocks[region]["boundary"]
 
 
-def _thermal_budget(blocks, spec, previous, time):
+def _scalar_report(case, name, filename):
+    values = {}
+    for file in (case / "postProcessing" / name).glob("*/" + filename):
+        if file.is_symlink() or not file.is_file():
+            continue
+        for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) != 2 or line.lstrip().startswith("#"):
+                continue
+            try:
+                time, value = map(float, fields)
+            except ValueError:
+                continue
+            if math.isfinite(time) and math.isfinite(value):
+                values[time] = value
+    return values
+
+
+def _wall_heat_report(case):
+    reports = {}
+    for file in (case / "postProcessing/nukeWallHeat").glob("*/wallHeatFlux.dat"):
+        if file.is_symlink() or not file.is_file():
+            continue
+        for line in file.read_text(encoding="utf-8", errors="replace").splitlines():
+            values = line.split()
+            if len(values) != 5 or line.lstrip().startswith("#"):
+                continue
+            try:
+                time, watts = float(values[0]), float(values[4])
+            except ValueError:
+                continue
+            if math.isfinite(time) and math.isfinite(watts):
+                reports.setdefault(time, {})[values[1]] = watts
+    return reports
+
+
+def _read_reports(case, patch_names):
+    reports = {
+        name: tuple(
+            _scalar_report(case, f"nuke{report}_{name}", "surfaceFieldValue.dat")
+            for report in ("Mass", "AbsoluteMass", "TemperatureFlux")
+        )
+        for name in patch_names
+    }
+    return reports, _scalar_report(case, "nukeHeatSource", "volFieldValue.dat")
+
+
+def heated_metrics(case, state):
+    """Measure comparison metrics at the latest common solver report time."""
+    patches = state["patches"]
+    inlets = [patch["name"] for patch in patches if patch["role"] == "inlet"]
+    outlets = [patch["name"] for patch in patches if patch["role"] == "outlet"]
+    if len(inlets) != 1 or len(outlets) != 1:
+        return None
+    inlet, outlet = inlets[0], outlets[0]
+
+    def surface(name):
+        return _scalar_report(case, name, "surfaceFieldValue.dat")
+
+    pressure_in = surface(f"nukePressure_{inlet}")
+    pressure_out = surface(f"nukePressure_{outlet}")
+    mass = surface(f"nukeMass_{outlet}")
+    temperature_flux = surface(f"nukeTemperatureFlux_{outlet}")
+    peak = _scalar_report(case, "nukePeakTemperature", "volFieldValue.dat")
+    common = (
+        pressure_in.keys()
+        & pressure_out.keys()
+        & mass.keys()
+        & temperature_flux.keys()
+        & peak.keys()
+    )
+    if not common:
+        return None
+    time = max(common)
+    metrics = {
+        "time": time,
+        "pressureDrop": pressure_in[time] - pressure_out[time],
+        "peakTemperature": peak[time],
+    }
+    if mass[time] > 0:
+        metrics["outletTemperature"] = temperature_flux[time] / mass[time]
+    return metrics
+
+
+def _thermal_budget(blocks, spec, previous, time, native=None, selected=(), wall_heat=None):
     import numpy as np
     from ffn_fields import Field, cell_values
 
@@ -459,6 +613,24 @@ def _thermal_budget(blocks, spec, previous, time):
         inlet_t += float(np.dot(entering, temp))
         outlet_t += float(np.dot(leaving, temp))
         heat_out += float(np.dot(mass, temp - reference) * cp)
+    bulk_rise = outlet_t / outflow - inlet_t / inflow if inflow > 0 and outflow > 0 else None
+    patch_values = {}
+    if native is not None:
+        fluxes, source = native
+        if source is not None:
+            input_heat = source
+        inflow = outflow = heat_out = 0.0
+        for patch, (mass, magnitude, temperature_flux) in fluxes.items():
+            inflow += max((magnitude - mass) / 2, 0)
+            outflow += max((magnitude + mass) / 2, 0)
+            sensible = (temperature_flux - mass * reference) * cp
+            heat_out += sensible
+            if patch in selected:
+                patch_values[f"{patch} outward mass flow (kg/s)"] = mass
+                patch_values[f"{patch} outward sensible heat (W)"] = sensible
+        outlet = selected[1]
+        mass, magnitude, _ = fluxes[outlet]
+        patch_values[f"{outlet} backflow (kg/s)"] = max((magnitude - mass) / 2, 0)
     values = {
         "Mass inflow (kg/s)": inflow,
         "Mass outflow (kg/s)": outflow,
@@ -466,13 +638,27 @@ def _thermal_budget(blocks, spec, previous, time):
         "Added heat (W)": input_heat,
         "Net outward sensible heat (W)": heat_out,
         "Sensible heat inventory (J)": inventory,
+        **patch_values,
     }
     if inflow > 0 and outflow > 0:
-        values["Bulk temperature rise (K)"] = outlet_t / outflow - inlet_t / inflow
+        values["Relative mass imbalance (%)"] = (outflow - inflow) * 100 / max(inflow, outflow)
+    if bulk_rise is not None:
+        values["Bulk temperature rise (K)"] = bulk_rise
+    wall_power = sum(wall_heat.values()) if wall_heat else 0
+    if wall_heat:
+        values["Wall heat input (W)"] = wall_power
+    has_source_power = not spec.get("needsNativeHeating") or (native and native[1] is not None)
+    if not has_source_power:
+        values.pop("Added heat (W)")
     if previous is not None and time > previous[0]:
         storage = (inventory - previous[1]) / (time - previous[0])
         values["Sensible heat storage rate (W)"] = storage
-        values["Sensible heat balance residual (W)"] = input_heat - heat_out - storage
+        if has_source_power and (not spec.get("heatedWalls") or wall_heat):
+            residual = input_heat + wall_power - heat_out - storage
+            values["Sensible heat balance residual (W)"] = residual
+            heat_scale = max(abs(input_heat), abs(wall_power), abs(heat_out), abs(storage))
+            if heat_scale:
+                values["Relative sensible heat residual (%)"] = 100 * residual / heat_scale
     return values, (time, inventory)
 
 
@@ -499,6 +685,9 @@ def sample_case(case: Path, request: dict) -> dict:
     }
     rows = []
     thermal = request.get("thermalBalance") if region == "default" and shards == [case] else None
+    reports, heat = _read_reports(case, sorted(available)) if thermal else ({}, {})
+    native_samples = 0
+    wall_heat = _wall_heat_report(case) if thermal else {}
     previous = None
     for time, time_id in reversed(written_times(shards[0])[:200]):
         fields = {
@@ -537,7 +726,21 @@ def sample_case(case: Path, request: dict) -> dict:
             blocks = read_case_blocks(
                 case, shards, time, selection, ("U", "T"), read_only=True, double_precision=True
             )
-            budget, previous = _thermal_budget(blocks, thermal, previous, time)
+            native = (
+                (
+                    {
+                        name: tuple(metric[time] for metric in group)
+                        for name, group in reports.items()
+                    },
+                    heat.get(time),
+                )
+                if reports and all(time in metric for group in reports.values() for metric in group)
+                else None
+            )
+            native_samples += native is not None
+            budget, previous = _thermal_budget(
+                blocks, thermal, previous, time, native, (inlet, outlet), wall_heat.get(time)
+            )
             result.update(budget)
         if result:
             rows.append({"time": time, "values": result})
@@ -564,7 +767,7 @@ def sample_case(case: Path, request: dict) -> dict:
             pending.replace(csv_path)
         finally:
             pending.unlink(missing_ok=True)
-    return {"series": rows, "csv": str(csv_path)}
+    return {"series": rows, "csv": str(csv_path), "solverFluxSamples": native_samples}
 
 
 def prepare_festim(case: Path, request: dict) -> dict:
@@ -590,9 +793,24 @@ def prepare_festim(case: Path, request: dict) -> dict:
         {12},
     ):
         raise ValueError("FESTIM needs an all-hexahedral or all-tetrahedral single-region mesh.")
+    provenance = {}
+    if isinstance(request.get("producer"), dict):
+        digest = hashlib.sha256()
+        for name in ("points", "faces", "owner", "neighbour", "boundary"):
+            file = case / "constant/polyMesh" / name
+            if not file.is_file():
+                file = file.with_suffix(".gz")
+            try:
+                with file.open("rb") as stream:
+                    digest.update(name.encode())
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+            except OSError:
+                break
+        else:
+            provenance["producer"] = {**request["producer"], "meshSha256": digest.hexdigest()}
     for marker in case.glob("*.foam"):
         if marker.is_file() and not marker.is_symlink():
-            return {"foamFile": str(marker)}
+            return {"foamFile": str(marker), **provenance}
     directory = Path(request["fieldOutputDirectory"])
     directory.mkdir(exist_ok=True)
     if not _owned_directory(directory):
@@ -603,4 +821,4 @@ def prepare_festim(case: Path, request: dict) -> dict:
             (overlay / entry.name).symlink_to(entry, target_is_directory=True)
     marker = overlay / "source.foam"
     marker.touch()
-    return {"foamFile": str(marker)}
+    return {"foamFile": str(marker), **provenance}

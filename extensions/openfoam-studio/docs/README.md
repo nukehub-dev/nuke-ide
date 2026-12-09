@@ -1,6 +1,6 @@
 # OpenFOAM Studio
 
-OpenFOAM Studio manages guided foamForNuclear reactor and fuel cases, structured laminar OpenFOAM cases, and external case output. The workbench stores a structured NukeIDE project and generates the solver files behind Build and Run.
+OpenFOAM Studio manages guided foamForNuclear reactor and fuel cases, structured OpenFOAM flow and heat-transfer cases, and external case output. The workbench stores a structured NukeIDE project and generates the solver files behind Build and Run.
 
 ## Current state
 
@@ -19,9 +19,11 @@ The extension ships:
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
 - a header **Ask AI about this case** menu with read-only case, environment, and run inspection plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
 - a saved-field picker for FFTF and OFFBEAT with region and time selection;
-- serial laminar and heated flow cases with checked block and named Gmsh meshes;
+- laminar and heated flow cases with checked block and named Gmsh meshes and local MPI;
 - OpenMC spatial heating, mass and sensible heat histories, and continuation from saved custom run times;
-- per-project Python and OpenFOAM runtime settings;
+- conjugate heat transfer across a shared fluid–solid interface with regional fields and heat balance;
+- per-project Python, OpenFOAM, and remote runtime settings;
+- custom runs through SSH or Slurm with saved attempts and selective checkpoint downloads;
 - external results with scalar and vector fields, patch history, CSV and a FESTIM snapshot handoff;
 - artifact buttons that open XDMF/VTKHDF/VTX fields in the native field viewer.
 
@@ -33,7 +35,7 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
 - SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported path is a local source install.
-- Authored custom cases use either the icoFoam or the constant-property buoyantPimpleFoam profile. Spatial OpenMC heating requires a rectangular block.
+- Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or a rectangular `chtMultiRegionFoam` fluid–solid channel. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
 - Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.
 

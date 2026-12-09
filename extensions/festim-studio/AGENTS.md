@@ -100,7 +100,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   or mismatched meshes fall back to uniform without interpolation. NukeAI exposes preview/apply (apply never MCP).
   See `docs/user/openmc-handoff.md`.
 - CFD handoff (`nuke.festim.importCfdFields`, `tabs/cfd-handoff-dialog.tsx`): Mesh → **From CFD**, the palette, and Nuke Tools open a
-  one-shot OpenFOAM import. OpenFOAM Studio can prefill the case marker and time; preview is read-only and apply writes `<stem>.cfd-mesh.xdmf`/`.cfd-facets.xdmf`/`.cfd-fields.h5` plus the
+  one-shot OpenFOAM import. OpenFOAM Studio can prefill the case marker, time, and optional saved-attempt provenance; preview is read-only and apply writes `<stem>.cfd-mesh.xdmf`/`.cfd-facets.xdmf`/`.cfd-fields.h5` plus the
   state (XDMF mesh, volume 1 + patch surfaces, U/T/source checkpoints, material `D_eff` override, `cfd` provenance). Codegen emits
   `F.Material(D=cfd_D_eff)` and omits that material's `D_0`/`E_D`. Same-mesh only; re-import reuses the mesh id and Remove import
   keeps the files; validation is `cfd.*` + `materials.cfd-diffusivity-reference`. See `docs/dev/state-model.md`.

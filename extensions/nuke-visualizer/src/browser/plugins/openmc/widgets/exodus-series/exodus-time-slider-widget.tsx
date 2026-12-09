@@ -68,9 +68,7 @@ import {
     ExodusSeriesPayload,
     formatStepLabel,
     hasColorByArray,
-    nextStepIndex,
     parseExodusSeries,
-    previousStepIndex,
     stepAt,
     stepPositions,
     stepValueRange,
@@ -87,6 +85,7 @@ import {
     requireAnimationExportSupport,
     selectAnimationMimeType
 } from './animation-export';
+import { TimeStepControls } from '../../../../viewer-core/time-step-controls';
 import { readVtkText } from '../native-vtk/native-vtk-data';
 import { detectMissingDependencies } from '../dependency-hints';
 import '../output-viewer.css';
@@ -931,76 +930,15 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         if (!series) {
             return undefined;
         }
-        const exporting = this.exportPhase === 'recording';
-        const steppingDisabled = this.isLoading || exporting;
-        const atFirst = this.stepIndex <= 0;
-        const atLast = this.stepIndex >= series.nSteps - 1;
         return (
-            <div className="openmc-output-viewer-header openmc-output-viewer-step-row">
-                <Tooltip content="First step" position="bottom">
-                    <button
-                        className="theia-button secondary openmc-output-viewer-step-button"
-                        aria-label="First step"
-                        onClick={() => this.setStepIndex(0)}
-                        disabled={steppingDisabled || atFirst}
-                    >
-                        <i className={codicon('arrow-left')}></i>
-                    </button>
-                </Tooltip>
-                <Tooltip content="Previous step" position="bottom">
-                    <button
-                        className="theia-button secondary openmc-output-viewer-step-button"
-                        aria-label="Previous step"
-                        onClick={() => this.setStepIndex(previousStepIndex(this.stepIndex, series.nSteps))}
-                        disabled={steppingDisabled || atFirst}
-                    >
-                        <i className={codicon('chevron-left')}></i>
-                    </button>
-                </Tooltip>
-                <input
-                    type="range"
-                    min={0}
-                    max={series.nSteps - 1}
-                    step={1}
-                    value={this.stepIndex}
-                    onChange={(e) => this.setStepIndex(Number(e.target.value))}
-                    disabled={steppingDisabled}
-                    aria-label="Time step"
-                />
-                <Tooltip content="Next step" position="bottom">
-                    <button
-                        className="theia-button secondary openmc-output-viewer-step-button"
-                        aria-label="Next step"
-                        onClick={() => this.setStepIndex(nextStepIndex(this.stepIndex, series.nSteps))}
-                        disabled={steppingDisabled || atLast}
-                    >
-                        <i className={codicon('chevron-right')}></i>
-                    </button>
-                </Tooltip>
-                <Tooltip content="Last step" position="bottom">
-                    <button
-                        className="theia-button secondary openmc-output-viewer-step-button"
-                        aria-label="Last step"
-                        onClick={() => this.setStepIndex(series.nSteps - 1)}
-                        disabled={steppingDisabled || atLast}
-                    >
-                        <i className={codicon('arrow-right')}></i>
-                    </button>
-                </Tooltip>
-                <Tooltip content="Time step (client-side index over the extracted series)" position="bottom">
-                    <span className="openmc-output-viewer-step-label">{formatStepLabel(series, this.stepIndex)}</span>
-                </Tooltip>
-                <Tooltip content="Fit the view to the current step" position="bottom">
-                    <button
-                        className="theia-button secondary openmc-output-viewer-step-button"
-                        aria-label="Fit view"
-                        onClick={() => this.fitView()}
-                        disabled={steppingDisabled}
-                    >
-                        <i className={codicon('screen-full')}></i>
-                    </button>
-                </Tooltip>
-            </div>
+            <TimeStepControls
+                count={series.nSteps}
+                index={this.stepIndex}
+                label={formatStepLabel(series, this.stepIndex)}
+                disabled={this.isLoading || this.exportPhase === 'recording'}
+                onChange={(index) => this.setStepIndex(index)}
+                onFit={() => this.fitView()}
+            />
         );
     }
 

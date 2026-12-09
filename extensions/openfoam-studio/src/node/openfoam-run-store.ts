@@ -29,9 +29,15 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { FfnFinding, ListSavedFfnRunsResult, RunFfnCaseResult, SavedFfnRun } from '../common/openfoam-studio-protocol';
+import type {
+    FfnFinding,
+    ListSavedFfnRunsResult,
+    OpenFOAMRemoteTarget,
+    RunFfnCaseResult,
+    SavedFfnRun
+} from '../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
-import type { OpenFOAMProjectState, OpenFOAMRestartPoint } from '../common/openfoam-custom-state';
+import type { CustomSolver, OpenFOAMProjectState, OpenFOAMRestartPoint } from '../common/openfoam-custom-state';
 import { isCustomProject } from '../common/openfoam-custom-state';
 import { OPENFOAM_PROJECT_SUFFIX, OPENFOAM_STATE_SCHEMA_VERSION } from '../common/openfoam-state-schema';
 import type { FfnSweepRunLink } from '../common/openfoam-sweep';
@@ -41,6 +47,9 @@ interface RunRecord {
     ownerPid: number;
     startedAt: string;
     templateId?: string;
+    solver?: CustomSolver;
+    remote?: OpenFOAMRemoteTarget;
+    fieldsDownloaded?: boolean;
     finishedAt?: string;
     status: SavedFfnRun['status'];
     result?: RunFfnCaseResult;
@@ -108,7 +117,7 @@ export function ensureOwnedDirectory(directory: string): void {
     }
 }
 
-export function prepareSavedRun(projectFile: string, processes?: number): PendingFfnRun {
+export function prepareSavedRun(projectFile: string, processes?: number, remote?: OpenFOAMRemoteTarget): PendingFfnRun {
     const state = savedProjectState(projectFile);
     if (isCustomProject(state)) {
         if (state.kind === 'external') {
@@ -117,7 +126,10 @@ export function prepareSavedRun(projectFile: string, processes?: number): Pendin
         if (state.mesh?.kind === 'gmsh' && state.mesh.file) {
             state.mesh.file = path.resolve(path.dirname(resolveProjectFile(projectFile)), state.mesh.file);
         }
-        return prepareRunSnapshot(runsDirectory(projectFile), randomUUID(), state);
+        return prepareRunSnapshot(runsDirectory(projectFile), randomUUID(), state, undefined, undefined, remote);
+    }
+    if (remote) {
+        throw new Error('Choose an authored custom case for remote execution.');
     }
     if (typeof processes === 'number' && Number.isInteger(processes) && processes > 0 && state.run) {
         state.run.processes = processes;
@@ -159,7 +171,8 @@ export function prepareRunSnapshot(
     id: string,
     state: OpenFOAMProjectState,
     sweep?: FfnSweepRunLink,
-    restart?: { point: OpenFOAMRestartPoint; caseDirectory: string }
+    restart?: { point: OpenFOAMRestartPoint; caseDirectory: string },
+    remote?: OpenFOAMRemoteTarget
 ): PendingFfnRun {
     state.artifacts = { caseDirectory: 'case' };
     ensureOwnedDirectory(root);
@@ -172,14 +185,16 @@ export function prepareRunSnapshot(
         status: 'running',
         templateId: isCustomProject(state) ? state.kind : state.templateId,
         sweep,
-        restart: restart?.point
+        restart: restart?.point,
+        solver: isCustomProject(state) && state.kind === 'custom' ? state.solver : undefined,
+        remote
     } as const;
     const staging = fs.mkdtempSync(path.join(root, '.attempt-'));
     try {
         if (restart) {
             const destination = path.join(staging, 'case');
             fs.mkdirSync(destination);
-            for (const name of ['0', 'constant', 'system', restart.point.timeId]) {
+            const copyDirectory = (name: string) => {
                 const folder = path.join(restart.caseDirectory, name);
                 if (!fs.lstatSync(folder).isDirectory()) {
                     throw new Error(`The original case directory ${name} is unavailable.`);
@@ -194,6 +209,34 @@ export function prepareRunSnapshot(
                         return true;
                     }
                 });
+            };
+            for (const name of ['0', 'constant', 'system']) {
+                copyDirectory(name);
+            }
+            const time = restart.point.timeId;
+            if (fs.existsSync(path.join(restart.caseDirectory, time))) {
+                copyDirectory(time);
+            } else if (
+                isCustomProject(state) &&
+                state.kind === 'custom' &&
+                state.processes &&
+                Number.isInteger(state.processes) &&
+                state.processes > 1 &&
+                state.processes <= 64
+            ) {
+                for (let rank = 0; rank < state.processes; rank++) {
+                    const processor = `processor${rank}`;
+                    if (!fs.lstatSync(path.join(restart.caseDirectory, processor)).isDirectory()) {
+                        throw new Error(`The original ${processor} directory is unavailable.`);
+                    }
+                    fs.mkdirSync(path.join(destination, processor));
+                    const initial = path.join(restart.caseDirectory, processor, '0');
+                    for (const name of ['constant', time, ...(fs.existsSync(initial) ? ['0'] : [])]) {
+                        copyDirectory(path.join(processor, name));
+                    }
+                }
+            } else {
+                throw new Error('The selected written time is unavailable.');
             }
         }
         if (isCustomProject(state) && state.kind === 'custom' && state.mesh?.kind === 'gmsh' && state.mesh.file) {
@@ -221,18 +264,44 @@ export function prepareRunSnapshot(
     return {
         directory,
         snapshotFile,
-        logName: isCustomProject(state)
-            ? state.kind === 'custom' && state.solver === 'buoyantPimpleFoam'
-                ? 'log.buoyantPimpleFoam'
-                : 'log.icoFoam'
-            : state.solver === 'OFFBEAT'
-              ? 'log.offbeat'
-              : 'log.GeN-Foam',
+        logName: isCustomProject(state) ? customLogName(record.solver) : state.solver === 'OFFBEAT' ? 'log.offbeat' : 'log.GeN-Foam',
         record
     };
 }
 
-export function finishSavedRun(run: PendingFfnRun, result: RunFfnCaseResult, cancelled = false): RunFfnCaseResult {
+function customLogName(solver: unknown): string {
+    return solver === 'buoyantPimpleFoam' || solver === 'chtMultiRegionFoam' ? `log.${solver}` : 'log.icoFoam';
+}
+
+export function readRemoteAttempt(projectFile: string, runId: string | undefined, target: OpenFOAMRemoteTarget): PendingFfnRun {
+    if (typeof runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) {
+        throw new Error('Select a saved remote attempt.');
+    }
+    const root = runsDirectory(projectFile);
+    const directory = path.join(root, runId);
+    const snapshotFile = path.join(directory, 'input.json');
+    const file = recordFile(directory);
+    if (
+        !fs.lstatSync(root).isDirectory() ||
+        !fs.lstatSync(directory).isDirectory() ||
+        !fs.lstatSync(snapshotFile).isFile() ||
+        !fs.lstatSync(file).isFile()
+    ) {
+        throw new Error('The remote run record is unavailable.');
+    }
+    const record = JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord;
+    if (record.version !== 1 || record.remote?.host !== target.host || record.remote?.mode !== target.mode) {
+        throw new Error('Configure the SSH host and mode used by this attempt before reconnecting.');
+    }
+    return { directory, snapshotFile, logName: customLogName(record.solver), record };
+}
+
+export function finishSavedRun(
+    run: PendingFfnRun,
+    result: RunFfnCaseResult,
+    cancelled = false,
+    fieldsDownloaded?: boolean
+): RunFfnCaseResult {
     const owned = (file: string) => existingOwnedPath(run.directory, file);
     const artifactPaths = result.artifacts.map(owned).filter((file): file is string => file !== undefined);
     const logFile = (result.logFile && owned(result.logFile)) || owned(path.join('case', run.logName));
@@ -246,7 +315,8 @@ export function finishSavedRun(run: PendingFfnRun, result: RunFfnCaseResult, can
     };
     const record: RunRecord = {
         ...run.record,
-        finishedAt: new Date().toISOString(),
+        finishedAt: run.record.finishedAt ?? new Date().toISOString(),
+        fieldsDownloaded: fieldsDownloaded ?? run.record.fieldsDownloaded,
         status: cancelled ? 'cancelled' : result.success ? 'succeeded' : 'failed',
         result: storedResult
     };
@@ -320,15 +390,18 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                         .map((file) => (path.isAbsolute(file) ? undefined : existingOwnedPath(directory, file)))
                         .filter((file): file is string => file !== undefined);
                 }
-                const status = record.status === 'running' && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
+                const status =
+                    record.status === 'running' && !record.remote && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
                 runs.push({
                     id: entry.name,
                     templateId: typeof record.templateId === 'string' ? record.templateId : undefined,
                     snapshotFile,
-                    caseDirectory: existingOwnedPath(directory, 'case'),
+                    caseDirectory: !record.remote || record.fieldsDownloaded ? existingOwnedPath(directory, 'case') : undefined,
                     startedAt: record.startedAt,
                     finishedAt: record.finishedAt,
                     status,
+                    solver: record.solver,
+                    remote: record.remote,
                     sweep: record.sweep,
                     restart: record.restart,
                     result

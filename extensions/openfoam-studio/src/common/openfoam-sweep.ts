@@ -36,7 +36,9 @@ export const OPENFOAM_SWEEP_PARAMETERS = {
     fuelFraction: { templateId: 'slab-1d-1g', label: 'Fuel fraction', unit: '', minimum: 0, maximum: 1 },
     endTime: { templateId: 'slab-1d-1g', label: 'End time', unit: 's', minimum: Number.MIN_VALUE, maximum: Number.MAX_VALUE },
     inletTemperature: { templateId: '2d-fftf', label: 'Coolant inlet temperature', unit: 'K', minimum: 250, maximum: 1200 },
-    massFlowRate: { templateId: '2d-fftf', label: 'Primary mass flow', unit: 'kg/s', minimum: 1, maximum: 1e6 }
+    massFlowRate: { templateId: '2d-fftf', label: 'Primary mass flow', unit: 'kg/s', minimum: 1, maximum: 1e6 },
+    meshRefinement: { templateId: 'custom', label: 'Mesh refinement factor', unit: '', minimum: 1, maximum: 8 },
+    timeStep: { templateId: 'custom', label: 'Time step', unit: 's', minimum: Number.MIN_VALUE, maximum: Number.MAX_VALUE }
 } as const;
 
 export type OpenFOAMSweepParameter = keyof typeof OPENFOAM_SWEEP_PARAMETERS;
@@ -74,6 +76,7 @@ export interface FfnSweepAttempt {
     status: SavedFfnRun['status'];
     keff?: number;
     power?: number;
+    cfdMetrics?: import('./openfoam-studio-protocol').FfnCfdMetrics;
     error?: string;
 }
 
@@ -137,6 +140,9 @@ export function sweepValueFindings(parameter: OpenFOAMSweepParameter, values: re
     if (values.some((value) => value < minimum || value > maximum)) {
         const range = minimum === Number.MIN_VALUE ? 'positive' : 'between ' + minimum + ' and ' + maximum;
         return [finding('out-of-range', label + ' must be ' + range + '.')];
+    }
+    if (parameter === 'meshRefinement' && values.some((value) => !Number.isInteger(value))) {
+        return [finding('invalid-refinement', 'Enter whole-number mesh refinement factors.')];
     }
     if (new Set(values).size !== values.length) {
         return [finding('duplicate', 'Sweep values must be unique.')];

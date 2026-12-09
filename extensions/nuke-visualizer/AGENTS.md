@@ -95,7 +95,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `commands/export.py` + `lib/export.py` (CSV/VTK/glTF). Register both in `base/plugin.py`.
 - Shared time series: `base.exodus-series` (`lib/exodus_series.py`) and `base.xdmf-series` (`lib/xdmf.py`) emit
   `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
-  both. Never fork a second time slider; see `docs/dev/output-viewers.md`.
+  both. Share `TimeStepControls` with `NativeFieldSeriesWidget`, which loads region and quantity frames on demand
+  through a provider and retains native display state. See `docs/dev/output-viewers.md`.
 - XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):
   `XdmfError`, reader probes, hash caching; multi-grid XDMF falls back to manual XML + `h5py`; VTKHDF Lagrange ids
   normalize and subdomains merge; species names stay verbatim; the contribution colour-bys the first array and opens

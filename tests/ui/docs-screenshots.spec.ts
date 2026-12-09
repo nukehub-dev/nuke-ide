@@ -900,6 +900,28 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     expect(severeErrors(errors)).toEqual([]);
 });
 
+test('OpenFOAM Studio solid cover setup', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED || !wantsCapture('openfoam-solid-cover'), 'capture the solid cover setup');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await runCommand(page, 'Open OpenFOAM Studio');
+    await page.setViewportSize({ width: 920, height: 1500 });
+    const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+    await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+    const picker = dashboard.locator('.openfoam-new-project-dialog');
+    await picker.getByLabel('Project name', { exact: true }).fill('Fluid-Solid-Channel');
+    await picker.getByRole('button', { name: 'Create Project' }).click();
+    await dashboard.getByRole('combobox', { name: 'Custom solver' }).click();
+    await page.getByRole('option', { name: /Conjugate fluid–solid heat transfer/ }).click();
+    await dashboard.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
+    const cover = dashboard.locator('.openfoam-section').filter({ has: page.locator('.nuke-section-title', { hasText: 'Solid cover' }) });
+    await expect(cover.getByLabel('Exterior solid temperature (K)')).toHaveValue('330');
+    await page.mouse.click(10, 10);
+    await capture(page, 'openfoam-solid-cover', cover);
+    expect(severeErrors(errors)).toEqual([]);
+});
+
 test('OpenFOAM Studio dashboard', async ({ page }) => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
     test.setTimeout(600_000);
@@ -1107,6 +1129,7 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
             .filter({ has: page.getByRole('heading', { name: 'Saved run fields', exact: true }) });
         await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.1 s');
         await expect(fields.getByRole('button', { name: 'Open in viewer', exact: true })).toBeEnabled();
+        await expect(fields.getByRole('button', { name: 'Open run in Visualizer', exact: true })).toBeEnabled();
         await page.setViewportSize({ width: 1440, height: 1100 });
         await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
         await page.mouse.move(10, 10);

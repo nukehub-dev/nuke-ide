@@ -492,14 +492,111 @@ def export_run_field(request: dict[str, Any]) -> dict[str, Any]:
             if template == "external"
             else _read_grid(case, shards, region, time, field)
         )
-        with tempfile.TemporaryDirectory(prefix=".field-", dir=directory) as staging:
-            temporary = Path(staging) / artifact.name
-            grid.save(temporary, binary=False)
-            if temporary.stat().st_size > _MAX_VTK_BYTES:
-                raise ValueError("The field export exceeds the native viewer's 256 MiB limit.")
-            if fingerprint != _fingerprint(case, sources):
-                raise ValueError("The saved field changed during export. Try opening it again.")
-            temporary.replace(artifact)
+        _write_volume(grid, artifact, case, sources, fingerprint)
         return {"success": True, "artifact": str(artifact), "findings": []}
     except Exception as error:
         return _failure(error, "openfoam.field-export-failed")
+
+
+def _write_volume(grid, artifact: Path, case: Path, sources: list[Path], fingerprint: str):
+    with tempfile.TemporaryDirectory(prefix=".field-", dir=artifact.parent) as staging:
+        temporary = Path(staging) / artifact.name
+        grid.save(temporary, binary=False)
+        if temporary.stat().st_size > _MAX_VTK_BYTES:
+            raise ValueError("The field export exceeds the native viewer's 256 MiB limit.")
+        if fingerprint != _fingerprint(case, sources):
+            raise ValueError("The saved field changed during export. Try opening it again.")
+        temporary.replace(artifact)
+
+
+def _prune_frames(directory: Path, current: Path) -> None:
+    # Keep the active frame and recently used exports inside a per-attempt budget.
+    entries = []
+    for artifact in directory.glob("frame-*.vtk"):
+        try:
+            info = artifact.lstat()
+        except FileNotFoundError:
+            continue
+        if artifact != current and not artifact.is_symlink() and artifact.is_file():
+            entries.append((info.st_mtime_ns, artifact, info.st_size))
+    total = current.stat().st_size
+    for index, (_, artifact, size) in enumerate(sorted(entries, reverse=True), start=1):
+        if index >= 16 or total + size > 2 * _MAX_VTK_BYTES:
+            artifact.unlink(missing_ok=True)
+        else:
+            total += size
+
+
+def export_run_frame(request: dict[str, Any]) -> dict[str, Any]:
+    """Render one compatible cell quantity across selected regions of a written frame."""
+    try:
+        case = Path(request["caseDirectory"]).resolve(strict=True)
+        template = request["templateId"]
+        if template == "external":
+            raise ValueError("Select an owned saved attempt for run playback.")
+        regions = request.get("regions")
+        time_id = request.get("timeId")
+        name = request.get("name")
+        time = _time(time_id)
+        if (
+            time is None
+            or not isinstance(name, str)
+            or not _SAFE_FIELD.fullmatch(name)
+            or not isinstance(regions, list)
+            or not 1 <= len(regions) <= 32
+            or not all(
+                isinstance(region, str) and _SAFE_FIELD.fullmatch(region) for region in regions
+            )
+            or len(set(regions)) != len(regions)
+        ):
+            raise ValueError("Select a written time, cell field, and up to 32 listed regions.")
+        shards = _shards(case, request.get("processes"))
+        for shard in shards:
+            matching = [folder for value, folder in written_times(shard) if value == time]
+            if matching != [time_id]:
+                raise ValueError(
+                    f"The reader cannot resolve the exact written time {time_id} in every processor."
+                )
+        selected = []
+        sources = []
+        for region in sorted(regions):
+            field = (
+                discover_field(shards[0], region, time_id, name)
+                if template in GENERIC_CASES
+                else field_definition(template, region, name)
+            )
+            if (
+                field is None
+                or field.components != request.get("components")
+                or list(field.dimensions) != request.get("dimensions")
+                or not (inputs := _field_sources(shards, region, time_id, field))
+            ):
+                raise ValueError(f"{name} is unavailable or has changed in {region} at {time_id}.")
+            for shard in shards:
+                mesh = _mesh_sources(shard, region, time)
+                if len(mesh) != len(_MESH_FILES):
+                    raise ValueError(f"The saved mesh is incomplete in {region} at {time_id}.")
+                sources.extend(mesh)
+            sources.extend(inputs)
+            selected.append((region, field))
+        directory = case.parent / "frames"
+        directory.mkdir(exist_ok=True)
+        if not _owned_directory(directory):
+            raise ValueError("The frame cache must be owned by the saved run.")
+        fingerprint = _fingerprint(case, sources)
+        artifact = directory / f"frame-{fingerprint}.vtk"
+        if _valid_cached_volume(artifact):
+            artifact.touch()
+        else:
+            grids = [
+                _read_grid(case, shards, region, time, field, read_only=True)
+                for region, field in selected
+            ]
+            # Keep separate vertices on each side of an interface. The native
+            # surface reader cancels faces only when they share point IDs.
+            grid = grids[0].merge(grids[1:], merge_points=False) if len(grids) > 1 else grids[0]
+            _write_volume(grid, artifact, case, sources, fingerprint)
+        _prune_frames(directory, artifact)
+        return {"success": True, "artifact": str(artifact), "findings": []}
+    except Exception as error:
+        return _failure(error, "openfoam.frame-export-failed")

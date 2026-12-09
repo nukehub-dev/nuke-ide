@@ -50,6 +50,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import traceback
 from datetime import UTC, datetime
@@ -57,9 +58,11 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from ffn_fields import export_run_field, list_run_fields
+from ffn_fields import export_run_field, export_run_frame, list_run_fields
 from ffn_model_metrics import summarize_run_model
 from ffn_stream import JsonLineEmitter, follow_log
+from openfoam_cht import SOLVER as CHT_SOLVER
+from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
     build_preview,
@@ -2449,7 +2452,7 @@ def _run_failure(**fields: Any) -> dict[str, Any]:
 
 
 def _continue_custom_case(case, state, restart):
-    from ffn_fields import _time, discover_field
+    from ffn_fields import _owned_directory, _time, discover_field
     from openfoam_thermal import SOLVER, THERMAL_FIELDS
 
     if not isinstance(restart, dict):
@@ -2459,12 +2462,24 @@ def _continue_custom_case(case, state, restart):
     end = restart.get("endTime")
     if start is None or start <= 0 or not _is_finite_number(end) or end <= start:
         raise ValueError("Choose a written time and a later end time.")
-    fields = THERMAL_FIELDS if state["solver"] == SOLVER else ("U", "p")
-    missing = [name for name in fields if discover_field(case, "default", time_id, name) is None]
+    if state["solver"] == CHT_SOLVER:
+        fields_by_region = {"fluid": THERMAL_FIELDS, "solid": ("p", "T")}
+    else:
+        fields_by_region = {"default": THERMAL_FIELDS if state["solver"] == SOLVER else ("U", "p")}
+    folders = [case]
+    if not _owned_directory(case / time_id):
+        folders = [case / f"processor{rank}" for rank in range(state.get("processes", 1))]
+    missing = [
+        name
+        for region, fields in fields_by_region.items()
+        for name in fields
+        if any(discover_field(folder, region, time_id, name) is None for folder in folders)
+    ]
     if missing:
         raise ValueError("The written time is missing restart fields: " + ", ".join(missing))
     if state["solver"] == SOLVER:
-        shutil.copyfile(case / "0/qDot", case / time_id / "qDot")
+        for folder in folders:
+            shutil.copyfile(folder / "0/qDot", folder / time_id / "qDot")
     control = case / "system/controlDict"
     content = control.read_text(encoding="utf-8")
     duration = end - start
@@ -2483,31 +2498,73 @@ def _continue_custom_case(case, state, restart):
 def _run_custom_project(state, project_file, emit, restart=None):
     case = project_file.parent / "case"
     solver = state.get("solver")
-    if solver not in ("icoFoam", "buoyantPimpleFoam"):
+    if solver not in ("icoFoam", "buoyantPimpleFoam", CHT_SOLVER):
         raise ValueError("Choose a supported custom OpenFOAM solver.")
     log = case / f"log.{solver}"
     stop_follow = None
     try:
+        processes = state.get("processes", 1)
+        if type(processes) is not int or not 1 <= processes <= 64:
+            raise ValueError("Choose an integer process count between 1 and 64.")
         if not shutil.which(solver):
             raise ValueError(f"{solver} is missing from the configured OpenFOAM runtime.")
         if emit:
             emit({"type": "start", "phase": "building"})
+        checks = []
         if restart is None:
-            build_custom_case(state, case, project_file.parent)
+            built = build_custom_case(state, case, project_file.parent)
+            checks = built.get("logs") or [built["log"]]
         else:
             _continue_custom_case(case, state, restart)
+        command = [solver]
+        parallel_logs = []
+        regions = ["-allRegions"] if solver == CHT_SOLVER else []
+        if processes > 1:
+            from openfoam_custom import _command, write_decomposition
+
+            missing = [
+                tool
+                for tool in ("decomposePar", "reconstructPar", "mpirun")
+                if not shutil.which(tool)
+            ]
+            if missing:
+                raise ValueError("Parallel custom runs require " + ", ".join(missing) + ".")
+            write_decomposition(case, solver, processes)
+            start_time = "0" if restart is None else restart["timeId"]
+            if not (case / "processor0").is_dir():
+                parallel_logs.append(
+                    str(_command(case, "decomposePar", "-time", start_time, *regions))
+                )
+                if solver == "buoyantPimpleFoam" and restart is not None:
+                    for rank in range(processes):
+                        folder = case / f"processor{rank}"
+                        (folder / "0").mkdir(exist_ok=True)
+                        shutil.copyfile(folder / start_time / "qDot", folder / "0/qDot")
+            command = ["mpirun", "-np", str(processes), solver, "-parallel"]
         with log.open("wb") as output:
             if emit:
                 emit({"type": "start", "phase": "running"})
                 stop_follow = follow_log(log, emit)
-            subprocess.run([solver], cwd=case, stdout=output, stderr=subprocess.STDOUT, check=True)
+            subprocess.run(command, cwd=case, stdout=output, stderr=subprocess.STDOUT, check=True)
+        if processes > 1:
+            if emit:
+                emit({"type": "start", "phase": "reconstructing"})
+            parallel_logs.append(str(_command(case, "reconstructPar", "-newTimes", *regions)))
+            for rank in range(processes):
+                shutil.rmtree(case / f"processor{rank}")
         result = {
             "success": True,
             "logFile": str(log),
             "logTail": _log_tail(log),
-            "artifacts": [str(log)] + ([str(case / "log.checkMesh")] if restart is None else []),
+            "artifacts": [str(log), *parallel_logs, *checks],
             "findings": [],
         }
+        if solver == "buoyantPimpleFoam":
+            from openfoam_custom import heated_metrics
+
+            metrics = heated_metrics(case, state)
+            if metrics:
+                result["cfdMetrics"] = metrics
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         finding = _finding("error", "openfoam.custom-run-failed", str(error), path=str(case))
         result = _run_failure(findings=[finding], error=str(error), logTail=_log_tail(log))
@@ -4302,10 +4359,46 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return summarize_results(request)
     if operation == "exportRunTemperature":
         return export_run_temperature(request)
+    if operation == "sampleInterface":
+        try:
+            rows = interface_history(Path(request["caseDirectory"]).resolve(strict=True))
+            if not rows:
+                raise ValueError("The attempt has no common written interface heat-flux samples.")
+            return {"success": True, "interfaceSeries": rows, "findings": []}
+        except (ValueError, OSError, KeyError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.interface-sampling", str(error))],
+            }
+    if operation == "remoteJob":
+        from openfoam_remote import RemotePreparationError, cancel, fetch, status, submit
+
+        try:
+            action = request["action"]
+            snapshot = Path(request["projectFile"]).resolve(strict=True)
+            profile = request["remoteProfile"]
+            if action == "fetch":
+                return {
+                    "success": True,
+                    **fetch(snapshot, profile, request.get("timeId")),
+                    "findings": [],
+                }
+            handler = {"submit": submit, "status": status, "cancel": cancel}.get(action)
+            if handler is None:
+                raise ValueError("Choose an available remote operation.")
+            return {"success": True, "job": handler(snapshot, profile), "findings": []}
+        except (ValueError, OSError, KeyError, TypeError, tarfile.TarError) as error:
+            result = {
+                "success": False,
+                "findings": [_finding("error", "openfoam.remote-job", str(error))],
+            }
+            if isinstance(error, RemotePreparationError):
+                result["job"] = {"state": "failed", "times": [], "logTail": ""}
+            return result
     if operation == "previewHeating":
         try:
             return {"success": True, **preview_heating(request), "findings": []}
-        except (ValueError, OSError, RuntimeError, TypeError, KeyError, LookupError) as error:
+        except (ValueError, OSError, RuntimeError, TypeError, LookupError, ImportError) as error:
             return {
                 "success": False,
                 "findings": [_finding("error", "openfoam.heating-preview", str(error))],
@@ -4350,6 +4443,8 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return list_run_fields(request)
     if operation == "exportRunField":
         return export_run_field(request)
+    if operation == "exportRunFrame":
+        return export_run_frame(request)
     if operation == "summarizeRunModel":
         return summarize_run_model(request)
     if operation in ("previewOpenMcNuclearData", "previewOpenMcHandoff"):

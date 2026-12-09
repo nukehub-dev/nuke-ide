@@ -830,6 +830,113 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
             .map((id) => JSON.parse(fs.readFileSync(path.join(attemptsRoot, id, 'run.json'), 'utf8')));
         expect(attempts).toHaveLength(2);
         expect(attempts.find((attempt) => attempt.restart)?.restart).toMatchObject({ timeId: '0.2', endTime: 0.3 });
+        await openTab(page, 'Case');
+        await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(mesh.getByText('Maximum non-orthogonality (°)', { exact: true })).toBeVisible();
+        await expect(mesh.getByRole('button', { name: 'Open mesh quality fields' })).toBeVisible();
+        const sweeps = await openTab(page, 'Sweeps');
+        await sweeps.getByRole('textbox', { name: 'Sweep values' }).fill('1, 2, 3');
+        await sweeps.getByRole('button', { name: 'Plan sweep' }).click();
+        await sweeps.getByRole('button', { name: 'Save sweep' }).click();
+        await sweeps.getByRole('button', { name: 'Run sweep', exact: true }).click();
+        await expect(sweeps).toContainText('3 of 3 variants completed.', { timeout: 90_000 });
+        await expect(sweeps.getByRole('columnheader', { name: 'Peak temperature (K)' })).toBeVisible();
+        await sweeps.getByRole('button', { name: 'Export JSON' }).click();
+        const planRoot = path.join(attemptsRoot, '.sweeps');
+        const [sweepId] = fs.readdirSync(planRoot);
+        const report = path.join(planRoot, sweepId, 'comparison.json');
+        await expect.poll(() => fs.existsSync(report)).toBe(true);
+        const comparison = JSON.parse(fs.readFileSync(report, 'utf8'));
+        expect(comparison.parameter).toBe('meshRefinement');
+        expect(comparison.rows.map((row: { time: number }) => row.time)).toEqual([0.2, 0.2, 0.2]);
+        expect(comparison.rows.every((row: { peakTemperature?: number }) => (row.peakTemperature ?? 0) > 300)).toBe(true);
+        expect(severeErrors(errors)).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('authors a fluid–solid case and reads interface heat after a real solve', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_CHT !== '1', 'requires chtMultiRegionFoam and splitMeshRegions');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'conjugate-'));
+    const name = path.basename(root);
+    const file = path.join(root, name + '.nuke-openfoam');
+    try {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+        await picker.getByLabel('Project name', { exact: true }).fill(name);
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        const setup = section(page, 'Custom case setup');
+        await setup.getByRole('combobox', { name: 'Custom solver' }).click();
+        await page.getByRole('option', { name: /Conjugate fluid–solid heat transfer/ }).click();
+        await setup.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
+        await expect(section(page, 'Solid cover').getByLabel('Exterior solid temperature (K)')).toHaveValue('330');
+        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+        const mesh = section(page, 'Build and check mesh');
+        await expect(mesh).toContainText('splitMeshRegions available', { timeout: 60_000 });
+        await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(mesh.getByRole('button', { name: 'Open solid mesh check log' })).toBeVisible({ timeout: 60_000 });
+        const run = await openTab(page, 'Run');
+        const remote = section(page, 'Remote runs');
+        await remote.getByRole('combobox', { name: 'Remote launcher' }).click();
+        await page.getByRole('option', { name: 'Slurm over SSH' }).click();
+        await remote.getByLabel('SSH host', { exact: true }).fill('openfoam-test-cluster');
+        await remote.getByLabel('Slurm partition', { exact: true }).fill('compute');
+        await remote.getByRole('button', { name: 'Save remote profile' }).click();
+        await expect(remote.getByRole('status')).toContainText('Remote runtime saved');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).state).not.toHaveProperty('remote');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await openTab(page, 'Results');
+        const fields = section(page, 'Saved run fields');
+        await fields.getByRole('combobox', { name: 'Field region' }).click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText('solid', { exact: true }) })
+            .click({ timeout: 15_000 });
+        await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
+        const heat = section(page, 'Fluid–solid interface heat');
+        await heat.getByRole('button', { name: 'Read interface heat history' }).click();
+        await expect(heat.getByRole('row').filter({ has: page.getByRole('cell', { name: '0.1', exact: true }) })).toContainText('28.716');
+        await openTab(page, 'Run');
+        await expect(remote.getByLabel('SSH host', { exact: true })).toHaveValue('openfoam-test-cluster');
+        await openTab(page, 'Results');
+        await fields.getByRole('button', { name: 'Open run in Visualizer', exact: true }).click();
+        const viewer = page.locator('.nuke-native-field-series');
+        const badge = viewer.locator('.nuke-view-badge-text');
+        await expect(badge).toHaveText('0.2 s · T (K) · fluid, solid');
+        await expect(viewer.locator('canvas')).toBeVisible();
+        await viewer.getByRole('checkbox', { name: 'Fixed color range' }).press('Space');
+        const clip = viewer.locator('.viewer-nav-clip-trigger');
+        await clip.click();
+        const clipPopover = viewer.locator('.viewer-nav-clip-popover');
+        const offset = clipPopover.locator('input.viewer-nav-clip-offset');
+        await offset.focus();
+        await offset.press('ArrowRight');
+        await expect(clip).toHaveClass(/active/);
+        await clip.click();
+        await viewer.getByRole('button', { name: 'Previous step' }).click();
+        await expect(badge).toHaveText('0.15 s · T (K) · fluid, solid');
+        await expect(clip).toHaveClass(/active/);
+        await expect(viewer.getByRole('checkbox', { name: 'Fixed color range' })).toBeChecked();
+        await viewer.getByRole('checkbox', { name: 'solid', exact: true }).press('Space');
+        await expect(badge).toHaveText('0.15 s · T (K) · fluid');
+        await viewer.getByRole('combobox', { name: 'Run field' }).click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText('U (m/s)', { exact: true }) })
+            .click({ timeout: 15_000 });
+        await expect(badge).toHaveText('0.15 s · U (m/s) · fluid');
+        await viewer.getByRole('button', { name: 'Play', exact: true }).click();
+        await expect(badge).toHaveText('0.2 s · U (m/s) · fluid');
+        await viewer.getByRole('button', { name: 'Pause', exact: true }).click();
         expect(severeErrors(errors)).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

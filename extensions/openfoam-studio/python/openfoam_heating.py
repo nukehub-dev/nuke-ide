@@ -177,5 +177,29 @@ def preview_heating(request: dict) -> dict:
         request.get("score"),
         request.get("sourceRate"),
     )
-    metrics, _ = map_block_heating(heating, request.get("size"), request.get("cells"))
+    if request.get("meshArtifact"):
+        import tempfile
+
+        import pyvista
+        from openfoam_tetra_heating import map_tetra_heating
+
+        mesh_artifact = Path(request["meshArtifact"])
+        mesh = pyvista.read(mesh_artifact)
+        metrics, heat_density = map_tetra_heating(heating, mesh)
+        heating["target"] = "tetrahedral"
+        mesh.cell_data["OpenMC heating (W/m3)"] = heat_density
+        with tempfile.NamedTemporaryFile(
+            prefix="heating-", suffix=".vtk", dir=mesh_artifact.parent, delete=False
+        ) as output:
+            preview = Path(output.name)
+        try:
+            mesh.save(preview, binary=False)
+            if preview.stat().st_size > 256 * 1024 * 1024:
+                raise ValueError("The heating preview exceeds the native viewer's size limit.")
+        except Exception:
+            preview.unlink(missing_ok=True)
+            raise
+        return {"heating": heating, "heatMapping": metrics, "meshArtifact": str(preview)}
+    else:
+        metrics, _ = map_block_heating(heating, request.get("size"), request.get("cells"))
     return {"heating": heating, "heatMapping": metrics}

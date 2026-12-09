@@ -63,6 +63,7 @@ import {
     FfnResidual,
     FfnRunEvent,
     FfnRunFieldRequest,
+    FfnRunFrameRequest,
     FfnRunFieldResult,
     FfnRunFieldsResult,
     FfnRunTemperatureRequest,
@@ -83,11 +84,24 @@ import {
     SummarizeFfnResultsRequest,
     SummarizeFfnResultsResult
 } from '../common/openfoam-studio-protocol';
-import { isCustomProject } from '../common/openfoam-custom-state';
-import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../common/openfoam-studio-protocol';
+import type {
+    OpenFOAMCaseOperation,
+    OpenFOAMCaseOperationResult,
+    OpenFOAMRemoteRequest,
+    OpenFOAMRemoteResult
+} from '../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
+import { customProjectFindings, isCustomProject, remoteProfileProblem } from '../common/openfoam-custom-state';
+import type { OpenFOAMProjectState } from '../common/openfoam-custom-state';
 import type { OpenFOAMCaseState } from '../common/openfoam-state-schema';
-import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, savedProjectState } from './openfoam-run-store';
+import {
+    finishSavedRun,
+    listSavedRuns,
+    prepareRestartRun,
+    prepareSavedRun,
+    readRemoteAttempt,
+    savedProjectState
+} from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
 import { createSweep, exportSweep, listSweeps, prepareSweepAttempt } from './openfoam-sweep-store';
 import type { CreateFfnSweepRequest, FfnSweepExportRequest, StartFfnSweepVariantRequest } from '../common/openfoam-sweep';
@@ -327,8 +341,20 @@ export function toFfnBuildResult(raw: unknown): BuildFfnCaseResult {
 export function toFfnRunResult(raw: unknown): RunFfnCaseResult {
     const record = isRecord(raw) ? raw : {};
     const toolchain = isRecord(record.toolchain) ? record.toolchain : undefined;
+    const metrics = isRecord(record.cfdMetrics) ? record.cfdMetrics : {};
+    const time = finiteNumber(metrics.time);
     return {
         ...toFfnSummaryResult(record),
+        ...(time === undefined
+            ? {}
+            : {
+                  cfdMetrics: {
+                      time,
+                      pressureDrop: finiteNumber(metrics.pressureDrop),
+                      outletTemperature: finiteNumber(metrics.outletTemperature),
+                      peakTemperature: finiteNumber(metrics.peakTemperature)
+                  }
+              }),
         ...(toolchain === undefined
             ? {}
             : {
@@ -356,6 +382,7 @@ export function toFfnRunEvent(raw: unknown, sequence: number): FfnRunEvent | und
     const residualLabel = residualRecord !== undefined && typeof residualRecord.label === 'string' ? residualRecord.label : undefined;
     const time = finiteNumber(raw.time);
     const dt = finiteNumber(raw.dt);
+    const maxCourant = finiteNumber(raw.maxCourant);
     const keff = finiteNumber(raw.keff);
     const power = finiteNumber(raw.power);
     const line = typeof raw.line === 'string' ? raw.line.slice(0, MAX_STREAM_LOG_CHARS) : undefined;
@@ -366,6 +393,7 @@ export function toFfnRunEvent(raw: unknown, sequence: number): FfnRunEvent | und
         ...(typeof raw.phase === 'string' ? { phase: raw.phase } : {}),
         ...(time === undefined ? {} : { time }),
         ...(dt === undefined ? {} : { dt }),
+        ...(maxCourant === undefined ? {} : { maxCourant }),
         ...(keff === undefined ? {} : { keff }),
         ...(power === undefined ? {} : { power }),
         ...(residualLabel === undefined || residualValue === undefined ? {} : { residual: { label: residualLabel, value: residualValue } }),
@@ -1132,6 +1160,82 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         throw new Error('Choose an OpenFOAM case folder or a .foam marker.');
     }
 
+    async remoteJob(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult> {
+        let run: PendingFfnRun | undefined;
+        try {
+            const script = this.resolveScript();
+            const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+            if (!script || !python) {
+                throw new Error('Select a Python environment for OpenFOAM Studio.');
+            }
+            if (!['submit', 'status', 'cancel', 'fetch'].includes(request.action)) {
+                throw new Error('Choose an available remote action.');
+            }
+            const problem = remoteProfileProblem(request.remoteProfile);
+            if (problem) {
+                throw new Error(problem);
+            }
+            const target = { host: request.remoteProfile.host, mode: request.remoteProfile.mode };
+            if (request.action === 'submit') {
+                const bashrcError = this.bashrcError(request);
+                if (bashrcError) {
+                    throw new Error(bashrcError);
+                }
+                const state = savedProjectState(request.projectFile);
+                if (!isCustomProject(state) || state.kind !== 'custom') {
+                    throw new Error('Save an authored custom case before submitting it.');
+                }
+                const findings = customProjectFindings(state, true);
+                if (findings.length) {
+                    return { success: false, findings };
+                }
+                run = prepareSavedRun(request.projectFile, undefined, target);
+            } else {
+                run = readRemoteAttempt(request.projectFile, request.runId, target);
+            }
+            const result = await this.runRequestFile<OpenFOAMRemoteResult>(
+                python,
+                buildFfnArgs(script, '<request-file>'),
+                {
+                    operation: 'remoteJob',
+                    action: request.action,
+                    projectFile: run.snapshotFile,
+                    remoteProfile: request.remoteProfile,
+                    timeId: request.timeId
+                },
+                os.tmpdir(),
+                'remote-job',
+                request.action === 'submit' ? request.bashrc : undefined
+            );
+            const state = result.job?.state;
+            if (state === 'succeeded' || state === 'failed' || state === 'cancelled') {
+                const latest = readRemoteAttempt(request.projectFile, path.basename(run.directory), target);
+                if (result.downloadedTime || latest.record.status === 'running') {
+                    const stored = finishSavedRun(
+                        latest,
+                        {
+                            success: state === 'succeeded',
+                            logFile: result.logFile,
+                            logTail: result.logTail ?? result.job!.logTail,
+                            artifacts: result.artifacts ?? [],
+                            findings: result.findings
+                        },
+                        state === 'cancelled',
+                        !!result.downloadedTime
+                    );
+                    result.findings = stored.findings;
+                }
+            }
+            return { ...result, runId: path.basename(run.directory) };
+        } catch (error) {
+            return {
+                success: false,
+                runId: run && path.basename(run.directory),
+                findings: [{ severity: 'error', code: 'openfoam.remote-job', message: String(error) }]
+            };
+        }
+    }
+
     async customCase(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult> {
         try {
             if (
@@ -1143,6 +1247,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     'inspectExternal',
                     'casePatches',
                     'sampleCase',
+                    'sampleInterface',
                     'prepareFestim'
                 ].includes(request.operation)
             ) {
@@ -1161,6 +1266,23 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             }
             const payload: Record<string, unknown> = { operation: request.operation };
             if (request.operation === 'previewHeating') {
+                if (request.meshArtifact) {
+                    if (!request.projectFile?.endsWith('.nuke-openfoam')) {
+                        throw new Error('Save and build the Gmsh case before previewing heating.');
+                    }
+                    const file = fs.realpathSync(request.meshArtifact);
+                    const projectFile = fs.realpathSync(request.projectFile);
+                    const previews = projectFile.slice(0, -'.nuke-openfoam'.length) + '.builds';
+                    if (
+                        path.basename(file) !== 'mesh.vtk' ||
+                        path.dirname(path.dirname(file)) !== previews ||
+                        !fs.lstatSync(file).isFile() ||
+                        !fs.lstatSync(previews).isDirectory()
+                    ) {
+                        throw new Error('Select the checked mesh exported by this project.');
+                    }
+                    payload.meshArtifact = file;
+                }
                 Object.assign(payload, {
                     statepoint: request.statepoint,
                     tallyId: request.tallyId,
@@ -1191,13 +1313,41 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     payload.timeId = request.timeId;
                     payload.inlet = request.inlet;
                     payload.outlet = request.outlet;
+                    if (request.operation === 'prepareFestim' && run?.caseDirectory) {
+                        const state = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state as OpenFOAMProjectState;
+                        const heating = isCustomProject(state) && state.kind === 'custom' ? state.heating : undefined;
+                        payload.producer = {
+                            project: path.basename(projectFile),
+                            runId: run.id,
+                            timeId: request.timeId,
+                            ...(heating
+                                ? {
+                                      heating: {
+                                          statepoint: path.basename(heating.statepoint),
+                                          tallyId: heating.tallyId,
+                                          score: heating.score,
+                                          sourceRate: heating.sourceRate
+                                      }
+                                  }
+                                : {})
+                        };
+                    }
                     if (request.operation === 'sampleCase' && run?.templateId === 'custom') {
-                        const state = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state;
+                        const state = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state as OpenFOAMProjectState;
+                        if (!isCustomProject(state) || state.kind !== 'custom') {
+                            throw new Error('The saved run is missing its custom input snapshot.');
+                        }
                         if (state?.solver === 'buoyantPimpleFoam' && state.thermal) {
                             const watts = state.heating?.watts;
                             payload.thermalBalance = {
                                 ...state.thermal,
-                                mappedPower: Array.isArray(watts) ? watts.reduce((sum, value) => sum + value, 0) : undefined
+                                heatedWalls:
+                                    Array.isArray(state.patches) && state.patches.some((patch) => patch?.role === 'wall' && patch.thermal),
+                                mappedPower:
+                                    state.heating?.target !== 'tetrahedral' && Array.isArray(watts)
+                                        ? watts.reduce((sum, value) => sum + value, 0)
+                                        : undefined,
+                                needsNativeHeating: state.heating?.target === 'tetrahedral'
                             };
                         }
                     }
@@ -1234,13 +1384,22 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     }
 
     async exportRunField(request: FfnRunFieldRequest): Promise<FfnRunFieldResult> {
+        const { region, timeId, name } = request;
+        return this.exportSavedVtk(request, 'exportRunField', { region, timeId, name });
+    }
+
+    async exportRunFrame(request: FfnRunFrameRequest): Promise<FfnRunFieldResult> {
+        const { regions, timeId, name, components, dimensions } = request;
+        return this.exportSavedVtk(request, 'exportRunFrame', { regions, timeId, name, components, dimensions });
+    }
+
+    private async exportSavedVtk(
+        request: FfnSavedRunRequest,
+        operation: 'exportRunField' | 'exportRunFrame',
+        selection: Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'> | Omit<FfnRunFrameRequest, keyof FfnSavedRunRequest>
+    ): Promise<FfnRunFieldResult> {
         try {
-            const { region, timeId, name } = request;
-            const { result, outputDirectory } = await this.runSavedFieldOperation<FfnRunFieldResult>(request, 'exportRunField', {
-                region,
-                timeId,
-                name
-            });
+            const { result, outputDirectory } = await this.runSavedFieldOperation<FfnRunFieldResult>(request, operation, selection);
             if (!result.success) {
                 return { success: false, findings: toFindings(result.findings) };
             }
@@ -1292,10 +1451,13 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     private async runSavedFieldOperation<T>(
         request: FfnSavedRunRequest,
-        operation: 'listRunFields' | 'exportRunField' | 'summarizeRunModel',
-        selection?: Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'>
+        operation: 'listRunFields' | 'exportRunField' | 'exportRunFrame' | 'summarizeRunModel',
+        selection?: Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'> | Omit<FfnRunFrameRequest, keyof FfnSavedRunRequest>
     ): Promise<{ result: T; outputDirectory: string }> {
         const external = request.runId === 'external';
+        if (external && operation === 'exportRunFrame') {
+            throw new Error('Select an owned saved attempt for run playback.');
+        }
         const run = external ? undefined : (await this.listSavedRuns(request.projectFile)).runs.find((entry) => entry.id === request.runId);
         if (
             !external &&
@@ -1309,7 +1471,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         const caseDirectory = external ? this.externalCaseSource(request.projectFile) : run!.caseDirectory!;
         const outputDirectory = external
             ? fs.realpathSync(request.projectFile).slice(0, -'.nuke-openfoam'.length) + '.fields'
-            : path.join(path.dirname(caseDirectory), 'fields');
+            : path.join(path.dirname(caseDirectory), operation === 'exportRunFrame' ? 'frames' : 'fields');
         const templateId = external ? 'external' : run?.templateId;
         const script = this.resolveScript();
         const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());

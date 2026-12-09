@@ -6,6 +6,8 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 
 - Start on the empty-project landing page with **Browse templates**, **Open project**, or a one-click **Use template** card, then follow the Case tab's dismissible **Quick start guide** through reviewing the environment and reaching the build or run step.
 - Start from a **Blank project**, save an unfinished custom case, and run a configured laminar flow case with a checked block or named Gmsh mesh.
+- Build a conjugate fluid–solid channel, inspect written fields by region, and check heat balance at the interface.
+- Submit authored cases through SSH or Slurm, reconnect to attempts, and download a checkpoint for local viewing or continuation.
 - Open a written OpenFOAM case, plot patch metrics over time, and send a compatible snapshot to FESTIM.
 - On the landing page, select **Use template** for a default-named project or **Browse templates** to choose a name. Use **New project** in the header to open the picker from a project.
 - Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.

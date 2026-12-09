@@ -52,6 +52,8 @@ export interface OpenFOAMRunStreamSnapshot {
     time?: number;
     /** Current time step. */
     dt?: number;
+    /** Highest maximum Courant number observed during the run. */
+    peakCourant?: number;
     /** Latest k-eff. */
     keff?: number;
     /** Latest reported power. */
@@ -87,6 +89,9 @@ function applyEvent(snapshot: OpenFOAMRunStreamSnapshot, event: FfnRunEvent): Op
     }
     if (event.dt !== undefined && Number.isFinite(event.dt)) {
         next.dt = event.dt;
+    }
+    if (event.maxCourant !== undefined && Number.isFinite(event.maxCourant)) {
+        next.peakCourant = Math.max(next.peakCourant ?? 0, event.maxCourant);
     }
     if (event.keff !== undefined && Number.isFinite(event.keff)) {
         next.keff = event.keff;

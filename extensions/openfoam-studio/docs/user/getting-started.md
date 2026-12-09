@@ -90,8 +90,8 @@ Opening a project restores its completed run records in **Results → Saved runs
 
 1. Select **Blank project** on the landing page or in the header’s **New project** picker. Name the project and select **Create Project**.
 2. Select **Save draft** at any point. A saved draft can reopen with incomplete inputs, including before a solver is selected.
-3. In **Case**, choose **Laminar incompressible flow (icoFoam)** or **Turbulent heated flow (buoyantPimpleFoam)**. Choose a rectangular block or **Gmsh / CAD mesh**, then set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
-4. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Run → Run case** builds and streams a new serial attempt.
+3. In **Case**, choose **Laminar incompressible flow (icoFoam)**, **Turbulent heated flow (buoyantPimpleFoam)**, or **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)**. Single-region cases accept a rectangular block or **Gmsh / CAD mesh**. Set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
+4. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Open mesh quality fields** opens the checked mesh with per-cell non-orthogonality, skewness, volume, and volume ratio. **Run → Run case** builds and streams a new attempt and displays the peak Courant number as the solver reports it.
 5. Open **Results → Saved run fields** to inspect the fields at a written time. Move the project with its `.runs` folder to preserve attempts.
 
 For a CAD mesh, choose a first-order Gmsh volume mesh with named physical surfaces, set **Mesh coordinate units**, and select **Read patches**. Assign every nonempty patch. The selected Python environment needs the Gmsh package for 4.x, binary, or millimetre inputs. ASCII Gmsh 2.2 in metres can go directly through `gmshToFoam`. The mesh is copied into each saved attempt.
@@ -100,9 +100,35 @@ For a CAD mesh, choose a first-order Gmsh volume mesh with named physical surfac
 
 ### Add heat to a custom case
 
-The heated solver uses constant density, heat capacity and conductivity with k–ω SST turbulence, zero gravity and adiabatic walls. Set absolute pressures in Pa, temperatures in K and uniform heating in W/m³. Saved output includes velocity, pressure, temperature and turbulent viscosity.
+The heated solver uses constant density, heat capacity and conductivity with k–ω SST turbulence and zero gravity. A wall can be **Adiabatic**, use **Fixed temperature**, or take a signed **Imposed heat flux** in W/m², positive into the fluid. The inlet temperature profile can be constant or ramp linearly to a target, then hold it. Set absolute pressures in Pa, temperatures in K and uniform heating in W/m³. Saved output includes velocity, pressure, temperature and turbulent viscosity.
 
-For spatial heating, open **OpenMC heating** after choosing a rectangular block. Select a fixed-source statepoint with a three-dimensional regular mesh tally, enter its ID, choose `heating` or `heating-local`, and enter the source strength in particles per second. The mesh must cover the entire CFD block in the same coordinate frame. **Preview heating transfer** reports source and mapped watts, cell count, coverage and the largest available relative tally error. Select **Use heating map** and save the project. The project keeps the normalized tally bins so later runs can use the map without opening the statepoint again. [OpenMC tally units and normalization](https://docs.openmc.org/en/stable/usersguide/tallies.html#normalization-of-tally-results)
+For spatial heating, open **OpenMC heating** after choosing a case mesh. Select a fixed-source statepoint with a three-dimensional regular mesh tally, enter its ID, choose `heating` or `heating-local`, and enter the source strength in particles per second. For a rectangular block, the tally mesh must cover the entire CFD block in the same coordinate frame. For a first-order tetrahedral Gmsh mesh, build the case first. The preview integrates overlapping tally bins, shows watts for named cell zones, and reports power outside the CFD mesh separately. **Open mapped heating field** opens the preview in the native viewer. The tetrahedral preview and build use PyVista and SciPy. **Preview heating transfer** reports source and mapped watts, cell count, coverage and the largest available relative tally error. Select **Use heating map** and save the project. The project keeps the normalized tally bins so later runs can use the map without opening the statepoint again. [OpenMC tally units and normalization](https://docs.openmc.org/en/stable/usersguide/tallies.html#normalization-of-tally-results)
+
+### Model heat transfer between a fluid and a solid
+
+Choose **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)** and select **Use fluid–solid channel defaults** to start from a working example. The rectangular channel flows from X minimum to X maximum. A conducting layer above the fluid in the positive Z direction shares a mesh interface with it. In **Solid cover**, set the cover thickness, cells through the layer, material properties, and initial and exterior temperatures. The exterior temperature applies to all exposed solid faces.
+
+Use **Build case** with `blockMesh`, `splitMeshRegions`, and `checkMesh` on the local OpenFOAM path. Open the two mesh check logs separately or view the fluid mesh quality fields. After solving, choose **Results → Saved run fields → Open run in Visualizer** to inspect fluid and solid temperature together or toggle either region. **Fluid–solid interface heat → Read interface heat history** shows signed watts entering each region and their sum at common writes. To continue, select the fluid region at a time where both regions wrote their fields.
+
+![OpenFOAM Studio conjugate heat transfer case and solid cover inputs](images/openfoam-solid-cover.png)
+
+### Run with local MPI
+
+Set **MPI processes** in Case to a number greater than one. The selected runtime needs `decomposePar`, `mpirun`, and `reconstructPar`. OpenFOAM Studio reconstructs the saved fields after the solver finishes, so completed snapshots use the same Results and FESTIM handoff as single-process runs. A complete written checkpoint can also be continued from the saved processor folders.
+
+### Run on an SSH host or Slurm cluster
+
+1. Save an authored custom project. In **Run → Remote runs**, choose **SSH** or **Slurm over SSH** and enter a configured SSH alias or `user@host`. Establish the host key and key-based login in your OpenSSH client first. The IDE backend needs the `ssh` executable and access to that configuration.
+2. Enter the absolute **Remote OpenFOAM setup script** path if OpenFOAM is absent from the remote login environment. For Slurm, enter a **Slurm partition** if required and set the **Slurm time limit (minutes)**. **Save remote profile** remembers these settings on this IDE.
+3. Select **Submit remote run**. Studio builds and checks the mesh using the local project runtime. The remote system needs a compatible OpenFOAM solver and its utilities. SSH launches directly on the selected Linux host. Slurm submits with `sbatch` and uses `srun` for parallel work. **MPI processes** sets the task count in either mode.
+4. In **Remote attempt**, select a saved attempt and use **Refresh remote status** or **Follow progress**. Reopening the project restores the attempt list. Polling uses the original host and launcher. **Cancel remote job** stops a queued or running attempt.
+5. After a job stops, choose **Written time to download** and select **Download selected time**. Studio downloads that field snapshot and available reports and logs. For an interrupted parallel job, it reconstructs the selected write on the remote host first. Open **Results** to inspect or continue locally from a complete checkpoint.
+
+Remote working files stay under `~/.cache/nuke-openfoam/` on the selected host. Slurm status uses `squeue` and falls back to `sacct`. The remote setup script is evaluated by Bash. Interrupted parallel recovery uses `flock` and `reconstructPar`.
+
+### Compare a heated case across meshes or time steps
+
+Save a heated rectangular-block case with one inlet and one outlet. In **Sweeps**, use **Mesh refinement factor** with `1, 2, 3` to multiply the cell count on each axis, or choose **Time step** and supply values that divide the write interval. Choose a write interval that divides the end time. Save and run the sweep to compare pressure drop, mass-flux-weighted outlet temperature, and peak cell temperature at the sampled time. Export the comparison as CSV or JSON.
 
 ### Continue a stopped custom run
 
@@ -114,9 +140,9 @@ Choose **Open case folder**, or open a `.foam` marker directly from the Explorer
 
 **Patch time series** is available for custom cases, external cases, and the FFTF coolant region. Choose an inlet and outlet patch and select **Sample written times** for available pressure drop, outward volumetric flow, and temperature rise. Pressure and temperature use face-area averages. **Open CSV** opens the exported samples. Kinematic pressure stays in m²/s².
 
-For a completed heated custom run, sampling adds the full-boundary mass inflow, outflow and imbalance, mass-weighted temperature rise, power input, outward sensible heat, and sensible heat inventory. Once two written times are available, the CSV also includes the storage rate and the residual from subtracting outward sensible heat and storage rate from the input power.
+For a completed heated custom run, sampling adds the full-boundary mass inflow, outflow and imbalance, mass-weighted temperature rise, power input, outward sensible heat, and sensible heat inventory. The sampler uses the solver's face flux reports when present and adds signed mass and sensible heat for the selected patches and outlet backflow. It includes wall heat input when configured. With two written times, the CSV includes the storage rate and the residual from subtracting outward sensible heat and storage rate from total input power.
 
-For an eligible single-region serial tetrahedral or hexahedral snapshot with `U`, `T`, and `nut`, **Send to FESTIM** prefills the selected time in the existing CFD import dialog. Open or create the target FESTIM project first. The FESTIM dialog controls mapping, preview, and Apply, and uses its configured Python environment.
+For an eligible single-region serial tetrahedral or hexahedral snapshot with `U`, `T`, and `nut`, **Send to FESTIM** prefills the selected time in the existing CFD import dialog. Open or create the target FESTIM project first. The FESTIM dialog controls mapping, preview, and Apply, and uses its configured Python environment. A saved attempt carries its ID, exact time folder, mesh checksum, and any OpenMC heating tally into the FESTIM project when applied.
 
 ## Build a case
 
@@ -218,7 +244,7 @@ The **Results** tab summarizes the active case without rerunning it:
 
 Use **Saved runs** to select a previous attempt, recover its summary, open its input or log, or reveal the case folder.
 
-On a completed FFTF or generic PWR run, **Saved run fields** lists the regions, written times, and fields present in that attempt. Choose a **Region**, **Time**, and **Field**, then select **Open in viewer**. The picker starts at the latest available time for the first region and shows each field's units. FFTF times are in seconds and OFFBEAT rod times are in hours. **Refresh fields** rechecks the saved files after a missing or changed field.
+**Saved run fields** lists the regions, written times, and cell fields present in a completed FFTF or generic PWR run or a stopped custom attempt. Choose a **Region**, **Time**, and **Field**, then select **Open in viewer**. The picker starts at the latest available time for the first region and shows each field's units. FFTF times are in seconds and OFFBEAT rod times are in hours. **Refresh fields** rechecks the saved files after a missing or changed field.
 
 | Case                  | Region                      | Cell fields                                             |
 | --------------------- | --------------------------- | ------------------------------------------------------- |
@@ -229,6 +255,14 @@ On a completed FFTF or generic PWR run, **Saved run fields** lists the regions, 
 ![OpenFOAM Studio Results with the saved FFTF field picker](images/openfoam-fields.png)
 
 The picker shows up to the newest 200 written times after initialization. PyVista in the selected Python environment reads serial and decomposed cases. The export preserves the volume cells and selected array in an ASCII VTK file under the saved attempt's `fields/` folder. The native viewer renders the exterior from that volume. Field errors leave the run summary, log, and other field choices available.
+
+### Play saved fields in Nuke Visualizer
+
+Select **Open run in Visualizer** to open the saved attempt and start at its latest written time. The viewer defaults to temperature when available. Use the **Time step** slider or **Play** to move through actual outputs. Region checkboxes control which meshes are shown. Choose **Run field** to change quantities, and use **Viewer Settings** to choose a vector component. The view identifies the rendered time, field, units, and regions. A region with no compatible data at that time is listed as unavailable.
+
+Enable **Fixed color range** to hold the current color scale while stepping. Adjust the endpoints under **Viewer Settings → Range**. Camera and clip settings persist across steps. For the fluid–solid case, enable both regions, choose temperature, and use the clip control in the viewer's bottom bar to cut through the shared interface. See the [Nuke Visualizer guide](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback).
+
+A remote attempt shows the writes downloaded to this workspace. Use **Refresh fields** in Results and reopen the run viewer to include newly downloaded times. Playback reads the saved data in the project's Python environment with PyVista and VTK. The individual **Open in viewer** action is also available for a single field or an external case.
 
 ### Compare model metrics
 

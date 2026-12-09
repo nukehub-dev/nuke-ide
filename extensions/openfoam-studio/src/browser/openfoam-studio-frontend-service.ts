@@ -52,6 +52,7 @@ import type {
     FfnOpenMcPreviewResult,
     FfnProbeRequest,
     FfnRunFieldRequest,
+    FfnRunFrameRequest,
     FfnRunFieldResult,
     FfnRunFieldsResult,
     FfnRunTemperatureRequest,
@@ -91,7 +92,12 @@ function unsupportedCapability(message: string): { severity: 'error'; code: stri
     };
 }
 
-import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../common/openfoam-studio-protocol';
+import type {
+    OpenFOAMCaseOperation,
+    OpenFOAMCaseOperationResult,
+    OpenFOAMRemoteRequest,
+    OpenFOAMRemoteResult
+} from '../common/openfoam-studio-protocol';
 
 @injectable()
 export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
@@ -115,6 +121,15 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
             return request;
         }
         return { ...request, ...(bashrc ? { bashrc } : {}), ...(pythonCommand ? { pythonCommand } : {}) } as T;
+    }
+
+    async remoteJob(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult> {
+        return (
+            (await this.proxy.remoteJob?.((await this.withRuntime(request))!)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Remote jobs require a matching OpenFOAM backend.')]
+            }
+        );
     }
 
     async customCase(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult> {
@@ -219,6 +234,13 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         return (
             this.proxy.exportRunField?.((await this.withRuntime(request))!) ??
             Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export saved fields.')] })
+        );
+    }
+
+    async exportRunFrame(request: FfnRunFrameRequest): Promise<FfnRunFieldResult> {
+        return (
+            this.proxy.exportRunFrame?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export saved run frames.')] })
         );
     }
 

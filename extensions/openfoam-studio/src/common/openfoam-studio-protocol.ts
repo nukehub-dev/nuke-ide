@@ -36,7 +36,7 @@
  * @module openfoam-studio/common
  */
 
-import type { OpenFOAMRestartPoint, OpenMCHeatingMap, Vector3 } from './openfoam-custom-state';
+import type { CustomSolver, OpenFOAMRemoteProfile, OpenFOAMRestartPoint, OpenMCHeatingMap, Vector3 } from './openfoam-custom-state';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
 import { OPENFOAM_STATE_SCHEMA_VERSION } from './openfoam-state-schema';
 import type {
@@ -267,6 +267,8 @@ export interface RunFfnCaseRequest {
 
 /** One durable solver attempt. Paths are resolved by the backend for the active checkout. */
 export interface SavedFfnRun {
+    solver?: CustomSolver;
+    remote?: OpenFOAMRemoteTarget;
     restart?: OpenFOAMRestartPoint;
     id: string;
     templateId?: string;
@@ -338,6 +340,14 @@ export interface FfnRunFieldRequest extends FfnSavedRunRequest {
     name: string;
 }
 
+export interface FfnRunFrameRequest extends FfnSavedRunRequest {
+    regions: string[];
+    timeId: string;
+    name: string;
+    components: FfnRunField['components'];
+    dimensions: FfnRunField['dimensions'];
+}
+
 export interface FfnRunFieldResult {
     success: boolean;
     artifact?: string;
@@ -365,7 +375,15 @@ export interface FfnModelRunMetrics {
 }
 
 /** Result of a solver run. */
+export interface FfnCfdMetrics {
+    time: number;
+    pressureDrop?: number;
+    outletTemperature?: number;
+    peakTemperature?: number;
+}
+
 export interface RunFfnCaseResult {
+    cfdMetrics?: FfnCfdMetrics;
     /** Whether the solver completed and wrote its log. */
     success: boolean;
     toolchain?: { ffnVersion?: string; openfoamVersion?: string };
@@ -391,6 +409,7 @@ export interface RunFfnCaseResult {
 
 /** One bounded event from a streaming solver run. */
 export interface FfnRunEvent {
+    maxCourant?: number;
     /** Event kind. */
     type: 'start' | 'progress' | 'log' | 'done' | 'error';
     /** Monotonic sequence assigned by the Node backend. */
@@ -723,6 +742,7 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
         | 'previewHeating'
         | 'inspectExternal'
         | 'sampleCase'
+        | 'sampleInterface'
         | 'prepareFestim'
         | 'casePatches';
     projectFile?: string;
@@ -732,6 +752,7 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
     inlet?: string;
     outlet?: string;
     statepoint?: string;
+    meshArtifact?: string;
     tallyId?: number;
     score?: OpenMCHeatingMap['score'];
     sourceRate?: number;
@@ -739,9 +760,70 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
     cells?: Vector3;
 }
 
+export interface OpenFOAMSnapshotProducer {
+    project: string;
+    runId: string;
+    timeId: string;
+    meshSha256: string;
+    heating?: { statepoint: string; tallyId: number; score: string; sourceRate: number };
+}
+
+export interface OpenFOAMInterfaceSample {
+    time: number;
+    fluidWatts: number;
+    solidWatts: number;
+    imbalanceWatts: number;
+}
+
+export type OpenFOAMRemoteTarget = Pick<OpenFOAMRemoteProfile, 'host' | 'mode'>;
+
+export type OpenFOAMRemoteState = 'missing' | 'staged' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
+
+export interface OpenFOAMRemoteJob {
+    state: OpenFOAMRemoteState;
+    jobId?: string | null;
+    times: string[];
+    logTail: string;
+}
+
+export interface OpenFOAMRemoteRequest extends FfnProbeRequest {
+    projectFile: string;
+    action: 'submit' | 'status' | 'cancel' | 'fetch';
+    remoteProfile: OpenFOAMRemoteProfile;
+    runId?: string;
+    timeId?: string;
+}
+
+export interface OpenFOAMRemoteResult {
+    success: boolean;
+    findings: FfnFinding[];
+    runId?: string;
+    job?: OpenFOAMRemoteJob;
+    downloadedTime?: string;
+    logFile?: string;
+    logTail?: string;
+    artifacts?: string[];
+}
+
 export interface OpenFOAMCaseOperationResult {
+    interfaceSeries?: OpenFOAMInterfaceSample[];
+    producer?: OpenFOAMSnapshotProducer;
+    quality?: {
+        maxAspectRatio?: number;
+        maxNonOrthogonality?: number;
+        maxSkewness?: number;
+        minCellVolume?: number;
+        maxCellVolume?: number;
+    };
     heating?: OpenMCHeatingMap;
-    heatMapping?: { sourceWatts: number; mappedWatts: number; coverage: number; cells: number };
+    heatMapping?: {
+        sourceWatts: number;
+        mappedWatts: number;
+        unmappedWatts?: number;
+        zoneWatts?: Record<string, number>;
+        coverage: number;
+        cells: number;
+    };
 
     success: boolean;
     findings: FfnFinding[];
@@ -756,16 +838,19 @@ export interface OpenFOAMCaseOperationResult {
     previewWarning?: string;
     csv?: string;
     series?: { time: number; values: Record<string, number> }[];
+    solverFluxSamples?: number;
     foamFile?: string;
 }
 
 export interface OpenFOAMStudioBackendService {
+    remoteJob?(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult>;
     customCase?(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult>;
     /** Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, MPI, and OpenMC. */
     checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus>;
     listSavedRuns?(projectFile: string): Promise<ListSavedFfnRunsResult>;
     exportRunTemperature?(request: FfnRunTemperatureRequest): Promise<FfnRunTemperatureResult>;
     listRunFields?(request: FfnSavedRunRequest): Promise<FfnRunFieldsResult>;
+    exportRunFrame?(request: FfnRunFrameRequest): Promise<FfnRunFieldResult>;
     exportRunField?(request: FfnRunFieldRequest): Promise<FfnRunFieldResult>;
     summarizeRunModel?(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics>;
     createSweep?(request: CreateFfnSweepRequest): Promise<FfnSweepResult>;

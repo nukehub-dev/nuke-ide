@@ -55,6 +55,7 @@ MAX_LOG_LINES_PER_POLL = 40
 MAX_BYTES_PER_POLL = 64 * 1024
 
 _TIME_PATTERN = re.compile(r"^Time\s*=\s*([-+0-9.eE]+)\s*$")
+_COURANT_PATTERN = re.compile(r"\bCourant Number mean:\s*[-+0-9.eE]+\s+max:\s*([-+0-9.eE]+)")
 _DT_PATTERN = re.compile(r"\bdeltaT\s*=\s*([-+0-9.eE]+)")
 _KEFF_PATTERN = re.compile(r"\bkeff_?\s*=\s*([-+0-9.eE]+)")
 _POWER_PATTERN = re.compile(r"(?<![\w.])power\s*=\s*([-+0-9.eE]+)")
@@ -97,7 +98,7 @@ def sanitize_event(event: dict[str, Any]) -> dict[str, Any]:
     phase = _bounded_text(event.get("phase"), 80)
     if phase is not None:
         result["phase"] = phase
-    for key in ("time", "dt", "keff", "power"):
+    for key in ("time", "dt", "keff", "power", "maxCourant"):
         number = _finite(event.get(key))
         if number is not None:
             result[key] = number
@@ -179,6 +180,10 @@ def parse_solver_log_line(line: str) -> dict[str, Any] | None:
     if match:
         value = _float_token(match.group(1))
         return {"type": "progress", "time": value} if value is not None else None
+    match = _COURANT_PATTERN.search(text)
+    if match:
+        value = _float_token(match.group(1))
+        return {"type": "progress", "maxCourant": value} if value is not None else None
     match = _DT_PATTERN.search(text)
     if match:
         value = _float_token(match.group(1))

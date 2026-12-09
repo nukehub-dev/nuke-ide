@@ -57,7 +57,7 @@ import {
     toFindings,
     validateBashrcPath
 } from './openfoam-backend-service';
-import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun } from './openfoam-run-store';
+import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, readRemoteAttempt } from './openfoam-run-store';
 import { prepareSweepAttempt } from './openfoam-sweep-store';
 
 const SCRIPT_PATH = '/tmp/ffn_service.py';
@@ -876,6 +876,58 @@ describe('streaming jobs', () => {
 });
 
 describe('saved solver runs', () => {
+    it('reconnects a remote attempt only on its original target and exposes downloaded checkpoints', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = path.join(root, 'remote.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ state: { kind: 'custom', solver: 'chtMultiRegionFoam' } }));
+        const target = { host: 'cluster-a', mode: 'slurm' } as const;
+        const attempt = prepareSavedRun(project, undefined, target);
+        const id = path.basename(attempt.directory);
+        const directory = path.join(attempt.directory, 'case');
+        fs.mkdirSync(directory);
+        expect(readRemoteAttempt(project, id, target).directory).toBe(attempt.directory);
+        expect(() => readRemoteAttempt(project, id, { ...target, host: 'cluster-b' })).toThrow('SSH host and mode');
+        expect(() => readRemoteAttempt(project, '../case', target)).toThrow('Select a saved remote attempt.');
+        const stopped = { success: false, logTail: 'cancelled', artifacts: [], findings: [] };
+        finishSavedRun(attempt, stopped, true);
+        const [before] = listSavedRuns(project, toFfnRunResult).runs;
+        expect(before).toMatchObject({ id, status: 'cancelled', remote: target, solver: 'chtMultiRegionFoam' });
+        expect(before.caseDirectory).toBeUndefined();
+        finishSavedRun(readRemoteAttempt(project, id, target), stopped, true, true);
+        const [after] = listSavedRuns(project, toFfnRunResult).runs;
+        expect(after).toMatchObject({ caseDirectory: directory, status: 'cancelled', finishedAt: before.finishedAt });
+    });
+
+    it('stages the selected checkpoint from every rank of a stopped parallel case', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-parallel-restart-'));
+        scriptedDirs.push(root);
+        const project = path.join(root, 'transport.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ state: { kind: 'custom', solver: 'buoyantPimpleFoam', processes: 2 } }));
+        const original = prepareSavedRun(project);
+        const source = path.join(original.directory, 'case');
+        for (const folder of [
+            '0',
+            'constant',
+            'system',
+            'processor0/constant',
+            'processor1/constant',
+            'processor0/0.2',
+            'processor1/0.2'
+        ]) {
+            fs.mkdirSync(path.join(source, folder), { recursive: true });
+        }
+        for (const rank of [0, 1]) {
+            fs.writeFileSync(path.join(source, `processor${rank}/0.2/T`), String(rank));
+        }
+        finishSavedRun(original, { success: false, logTail: '', artifacts: [], findings: [] }, true);
+        const [saved] = listSavedRuns(project, toFfnRunResult).runs;
+        const resumed = prepareRestartRun(project, { runId: saved.id, timeId: '0.2', endTime: 1 }, saved);
+        for (const rank of [0, 1]) {
+            expect(fs.readFileSync(path.join(resumed.directory, `case/processor${rank}/0.2/T`), 'utf8')).toBe(String(rank));
+        }
+        expect(fs.existsSync(path.join(source, '0.2'))).toBe(false);
+    });
     it('continues one written time from the original snapshot in a separate attempt', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-restart-'));
         scriptedDirs.push(root);
@@ -963,6 +1015,26 @@ describe('saved fields', () => {
         const result = await service.exportRunField(request);
         expect(result.success).toBe(false);
         expect(result.findings[0].message).toContain('outside the saved run');
+        const frameRequest = {
+            projectFile,
+            runId: path.basename(attempt.directory),
+            regions: ['fluidRegion'],
+            timeId: '1',
+            name: 'T',
+            components: 1 as const,
+            dimensions: [0, 0, 0, 1, 0, 0, 0]
+        };
+        expect(await service.exportRunFrame(frameRequest)).toMatchObject({ success: false });
+        const frames = path.join(attempt.directory, 'frames');
+        fs.mkdirSync(frames);
+        const target = path.join(frames, 'frame.vtk');
+        const report = `console.log(JSON.stringify({ success: true, artifact: ${JSON.stringify(target)}, findings: [] }));`;
+        fs.writeFileSync(script, report);
+        fs.symlinkSync(outside, target);
+        expect(await service.exportRunFrame(frameRequest)).toMatchObject({ success: false });
+        fs.unlinkSync(target);
+        fs.writeFileSync(target, 'owned');
+        expect(await service.exportRunFrame(frameRequest)).toMatchObject({ success: true, artifact: target });
     });
 });
 

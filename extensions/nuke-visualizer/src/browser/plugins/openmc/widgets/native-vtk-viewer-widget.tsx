@@ -2200,6 +2200,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.update();
     }
 
+    protected reloadDataset(): void {
+        if (this.fileUri) {
+            void this.setVtkFile(this.fileUri);
+        }
+    }
+
     /** Load a VTK file from disk through Theia's FileService (no HTTP fetch). */
     async setVtkFile(uri: URI): Promise<void> {
         this.fileUri = uri;
@@ -2243,27 +2249,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             if (token !== this.loadToken) {
                 return;
             }
-            this.model = model;
-            this.classified = classifyNativeVtkArrays([...model.pointArrays, ...model.cellArrays]);
-            const fallback = defaultNativeColorBy(this.classified, model.family);
-            if (parseColorBy(this.colorBy) === undefined || !this.hasArray(this.colorBy)) {
-                this.setColorBy(fallback ?? SOLID_COLOR);
-            }
-            // A new dataset keeps the warp switch but re-defaults the array
-            // (the previous DISP may not exist here); warp stays a no-op
-            // until a 3-component point array is present.
-            const warpFallback = this.warpOptions()[0];
-            if (warpFallback && !this.warpOptions().some((option) => option.value === this.warpArray)) {
-                this.warpArray = warpFallback.value;
-            }
-            this.note = '';
-            this.isLoading = false;
-            this.statusMessage = '';
-            this.buildScene();
-            this.update();
-            // Comparison shared-range input after the dataset lands.
-            this.publishComparisonRange();
-            this.enforceComparisonSharedRange();
+            this.installVtkModel(model);
         } catch (error) {
             if (token !== this.loadToken) {
                 return;
@@ -2273,6 +2259,31 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.messageService.error(`Failed to parse VTK dataset: ${this.error}`);
             this.update();
         }
+    }
+
+    /** Replace rendered data while optionally retaining the same experiment's camera. */
+    protected installVtkModel(model: NativeVtkModel, fit = true): void {
+        this.model = model;
+        this.classified = classifyNativeVtkArrays([...model.pointArrays, ...model.cellArrays]);
+        const fallback = defaultNativeColorBy(this.classified, model.family);
+        if (parseColorBy(this.colorBy) === undefined || !this.hasArray(this.colorBy)) {
+            this.setColorBy(fallback ?? SOLID_COLOR);
+        }
+        // A new dataset keeps the warp switch but re-defaults the array
+        // (the previous DISP may not exist here); warp stays a no-op
+        // until a 3-component point array is present.
+        const warpFallback = this.warpOptions()[0];
+        if (warpFallback && !this.warpOptions().some((option) => option.value === this.warpArray)) {
+            this.warpArray = warpFallback.value;
+        }
+        this.note = '';
+        this.isLoading = false;
+        this.statusMessage = '';
+        this.buildScene(fit);
+        this.update();
+        // Comparison shared-range input after the dataset lands.
+        this.publishComparisonRange();
+        this.enforceComparisonSharedRange();
     }
 
     /** Download a screenshot of the current canvas (one-click PNG by default). */
@@ -2634,7 +2645,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                     <ViewerFileActions
                         disabled={disabled}
                         onScreenshot={() => this.saveScreenshot()}
-                        onReload={() => this.fileUri && this.setVtkFile(this.fileUri)}
+                        onReload={() => this.reloadDataset()}
                         exportMenu={
                             <ViewerExportMenu
                                 disabled={disabled}
@@ -3461,7 +3472,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Rebuild the data group from the current model (new dataset only). */
-    private buildScene(): void {
+    private buildScene(fit = true): void {
         const model = this.model;
         if (!model || !this.scene || !this.camera) {
             return;
@@ -3543,7 +3554,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // rewrite so cones sit on the warped positions.
         this.rewriteWarpPositions();
         this.refreshGlyphs();
-        this.fitView();
+        if (fit) {
+            this.fitView();
+        }
         this.recolor();
         this.rebuildAxesGridLines();
     }
@@ -4206,12 +4219,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.applyShadingVisibility();
     }
 
+    protected clipBounds(): ReturnType<typeof boundingBoxFromPositions> {
+        return boundingBoxFromPositions(this.scenePositions());
+    }
+
     private toThreePlanes(): THREE.Plane[] {
         if (!this.model) {
             return [];
         }
         // Clip follows the rendered scene (warped when warp is active).
-        const bounds = boundingBoxFromPositions(this.scenePositions());
+        const bounds = this.clipBounds();
         if (!bounds) {
             return [];
         }
