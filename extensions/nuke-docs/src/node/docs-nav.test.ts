@@ -2,7 +2,27 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { filterDocsPaths, parseDocsExtensionSet, readDocsExtensionSet } from './docs-nav';
+import { docsRootLabel, filterDocsPaths, orderDocsRoots, parseDocsExtensionSet, readDocsExtensionSet } from './docs-nav';
+
+describe('docs root labels and order', () => {
+    it('uses product names instead of README headings', () => {
+        expect(docsRootLabel('/festim-studio', 'Nuke FESTIM Documentation')).toBe('FESTIM Studio');
+        expect(docsRootLabel('/nuke-ai', 'Nuke AI Documentation')).toBe('NukeAI');
+        expect(docsRootLabel('/nuke-docs', 'Nuke Docs')).toBe('Docs Extension');
+        expect(docsRootLabel('/future-extension', 'Future docs')).toBe('Future docs');
+    });
+
+    it('orders product roots first and keeps unknown roots alphabetical at the end', () => {
+        expect(orderDocsRoots(['/nuke-docs', '/future-b', '/openfoam-studio', '/product', '/nuke-core', '/future-a'])).toEqual([
+            '/product',
+            '/nuke-core',
+            '/openfoam-studio',
+            '/nuke-docs',
+            '/future-a',
+            '/future-b'
+        ]);
+    });
+});
 
 describe('build-aware docs visibility', () => {
     it('parses included extension names from a manifest', () => {

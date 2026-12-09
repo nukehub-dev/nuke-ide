@@ -4,7 +4,7 @@ import * as express from '@theia/core/shared/express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DocsAiService } from './docs-ai-service';
-import { filterDocsPaths, readDocsExtensionSet } from './docs-nav';
+import { docsRootLabel, filterDocsPaths, orderDocsRoots, readDocsExtensionSet } from './docs-nav';
 
 export interface DocsNavItem {
     title: string;
@@ -202,11 +202,14 @@ export class DocsServerContribution implements BackendApplicationContribution {
         const result: DocsNavItem[] = [];
         const skipDirs = new Set(['nuke-core', 'nuke-visualizer', 'openmc-studio', '.vitepress', 'public']);
 
-        for (const [prefix, dir] of Object.entries(rawPaths)) {
+        for (const prefix of orderDocsRoots(Object.keys(rawPaths))) {
+            const dir = rawPaths[prefix];
             if (!fs.existsSync(dir)) continue;
             const name = prefix === '/product' ? 'NukeIDE' : path.basename(dir);
             const rootItem = this.scanDir(dir, prefix, name, prefix === '/product' ? skipDirs : undefined);
-            if (rootItem) result.push(rootItem);
+            if (rootItem) {
+                result.push({ ...rootItem, title: docsRootLabel(prefix, rootItem.title) });
+            }
         }
 
         return result;

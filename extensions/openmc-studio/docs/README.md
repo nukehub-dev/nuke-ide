@@ -45,39 +45,10 @@ Covers architecture, frontend/backend services, widget patterns, RPC protocols, 
 
 ## Documentation Structure
 
-```
-docs/
-├── README.md              # You are here
-├── user/                  # End-user guides
-│   ├── index.md
-│   ├── getting-started.md
-│   ├── simulation-dashboard.md
-│   ├── geometry.md
-│   ├── dagmc-editor.md
-│   ├── tally-configurator.md
-│   ├── optimization.md
-│   ├── volume-calculation.md
-│   ├── native-plotting.md
-│   ├── mgxs-generator.md
-│   ├── simulation-comparison.md
-│   ├── project-management.md
-│   ├── coverage.md
-│   ├── shutdown-dose.md
-│   ├── cad-import.md
-│   └── troubleshooting.md
-└── dev/                   # Developer guides
-    ├── index.md
-    ├── architecture.md
-    ├── di-wiring.md
-    ├── state-model.md
-    ├── widget-patterns.md
-    ├── rpc-protocols.md
-    ├── python-backends.md
-    ├── xml-generation.md
-    ├── adding-a-widget.md
-    ├── shutdown-dose.md
-    └── testing.md
-```
+| Guide           | Start here                      | What it covers                                                                                          |
+| --------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| User guide      | [User index](user/index.md)     | Dashboard, geometry, DAGMC, tallies, depletion, variance reduction, MGXS, plotting, and troubleshooting |
+| Developer guide | [Developer index](dev/index.md) | Architecture, DI wiring, state model, widget patterns, RPC protocols, and Python backends               |
 
 ---
 

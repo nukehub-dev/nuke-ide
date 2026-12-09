@@ -39,6 +39,39 @@
 
 import * as fs from 'fs';
 
+/**
+ * Curated docs navigation labels and order. The README title stays the page
+ * heading; the sidebar uses the product name so entries read consistently.
+ */
+export const DOCS_ROOT_LABELS: Readonly<Record<string, string>> = {
+    '/product': 'NukeIDE',
+    '/nuke-core': 'Nuke Core',
+    '/nuke-cad': 'Nuke CAD',
+    '/openmc-studio': 'OpenMC Studio',
+    '/festim-studio': 'FESTIM Studio',
+    '/openfoam-studio': 'OpenFOAM Studio',
+    '/nuke-visualizer': 'Nuke Visualizer',
+    '/nuke-ai': 'NukeAI',
+    '/nuke-docs': 'Docs Extension'
+};
+
+const DOCS_ROOT_ORDER = Object.keys(DOCS_ROOT_LABELS);
+
+/** Sidebar label for one docs root, falling back to the discovered title. */
+export function docsRootLabel(prefix: string, fallback: string): string {
+    return DOCS_ROOT_LABELS[prefix] ?? fallback;
+}
+
+/** Sort docs roots by the curated product order, then alphabetically. */
+export function orderDocsRoots(prefixes: readonly string[]): string[] {
+    const rank = new Map(DOCS_ROOT_ORDER.map((prefix, index) => [prefix, index]));
+    return [...prefixes].sort((left, right) => {
+        const leftRank = rank.get(left) ?? Number.MAX_SAFE_INTEGER;
+        const rightRank = rank.get(right) ?? Number.MAX_SAFE_INTEGER;
+        return leftRank === rightRank ? left.localeCompare(right) : leftRank - rightRank;
+    });
+}
+
 /** Minimal shape of the generated build manifest. */
 export interface DocsExtensionSetManifest {
     version?: number;
