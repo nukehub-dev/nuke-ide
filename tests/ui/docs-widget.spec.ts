@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { collectErrors, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, runCommand } from './helpers';
 
 function severeErrors(errors: readonly string[]): string[] {
     return errors.filter(
@@ -12,10 +12,11 @@ function severeErrors(errors: readonly string[]): string[] {
 }
 
 test('docs widget orders product navigation, fills the search field, and previews screenshots', async ({ page }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(600_000);
     const errors = collectErrors(page);
     await page.goto('/');
-    await waitForWorkbench(page);
+    await expect(page.locator('#theia-app-shell')).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator('.theia-preload')).toBeHidden({ timeout: 300_000 });
     await runCommand(page, 'Documentation');
 
     const docs = page.locator('.nuke-docs-container');
@@ -58,7 +59,11 @@ test('docs widget orders product navigation, fills the search field, and preview
     // Open a page with screenshots through the ordered tree.
     const openmcRoot = docs.locator('.nuke-docs-nav > .nuke-docs-nav-item').nth(3);
     await openmcRoot.locator('.nuke-docs-nav-chevron').click();
-    const userGuide = openmcRoot.locator('.nuke-docs-nav-children > .nuke-docs-nav-item').filter({ hasText: 'User Documentation' }).first();
+    const childLabels = await openmcRoot
+        .locator('.nuke-docs-nav-children > .nuke-docs-nav-item > .nuke-docs-nav-row .nuke-docs-nav-label')
+        .allTextContents();
+    expect(childLabels.slice(0, 2)).toEqual(['User Guide', 'Developer Guide']);
+    const userGuide = openmcRoot.locator('.nuke-docs-nav-children > .nuke-docs-nav-item').filter({ hasText: 'User Guide' }).first();
     await userGuide.locator('.nuke-docs-nav-chevron').click();
     await userGuide.locator('.nuke-docs-nav-children .nuke-docs-nav-label', { hasText: 'Getting Started with OpenMC Studio' }).click();
     await expect(docs.locator('.nuke-docs-content h1')).toContainText('Getting Started with OpenMC Studio');

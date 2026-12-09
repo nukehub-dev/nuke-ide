@@ -12,7 +12,7 @@ The tree contains:
 - One folder per installed extension, with its `user/` and `dev/` pages.
 - Pages from extensions excluded from the current build are hidden from the tree and search. Product cross-links to those pages still resolve, so a build-specific guide never leaves a dead link.
 
-The sidebar uses product names rather than README headings, in a stable workflow order: **NukeIDE**, **Nuke Core**, **Nuke CAD**, **OpenMC Studio**, **FESTIM Studio**, **OpenFOAM Studio**, **Nuke Visualizer**, **NukeAI**, then **Docs Extension** for this widget's own guides. The folder for the page you open expands automatically.
+The sidebar uses product names rather than README headings, in a stable workflow order: **NukeIDE**, **Nuke Core**, **Nuke CAD**, **OpenMC Studio**, **FESTIM Studio**, **OpenFOAM Studio**, **Nuke Visualizer**, **NukeAI**, then **Docs Extension** for this widget's own guides. Inside each extension, **User Guide** comes before **Developer Guide**. The folder for the page you open expands automatically.
 
 ## Browse and search
 

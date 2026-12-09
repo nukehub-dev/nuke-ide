@@ -57,9 +57,31 @@ export const DOCS_ROOT_LABELS: Readonly<Record<string, string>> = {
 
 const DOCS_ROOT_ORDER = Object.keys(DOCS_ROOT_LABELS);
 
+/** Consistent labels for the standard docs subdirectories. */
+export const DOCS_DIRECTORY_LABELS: Readonly<Record<string, string>> = {
+    user: 'User Guide',
+    dev: 'Developer Guide'
+};
+
+/** User guides sort before developer guides inside every extension. */
+const DOCS_DIRECTORY_ORDER: Readonly<Record<string, number>> = {
+    user: 10,
+    dev: 20
+};
+
 /** Sidebar label for one docs root, falling back to the discovered title. */
 export function docsRootLabel(prefix: string, fallback: string): string {
     return DOCS_ROOT_LABELS[prefix] ?? fallback;
+}
+
+/** Sidebar label for a standard subdirectory, falling back to its title. */
+export function docsDirectoryLabel(name: string, fallback: string): string {
+    return DOCS_DIRECTORY_LABELS[name] ?? fallback;
+}
+
+/** Sort rank for a standard subdirectory; undefined keeps the title order. */
+export function docsDirectoryOrder(name: string): number | undefined {
+    return DOCS_DIRECTORY_ORDER[name];
 }
 
 /** Sort docs roots by the curated product order, then alphabetically. */

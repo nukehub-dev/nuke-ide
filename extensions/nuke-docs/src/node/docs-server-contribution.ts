@@ -4,11 +4,13 @@ import * as express from '@theia/core/shared/express';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DocsAiService } from './docs-ai-service';
-import { docsRootLabel, filterDocsPaths, orderDocsRoots, readDocsExtensionSet } from './docs-nav';
+import { docsDirectoryLabel, docsDirectoryOrder, docsRootLabel, filterDocsPaths, orderDocsRoots, readDocsExtensionSet } from './docs-nav';
 
 export interface DocsNavItem {
     title: string;
     path: string;
+    /** Curated sort rank for standard subdirectories such as user/dev. */
+    order?: number;
     children?: DocsNavItem[];
 }
 
@@ -226,7 +228,14 @@ export class DocsServerContribution implements BackendApplicationContribution {
 
             if (entry.isDirectory()) {
                 const child = this.scanDir(entryPath, urlPath, entry.name, skipDirs);
-                if (child) children.push(child);
+                if (child) {
+                    const order = docsDirectoryOrder(entry.name);
+                    children.push({
+                        ...child,
+                        title: docsDirectoryLabel(entry.name, child.title),
+                        ...(order === undefined ? {} : { order })
+                    });
+                }
             } else if (entry.name.endsWith('.md')) {
                 if (entry.name === 'index.md' || entry.name === 'README.md') continue;
                 const title = this.extractTitleFromFile(entryPath) || entry.name.replace(/\.md$/, '');
@@ -238,6 +247,9 @@ export class DocsServerContribution implements BackendApplicationContribution {
             const aIsDir = a.children ? 1 : 0;
             const bIsDir = b.children ? 1 : 0;
             if (aIsDir !== bIsDir) return bIsDir - aIsDir;
+            const aOrder = a.order ?? Number.MAX_SAFE_INTEGER;
+            const bOrder = b.order ?? Number.MAX_SAFE_INTEGER;
+            if (aOrder !== bOrder) return aOrder - bOrder;
             return a.title.localeCompare(b.title);
         });
 
