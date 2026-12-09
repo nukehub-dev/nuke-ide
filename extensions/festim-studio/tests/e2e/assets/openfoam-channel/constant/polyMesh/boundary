@@ -1,0 +1,31 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       polyBoundaryMesh;
+    note        "nPoints:27 nCells:8 nFaces:36 nInternalFaces:12";
+    location    "constant/polyMesh";
+    object      boundary;
+}
+
+3
+(
+    inlet
+    {
+        type        patch;
+        nFaces      4;
+        startFace   12;
+    }
+    outlet
+    {
+        type        patch;
+        nFaces      4;
+        startFace   16;
+    }
+    walls
+    {
+        type        wall;
+        nFaces      16;
+        startFace   20;
+    }
+)

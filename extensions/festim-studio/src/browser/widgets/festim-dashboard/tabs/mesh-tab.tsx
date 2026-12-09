@@ -50,6 +50,7 @@ import {
     Tooltip
 } from 'nuke-essentials/lib/theme/browser/components';
 import type { FestimLocator, FestimState, FestimSubdomain } from '../../../../common/festim-state-schema';
+import { cfdImportOf } from '../../../../common/festim-state-schema';
 import {
     computeFestimCoverage,
     coverageSurfaceTarget,
@@ -67,6 +68,7 @@ import {
     coordinateSystemHint,
     DISCONNECTED_BLOCK_GAP_HINT,
     DOLFINX_NO_LOCATOR_NOTE,
+    displayMeshEntry,
     ensureMeshEntry,
     generateLinearVertices,
     generateUniformVertices,
@@ -101,6 +103,12 @@ export interface MeshTabProps {
     onMeshActiveCad?: () => void;
     /** Import a `<stem>.festim-mesh.json` manifest written by nuke-cad. */
     onImportCadMesh?: () => void;
+    /** Open the same-mesh OpenFOAM field handoff dialog. */
+    onImportCfdFields?: () => void;
+    /** Re-import fields on the existing CFD mesh. */
+    onReimportCfd?: () => void;
+    /** Remove one CFD import without deleting the written files. */
+    onRemoveCfdImport?: (importId: number) => void;
     /** Focus a coverage row's owning card through the dashboard navigation model. */
     onNavigateToFinding?: (target: FestimFindingTarget) => void;
     /** Select the given CAD selectors in nuke-cad (internal command bridge). */
@@ -130,9 +138,9 @@ function cadSourceBasename(source: string): string {
 
 export function MeshTab(props: MeshTabProps): React.ReactElement {
     const state = props.state;
-    const mesh = ensureMeshEntry(state);
+    const mesh = displayMeshEntry(state);
     const meshKind = meshKindOf(state);
-    const vertices = readMeshVertices(state);
+    const vertices = mesh.vertices ?? [];
     const verticesError = validateMeshVertices(vertices);
     const coordinateError = validateCoordinateSystem(mesh.coordinateSystem);
     const kindCoordsError = validateMeshKindCoords(mesh.coordinateSystem, mesh.meshDimension);
@@ -147,6 +155,7 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
     const coverage = computeFestimCoverage(state);
     const cadSource = state.cadSource?.trim();
     const cadSourceName = cadSource !== undefined && cadSource.length > 0 ? cadSourceBasename(cadSource) : undefined;
+    const cfd = cfdImportOf(state);
 
     const [presetKind, setPresetKind] = React.useState<'uniform' | 'linear'>('uniform');
     const [domainMin, setDomainMin] = React.useState(0);
@@ -817,6 +826,81 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                             </button>
                         </Tooltip>
                     </div>
+                </NukeSection>
+
+                <NukeSection title="From CFD" icon="cloud-download">
+                    <p className="festim-hint">
+                        Read a <code>.foam</code> case into the FESTIM mesh and map velocity, temperature, turbulent viscosity, and a source
+                        field. The case mesh becomes the FESTIM mesh; the import never replaces an existing mesh.
+                    </p>
+                    <div className="festim-inline-controls">
+                        <Tooltip
+                            content="Read an OpenFOAM case, preview its fields, and attach the same-mesh XDMF/HDF5 pair."
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary festim-action-button"
+                                onClick={() => props.onImportCfdFields?.()}
+                                disabled={props.onImportCfdFields === undefined}
+                            >
+                                <i className="codicon codicon-cloud-download" aria-hidden="true" />
+                                <span className="festim-action-label">Import OpenFOAM fields…</span>
+                            </button>
+                        </Tooltip>
+                    </div>
+                    {cfd !== undefined && (
+                        <div className="festim-cfd-import-card">
+                            <div className="festim-cfd-import-head">
+                                <span className="festim-cfd-import-title">{cadSourceBasename(cfd.casePath)}</span>
+                                <span className="festim-hint">
+                                    {cfd.cellType} · {cfd.cellCount} cells
+                                </span>
+                            </div>
+                            <div className="festim-cfd-import-meta">
+                                <span>Source time {cfd.sourceTime} s</span>
+                                {cfd.region !== undefined && <span>Region {cfd.region}</span>}
+                                <span>Checkpoint {cadSourceBasename(cfd.checkpointFile)}</span>
+                            </div>
+                            <div className="festim-cfd-import-fields" aria-label="Imported CFD field checkpoint names">
+                                <span className="festim-cfd-import-field">{cfd.fields.velocity}</span>
+                                <span className="festim-cfd-import-field">{cfd.fields.temperature}</span>
+                                <span className="festim-cfd-import-field">{cfd.fields.turbulentViscosity}</span>
+                                {cfd.fields.source !== undefined && <span className="festim-cfd-import-field">{cfd.fields.source}</span>}
+                                <span className="festim-cfd-import-field">{cfd.fields.diffusivity}</span>
+                            </div>
+                            <p className="festim-hint">
+                                Removing the import clears the field mappings; the mesh, subdomains, and the XDMF/HDF5 files stay on disk.
+                            </p>
+                            <div className="festim-inline-controls">
+                                <Tooltip
+                                    content="Re-import fields on the same CFD mesh; the mesh and subdomains are reused."
+                                    position="bottom"
+                                >
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => props.onReimportCfd?.()}
+                                        disabled={props.onReimportCfd === undefined}
+                                    >
+                                        <i className="codicon codicon-refresh" aria-hidden="true" />
+                                        <span className="festim-action-label">Re-import…</span>
+                                    </button>
+                                </Tooltip>
+                                <Tooltip content="Clear the CFD field import; written files stay on disk." position="bottom">
+                                    <button
+                                        type="button"
+                                        className="theia-button secondary festim-action-button"
+                                        onClick={() => props.onRemoveCfdImport?.(cfd.id)}
+                                        disabled={props.onRemoveCfdImport === undefined}
+                                    >
+                                        <i className="codicon codicon-trashcan" aria-hidden="true" />
+                                        <span className="festim-action-label">Remove import</span>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </div>
+                    )}
                 </NukeSection>
 
                 <div className="festim-path-anchor" data-festim-path="mesh.coordinateSystem">

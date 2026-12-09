@@ -31,6 +31,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
     appendOutputTail,
+    buildCfdHandoffArgs,
     buildFitArgs,
     buildGenerateArgs,
     buildHandoffArgs,
@@ -39,18 +40,22 @@ import {
     buildRunCaseArgsWithCheckpoint,
     buildRunCaseCheckpointArgs,
     buildValidateArgs,
+    cfdWorkingDirectory,
     checkCompoundTransient,
     checkParallelGuards,
     collectFestimRunArtifacts,
     deduplicateCsvContent,
     diagnoseRunFailure,
     FestimBackendServiceImpl,
+    toCfdApplyResult,
+    toCfdPreviewResult,
     toFitCaseProgress,
     toFitCaseResult,
     toHandoffApplyResult,
     toHandoffPreviewResult,
     toValidationResult
 } from './festim-backend-service';
+import type { CfdHandoffRequest } from '../common/festim-protocol';
 import { createDefaultFestimState } from '../common/festim-state-schema';
 
 const SCRIPT_PATH = '/tmp/festim_service.py';
@@ -73,6 +78,25 @@ describe('buildGenerateArgs', () => {
 describe('buildHandoffArgs', () => {
     it('routes through the handoff driver with a --request file', () => {
         expect(buildHandoffArgs('/tmp/openmc_handoff.py', REQUEST_PATH)).toEqual(['/tmp/openmc_handoff.py', '--request', REQUEST_PATH]);
+    });
+});
+
+describe('buildCfdHandoffArgs', () => {
+    it('routes through the CFD handoff driver with a --request file', () => {
+        expect(buildCfdHandoffArgs('/tmp/cfd_handoff.py', REQUEST_PATH)).toEqual(['/tmp/cfd_handoff.py', '--request', REQUEST_PATH]);
+    });
+});
+
+describe('cfdWorkingDirectory', () => {
+    it('prefers the working directory, then the project directory, then the temp directory', () => {
+        expect(
+            cfdWorkingDirectory({
+                workingDirectory: '/work/dir',
+                projectPath: '/project/case.nuke-festim'
+            } as CfdHandoffRequest)
+        ).toBe(path.resolve('/work/dir'));
+        expect(cfdWorkingDirectory({ projectPath: '/project/case.nuke-festim' } as CfdHandoffRequest)).toBe(path.resolve('/project'));
+        expect(cfdWorkingDirectory({} as CfdHandoffRequest)).toBe(os.tmpdir());
     });
 });
 
@@ -217,6 +241,127 @@ describe('toHandoffPreviewResult / toHandoffApplyResult', () => {
         expect(result.state?.sources[0].name).toBe('openmc_flux');
         expect(result.state?.temperature[0].kind).toBe('checkpoint');
         expect(result.changedPaths).toHaveLength(2);
+    });
+});
+
+describe('toCfdPreviewResult / toCfdApplyResult', () => {
+    it('normalizes a successful preview and keeps inspection, fields, patches, and changes', () => {
+        const result = toCfdPreviewResult({
+            success: true,
+            inspection: {
+                success: true,
+                times: [0, 1],
+                regions: ['default'],
+                cellType: 'hexahedron',
+                cellCount: 8,
+                fields: ['T', 'U', 'nut', 'tritProd'],
+                patches: [{ name: 'inlet', type: 'patch', tag: 1 }],
+                warnings: []
+            },
+            fields: [{ role: 'velocity', name: 'U', unit: 'm/s', min: 0, max: 0.08, mean: 0.02 }],
+            patches: [{ name: 'inlet', type: 'patch', tag: 1 }],
+            findings: [{ id: 'cfd.same-mesh', severity: 'info', message: 'same mesh', fix: 'none' }],
+            changes: [{ path: 'mesh.0', description: 'use the CFD mesh' }]
+        });
+        expect(result.success).toBe(true);
+        expect(result.inspection?.cellCount).toBe(8);
+        expect(result.inspection?.patches[0].tag).toBe(1);
+        expect(result.fields[0].role).toBe('velocity');
+        expect(result.patches).toHaveLength(1);
+        expect(result.findings[0].code).toBe('cfd.same-mesh');
+        expect(result.changes).toEqual([{ path: 'mesh.0', description: 'use the CFD mesh' }]);
+    });
+
+    it('normalizes an error preview with empty defaults', () => {
+        const result = toCfdPreviewResult({
+            success: false,
+            error: 'foam2dolfinx is not installed',
+            findings: [{ id: 'cfd.missing-dependency', severity: 'error', message: 'missing', fix: 'install it' }]
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('foam2dolfinx');
+        expect(result.fields).toEqual([]);
+        expect(result.patches).toEqual([]);
+        expect(result.changes).toEqual([]);
+        expect(result.findings[0].suggestion).toBe('install it');
+    });
+
+    it('carries the patched state and artifact paths from a successful apply', () => {
+        const state = createDefaultFestimState();
+        state.cfd = [
+            {
+                id: 1,
+                casePath: 'case/openfoam.foam',
+                sourceTime: 1,
+                cellType: 'hexahedron',
+                cellCount: 8,
+                meshFile: 'case.cfd-mesh.xdmf',
+                facetFile: 'case.cfd-facets.xdmf',
+                checkpointFile: 'case.cfd-fields.h5',
+                fields: { velocity: 'U', temperature: 'T', turbulentViscosity: 'nut', diffusivity: 'D_eff' },
+                diffusivity: {
+                    materialId: 1,
+                    speciesId: 1,
+                    turbulentSchmidtNumber: 0.9,
+                    stabilizationDelta: 0,
+                    includeStabilization: false
+                },
+                patches: [{ name: 'inlet', type: 'patch', tag: 1 }],
+                importedAt: '2026-01-01T00:00:00Z'
+            }
+        ];
+        const result = toCfdApplyResult({
+            success: true,
+            state,
+            meshFile: 'case.cfd-mesh.xdmf',
+            facetFile: 'case.cfd-facets.xdmf',
+            checkpointFile: 'case.cfd-fields.h5',
+            fields: [{ role: 'diffusivity', name: 'D_eff', unit: 'm^2/s', min: 0.1, max: 0.2, mean: 0.15 }],
+            findings: [],
+            changedPaths: ['cfd.0', 'mesh.0']
+        });
+        expect(result.state).toEqual(state);
+        expect(result.meshFile).toBe('case.cfd-mesh.xdmf');
+        expect(result.facetFile).toBe('case.cfd-facets.xdmf');
+        expect(result.checkpointFile).toBe('case.cfd-fields.h5');
+        expect(result.fields[0].role).toBe('diffusivity');
+        expect(result.changedPaths).toEqual(['cfd.0', 'mesh.0']);
+    });
+
+    it('normalizes an error apply result with empty defaults', () => {
+        const result = toCfdApplyResult({ success: false, error: 'boom' });
+        expect(result.success).toBe(false);
+        expect(result.error).toBe('boom');
+        expect(result.state).toBeUndefined();
+        expect(result.fields).toEqual([]);
+        expect(result.findings).toEqual([]);
+        expect(result.changedPaths).toEqual([]);
+        expect(result.meshFile).toBeUndefined();
+    });
+});
+
+describe('FestimBackendServiceImpl CFD handoff', () => {
+    it('reports a missing interpreter before spawning the driver', async () => {
+        const service = new FestimBackendServiceImpl();
+        (service as unknown as { nukeCoreService: { getPythonCommand: () => Promise<string | undefined> } }).nukeCoreService = {
+            getPythonCommand: async () => undefined
+        };
+        const result = await service.previewCfdHandoff({
+            state: createDefaultFestimState(),
+            foamFile: '/tmp/missing.foam',
+            fields: { velocity: 'U', temperature: 'T', turbulentViscosity: 'nut' },
+            diffusivity: {
+                materialId: 1,
+                speciesId: 1,
+                turbulentSchmidtNumber: 0.9,
+                stabilizationDelta: 0,
+                includeStabilization: false
+            }
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('No Python interpreter');
+        expect(result.fields).toEqual([]);
+        expect(result.changes).toEqual([]);
     });
 });
 

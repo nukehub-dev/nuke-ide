@@ -153,6 +153,18 @@ describe('FestimEnvironmentService', () => {
         expect(service.getStatus().environment?.name).toBe('festim-other');
     });
 
+    it('promotes the optional CFD reader to an install target', async () => {
+        const { service, environmentActions } = createService({ configured: true, environment: ENVIRONMENT });
+
+        const installed = await service.ensureCfdPackages();
+
+        expect(installed).toBe(true);
+        expect(environmentActions.ensurePackages).toHaveBeenCalledWith({
+            requiredPackages: [expect.objectContaining({ name: 'foam2dolfinx', required: true, pipSpec: 'foam2dolfinx>=1.1,<1.2' })],
+            title: 'Install foam2dolfinx'
+        });
+    });
+
     it('force refresh bypasses the recent-check window', async () => {
         const { service, frontendService } = createService({ configured: true, environment: ENVIRONMENT });
         await service.refresh();

@@ -46,6 +46,7 @@
 import type { FestimDisplayUnits } from './units';
 import { FESTIM_DISPLAY_UNIT_CHOICES } from './units';
 import { isHeatOnlyProject } from './state-classification';
+import type { CfdPatch } from './festim-protocol';
 
 export type { FestimDisplayUnits } from './units';
 
@@ -312,10 +313,33 @@ export interface FestimMaterial {
     density?: number | FestimCallableValue;
     /** Heat capacity `C_p` (J/kg/K, constant or callable of `T`). */
     heatCapacity?: number | FestimCallableValue;
+    /** CFD-derived diffusivity checkpoint (set by the same-mesh CFD import; takes precedence over `d0`/`eD` at codegen). */
+    diffusivity?: FestimDiffusivityOverride;
     /**
      * Direct diffusion override (`D: fem.Function`) is not representable in the
      * schema and is rejected with guidance; `d0`/`eD` carry diffusion instead.
      */
+}
+
+/**
+ * CFD-derived diffusivity override for a material. The override replaces the
+ * Arrhenius pair at codegen time (`F.Material(D=read_function_from_file(...))`)
+ * while `d0`/`eD` stay in state for the import calculation and provenance.
+ * The referenced checkpoint is written by the same-mesh CFD field import.
+ */
+export interface FestimDiffusivityOverride {
+    /** Override kind: always a checkpoint field. */
+    kind: 'checkpoint';
+    /** Checkpoint `read_function_from_file` descriptor (`name` `D_eff`, `timestamp` 0, `h5py`). */
+    checkpoint: FestimCheckpointImport;
+    /** Provenance marker: the field comes from a CFD import. */
+    source: 'cfd';
+    /** Id of the `cfd` entry that wrote the checkpoint. */
+    cfdImportId: number;
+    /** Material id the override belongs to (must equal the host material). */
+    materialId: number;
+    /** Mobile species id the override applies to. */
+    speciesId: number;
 }
 
 // ============================================================================
@@ -1277,13 +1301,78 @@ export interface FestimCoupledProblem {
 }
 
 // ============================================================================
+// CFD Field Import
+// ============================================================================
+
+/**
+ * Same-mesh CFD field import provenance (at most one entry). The CFD mesh is
+ * `mesh[0]`; its volume/facet XDMF pair and one HDF5 checkpoint supply the
+ * velocity, temperature, source, and `D_eff` fields. The import never runs
+ * OpenFOAM at FESTIM run time.
+ */
+export interface FestimCfdImport {
+    /** Unique id. */
+    id: number;
+    /** Project-relative `.foam` path. */
+    casePath: string;
+    /** Source time selected in the case. */
+    sourceTime: number;
+    /** Optional OpenFOAM region. */
+    region?: string;
+    /** Single cell type. */
+    cellType: 'hexahedron' | 'tetrahedron';
+    /** Cell count. */
+    cellCount: number;
+    /** Project-relative XDMF volume/facet pair. */
+    meshFile: string;
+    facetFile: string;
+    /** Project-relative HDF5 checkpoint. */
+    checkpointFile: string;
+    /** Checkpoint names. */
+    fields: {
+        velocity: 'U';
+        temperature: 'T';
+        turbulentViscosity: 'nut';
+        source?: string;
+        diffusivity: 'D_eff';
+    };
+    /** Imported source mapping (when a source was selected). */
+    source?: {
+        kind: 'particle' | 'heat';
+        name: string;
+        unit: string;
+        scale: number;
+        speciesId?: number;
+        volumeId?: number;
+    };
+    /** Diffusivity mapping (always set by an import). */
+    diffusivity: {
+        materialId: number;
+        speciesId: number;
+        turbulentSchmidtNumber: number;
+        stabilizationDelta: number;
+        includeStabilization: boolean;
+    };
+    /** Boundary patches read from the case. */
+    patches: CfdPatch[];
+    /** ISO timestamp. */
+    importedAt: string;
+}
+
+/** First (and only) CFD import, or `undefined` when the case was not imported. */
+export function cfdImportOf(state: Pick<FestimState, 'cfd'>): FestimCfdImport | undefined {
+    return (Array.isArray(state.cfd) ? state.cfd[0] : undefined) ?? undefined;
+}
+
+// ============================================================================
 // Complete State
 // ============================================================================
 
 /**
- * The complete FESTIM simulation state. Every collection starts empty except
- * `settings`, so a fresh project is valid as a placeholder and each physics
- * section only adds its own entries.
+ * The complete FESTIM simulation state. Required collections start empty
+ * except `settings`, and optional sections stay absent until authored, so a
+ * fresh project is valid as a placeholder and each physics section only adds
+ * its own entries.
  */
 export interface FestimState {
     /** Project metadata. */
@@ -1344,6 +1433,8 @@ export interface FestimState {
     heatProblem: FestimHeatProblem[];
     /** Coupled heat + hydrogen problems (at most one entry). */
     coupledProblem: FestimCoupledProblem[];
+    /** Same-mesh CFD field imports (at most one entry; absent means "not imported"). */
+    cfd?: FestimCfdImport[];
 }
 
 // ============================================================================
@@ -6293,6 +6384,808 @@ function validateCheckpointEntries(state: FestimState, issues: FestimValidationI
     }
 }
 
+/** Push one CFD/handoff error finding. */
+function pushCfdIssue(
+    issues: FestimValidationIssue[],
+    category: FestimValidationIssue['category'],
+    code: string,
+    path: string,
+    message: string,
+    suggestion: string
+): void {
+    issues.push({ severity: 'error', category, code, path, message, suggestion });
+}
+
+/** Whether a persisted path is absolute; project files store project-relative paths only. */
+function isAbsoluteProjectPath(value: string): boolean {
+    return value.startsWith('/') || value.startsWith('\\') || /^[a-zA-Z]:[\\/]/.test(value);
+}
+
+/** Read one Arrhenius diffusion value for a species (scalar material or per-species map). */
+function materialDiffusionValue(material: FestimMaterial, field: 'd0' | 'eD', species: FestimSpecies | undefined): number | undefined {
+    const value = material[field];
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : undefined;
+    }
+    if (!isRecordValue(value)) {
+        return undefined;
+    }
+    const name = species !== undefined && typeof species.name === 'string' ? species.name : undefined;
+    if (name === undefined || !Object.prototype.hasOwnProperty.call(value, name)) {
+        return undefined;
+    }
+    const entry = value[name];
+    return typeof entry === 'number' && Number.isFinite(entry) ? entry : undefined;
+}
+
+/**
+ * Mobile species that resolve to a material. Continuous problems solve one
+ * global species set, so every mobile species belongs to the material; the
+ * discontinuous family resolves species through the material's volume
+ * subdomains. A material bound to no volume keeps the global fallback.
+ */
+function cfdMaterialMobileSpecies(state: FestimState, material: FestimMaterial): FestimSpecies[] {
+    const mobile = (Array.isArray(state.species) ? state.species : []).filter((species) => species.mobile === true);
+    const volumeIds = new Set<number>();
+    for (const subdomain of Array.isArray(state.subdomains) ? state.subdomains : []) {
+        if (subdomain.kind !== 'volume' || subdomain.dim !== undefined) {
+            continue;
+        }
+        const boundById = subdomain.materialId === material.id;
+        const boundByName =
+            subdomain.materialId === undefined &&
+            typeof material.name === 'string' &&
+            material.name.trim().length > 0 &&
+            subdomain.material === material.name;
+        if (boundById || boundByName) {
+            volumeIds.add(subdomain.id);
+        }
+    }
+    if (readProblemKind(state) !== 'discontinuous' || volumeIds.size === 0) {
+        return mobile;
+    }
+    return mobile.filter(
+        (species) =>
+            !Array.isArray(species.subdomains) || species.subdomains.length === 0 || species.subdomains.some((id) => volumeIds.has(id))
+    );
+}
+
+/** Validate the mesh wiring an imported CFD case requires (`mesh[0]`, volume 1, patch tags). */
+function validateCfdMeshWiring(state: FestimState, entry: FestimCfdImport, cfdPath: string, issues: FestimValidationIssue[]): void {
+    const meshEntries = Array.isArray(state.mesh) ? state.mesh : [];
+    if (meshEntries.length === 0) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.missing-path',
+            `${cfdPath}.meshFile`,
+            'The CFD import is not attached to a mesh; mesh[0] is missing.',
+            'Re-import the CFD case so it writes and attaches its XDMF volume/facet pair.'
+        );
+        return;
+    }
+    if (meshEntries.length > 1) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.mesh-mismatch',
+            'mesh',
+            `The CFD import owns the only mesh, but the case holds ${meshEntries.length} mesh entries.`,
+            'Keep the imported XDMF mesh as the single mesh entry.'
+        );
+    }
+    const mesh = meshEntries[0];
+    if (!mesh || mesh.kind !== 'xdmf') {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.mesh-mismatch',
+            'mesh.0',
+            `Mesh 0 must be the imported XDMF mesh (found kind '${mesh?.kind ?? 'missing'}').`,
+            'Attach the XDMF volume/facet pair written by the CFD import.'
+        );
+    } else {
+        if (typeof entry.meshFile === 'string' && entry.meshFile.trim().length > 0 && mesh.volumeFile !== entry.meshFile) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.mesh-mismatch',
+                `${cfdPath}.meshFile`,
+                `Mesh 0 uses volume file '${mesh.volumeFile ?? ''}' instead of the imported '${entry.meshFile}'.`,
+                'Re-import the case or restore the imported XDMF volume file.'
+            );
+        }
+        if (typeof entry.facetFile === 'string' && entry.facetFile.trim().length > 0 && mesh.facetFile !== entry.facetFile) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.mesh-mismatch',
+                `${cfdPath}.facetFile`,
+                `Mesh 0 uses facet file '${mesh.facetFile ?? ''}' instead of the imported '${entry.facetFile}'.`,
+                'Re-import the case or restore the imported XDMF facet file.'
+            );
+        }
+    }
+    const bulkVolumeIds = new Set<number>();
+    const surfaceIds = new Set<number>();
+    for (const subdomain of Array.isArray(state.subdomains) ? state.subdomains : []) {
+        if (!Number.isInteger(subdomain.id)) {
+            continue;
+        }
+        if (subdomain.kind === 'volume' && subdomain.dim === undefined) {
+            bulkVolumeIds.add(subdomain.id);
+        } else if (subdomain.kind === 'surface' && subdomain.dim === undefined) {
+            surfaceIds.add(subdomain.id);
+        }
+    }
+    if (!bulkVolumeIds.has(1)) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.mesh-mismatch',
+            'subdomains',
+            'The CFD import expects volume subdomain 1 (the imported volume tag).',
+            'Re-import the case so the volume tag and its subdomain are created together.'
+        );
+    }
+    for (const patch of Array.isArray(entry.patches) ? entry.patches : []) {
+        if (patch === null || typeof patch !== 'object') {
+            continue;
+        }
+        const tag = (patch as CfdPatch).tag;
+        if (!Number.isInteger(tag) || tag <= 0) {
+            continue;
+        }
+        if (!surfaceIds.has(tag)) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.mesh-mismatch',
+                `${cfdPath}.patches.${tag}`,
+                `Patch '${(patch as CfdPatch).name ?? tag}' has tag ${tag}, but no surface subdomain uses it.`,
+                'Re-import the case so every patch tag becomes a surface subdomain.'
+            );
+        }
+    }
+}
+
+/** Validate one CFD import entry (paths, fields, source, diffusivity, patches, mesh wiring). */
+function validateCfdImportEntry(state: FestimState, entry: FestimCfdImport, cfdPath: string, issues: FestimValidationIssue[]): void {
+    const raw = entry as unknown as Record<string, unknown>;
+    const pathFields: Array<[keyof Pick<FestimCfdImport, 'casePath' | 'meshFile' | 'facetFile' | 'checkpointFile'>, string]> = [
+        ['casePath', 'Case path'],
+        ['meshFile', 'Mesh file'],
+        ['facetFile', 'Facet file'],
+        ['checkpointFile', 'Checkpoint file']
+    ];
+    for (const [field, label] of pathFields) {
+        const value = raw[field];
+        if (typeof value !== 'string' || value.trim().length === 0) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.missing-path',
+                `${cfdPath}.${field}`,
+                `${label} is missing.`,
+                'Re-import the CFD case; every path is stored project-relative.'
+            );
+        } else if (isAbsoluteProjectPath(value.trim())) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.missing-path',
+                `${cfdPath}.${field}`,
+                `${label} '${value}' is absolute; project files store project-relative paths.`,
+                'Re-import the case from inside the project so the path is project-relative.'
+            );
+        }
+    }
+    const sourceTime = raw['sourceTime'];
+    if (!isFiniteNumber(sourceTime) || sourceTime < 0) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.invalid-source-time',
+            `${cfdPath}.sourceTime`,
+            'The CFD source time must be a finite number >= 0.',
+            'Pick an available case time (0 or later).'
+        );
+    }
+    const cellType = raw['cellType'];
+    if (cellType !== 'hexahedron' && cellType !== 'tetrahedron') {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.invalid-cell-type',
+            `${cfdPath}.cellType`,
+            `The CFD mesh cell type '${String(cellType)}' is not supported.`,
+            'Use a case with a single hexahedron or tetrahedron cell type.'
+        );
+    }
+    const cellCount = raw['cellCount'];
+    if (typeof cellCount !== 'number' || !Number.isInteger(cellCount) || cellCount <= 0) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.invalid-cell-count',
+            `${cfdPath}.cellCount`,
+            'The CFD mesh cell count must be a positive integer.',
+            'Re-import the case so the inspected cell count is stored.'
+        );
+    }
+    const fields = raw['fields'];
+    if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.invalid-fields',
+            `${cfdPath}.fields`,
+            'The CFD checkpoint field names are missing.',
+            'Re-import the case so U, T, nut, and D_eff are mapped.'
+        );
+    } else {
+        const fieldRecord = fields as Record<string, unknown>;
+        const mismatched: string[] = [];
+        if (fieldRecord['velocity'] !== 'U') {
+            mismatched.push("velocity (expected 'U')");
+        }
+        if (fieldRecord['temperature'] !== 'T') {
+            mismatched.push("temperature (expected 'T')");
+        }
+        if (fieldRecord['turbulentViscosity'] !== 'nut') {
+            mismatched.push("turbulentViscosity (expected 'nut')");
+        }
+        if (fieldRecord['diffusivity'] !== 'D_eff') {
+            mismatched.push("diffusivity (expected 'D_eff')");
+        }
+        if (
+            fieldRecord['source'] !== undefined &&
+            (typeof fieldRecord['source'] !== 'string' || fieldRecord['source'].trim().length === 0)
+        ) {
+            mismatched.push('source (expected a non-empty checkpoint name)');
+        }
+        if (mismatched.length > 0) {
+            pushCfdIssue(
+                issues,
+                'mesh',
+                'cfd.invalid-fields',
+                `${cfdPath}.fields`,
+                `The CFD checkpoint field names do not match the import contract: ${mismatched.join(', ')}.`,
+                'Re-import the case so the checkpoint names are U, T, nut, and D_eff.'
+            );
+        }
+    }
+    const patches = raw['patches'];
+    if (!Array.isArray(patches)) {
+        pushCfdIssue(
+            issues,
+            'mesh',
+            'cfd.duplicate-patches',
+            `${cfdPath}.patches`,
+            'The CFD patches must be a list of named patches with unique positive integer tags.',
+            'Re-import the case so every boundary patch is recorded once.'
+        );
+    } else {
+        const names = new Set<string>();
+        const tags = new Set<number>();
+        for (const patch of patches) {
+            if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+                pushCfdIssue(
+                    issues,
+                    'mesh',
+                    'cfd.duplicate-patches',
+                    `${cfdPath}.patches`,
+                    'A CFD patch entry is not an object.',
+                    'Re-import the case so every patch carries a name, type, and tag.'
+                );
+                continue;
+            }
+            const patchRecord = patch as Record<string, unknown>;
+            const name = typeof patchRecord['name'] === 'string' ? patchRecord['name'].trim() : '';
+            if (name.length === 0) {
+                pushCfdIssue(
+                    issues,
+                    'mesh',
+                    'cfd.duplicate-patches',
+                    `${cfdPath}.patches`,
+                    'A CFD patch has no name.',
+                    'Re-import the case so every patch is named.'
+                );
+            } else if (names.has(name)) {
+                pushCfdIssue(
+                    issues,
+                    'mesh',
+                    'cfd.duplicate-patches',
+                    `${cfdPath}.patches`,
+                    `CFD patch name '${name}' is used more than once.`,
+                    'Keep each patch name unique.'
+                );
+            } else {
+                names.add(name);
+            }
+            const tag = patchRecord['tag'];
+            if (typeof tag !== 'number' || !Number.isInteger(tag) || tag <= 0) {
+                pushCfdIssue(
+                    issues,
+                    'mesh',
+                    'cfd.duplicate-patches',
+                    `${cfdPath}.patches`,
+                    `CFD patch '${name || '?'}' has an invalid tag '${String(tag)}'.`,
+                    'Use a unique positive integer tag per patch.'
+                );
+            } else if (tags.has(tag)) {
+                pushCfdIssue(
+                    issues,
+                    'mesh',
+                    'cfd.duplicate-patches',
+                    `${cfdPath}.patches.${tag}`,
+                    `CFD patch tag ${tag} is used more than once.`,
+                    'Keep each patch tag unique.'
+                );
+            } else {
+                tags.add(tag);
+            }
+        }
+    }
+    const source = raw['source'];
+    if (source !== undefined) {
+        if (typeof source !== 'object' || source === null || Array.isArray(source)) {
+            pushCfdIssue(
+                issues,
+                'sources',
+                'cfd.invalid-source',
+                `${cfdPath}.source`,
+                'The CFD source mapping is not an object.',
+                'Re-import the case with a source field or clear the source.'
+            );
+        } else {
+            const sourceRecord = source as Record<string, unknown>;
+            if (sourceRecord['kind'] !== 'particle' && sourceRecord['kind'] !== 'heat') {
+                pushCfdIssue(
+                    issues,
+                    'sources',
+                    'cfd.invalid-source',
+                    `${cfdPath}.source.kind`,
+                    `The CFD source kind '${String(sourceRecord['kind'])}' is not supported.`,
+                    "Use 'particle' or 'heat'."
+                );
+            }
+            if (typeof sourceRecord['name'] !== 'string' || sourceRecord['name'].trim().length === 0) {
+                pushCfdIssue(
+                    issues,
+                    'sources',
+                    'cfd.invalid-source',
+                    `${cfdPath}.source.name`,
+                    'The CFD source has no checkpoint name.',
+                    'Give the source a stored checkpoint name.'
+                );
+            }
+            if (typeof sourceRecord['unit'] !== 'string' || sourceRecord['unit'].trim().length === 0) {
+                pushCfdIssue(
+                    issues,
+                    'sources',
+                    'cfd.invalid-source',
+                    `${cfdPath}.source.unit`,
+                    'The CFD source has no unit.',
+                    'Give the source its target unit (for example 1/m^3/s or W/m^3).'
+                );
+            }
+            const scale = sourceRecord['scale'];
+            if (!isFiniteNumber(scale) || scale <= 0) {
+                pushCfdIssue(
+                    issues,
+                    'sources',
+                    'cfd.invalid-source',
+                    `${cfdPath}.source.scale`,
+                    'The CFD source scale must be a finite number > 0.',
+                    'Use a positive multiplier from the case field to the target unit.'
+                );
+            }
+            const volumeIds = idSets(state).volumeIds;
+            const volumeId = sourceRecord['volumeId'];
+            if (typeof volumeId !== 'number' || !Number.isInteger(volumeId) || !volumeIds.has(volumeId)) {
+                pushCfdIssue(
+                    issues,
+                    'sources',
+                    'cfd.invalid-source',
+                    `${cfdPath}.source.volumeId`,
+                    `The CFD source references unknown volume ${String(volumeId)}.`,
+                    'Pick a defined volume subdomain.'
+                );
+            }
+            if (sourceRecord['kind'] === 'particle') {
+                const speciesId = sourceRecord['speciesId'];
+                const target =
+                    typeof speciesId === 'number'
+                        ? (Array.isArray(state.species) ? state.species : []).find((species) => species.id === speciesId)
+                        : undefined;
+                if (!target || target.mobile !== true) {
+                    pushCfdIssue(
+                        issues,
+                        'sources',
+                        'cfd.material-species',
+                        `${cfdPath}.source.speciesId`,
+                        `The particle CFD source references unknown or immobile species ${String(speciesId)}.`,
+                        'Pick a defined mobile species.'
+                    );
+                }
+            }
+        }
+    }
+    const diffusivity = raw['diffusivity'];
+    if (typeof diffusivity !== 'object' || diffusivity === null || Array.isArray(diffusivity)) {
+        pushCfdIssue(
+            issues,
+            'materials',
+            'cfd.invalid-diffusivity',
+            `${cfdPath}.diffusivity`,
+            'The CFD diffusivity mapping is missing.',
+            'Re-import the case and select a material, a mobile species, and the diffusivity options.'
+        );
+    } else {
+        const diffusivityRecord = diffusivity as Record<string, unknown>;
+        const materialId = diffusivityRecord['materialId'];
+        const material =
+            typeof materialId === 'number'
+                ? (Array.isArray(state.materials) ? state.materials : []).find((entryMaterial) => entryMaterial.id === materialId)
+                : undefined;
+        const speciesId = diffusivityRecord['speciesId'];
+        const species =
+            typeof speciesId === 'number'
+                ? (Array.isArray(state.species) ? state.species : []).find((entrySpecies) => entrySpecies.id === speciesId)
+                : undefined;
+        if (!material) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                `${cfdPath}.diffusivity.materialId`,
+                `The CFD diffusivity references unknown material ${String(materialId)}.`,
+                'Pick a defined material.'
+            );
+        }
+        if (!species) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                `${cfdPath}.diffusivity.speciesId`,
+                `The CFD diffusivity references unknown species ${String(speciesId)}.`,
+                'Pick a defined species.'
+            );
+        } else if (species.mobile !== true) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                `${cfdPath}.diffusivity.speciesId`,
+                `The CFD diffusivity species '${species.name}' is not mobile.`,
+                'Pick a mobile species.'
+            );
+        }
+        if (material && species && species.mobile === true) {
+            const applicable = cfdMaterialMobileSpecies(state, material);
+            if (applicable.length > 1) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'cfd.multiple-mobile-species',
+                    `${cfdPath}.diffusivity.speciesId`,
+                    `Material '${material.name}' carries ${applicable.length} mobile species; the CFD diffusivity is single-species.`,
+                    'Restrict the material to one mobile species, or split it per species.'
+                );
+            } else if (applicable.length === 0) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'cfd.material-species',
+                    `${cfdPath}.diffusivity.materialId`,
+                    `Material '${material.name}' carries no mobile species.`,
+                    'Bind a mobile species to the material volumes.'
+                );
+            } else if (applicable[0].id !== species.id) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'cfd.material-species',
+                    `${cfdPath}.diffusivity.speciesId`,
+                    `Species '${species.name}' is not the mobile species of material '${material.name}'.`,
+                    'Pick the mobile species bound to the material.'
+                );
+            }
+            if (
+                materialDiffusionValue(material, 'd0', species) === undefined ||
+                materialDiffusionValue(material, 'eD', species) === undefined
+            ) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'cfd.invalid-diffusivity',
+                    `${cfdPath}.diffusivity.materialId`,
+                    `Material '${material.name}' has no D_0/E_D for species '${species.name}'.`,
+                    'Complete the Arrhenius pair before computing the CFD diffusivity.'
+                );
+            }
+        }
+        const schmidt = diffusivityRecord['turbulentSchmidtNumber'];
+        if (!isFiniteNumber(schmidt) || schmidt <= 0) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.invalid-diffusivity',
+                `${cfdPath}.diffusivity.turbulentSchmidtNumber`,
+                'The turbulent Schmidt number must be a finite number > 0.',
+                'Use a positive Sc_t (0.5 is a common starting point).'
+            );
+        }
+        const delta = diffusivityRecord['stabilizationDelta'];
+        if (!isFiniteNumber(delta) || delta < 0) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.invalid-diffusivity',
+                `${cfdPath}.diffusivity.stabilizationDelta`,
+                'The stabilization delta must be a finite number >= 0.',
+                'Use a non-negative delta, or disable the stabilization term.'
+            );
+        }
+        if (typeof diffusivityRecord['includeStabilization'] !== 'boolean') {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.invalid-diffusivity',
+                `${cfdPath}.diffusivity.includeStabilization`,
+                'includeStabilization must be a boolean.',
+                'Set includeStabilization to true or false.'
+            );
+        }
+    }
+    validateCfdMeshWiring(state, entry, cfdPath, issues);
+}
+
+/** Validate the optional CFD import collection (at most one entry). */
+function validateCfdImportEntries(state: FestimState, issues: FestimValidationIssue[]): void {
+    if (state.cfd === undefined) {
+        return;
+    }
+    if (!Array.isArray(state.cfd)) {
+        issues.push({
+            severity: 'error',
+            category: 'general',
+            code: 'invalid-collection',
+            message: "Section 'cfd' must be an array.",
+            path: 'cfd',
+            suggestion: 'Repair the project file or clear the CFD import.'
+        });
+        return;
+    }
+    if (state.cfd.length === 0) {
+        return;
+    }
+    if (state.cfd.length > 1) {
+        pushCfdIssue(
+            issues,
+            'general',
+            'cfd.multiple-imports',
+            'cfd',
+            `The case holds ${state.cfd.length} CFD imports; a case imports at most one.`,
+            'Remove the extra imports; re-importing updates the existing entry.'
+        );
+    }
+    const entry = state.cfd[0];
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        pushCfdIssue(
+            issues,
+            'general',
+            'cfd.invalid-fields',
+            'cfd.0',
+            'The first CFD import entry is not an object.',
+            'Repair the project file or clear the CFD import.'
+        );
+        return;
+    }
+    checkIds(
+        state.cfd.filter((candidate) => candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate)),
+        'cfd',
+        'general',
+        issues
+    );
+    validateCfdImportEntry(state, entry, `cfd.${entry.id ?? '?'}`, issues);
+}
+
+/** Validate CFD-derived material diffusivity overrides against their import. */
+function validateMaterialDiffusivityOverrides(state: FestimState, issues: FestimValidationIssue[]): void {
+    if (!Array.isArray(state.materials)) {
+        return;
+    }
+    const imports = Array.isArray(state.cfd) ? state.cfd : [];
+    const speciesList = Array.isArray(state.species) ? state.species : [];
+    for (const material of state.materials) {
+        const rawOverride = (material as unknown as Record<string, unknown>)['diffusivity'];
+        if (rawOverride === undefined) {
+            continue;
+        }
+        const overridePath = `materials.${material.id ?? '?'}.diffusivity`;
+        if (typeof rawOverride !== 'object' || rawOverride === null || Array.isArray(rawOverride)) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'materials.cfd-diffusivity-reference',
+                overridePath,
+                'The material diffusivity override is not an object.',
+                'Re-import the CFD case or clear the override.'
+            );
+            continue;
+        }
+        const override = rawOverride as Record<string, unknown>;
+        if (override['kind'] !== 'checkpoint' || override['source'] !== 'cfd') {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'materials.cfd-diffusivity-reference',
+                overridePath,
+                "The material diffusivity override must use kind 'checkpoint' and source 'cfd'.",
+                'Re-import the CFD case so the override is written with its provenance.'
+            );
+        }
+        const importId = override['cfdImportId'];
+        const cfd = imports.find((entry) => entry !== null && typeof entry === 'object' && entry.id === importId);
+        if (cfd === undefined) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'materials.cfd-diffusivity-reference',
+                `${overridePath}.cfdImportId`,
+                `The material diffusivity override references CFD import ${String(importId)}, which is not in the case.`,
+                'Re-import the CFD case, or remove the override.'
+            );
+            continue;
+        }
+        if (override['materialId'] !== material.id) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'materials.cfd-diffusivity-reference',
+                `${overridePath}.materialId`,
+                `The material diffusivity override references material ${String(override['materialId'])} but is stored on material ${material.id}.`,
+                'Re-import the case so the override matches its host material.'
+            );
+        }
+        const speciesId = override['speciesId'];
+        const selected = typeof speciesId === 'number' ? speciesList.find((entrySpecies) => entrySpecies.id === speciesId) : undefined;
+        if (!selected) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                `${overridePath}.speciesId`,
+                `The material diffusivity override references unknown species ${String(speciesId)}.`,
+                'Re-import the case with a defined mobile species.'
+            );
+        } else if (selected.mobile !== true) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                `${overridePath}.speciesId`,
+                `The material diffusivity override species '${selected.name}' is not mobile.`,
+                'Re-import the case with a mobile species.'
+            );
+        }
+        const importDiffusivity = (cfd as unknown as Record<string, unknown>)['diffusivity'];
+        if (typeof importDiffusivity === 'object' && importDiffusivity !== null && !Array.isArray(importDiffusivity)) {
+            const importDiffusivityRecord = importDiffusivity as Record<string, unknown>;
+            if (importDiffusivityRecord['materialId'] !== override['materialId'] || importDiffusivityRecord['speciesId'] !== speciesId) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    overridePath,
+                    'The material diffusivity override does not match the import material/species selection.',
+                    'Re-import the case so the override and the import select the same material and species.'
+                );
+            }
+        }
+        const applicable = cfdMaterialMobileSpecies(state, material);
+        if (applicable.length > 1) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.multiple-mobile-species',
+                overridePath,
+                `Material '${material.name}' carries ${applicable.length} mobile species; the CFD diffusivity is single-species.`,
+                'Restrict the material to one mobile species, or split it per species.'
+            );
+        } else if (applicable.length === 0) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                overridePath,
+                `Material '${material.name}' carries no mobile species.`,
+                'Bind a mobile species to the material volumes.'
+            );
+        } else if (selected !== undefined && applicable[0].id !== selected.id) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'cfd.material-species',
+                overridePath,
+                `Species '${selected.name}' is not the mobile species of material '${material.name}'.`,
+                'Re-import the case with the mobile species bound to the material.'
+            );
+        }
+        const checkpoint = override['checkpoint'];
+        if (typeof checkpoint !== 'object' || checkpoint === null || Array.isArray(checkpoint)) {
+            pushCfdIssue(
+                issues,
+                'materials',
+                'materials.cfd-diffusivity-reference',
+                `${overridePath}.checkpoint`,
+                'The material diffusivity override has no checkpoint descriptor.',
+                'Re-import the CFD case so the D_eff checkpoint is recorded.'
+            );
+        } else {
+            const checkpointRecord = checkpoint as Record<string, unknown>;
+            if (checkpointRecord['name'] !== 'D_eff') {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    `${overridePath}.checkpoint.name`,
+                    `The material diffusivity checkpoint name '${String(checkpointRecord['name'])}' must be 'D_eff'.`,
+                    'Write the CFD diffusivity field as D_eff.'
+                );
+            }
+            if (checkpointRecord['timestamp'] !== 0) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    `${overridePath}.checkpoint.timestamp`,
+                    `The material diffusivity checkpoint timestamp '${String(checkpointRecord['timestamp'])}' must be 0.`,
+                    'Write the frozen CFD snapshot at timestamp 0.'
+                );
+            }
+            if (checkpointRecord['backend'] !== 'h5py') {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    `${overridePath}.checkpoint.backend`,
+                    `The material diffusivity checkpoint backend '${String(checkpointRecord['backend'])}' must be 'h5py'.`,
+                    'Write the CFD field checkpoint as HDF5 (h5py).'
+                );
+            }
+            if (typeof checkpointRecord['filename'] !== 'string' || checkpointRecord['filename'].trim().length === 0) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    `${overridePath}.checkpoint.filename`,
+                    'The material diffusivity checkpoint has no filename.',
+                    'Re-import the CFD case so the checkpoint file is recorded.'
+                );
+            }
+        }
+        if (selected !== undefined && selected.mobile === true) {
+            if (
+                materialDiffusionValue(material, 'd0', selected) === undefined ||
+                materialDiffusionValue(material, 'eD', selected) === undefined
+            ) {
+                pushCfdIssue(
+                    issues,
+                    'materials',
+                    'materials.cfd-diffusivity-reference',
+                    overridePath,
+                    `Material '${material.name}' lost its D_0/E_D for species '${selected.name}'; the CFD import keeps them for the D_eff calculation and provenance.`,
+                    'Restore the Arrhenius pair on the material.'
+                );
+            }
+        }
+    }
+}
+
 /** Validate one enclosure scalar (constant or time-only callable; space/temperature bearing values are refused). */
 function validateEnclosureScalar(value: unknown, path: string, issues: FestimValidationIssue[]): void {
     if (value === undefined) {
@@ -7305,6 +8198,8 @@ export function validateFestimState(state: FestimState): FestimValidationResult 
     validateBordersTiling(state, issues);
     validateRegionLinks(state, issues);
     validateMaterialEntries(state, issues);
+    validateCfdImportEntries(state, issues);
+    validateMaterialDiffusivityOverrides(state, issues);
     validateSpeciesEntries(state, issues);
     validateImplicitSpeciesEntries(state, issues);
     validateProblemSelection(state, issues);

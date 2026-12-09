@@ -87,10 +87,11 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `runCase` (`RunCaseRequest` / `RunCaseResult`), `cancelJob` (`CancelJobRequest`),
   `fitCase` (`FitCaseRequest` / `FitCaseResult`), `fitCaseProgress` (`FitCaseProgressRequest` / `FitCaseProgress`),
   `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`), `listHtmMaterials` / `listHtmProperties` /
-  `getHtmMaterialCard` (`Htm*Request` / `Htm*Result`), and `previewOpenMcHandoff` /
-  `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`). The apply result carries the updated
-  `FestimState` written to the patched copy. Codegen reports skipped sections (`FestimCodegenReport`),
-  never silently dropping them.
+  `getHtmMaterialCard` (`Htm*Request` / `Htm*Result`), `previewOpenMcHandoff` /
+  `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`), and `previewCfdHandoff` /
+  `applyCfdHandoff` (`CfdHandoff*Request` / `*Result`). The apply results carry the updated
+  `FestimState` (OpenMC writes it to the patched copy; CFD writes the XDMF/HDF5 artifacts and returns it).
+  Codegen reports skipped sections (`FestimCodegenReport`), never silently dropping them.
 - OpenMC handoff: `nuke.festim.openMcHandoff` opens `tabs/openmc-handoff-dialog.tsx` from Sources → **From OpenMC**,
   the Command Palette, or OpenMC Studio's **Send to FESTIM**; preview returns descriptors + patch, apply writes
   `model.py` + `<stem>.patched.nuke-festim` and adopts the returned state. Uniform per-volume means stay the default;
@@ -98,10 +99,15 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `read_function_from_file` source checkpoint with explicit source rate/scale/unit and centroid/vertex proof. Structured
   or mismatched meshes fall back to uniform without interpolation. NukeAI exposes preview/apply (apply never MCP).
   See `docs/user/openmc-handoff.md`.
+- CFD handoff (`nuke.festim.importCfdFields`, `tabs/cfd-handoff-dialog.tsx`): Mesh → **From CFD**, the palette, and Nuke Tools open a
+  one-shot OpenFOAM import; preview is read-only and apply writes `<stem>.cfd-mesh.xdmf`/`.cfd-facets.xdmf`/`.cfd-fields.h5` plus the
+  state (XDMF mesh, volume 1 + patch surfaces, U/T/source checkpoints, material `D_eff` override, `cfd` provenance). Codegen emits
+  `F.Material(D=cfd_D_eff)` and omits that material's `D_0`/`E_D`. Same-mesh only; re-import reuses the mesh id and Remove import
+  keeps the files; validation is `cfd.*` + `materials.cfd-diffusivity-reference`. See `docs/dev/state-model.md`.
 - Python requirements live in `src/common/packages.json` (single source of truth, groups `core` and
   `health`). `festim >=2.2,<2.3` is a required conda dependency with `minVersion: "2.2"` and
   `maxVersion: "2.3"`; shared entries (`h5py`, `meshio`, `numpy`, `mpi4py`) match `nuke-core`'s
-  `package-registry.json` spec-for-spec; FEniCSx support is a conda range (`fenics-dolfinx >=0.8,<0.12`), never version-string parsed in TypeScript. The MPI `h5py` build requirement for the field-file writer is recorded in `applications/docker/environment.yml` comments.
+  `package-registry.json` spec-for-spec; FEniCSx support is a conda range (`fenics-dolfinx >=0.8,<0.12`), never version-string parsed in TypeScript. `foam2dolfinx>=1.1,<1.2` is an optional pip-only entry for the same-mesh CFD import (DOLFINx 0.9+); the dialog promotes it to an install target because optional entries are skipped by the generic installer. The MPI `h5py` build requirement for the field-file writer is recorded in `applications/docker/environment.yml` comments.
 - Python export (`src/browser/script-generator/python-exporter.ts`) is pure
   (`FestimPythonExporter.generate(request | state)`): it emits the faithful header
   (`import festim as F`) and every authored section in fixed order (mesh, subdomains,
@@ -170,7 +176,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   the vector function to `F.AdvectionTerm`; see `docs/dev/state-model.md`.
 - Drift tab velocity modes: **Time callable**, **Spatial expression**, **Uploaded function**. Spatial expression inputs follow
   the mesh ambient dimension (2 or 3) and feed both generators; time-dependent fields stay on `callable(t)`, 1D advection keeps
-  the constant/callable path; uploaded vector checkpoints are read on the model mesh with io4dolfinx, and CFD/OpenFOAM import is not yet supported.
+  the constant/callable path; uploaded vector checkpoints are read on the model mesh with io4dolfinx, and the same-mesh CFD import supplies one.
   See `docs/user/simulation-dashboard.md` and `docs/user/getting-started.md`.
 - Checkpoint imports use the shared `CheckpointEditor` (filename + picker, backend inferred from `.bp`/`.h5`, same-mesh default,
   explicit interpolation warning, advanced name/timestamp/family/order, clear action). Temperature, initial conditions, and
@@ -338,8 +344,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Advection-diffusion (`advection-diffusion`): steady 2D unit-square case with mobile H, fixed inlet on the left, zero top/bottom,
   an `OutflowBC` on the right, and the workshop's parabolic channel velocity (centerline speed parameter, zero at the walls) authored
   as a static spatial expression. Both generators build a degree-2 vector `fem.Function` on the model mesh for `AdvectionTerm`; the
-  constant vector literal (`[0.001, 0.0]`) stays available through the Drift tab. Uploaded vector checkpoints are read on the model mesh; CFD/OpenFOAM import is not yet supported.
-  The opt-in e2e runs both velocity paths and checks the field.
+  constant vector literal (`[0.001, 0.0]`) stays available through the Drift tab. Uploaded vector checkpoints are read on the model mesh; a
+  same-mesh CFD import supplies one. The opt-in e2e runs both velocity paths and checks the field.
 - Project creation/import capabilities (`src/browser/capabilities/festim-project-capabilities.ts`): `nuke.festim.createProject`
   validates the `.nuke-festim` target, refuses a dirty project, materializes the bundled mesh, saves through the backend,
   and adopts only after `{ success: true }`; `nuke.festim.importCadMesh` (same id as the neutral command in a separate

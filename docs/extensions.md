@@ -91,6 +91,7 @@ No-code graphical workbench for FESTIM finite-element hydrogen and tritium trans
 - Save/open `.nuke-festim` projects and NukeAI read plus preview/apply authoring for materials, species, boundary conditions, settings, mesh, and enclosures
 - NukeAI project creation from validated starters, CAD handoff import, finding fixes with a confirmation-gated review, and read-only run summary/comparison
 - CAD mesh ingestion through the nuke-cad XDMF export, and a results path into the native visualizer
+- Same-mesh OpenFOAM field handoff imports velocity, temperature, turbulent viscosity, and source fields with a CFD-derived diffusivity
 
 [User Guide](../extensions/festim-studio/docs/user/getting-started.md) · [NukeAI Authoring](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) · [Developer Guide](../extensions/festim-studio/docs/dev/index.md)
 

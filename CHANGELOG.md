@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: non-Cartesian derived quantities are refused except `SurfaceFlux`, while profile and field exports remain available
 - festim-studio: OpenMC tallies and checkpoint temperatures import into the active case with preview, apply, and a patched project copy
 - festim-studio: same-mesh unstructured tallies import as DG0 source checkpoints with rate, scale, and units, falling back to uniform on mismatch
+- festim-studio: OpenFOAM velocity, temperature, turbulent viscosity, and source fields import same-mesh with CFD-derived diffusivity
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
 - festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
 - festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
@@ -144,6 +145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: SurfaceFlux exports whose surface id matches a volume id no longer fail validation
 - festim-studio: CSV export summary values, ranges, and file names stay aligned across rows
 - festim-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
+- festim-studio: the New Project template details pane accepts keyboard focus so scrollable content is reachable
 - openmc-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
 - festim-studio: the Python GasPressure path resolves top-level speciesIds and emits gas_constant like the preview
 - festim-studio: heat transient/finalTime authored in the Temperature & Heat tab are honored by both generators

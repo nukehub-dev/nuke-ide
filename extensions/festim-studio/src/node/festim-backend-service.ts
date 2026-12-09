@@ -72,6 +72,14 @@ import {
     ValidateRequest,
     ValidateResult
 } from '../common/festim-protocol';
+import type {
+    CfdCaseInspection,
+    CfdFieldSummary,
+    CfdHandoffApplyResult,
+    CfdHandoffPreviewResult,
+    CfdHandoffRequest,
+    CfdPatch
+} from '../common/festim-protocol';
 import type { FestimLaunchCommand } from '../common/festim-run-command';
 import { buildFestimRunCommand, checkParallelGuards, describeFestimParallelism, isMultiProcessMpi } from '../common/festim-run-command';
 import type { FestimValidationIssue, FestimValidationResult } from '../common/festim-state-schema';
@@ -129,6 +137,18 @@ export function buildGenerateArgs(scriptPath: string, requestPath: string): stri
  * {@link FestimBackendServiceImpl.applyOpenMcHandoff}.
  */
 export function buildHandoffArgs(scriptPath: string, requestPath: string): string[] {
+    return [scriptPath, '--request', requestPath];
+}
+
+/**
+ * Build the argument list for ``python/cfd_handoff.py --request``.
+ *
+ * The request payload travels through a temp JSON file; only the file path is
+ * an argv entry. Exported for unit testing; callers should use
+ * {@link FestimBackendServiceImpl.previewCfdHandoff} /
+ * {@link FestimBackendServiceImpl.applyCfdHandoff}.
+ */
+export function buildCfdHandoffArgs(scriptPath: string, requestPath: string): string[] {
     return [scriptPath, '--request', requestPath];
 }
 
@@ -789,6 +809,60 @@ export function toHandoffApplyResult(raw: AnyRecord): OpenMcHandoffApplyResult {
 }
 
 /**
+ * Resolve the CFD handoff working directory: the explicit working directory,
+ * else the project directory, else the system temp directory.
+ */
+export function cfdWorkingDirectory(request: CfdHandoffRequest): string {
+    if (typeof request.workingDirectory === 'string' && request.workingDirectory.trim().length > 0) {
+        return path.resolve(request.workingDirectory);
+    }
+    if (typeof request.projectPath === 'string' && request.projectPath.trim().length > 0) {
+        return path.dirname(path.resolve(request.projectPath));
+    }
+    return os.tmpdir();
+}
+
+/**
+ * Normalize a raw ``cfd_handoff.py`` result into the CFD preview shape.
+ * Exported for unit testing; callers should use {@link FestimBackendServiceImpl.previewCfdHandoff}.
+ */
+export function toCfdPreviewResult(raw: AnyRecord): CfdHandoffPreviewResult {
+    return {
+        success: raw['success'] === true,
+        ...(isRecord(raw['inspection']) ? { inspection: raw['inspection'] as unknown as CfdCaseInspection } : {}),
+        fields: Array.isArray(raw['fields']) ? (raw['fields'] as CfdFieldSummary[]) : [],
+        patches: Array.isArray(raw['patches']) ? (raw['patches'] as CfdPatch[]) : [],
+        findings: toHandoffFindings(raw['findings']),
+        changes: Array.isArray(raw['changes'])
+            ? raw['changes']
+                  .filter(isRecord)
+                  .map((entry) => ({ path: String(entry['path'] ?? ''), description: String(entry['description'] ?? '') }))
+            : [],
+        ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
+    };
+}
+
+/**
+ * Normalize a raw ``cfd_handoff.py`` result into the CFD apply shape.
+ * Exported for unit testing; callers should use {@link FestimBackendServiceImpl.applyCfdHandoff}.
+ */
+export function toCfdApplyResult(raw: AnyRecord): CfdHandoffApplyResult {
+    return {
+        success: raw['success'] === true,
+        ...(isRecord(raw['state']) ? { state: raw['state'] as unknown as CfdHandoffApplyResult['state'] } : {}),
+        ...(typeof raw['meshFile'] === 'string' ? { meshFile: raw['meshFile'] as string } : {}),
+        ...(typeof raw['facetFile'] === 'string' ? { facetFile: raw['facetFile'] as string } : {}),
+        ...(typeof raw['checkpointFile'] === 'string' ? { checkpointFile: raw['checkpointFile'] as string } : {}),
+        fields: Array.isArray(raw['fields']) ? (raw['fields'] as CfdFieldSummary[]) : [],
+        findings: toHandoffFindings(raw['findings']),
+        changedPaths: Array.isArray(raw['changedPaths'])
+            ? raw['changedPaths'].filter((entry): entry is string => typeof entry === 'string')
+            : [],
+        ...(typeof raw['error'] === 'string' ? { error: raw['error'] as string } : {})
+    };
+}
+
+/**
  * Normalize a raw `tds_fitting.py` result into the protocol shape.
  * Exported for unit testing; callers should use {@link FestimBackendServiceImpl.fitCase}.
  */
@@ -1418,6 +1492,98 @@ export class FestimBackendServiceImpl implements FestimBackendService {
             pythonCommand
         );
         return toHandoffApplyResult(raw);
+    }
+
+    /**
+     * Preview the OpenFOAM CFD field handoff via ``python/cfd_handoff.py``
+     * (read-only; the driver writes no files).
+     */
+    async previewCfdHandoff(request: CfdHandoffRequest & { pythonCommand?: string }): Promise<CfdHandoffPreviewResult> {
+        const scriptPath = resolvePythonScript({ packageName: 'festim-studio', scriptName: 'cfd_handoff.py' });
+        if (!scriptPath) {
+            return {
+                success: false,
+                fields: [],
+                patches: [],
+                findings: [],
+                changes: [],
+                error: 'CFD handoff script not found.'
+            };
+        }
+        const pythonCommand = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return {
+                success: false,
+                fields: [],
+                patches: [],
+                findings: [],
+                changes: [],
+                error: 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.'
+            };
+        }
+        const payload: Record<string, unknown> = { ...(request as unknown as Record<string, unknown>) };
+        delete payload['pythonCommand'];
+        if (payload['operation'] === undefined) {
+            payload['operation'] = 'previewCfdHandoff';
+        }
+        const cwd = cfdWorkingDirectory(request);
+        const raw = await this._runRequestFile<AnyRecord>(
+            pythonCommand,
+            buildCfdHandoffArgs(scriptPath, '<request-file>'),
+            payload,
+            cwd,
+            undefined,
+            FestimBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS,
+            'cfd-preview',
+            pythonCommand
+        );
+        return toCfdPreviewResult(raw);
+    }
+
+    /**
+     * Apply the OpenFOAM CFD field handoff via ``python/cfd_handoff.py``.
+     * The driver writes the XDMF mesh pair and the HDF5 checkpoint and returns
+     * the patched state; it never runs FESTIM and never saves the project.
+     */
+    async applyCfdHandoff(request: CfdHandoffRequest & { pythonCommand?: string }): Promise<CfdHandoffApplyResult> {
+        const scriptPath = resolvePythonScript({ packageName: 'festim-studio', scriptName: 'cfd_handoff.py' });
+        if (!scriptPath) {
+            return {
+                success: false,
+                fields: [],
+                findings: [],
+                changedPaths: [],
+                error: 'CFD handoff script not found.'
+            };
+        }
+        const pythonCommand = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return {
+                success: false,
+                fields: [],
+                findings: [],
+                changedPaths: [],
+                error: 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.'
+            };
+        }
+        const payload: Record<string, unknown> = { ...(request as unknown as Record<string, unknown>) };
+        delete payload['pythonCommand'];
+        if (payload['operation'] === undefined) {
+            payload['operation'] = 'applyCfdHandoff';
+        }
+        const cwd = cfdWorkingDirectory(request);
+        fs.mkdirSync(cwd, { recursive: true });
+        const raw = await this._runRequestFile<AnyRecord>(
+            pythonCommand,
+            buildCfdHandoffArgs(scriptPath, '<request-file>'),
+            payload,
+            cwd,
+            undefined,
+            FestimBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS,
+            'cfd-apply',
+            pythonCommand
+        );
+        return toCfdApplyResult(raw);
     }
 
     /**

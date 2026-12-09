@@ -78,10 +78,13 @@ document the supported ranges and checks. Optional extras:
 | ----------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
 | `scipy`                 | conda/pip                                                              | TDS fitting (`Results → Fit…`)        |
 | `h-transport-materials` | `python -m pip install "h-transport-materials>=0.18,<0.19"` (pip only) | Browse/import upstream material cards |
+| `foam2dolfinx`          | `python -m pip install "foam2dolfinx>=1.1,<1.2"` (pip only)            | Same-mesh OpenFOAM CFD field import   |
 
-The Docker image includes both. A local environment can omit them; the UI
+The Docker image includes all three. A local environment can omit them; the UI
 reports the missing optional package without failing the core FESTIM health
-check.
+check. The CFD import additionally needs DOLFINx 0.9 or newer; FESTIM itself
+supports the 0.8 line, so the dialog reports the older stack with an upgrade
+finding instead of trying to read the case.
 
 ### Dedicated dev/test environment
 

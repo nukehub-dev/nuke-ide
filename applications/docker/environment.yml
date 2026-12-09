@@ -100,5 +100,9 @@ dependencies:
       # Not on conda-forge; the Python backend imports it lazily, so omitting
       # it only disables the Browse h_transport_materials action.
       - 'h-transport-materials>=0.18,<0.19'
+      # Optional OpenFOAM reader for the same-mesh CFD field import
+      # (nuke-festim Mesh → From CFD). Pure pip wheel on the FEniCSx line;
+      # the backend imports it lazily, so omitting it only disables that import.
+      - 'foam2dolfinx>=1.1,<1.2'
       # Convenience for interactive sessions (build123d declares ipython<9)
       - 'ipython<9'

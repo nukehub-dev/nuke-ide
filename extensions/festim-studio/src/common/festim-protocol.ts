@@ -741,6 +741,162 @@ export interface OpenMcHandoffApplyResult {
 }
 
 // ============================================================================
+// CFD Field Handoff (same-mesh OpenFOAM import)
+// ============================================================================
+
+/**
+ * One boundary patch read from the CFD case. Tags become surface subdomains
+ * so boundary conditions map onto the named patches after the import.
+ */
+export interface CfdPatch {
+    /** Patch name as it appears in the case. */
+    name: string;
+    /** Patch type as it appears in the case (`patch`, `wall`, ...). */
+    type: string;
+    /** Positive integer surface tag the patch is written under. */
+    tag: number;
+}
+
+/** Field mapping for a CFD import. */
+export interface CfdHandoffFieldSelection {
+    /** Velocity field name; required. */
+    velocity: string;
+    /** Temperature field name; required for the diffusivity. */
+    temperature: string;
+    /** Turbulent viscosity field name; required for the diffusivity. */
+    turbulentViscosity: string;
+    /** Optional scalar source field. */
+    source?: {
+        /** Scalar field name read from the case. */
+        field: string;
+        /** FESTIM source class the field drives. */
+        kind: 'particle' | 'heat';
+        /** Checkpoint function name written for the source. */
+        name: string;
+        /** Source unit shown in the preview and stored in the state. */
+        unit: string;
+        /** Multiplier from the case field to the target unit; must be positive. */
+        scale: number;
+        /** Target mobile species id (particle sources only). */
+        speciesId?: number;
+        /** Target volume subdomain id (both source kinds). */
+        volumeId?: number;
+    };
+}
+
+/** CFD-derived diffusivity selection. */
+export interface CfdHandoffDiffusivitySelection {
+    /** Target material id. */
+    materialId: number;
+    /** Target mobile species id. */
+    speciesId: number;
+    /** Turbulent Schmidt number; > 0. */
+    turbulentSchmidtNumber: number;
+    /** Artificial-diffusion delta; >= 0. */
+    stabilizationDelta: number;
+    /** Include `delta * h * |U|` in `D_eff`. */
+    includeStabilization: boolean;
+}
+
+/** Read-only inspection of one CFD case. */
+export interface CfdCaseInspection {
+    /** Whether the case could be inspected. */
+    success: boolean;
+    /** Source times available in the case. */
+    times: number[];
+    /** Regions available in the case. */
+    regions: string[];
+    /** Single cell type, or `null` when the mesh mixes types. */
+    cellType: 'hexahedron' | 'tetrahedron' | null;
+    /** Mesh cell count. */
+    cellCount: number;
+    /** Field names available at the selected time. */
+    fields: string[];
+    /** Boundary patches read from the case. */
+    patches: CfdPatch[];
+    /** Non-fatal inspection findings. */
+    warnings: FestimValidationIssue[];
+    /** Error message when the inspection failed. */
+    error?: string;
+}
+
+/** One mapped field with its computed range. */
+export interface CfdFieldSummary {
+    /** Role the field plays in the handoff. */
+    role: 'velocity' | 'temperature' | 'turbulentViscosity' | 'source' | 'diffusivity';
+    /** Field or checkpoint name. */
+    name: string;
+    /** Physical unit of the mapped field. */
+    unit: string;
+    /** Minimum mapped value (`null` when unavailable). */
+    min: number | null;
+    /** Maximum mapped value (`null` when unavailable). */
+    max: number | null;
+    /** Mean mapped value (`null` when unavailable). */
+    mean: number | null;
+}
+
+/** CFD import preview/apply request. */
+export interface CfdHandoffRequest {
+    /** Active case state (the import target). */
+    state: FestimState;
+    /** Project file path; resolves relative outputs and the working directory. */
+    projectPath?: string;
+    /** Working directory for writes; defaults to the project directory. */
+    workingDirectory?: string;
+    /** `.foam` file path. */
+    foamFile: string;
+    /** Source time; undefined selects the latest available time. */
+    sourceTime?: number;
+    /** OpenFOAM region; undefined selects the default region. */
+    region?: string;
+    /** Field mapping. */
+    fields: CfdHandoffFieldSelection;
+    /** CFD-derived diffusivity options. */
+    diffusivity: CfdHandoffDiffusivitySelection;
+}
+
+/** Result of the read-only CFD handoff preview. */
+export interface CfdHandoffPreviewResult {
+    /** Whether the preview resolved without error findings. */
+    success: boolean;
+    /** Inspected case metadata. */
+    inspection?: CfdCaseInspection;
+    /** Mapped field ranges and units. */
+    fields: CfdFieldSummary[];
+    /** Boundary patches that become surface subdomains. */
+    patches: CfdPatch[];
+    /** Preview findings (fields, target mesh, material/species, patches). */
+    findings: FestimValidationIssue[];
+    /** Planned state paths and one-line descriptions. */
+    changes: Array<{ path: string; description: string }>;
+    /** Error message when the preview failed. */
+    error?: string;
+}
+
+/** Result of applying the CFD handoff. */
+export interface CfdHandoffApplyResult {
+    /** Whether the import wrote its files and returned the updated state. */
+    success: boolean;
+    /** Updated case state (adopt it through the state manager). */
+    state?: FestimState;
+    /** Written XDMF volume file (project-relative). */
+    meshFile?: string;
+    /** Written XDMF facet file (project-relative). */
+    facetFile?: string;
+    /** Written HDF5 checkpoint file (project-relative). */
+    checkpointFile?: string;
+    /** Written field ranges and units. */
+    fields: CfdFieldSummary[];
+    /** Apply findings (mirror of the preview). */
+    findings: FestimValidationIssue[];
+    /** State paths the apply changed. */
+    changedPaths: string[];
+    /** Error message when the apply failed. */
+    error?: string;
+}
+
+// ============================================================================
 // h_transport_materials Material Library (optional)
 // ============================================================================
 
@@ -999,4 +1155,10 @@ export interface FestimBackendService {
 
     /** Apply the OpenMC handoff (declare-only writes; never executes FESTIM). */
     applyOpenMcHandoff(request: OpenMcHandoffApplyRequest): Promise<OpenMcHandoffApplyResult>;
+
+    /** Preview the same-mesh CFD field handoff (read-only; never writes files). */
+    previewCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffPreviewResult>;
+
+    /** Apply the CFD field handoff (writes the mesh/checkpoints and returns the updated state). */
+    applyCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffApplyResult>;
 }

@@ -171,6 +171,12 @@
       "description": "3D layered component with From CAD actions and project-relative XDMF volume/facet files."
     },
     {
+      "id": "festim-cfd-handoff",
+      "file": "extensions/festim-studio/docs/user/images/festim-cfd-handoff.png",
+      "title": "FESTIM OpenFOAM field handoff",
+      "description": "Import OpenFOAM fields dialog with the channel case path, field mapping, and CFD-derived diffusivity options."
+    },
+    {
       "id": "festim-coverage",
       "file": "extensions/festim-studio/docs/user/images/festim-coverage.png",
       "title": "FESTIM Mesh Coverage panel",

@@ -40,7 +40,7 @@
 
 import * as React from '@theia/core/shared/react';
 import * as path from 'path';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell, WidgetManager } from '@theia/core/lib/browser';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
@@ -54,10 +54,14 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService } from 'nuke-core/lib/common';
 import { NUKE_CAD_MESH_FOR_FESTIM_COMMAND, isNukeCadMeshHandoff, type NukeCadMeshHandoff } from 'nuke-core/lib/common';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
+import { NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { NukeAskAiButton, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { FestimProjectFile, FestimState, FestimValidationResult, validateFestimState } from '../../../common/festim-state-schema';
 import type {
+    CfdHandoffApplyResult,
+    CfdHandoffPreviewResult,
+    CfdHandoffRequest,
     OpenMcHandoffApplyRequest,
     OpenMcHandoffApplyResult,
     OpenMcHandoffPreviewRequest,
@@ -98,6 +102,8 @@ import { NewProjectDialog, NewProjectRequest, buildNewProjectState } from '../ne
 import { FESTIM_DASHBOARD_WIDGET_ID } from './dashboard-widget-id';
 import type { OpenMcHandoffCommandArgs } from '../../../common/openmc-handoff-command';
 import { OpenMcHandoffDialog, type OpenMcHandoffFileKind } from './tabs/openmc-handoff-dialog';
+import { CfdHandoffDialog } from './tabs/cfd-handoff-dialog';
+import { removeCfdImport as buildCfdImportRemoval } from './tabs/cfd-handoff-model';
 import '../../icons/festim-icon-classes.css';
 import '../shared/festim-widget.css';
 import './festim-dashboard.css';
@@ -206,6 +212,10 @@ export class FestimDashboardWidget extends ReactWidget {
     @inject(NukeCoreStatusBarVisibility)
     protected readonly statusBarVisibility: NukeCoreStatusBarVisibilityService;
 
+    @inject(NukeUndoService)
+    @optional()
+    protected readonly undoService?: NukeUndoService;
+
     /** Environment status-bar claim held while the dashboard is visible. */
     private statusBarVisibilityHandle?: { dispose: () => void };
 
@@ -214,6 +224,8 @@ export class FestimDashboardWidget extends ReactWidget {
     private showNewProjectDialog = false;
     /** OpenMC handoff dialog arguments; undefined when the dialog is closed. */
     private openMcHandoffDialog?: OpenMcHandoffCommandArgs;
+    /** Whether the same-mesh CFD field handoff dialog is open. */
+    private cfdHandoffOpen = false;
     /** Whether the quick-start guide was dismissed for this session. */
     private quickStartDismissed = false;
     /** Inline project-name editing state. */
@@ -494,6 +506,20 @@ export class FestimDashboardWidget extends ReactWidget {
         this.update();
     }
 
+    /** Open the same-mesh CFD field handoff dialog on the Mesh tab. */
+    public openCfdHandoffDialog(): void {
+        this.cfdHandoffOpen = true;
+        this.activateTab('mesh');
+        this.update();
+        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+    }
+
+    /** Close the CFD handoff dialog without writing anything. */
+    public closeCfdHandoffDialog(): void {
+        this.cfdHandoffOpen = false;
+        this.update();
+    }
+
     /** Working directory for handoff writes; undefined until the project is saved. */
     private handoffWorkingDirectory(): string | undefined {
         const projectPath = this.stateManager.projectPath;
@@ -520,6 +546,21 @@ export class FestimDashboardWidget extends ReactWidget {
             canSelectFolders: false,
             canSelectMany: false,
             filters
+        });
+        return uri?.path.toString();
+    }
+
+    /** Native picker for the OpenFOAM `.foam` case marker. */
+    private async browseCfdCaseFile(): Promise<string | undefined> {
+        const uri = await this.fileDialogService.showOpenDialog({
+            title: 'Select OpenFOAM Case',
+            canSelectFiles: true,
+            canSelectFolders: false,
+            canSelectMany: false,
+            filters: {
+                'OpenFOAM Case': ['foam'],
+                'All Files': ['*']
+            }
         });
         return uri?.path.toString();
     }
@@ -581,6 +622,16 @@ export class FestimDashboardWidget extends ReactWidget {
         return this.frontendService.applyOpenMcHandoff(request);
     }
 
+    /** Preview the CFD field handoff through the backend (read-only). */
+    private previewCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffPreviewResult> {
+        return this.frontendService.previewCfdHandoff(request);
+    }
+
+    /** Apply the CFD field handoff through the backend (writes the mesh and checkpoint). */
+    private applyCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffApplyResult> {
+        return this.frontendService.applyCfdHandoff(request);
+    }
+
     /**
      * Adopt a successful handoff: the driver returns the same state written to
      * the patched copy, so the dashboard never re-parses the file here.
@@ -605,6 +656,57 @@ export class FestimDashboardWidget extends ReactWidget {
             );
         }
         this.update();
+    }
+
+    /**
+     * Adopt a successful CFD field import exactly once: commit the returned
+     * state through the state manager (dirty + scoped undo), close the dialog,
+     * activate Mesh, and toast the checkpoint and the next step. The written
+     * XDMF/HDF5 files stay on disk, so undo restores state only.
+     */
+    private adoptCfdResult(result: CfdHandoffApplyResult): void {
+        if (!result.success) {
+            return;
+        }
+        this.cfdHandoffOpen = false;
+        this.activateTab('mesh');
+        if (result.state !== undefined) {
+            const previousState = this.stateManager.getState();
+            this.stateManager.setState(result.state);
+            if (this.undoService !== undefined) {
+                this.undoService.register({
+                    title: 'Undo CFD field import',
+                    undo: async () => {
+                        this.stateManager.setState(previousState);
+                        return {
+                            ok: true,
+                            message: 'Restored the FESTIM case before the CFD import. The written files remain on disk.'
+                        };
+                    }
+                });
+            }
+            const checkpoint =
+                result.checkpointFile !== undefined && result.checkpointFile.length > 0
+                    ? path.basename(result.checkpointFile)
+                    : 'CFD checkpoint';
+            void this.messageService.info(`Imported CFD fields: ${checkpoint}. Map patches in Boundary Conditions.`, { timeout: 7000 });
+        } else {
+            void this.messageService.warn(
+                'The CFD import wrote its files but did not return the updated case. Re-read the project to review the result.',
+                { timeout: 7000 }
+            );
+        }
+        this.update();
+    }
+
+    /** Remove one CFD import from the case; the written files stay on disk. */
+    private removeCfdFieldsImport(importId: number): void {
+        const next = buildCfdImportRemoval(this.stateManager.getState(), importId);
+        this.stateManager.setState(next);
+        this.update();
+        void this.messageService.info('Removed the CFD import. The mesh, subdomains, and the XDMF/HDF5 files remain on disk.', {
+            timeout: 6000
+        });
     }
 
     /** Activate one dashboard tab. */
@@ -1472,6 +1574,9 @@ export class FestimDashboardWidget extends ReactWidget {
                                     onChange={(next) => this.commitState(next)}
                                     onMeshActiveCad={() => void this.meshActiveCadDocument()}
                                     onImportCadMesh={() => void this.importCadMeshFile()}
+                                    onImportCfdFields={() => this.openCfdHandoffDialog()}
+                                    onReimportCfd={() => this.openCfdHandoffDialog()}
+                                    onRemoveCfdImport={(importId) => this.removeCfdFieldsImport(importId)}
                                     onNavigateToFinding={(target) => this.focusFinding(target)}
                                     onShowInCad={(selectors) => void this.showCadSelection(selectors)}
                                     cadSelectRegionsAvailable={this.commands.getCommand(NUKE_CAD_SELECT_REGIONS_COMMAND) !== undefined}
@@ -1574,6 +1679,23 @@ export class FestimDashboardWidget extends ReactWidget {
                         preview={(request) => this.previewHandoff(request)}
                         apply={(request) => this.applyHandoff(request)}
                         onBrowse={(kind) => this.browseHandoffFile(kind)}
+                    />
+                )}
+                {this.cfdHandoffOpen && (
+                    <CfdHandoffDialog
+                        state={state}
+                        workingDirectory={this.handoffWorkingDirectory()}
+                        projectPath={this.stateManager.projectPath}
+                        onCancel={() => this.closeCfdHandoffDialog()}
+                        onApplied={(result) => this.adoptCfdResult(result)}
+                        preview={(request) => this.previewCfdHandoff(request)}
+                        apply={(request) => this.applyCfdHandoff(request)}
+                        onBrowse={() => this.browseCfdCaseFile()}
+                        onInstallDependencies={() => this.environmentService.ensureCfdPackages()}
+                        onOpenMaterials={() => {
+                            this.closeCfdHandoffDialog();
+                            this.showTab('materials');
+                        }}
                     />
                 )}
             </div>

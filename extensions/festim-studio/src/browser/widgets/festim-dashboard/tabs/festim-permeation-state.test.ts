@@ -29,6 +29,7 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultFestimState } from '../../../../common/festim-state-schema';
 import {
     applyProblemFamily,
+    displayMeshEntry,
     driftClassName,
     formatExportTimesInput,
     formatVertexValue,
@@ -249,5 +250,23 @@ describe('export times input', () => {
         expect(parseExportTimesInput('-1').error).toContain('finite positive');
         expect(parseExportTimesInput('NaN').error).toContain('finite positive');
         expect(parseExportTimesInput('  ').times).toEqual([]);
+    });
+});
+
+describe('displayMeshEntry', () => {
+    it('returns a display default without mutating an empty case', () => {
+        const state = createDefaultFestimState();
+
+        const mesh = displayMeshEntry(state);
+
+        expect(state.mesh).toHaveLength(0);
+        expect(mesh).toMatchObject({ id: 1, kind: 'mesh1d', coordinateSystem: 'cartesian', vertices: [0, 0.001] });
+    });
+
+    it('returns the authored mesh entry unchanged', () => {
+        const state = createDefaultFestimState();
+        state.mesh.push({ id: 7, kind: 'xdmf', coordinateSystem: 'cartesian', volumeFile: 'volume.xdmf', facetFile: 'facet.xdmf' });
+
+        expect(displayMeshEntry(state)).toBe(state.mesh[0]);
     });
 });

@@ -824,6 +824,42 @@ test('FESTIM Studio dashboard, templates, and CAD mesh', async ({ page }) => {
     }
 });
 
+test('FESTIM OpenFOAM field handoff dialog', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
+    test.skip(!wantsCapture('festim-cfd-handoff'), 'targeted docs capture does not include the CFD handoff image');
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await warmQuickOpen(page);
+    await closeAllEditors(page);
+    await openFileByQuickOpen(page, 'festim-cfd-handoff.nuke-festim');
+
+    const dashboard = page.locator('.festim-widget');
+    await expect(dashboard).toBeVisible({ timeout: 30_000 });
+    await dashboard.locator('.festim-tab-bar .festim-tab', { hasText: 'Mesh' }).click();
+    await expect(dashboard.getByText('From CFD', { exact: true })).toBeVisible();
+    await runCommand(page, 'Import OpenFOAM Fields');
+
+    const dialog = dashboard.locator('.festim-cfd-handoff-dialog');
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    // A taller viewport keeps every section in the dialog element capture.
+    await page.setViewportSize({ width: 1440, height: 1600 });
+    await dialog
+        .getByLabel('OpenFOAM case path')
+        .fill('../../../extensions/festim-studio/tests/e2e/assets/openfoam-channel/openfoam-channel.foam');
+    for (const section of ['Case', 'Mesh', 'Fields', 'Diffusivity', 'Patches', 'Preview']) {
+        await expect(dialog.getByRole('heading', { name: new RegExp(`${section}$`) })).toBeVisible();
+    }
+    await expect(dialog.getByRole('combobox', { name: 'CFD diffusivity material' })).toContainText('Channel material');
+    // Capture before Preview (and before Read case) so the docs environment
+    // does not need foam2dolfinx.
+    await capture(page, 'festim-cfd-handoff', dialog);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
 test('CAD Mesh for FESTIM options and quality', async ({ page }) => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
     const wantsOptions = wantsCapture('cad-mesh-for-festim');

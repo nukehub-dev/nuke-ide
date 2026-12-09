@@ -251,7 +251,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
                     })}
                 </div>
 
-                <div className="new-project-details">
+                <div className="new-project-details" tabIndex={0} aria-label="Template parameters and preview">
                     <div className="new-project-parameters">
                         <h3>Parameters</h3>
                         {selected.parameters.length > 0 ? (

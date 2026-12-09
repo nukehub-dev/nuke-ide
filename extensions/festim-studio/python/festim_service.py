@@ -5846,6 +5846,809 @@ def _check_checkpoints(state: dict[str, Any], findings: list[dict[str, Any]]) ->
         )
 
 
+def _is_absolute_project_path(value: str) -> bool:
+    """Return True when a persisted project path is absolute."""
+    return (
+        value.startswith("/") or value.startswith("\\") or bool(re.match(r"^[A-Za-z]:[\\/]", value))
+    )
+
+
+def _material_diffusion_value(
+    material: dict[str, Any], aliases: tuple[str, ...], species_name: Any
+) -> float | None:
+    """Read one Arrhenius diffusion value (scalar material or per-species map)."""
+    value = _material_field(material, *aliases)
+    if _is_number(value):
+        return float(value)  # type: ignore[arg-type]
+    if isinstance(value, dict) and isinstance(species_name, str):
+        entry = value.get(species_name)
+        if _is_number(entry):
+            return float(entry)  # type: ignore[arg-type]
+    return None
+
+
+def _material_volume_ids(state: dict[str, Any], material: dict[str, Any]) -> set[int]:
+    """Volume subdomain ids a material is bound to."""
+    volumes, _surfaces = _collect_subdomains(state)
+    material_id = _id_of(material)
+    material_name = _entry_get(material, "name")
+    ids: set[int] = set()
+    for volume in volumes:
+        if _entry_get(volume, "dim") is not None:
+            continue
+        volume_id = _id_of(volume)
+        if volume_id is None:
+            continue
+        bound_by_id = (
+            material_id is not None
+            and _entry_get(volume, "materialId", "material_id") == material_id
+        )
+        bound_by_name = (
+            _entry_get(volume, "materialId", "material_id") is None
+            and isinstance(material_name, str)
+            and material_name.strip() != ""
+            and _entry_get(volume, "material") == material_name
+        )
+        if bound_by_id or bound_by_name:
+            ids.add(volume_id)
+    return ids
+
+
+def _material_mobile_species(
+    state: dict[str, Any], material: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Mobile species that resolve to a material (validator parity)."""
+    mobile = [entry for entry in _entries(state, "species") if entry.get("mobile") is True]
+    volume_ids = _material_volume_ids(state, material)
+    if not _is_discontinuous_intent(state) or not volume_ids:
+        return mobile
+    applicable: list[dict[str, Any]] = []
+    for species in mobile:
+        subs = species.get("subdomains")
+        if not isinstance(subs, list) or not subs:
+            applicable.append(species)
+        elif any(isinstance(sid, int) and sid in volume_ids for sid in subs):
+            applicable.append(species)
+    return applicable
+
+
+def _cfd_species_by_id(state: dict[str, Any], species_id: Any) -> dict[str, Any] | None:
+    if not isinstance(species_id, int) or isinstance(species_id, bool):
+        return None
+    for species in _entries(state, "species"):
+        if _id_of(species) == species_id:
+            return species
+    return None
+
+
+def _push_cfd_issue(
+    findings: list[dict[str, Any]],
+    category: str,
+    code: str,
+    path: str,
+    message: str,
+    fix: str,
+) -> None:
+    findings.append(_finding(code, "error", message, fix, path=path, category=category))
+
+
+def _check_cfd_diffusivity(
+    state: dict[str, Any], entry: dict[str, Any], cfd_path: str, findings: list[dict[str, Any]]
+) -> None:
+    """Validate one CFD diffusivity mapping."""
+    diffusivity = entry.get("diffusivity")
+    if not isinstance(diffusivity, dict):
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.invalid-diffusivity",
+            f"{cfd_path}.diffusivity",
+            "The CFD diffusivity mapping is missing.",
+            "Re-import the case and select a material, a mobile species, and the diffusivity options.",
+        )
+        return
+    material_id = diffusivity.get("materialId", diffusivity.get("material_id"))
+    material = None
+    if isinstance(material_id, int) and not isinstance(material_id, bool):
+        material = next(
+            (item for item in _entries(state, "materials") if _id_of(item) == material_id),
+            None,
+        )
+    species_id = diffusivity.get("speciesId", diffusivity.get("species_id"))
+    species = _cfd_species_by_id(state, species_id)
+    if material is None:
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.material-species",
+            f"{cfd_path}.diffusivity.materialId",
+            f"The CFD diffusivity references unknown material {material_id!s}.",
+            "Pick a defined material.",
+        )
+    if species is None:
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.material-species",
+            f"{cfd_path}.diffusivity.speciesId",
+            f"The CFD diffusivity references unknown species {species_id!s}.",
+            "Pick a defined species.",
+        )
+    elif species.get("mobile") is not True:
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.material-species",
+            f"{cfd_path}.diffusivity.speciesId",
+            f"The CFD diffusivity species '{species.get('name', '?')}' is not mobile.",
+            "Pick a mobile species.",
+        )
+    if material is not None and species is not None and species.get("mobile") is True:
+        applicable = _material_mobile_species(state, material)
+        if len(applicable) > 1:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.multiple-mobile-species",
+                f"{cfd_path}.diffusivity.speciesId",
+                f"Material '{material.get('name', '?')}' carries {len(applicable)} mobile species; "
+                "the CFD diffusivity is single-species.",
+                "Restrict the material to one mobile species, or split it per species.",
+            )
+        elif not applicable:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                f"{cfd_path}.diffusivity.materialId",
+                f"Material '{material.get('name', '?')}' carries no mobile species.",
+                "Bind a mobile species to the material volumes.",
+            )
+        elif _id_of(applicable[0]) != _id_of(species):
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                f"{cfd_path}.diffusivity.speciesId",
+                f"Species '{species.get('name', '?')}' is not the mobile species of "
+                f"material '{material.get('name', '?')}'.",
+                "Pick the mobile species bound to the material.",
+            )
+        species_name = species.get("name")
+        if (
+            _material_diffusion_value(material, _D0_ALIASES, species_name) is None
+            or _material_diffusion_value(material, _ED_ALIASES, species_name) is None
+        ):
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.invalid-diffusivity",
+                f"{cfd_path}.diffusivity.materialId",
+                f"Material '{material.get('name', '?')}' has no D_0/E_D for species "
+                f"'{species.get('name', '?')}'.",
+                "Complete the Arrhenius pair before computing the CFD diffusivity.",
+            )
+    schmidt = diffusivity.get("turbulentSchmidtNumber", diffusivity.get("turbulent_schmidt_number"))
+    if not _is_number(schmidt) or float(schmidt) <= 0:  # type: ignore[arg-type]
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.invalid-diffusivity",
+            f"{cfd_path}.diffusivity.turbulentSchmidtNumber",
+            "The turbulent Schmidt number must be a finite number > 0.",
+            "Use a positive Sc_t (0.5 is a common starting point).",
+        )
+    delta = diffusivity.get("stabilizationDelta", diffusivity.get("stabilization_delta"))
+    if not _is_number(delta) or float(delta) < 0:  # type: ignore[arg-type]
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.invalid-diffusivity",
+            f"{cfd_path}.diffusivity.stabilizationDelta",
+            "The stabilization delta must be a finite number >= 0.",
+            "Use a non-negative delta, or disable the stabilization term.",
+        )
+    include = diffusivity.get("includeStabilization", diffusivity.get("include_stabilization"))
+    if not isinstance(include, bool):
+        _push_cfd_issue(
+            findings,
+            "materials",
+            "cfd.invalid-diffusivity",
+            f"{cfd_path}.diffusivity.includeStabilization",
+            "includeStabilization must be a boolean.",
+            "Set includeStabilization to true or false.",
+        )
+
+
+def _check_cfd_mesh_wiring(
+    state: dict[str, Any], entry: dict[str, Any], cfd_path: str, findings: list[dict[str, Any]]
+) -> None:
+    """Validate the mesh wiring an imported CFD case requires."""
+    meshes = _collect_meshes(state)
+    if not meshes:
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.missing-path",
+            f"{cfd_path}.meshFile",
+            "The CFD import is not attached to a mesh; mesh[0] is missing.",
+            "Re-import the CFD case so it writes and attaches its XDMF volume/facet pair.",
+        )
+        return
+    if len(meshes) > 1:
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.mesh-mismatch",
+            "mesh",
+            f"The CFD import owns the only mesh, but the case holds {len(meshes)} mesh entries.",
+            "Keep the imported XDMF mesh as the single mesh entry.",
+        )
+    mesh = meshes[0]
+    mesh_kind = str(_entry_get(mesh, "kind", "type", "class") or "").lower()
+    if mesh_kind not in ("xdmf", "meshfromxdmf", "mesh_from_xdmf"):
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.mesh-mismatch",
+            "mesh.0",
+            "Mesh 0 must be the imported XDMF mesh.",
+            "Attach the XDMF volume/facet pair written by the CFD import.",
+        )
+    else:
+        mesh_file = entry.get("meshFile", entry.get("mesh_file"))
+        facet_file = entry.get("facetFile", entry.get("facet_file"))
+        if (
+            isinstance(mesh_file, str)
+            and mesh_file.strip()
+            and _entry_get(mesh, "volumeFile", "volume_file") != mesh_file
+        ):
+            _push_cfd_issue(
+                findings,
+                "mesh",
+                "cfd.mesh-mismatch",
+                f"{cfd_path}.meshFile",
+                f"Mesh 0 uses volume file '{_entry_get(mesh, 'volumeFile', 'volume_file') or ''}' "
+                f"instead of the imported '{mesh_file}'.",
+                "Re-import the case or restore the imported XDMF volume file.",
+            )
+        if (
+            isinstance(facet_file, str)
+            and facet_file.strip()
+            and _entry_get(mesh, "facetFile", "facet_file") != facet_file
+        ):
+            _push_cfd_issue(
+                findings,
+                "mesh",
+                "cfd.mesh-mismatch",
+                f"{cfd_path}.facetFile",
+                f"Mesh 0 uses facet file '{_entry_get(mesh, 'facetFile', 'facet_file') or ''}' "
+                f"instead of the imported '{facet_file}'.",
+                "Re-import the case or restore the imported XDMF facet file.",
+            )
+    volumes, surfaces = _collect_subdomains(state)
+    bulk_volume_ids = {
+        _id_of(item)
+        for item in volumes
+        if _entry_get(item, "dim") is None and _id_of(item) is not None
+    }
+    surface_ids = {
+        _id_of(item)
+        for item in surfaces
+        if _entry_get(item, "dim") is None and _id_of(item) is not None
+    }
+    if 1 not in bulk_volume_ids:
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.mesh-mismatch",
+            "subdomains",
+            "The CFD import expects volume subdomain 1 (the imported volume tag).",
+            "Re-import the case so the volume tag and its subdomain are created together.",
+        )
+    patches = entry.get("patches")
+    if isinstance(patches, list):
+        for patch in patches:
+            if not isinstance(patch, dict):
+                continue
+            tag = patch.get("tag")
+            if not isinstance(tag, int) or isinstance(tag, bool) or tag <= 0:
+                continue
+            if tag not in surface_ids:
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.mesh-mismatch",
+                    f"{cfd_path}.patches.{tag}",
+                    f"Patch '{patch.get('name', tag)}' has tag {tag}, but no surface subdomain uses it.",
+                    "Re-import the case so every patch tag becomes a surface subdomain.",
+                )
+
+
+def _check_cfd_source(
+    state: dict[str, Any], entry: dict[str, Any], cfd_path: str, findings: list[dict[str, Any]]
+) -> None:
+    """Validate the optional CFD source mapping."""
+    source = entry.get("source")
+    if source is None:
+        return
+    if not isinstance(source, dict):
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source",
+            "The CFD source mapping is not an object.",
+            "Re-import the case with a source field or clear the source.",
+        )
+        return
+    kind = source.get("kind")
+    if kind not in ("particle", "heat"):
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source.kind",
+            f"The CFD source kind '{kind!s}' is not supported.",
+            "Use 'particle' or 'heat'.",
+        )
+    name = source.get("name")
+    if not isinstance(name, str) or not name.strip():
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source.name",
+            "The CFD source has no checkpoint name.",
+            "Give the source a stored checkpoint name.",
+        )
+    unit = source.get("unit")
+    if not isinstance(unit, str) or not unit.strip():
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source.unit",
+            "The CFD source has no unit.",
+            "Give the source its target unit (for example 1/m^3/s or W/m^3).",
+        )
+    scale = source.get("scale")
+    if not _is_number(scale) or float(scale) <= 0:  # type: ignore[arg-type]
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source.scale",
+            "The CFD source scale must be a finite number > 0.",
+            "Use a positive multiplier from the case field to the target unit.",
+        )
+    volumes, _surfaces = _collect_subdomains(state)
+    volume_ids = {_id_of(item) for item in volumes if _id_of(item) is not None}
+    volume_id = source.get("volumeId", source.get("volume_id"))
+    if not isinstance(volume_id, int) or isinstance(volume_id, bool) or volume_id not in volume_ids:
+        _push_cfd_issue(
+            findings,
+            "sources",
+            "cfd.invalid-source",
+            f"{cfd_path}.source.volumeId",
+            f"The CFD source references unknown volume {volume_id!s}.",
+            "Pick a defined volume subdomain.",
+        )
+    if kind == "particle":
+        species_id = source.get("speciesId", source.get("species_id"))
+        species = _cfd_species_by_id(state, species_id)
+        if species is None or species.get("mobile") is not True:
+            _push_cfd_issue(
+                findings,
+                "sources",
+                "cfd.material-species",
+                f"{cfd_path}.source.speciesId",
+                f"The particle CFD source references unknown or immobile species {species_id!s}.",
+                "Pick a defined mobile species.",
+            )
+
+
+def _check_cfd_entry(
+    state: dict[str, Any], entry: dict[str, Any], findings: list[dict[str, Any]]
+) -> None:
+    """Validate one CFD import entry (paths, fields, source, diffusivity, patches, mesh)."""
+    cfd_path = f"cfd.{_id_of(entry) if _id_of(entry) is not None else '?'}"
+    for field, label in (
+        ("casePath", "Case path"),
+        ("meshFile", "Mesh file"),
+        ("facetFile", "Facet file"),
+        ("checkpointFile", "Checkpoint file"),
+    ):
+        value = entry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            _push_cfd_issue(
+                findings,
+                "mesh",
+                "cfd.missing-path",
+                f"{cfd_path}.{field}",
+                f"{label} is missing.",
+                "Re-import the CFD case; every path is stored project-relative.",
+            )
+        elif _is_absolute_project_path(value.strip()):
+            _push_cfd_issue(
+                findings,
+                "mesh",
+                "cfd.missing-path",
+                f"{cfd_path}.{field}",
+                f"{label} '{value}' is absolute; project files store project-relative paths.",
+                "Re-import the case from inside the project so the path is project-relative.",
+            )
+    source_time = entry.get("sourceTime", entry.get("source_time"))
+    if not _is_number(source_time) or float(source_time) < 0:  # type: ignore[arg-type]
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.invalid-source-time",
+            f"{cfd_path}.sourceTime",
+            "The CFD source time must be a finite number >= 0.",
+            "Pick an available case time (0 or later).",
+        )
+    cell_type = entry.get("cellType", entry.get("cell_type"))
+    if cell_type not in ("hexahedron", "tetrahedron"):
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.invalid-cell-type",
+            f"{cfd_path}.cellType",
+            f"The CFD mesh cell type '{cell_type!s}' is not supported.",
+            "Use a case with a single hexahedron or tetrahedron cell type.",
+        )
+    cell_count = entry.get("cellCount", entry.get("cell_count"))
+    if not isinstance(cell_count, int) or isinstance(cell_count, bool) or cell_count <= 0:
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.invalid-cell-count",
+            f"{cfd_path}.cellCount",
+            "The CFD mesh cell count must be a positive integer.",
+            "Re-import the case so the inspected cell count is stored.",
+        )
+    fields = entry.get("fields")
+    if not isinstance(fields, dict):
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.invalid-fields",
+            f"{cfd_path}.fields",
+            "The CFD checkpoint field names are missing.",
+            "Re-import the case so U, T, nut, and D_eff are mapped.",
+        )
+    else:
+        mismatched: list[str] = []
+        if fields.get("velocity") != "U":
+            mismatched.append("velocity (expected 'U')")
+        if fields.get("temperature") != "T":
+            mismatched.append("temperature (expected 'T')")
+        if fields.get("turbulentViscosity", fields.get("turbulent_viscosity")) != "nut":
+            mismatched.append("turbulentViscosity (expected 'nut')")
+        if fields.get("diffusivity") != "D_eff":
+            mismatched.append("diffusivity (expected 'D_eff')")
+        source_field = fields.get("source")
+        if source_field is not None and (
+            not isinstance(source_field, str) or not source_field.strip()
+        ):
+            mismatched.append("source (expected a non-empty checkpoint name)")
+        if mismatched:
+            _push_cfd_issue(
+                findings,
+                "mesh",
+                "cfd.invalid-fields",
+                f"{cfd_path}.fields",
+                "The CFD checkpoint field names do not match the import contract: "
+                + ", ".join(mismatched)
+                + ".",
+                "Re-import the case so the checkpoint names are U, T, nut, and D_eff.",
+            )
+    patches = entry.get("patches")
+    if not isinstance(patches, list):
+        _push_cfd_issue(
+            findings,
+            "mesh",
+            "cfd.duplicate-patches",
+            f"{cfd_path}.patches",
+            "The CFD patches must be a list of named patches with unique positive integer tags.",
+            "Re-import the case so every boundary patch is recorded once.",
+        )
+    else:
+        names: set[str] = set()
+        tags: set[int] = set()
+        for patch in patches:
+            if not isinstance(patch, dict):
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.duplicate-patches",
+                    f"{cfd_path}.patches",
+                    "A CFD patch entry is not an object.",
+                    "Re-import the case so every patch carries a name, type, and tag.",
+                )
+                continue
+            name = patch.get("name")
+            trimmed = name.strip() if isinstance(name, str) else ""
+            if not trimmed:
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.duplicate-patches",
+                    f"{cfd_path}.patches",
+                    "A CFD patch has no name.",
+                    "Re-import the case so every patch is named.",
+                )
+            elif trimmed in names:
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.duplicate-patches",
+                    f"{cfd_path}.patches",
+                    f"CFD patch name '{trimmed}' is used more than once.",
+                    "Keep each patch name unique.",
+                )
+            else:
+                names.add(trimmed)
+            tag = patch.get("tag")
+            if not isinstance(tag, int) or isinstance(tag, bool) or tag <= 0:
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.duplicate-patches",
+                    f"{cfd_path}.patches",
+                    f"CFD patch '{trimmed or '?'}' has an invalid tag '{tag!s}'.",
+                    "Use a unique positive integer tag per patch.",
+                )
+            elif tag in tags:
+                _push_cfd_issue(
+                    findings,
+                    "mesh",
+                    "cfd.duplicate-patches",
+                    f"{cfd_path}.patches.{tag}",
+                    f"CFD patch tag {tag} is used more than once.",
+                    "Keep each patch tag unique.",
+                )
+            else:
+                tags.add(tag)
+    _check_cfd_source(state, entry, cfd_path, findings)
+    _check_cfd_diffusivity(state, entry, cfd_path, findings)
+    _check_cfd_mesh_wiring(state, entry, cfd_path, findings)
+
+
+def _check_cfd_material_overrides(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
+    """Validate CFD-derived material diffusivity overrides against their import."""
+    imports = _entries(state, "cfd")
+    for material in _entries(state, "materials"):
+        if "diffusivity" not in material:
+            continue
+        override = material.get("diffusivity")
+        material_id = _id_of(material)
+        override_path = f"materials.{material_id if material_id is not None else '?'}.diffusivity"
+        if not isinstance(override, dict):
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "materials.cfd-diffusivity-reference",
+                override_path,
+                "The material diffusivity override is not an object.",
+                "Re-import the CFD case or clear the override.",
+            )
+            continue
+        if override.get("kind") != "checkpoint" or override.get("source") != "cfd":
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "materials.cfd-diffusivity-reference",
+                override_path,
+                "The material diffusivity override must use kind 'checkpoint' and source 'cfd'.",
+                "Re-import the CFD case so the override is written with its provenance.",
+            )
+        import_id = override.get("cfdImportId", override.get("cfd_import_id"))
+        cfd = next(
+            (entry for entry in imports if _id_of(entry) == import_id),
+            None,
+        )
+        if cfd is None:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "materials.cfd-diffusivity-reference",
+                f"{override_path}.cfdImportId",
+                f"The material diffusivity override references CFD import {import_id!s}, "
+                "which is not in the case.",
+                "Re-import the CFD case, or remove the override.",
+            )
+            continue
+        override_material = override.get("materialId", override.get("material_id"))
+        if override_material != material_id:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "materials.cfd-diffusivity-reference",
+                f"{override_path}.materialId",
+                f"The material diffusivity override references material {override_material!s} "
+                f"but is stored on material {material_id!s}.",
+                "Re-import the case so the override matches its host material.",
+            )
+        species_id = override.get("speciesId", override.get("species_id"))
+        selected = _cfd_species_by_id(state, species_id)
+        if selected is None:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                f"{override_path}.speciesId",
+                f"The material diffusivity override references unknown species {species_id!s}.",
+                "Re-import the case with a defined mobile species.",
+            )
+        elif selected.get("mobile") is not True:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                f"{override_path}.speciesId",
+                f"The material diffusivity override species '{selected.get('name', '?')}' is not mobile.",
+                "Re-import the case with a mobile species.",
+            )
+        import_diffusivity = cfd.get("diffusivity")
+        if isinstance(import_diffusivity, dict):
+            if (
+                import_diffusivity.get("materialId", import_diffusivity.get("material_id"))
+                != override_material
+                or import_diffusivity.get("speciesId", import_diffusivity.get("species_id"))
+                != species_id
+            ):
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    override_path,
+                    "The material diffusivity override does not match the import material/species selection.",
+                    "Re-import the case so the override and the import select the same material and species.",
+                )
+        applicable = _material_mobile_species(state, material)
+        if len(applicable) > 1:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.multiple-mobile-species",
+                override_path,
+                f"Material '{material.get('name', '?')}' carries {len(applicable)} mobile species; "
+                "the CFD diffusivity is single-species.",
+                "Restrict the material to one mobile species, or split it per species.",
+            )
+        elif not applicable:
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                override_path,
+                f"Material '{material.get('name', '?')}' carries no mobile species.",
+                "Bind a mobile species to the material volumes.",
+            )
+        elif selected is not None and _id_of(applicable[0]) != _id_of(selected):
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "cfd.material-species",
+                override_path,
+                f"Species '{selected.get('name', '?')}' is not the mobile species of "
+                f"material '{material.get('name', '?')}'.",
+                "Re-import the case with the mobile species bound to the material.",
+            )
+        checkpoint = override.get("checkpoint")
+        if not isinstance(checkpoint, dict):
+            _push_cfd_issue(
+                findings,
+                "materials",
+                "materials.cfd-diffusivity-reference",
+                f"{override_path}.checkpoint",
+                "The material diffusivity override has no checkpoint descriptor.",
+                "Re-import the CFD case so the D_eff checkpoint is recorded.",
+            )
+        else:
+            if checkpoint.get("name") != "D_eff":
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    f"{override_path}.checkpoint.name",
+                    f"The material diffusivity checkpoint name '{checkpoint.get('name')!s}' must be 'D_eff'.",
+                    "Write the CFD diffusivity field as D_eff.",
+                )
+            if checkpoint.get("timestamp") != 0:
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    f"{override_path}.checkpoint.timestamp",
+                    f"The material diffusivity checkpoint timestamp '{checkpoint.get('timestamp')!s}' must be 0.",
+                    "Write the frozen CFD snapshot at timestamp 0.",
+                )
+            if checkpoint.get("backend") != "h5py":
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    f"{override_path}.checkpoint.backend",
+                    f"The material diffusivity checkpoint backend '{checkpoint.get('backend')!s}' must be 'h5py'.",
+                    "Write the CFD field checkpoint as HDF5 (h5py).",
+                )
+            filename = checkpoint.get("filename")
+            if not isinstance(filename, str) or not filename.strip():
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    f"{override_path}.checkpoint.filename",
+                    "The material diffusivity checkpoint has no filename.",
+                    "Re-import the CFD case so the checkpoint file is recorded.",
+                )
+        if selected is not None and selected.get("mobile") is True:
+            species_name = selected.get("name")
+            if (
+                _material_diffusion_value(material, _D0_ALIASES, species_name) is None
+                or _material_diffusion_value(material, _ED_ALIASES, species_name) is None
+            ):
+                _push_cfd_issue(
+                    findings,
+                    "materials",
+                    "materials.cfd-diffusivity-reference",
+                    override_path,
+                    f"Material '{material.get('name', '?')}' lost its D_0/E_D for species "
+                    f"'{selected.get('name', '?')}'; the CFD import keeps them for the D_eff "
+                    "calculation and provenance.",
+                    "Restore the Arrhenius pair on the material.",
+                )
+
+
+def _check_cfd(state: dict[str, Any], findings: list[dict[str, Any]]) -> None:
+    """Validate the optional CFD import collection and material overrides."""
+    if "cfd" not in state:
+        _check_cfd_material_overrides(state, findings)
+        return
+    raw = state.get("cfd")
+    if raw is None:
+        _check_cfd_material_overrides(state, findings)
+        return
+    if not isinstance(raw, list):
+        findings.append(
+            _finding(
+                "invalid-collection",
+                "error",
+                "Section 'cfd' must be an array.",
+                "Repair the project file or clear the CFD import.",
+                path="cfd",
+                category="general",
+            )
+        )
+        return
+    if len(raw) > 1:
+        _push_cfd_issue(
+            findings,
+            "general",
+            "cfd.multiple-imports",
+            "cfd",
+            f"The case holds {len(raw)} CFD imports; a case imports at most one.",
+            "Remove the extra imports; re-importing updates the existing entry.",
+        )
+    if raw:
+        entry = raw[0]
+        if not isinstance(entry, dict):
+            _push_cfd_issue(
+                findings,
+                "general",
+                "cfd.invalid-fields",
+                "cfd.0",
+                "The first CFD import entry is not an object.",
+                "Repair the project file or clear the CFD import.",
+            )
+        else:
+            _check_cfd_entry(state, entry, findings)
+    _check_cfd_material_overrides(state, findings)
+
+
 def _validate_state(state: Any) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     if not isinstance(state, dict):
@@ -5865,6 +6668,7 @@ def _validate_state(state: Any) -> list[dict[str, Any]]:
     _check_locators(state, findings)
     _check_region_links(state, findings)
     _check_materials(state, findings)
+    _check_cfd(state, findings)
     _check_species_and_sources(state, findings)
     _check_problem_selection(state, findings)
     _check_enclosures(state, findings)
@@ -6702,6 +7506,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         lines.append("# Materials")
     material_vars: list[tuple[int | None, str | None, str]] = []
     seen_mat_vars: set[str] = set()
+    cfd_diffusivity_vars: set[str] = set()
     for idx, entry in enumerate(materials):
         raw_id = _id_of(entry)
         var = f"mat_{raw_id}" if raw_id is not None else f"mat_{idx}"
@@ -6716,19 +7521,54 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
         heat_cap = _entry_get(entry, *_HEAT_CAPACITY_ALIASES)
         d0_value = _material_field(entry, *_D0_ALIASES)
         ed_value = _material_field(entry, *_ED_ALIASES)
-        # FESTIM requires both diffusion arguments even when only the heat
-        # problem solves on this material; the heat-only path supplies the
-        # neutral zero placeholder.
-        d0_part = (
-            f"D_0={_material_value_to_python(d0_value)}"
-            if d0_value is not None
-            else ("D_0=0.0" if heat_only else None)
-        )
-        ed_part = (
-            f"E_D={_material_value_to_python(ed_value)}"
-            if ed_value is not None
-            else ("E_D=0.0" if heat_only else None)
-        )
+        override = _entry_get(entry, "diffusivity")
+        cfd_var: str | None = None
+        if isinstance(override, dict):
+            cfd_var = (
+                "cfd_D_eff"
+                if not cfd_diffusivity_vars
+                else f"cfd_D_eff_{len(cfd_diffusivity_vars) + 1}"
+            )
+            checkpoint = _entry_get(override, "checkpoint")
+            if isinstance(checkpoint, dict):
+                filename = _entry_get(checkpoint, "filename", default="")
+                checkpoint_name = _entry_get(checkpoint, "name", default="D_eff") or "D_eff"
+                timestamp_raw = _entry_get(checkpoint, "timestamp", default=0)
+                timestamp = float(timestamp_raw) if _is_number(timestamp_raw) else 0.0
+                mesh_id = _entry_get(checkpoint, "meshId", "mesh_id")
+                if not (isinstance(mesh_id, int) and not isinstance(mesh_id, bool)):
+                    mesh_id = _id_of(meshes[0]) if meshes else None
+                code = _read_function_code(
+                    str(filename),
+                    str(checkpoint_name),
+                    timestamp,
+                    _entry_get(checkpoint, "family"),
+                    _entry_get(checkpoint, "order"),
+                    mesh_id,
+                    _entry_get(checkpoint, "backend") or "h5py",
+                )
+            else:
+                code = "None  # missing CFD diffusivity checkpoint"
+            if include_comments:
+                lines.append("# CFD-derived diffusivity (same-mesh checkpoint D_eff)")
+            lines.append(f"{cfd_var} = {code}")
+            cfd_diffusivity_vars.add(cfd_var)
+            d0_part = f"D={cfd_var}"
+            ed_part = None
+        else:
+            # FESTIM requires both diffusion arguments even when only the heat
+            # problem solves on this material; the heat-only path supplies the
+            # neutral zero placeholder.
+            d0_part = (
+                f"D_0={_material_value_to_python(d0_value)}"
+                if d0_value is not None
+                else ("D_0=0.0" if heat_only else None)
+            )
+            ed_part = (
+                f"E_D={_material_value_to_python(ed_value)}"
+                if ed_value is not None
+                else ("E_D=0.0" if heat_only else None)
+            )
         parts = [
             d0_part,
             ed_part,
@@ -6778,7 +7618,7 @@ def generate_model_py(request: dict[str, Any]) -> dict[str, Any]:
     if include_comments:
         lines.append("# Species")
     species_info: list[dict[str, Any]] = []
-    seen_species_vars: set[str] = set()
+    seen_species_vars: set[str] = set(cfd_diffusivity_vars)
     for idx, entry in enumerate(species_entries):
         raw_id = _id_of(entry)
         name = str(_entry_get(entry, "name", default=f"H{idx}" if idx == 0 else f"Species{idx}"))

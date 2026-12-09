@@ -44,7 +44,7 @@ import { QuickPickService } from '@theia/core/lib/browser/quick-input';
 import { QuickPickItem } from '@theia/core/lib/common/quick-pick-service';
 import { NukeCoreService, NukeEnvironment } from 'nuke-core/lib/common';
 import { EnvironmentActionsHelper } from 'nuke-core/lib/browser/services';
-import { FESTIM_CORE_PACKAGES } from '../common/packages';
+import { FESTIM_CORE_PACKAGES, FESTIM_HEALTH_PACKAGES } from '../common/packages';
 import { FestimFrontendService } from './festim-frontend-service';
 
 /** Snapshot of the FESTIM environment state. */
@@ -260,6 +260,31 @@ export class FestimEnvironmentService {
             if (result.missingPackages !== undefined && result.missingPackages.length > 0) {
                 this.messageService.warn(`FESTIM environment still reports missing: ${result.missingPackages.join(', ')}`);
             }
+        }
+        return result.success;
+    }
+
+    /**
+     * Offer to install the optional OpenFOAM reader used by the CFD field
+     * import. Optional entries are skipped by the generic required-package
+     * installer, so this call promotes the reader to a required install target
+     * without blocking the ordinary FESTIM readiness check.
+     */
+    async ensureCfdPackages(): Promise<boolean> {
+        const cfdPackages = FESTIM_HEALTH_PACKAGES.filter((entry) => entry.name === 'foam2dolfinx').map((entry) => ({
+            ...entry,
+            required: true
+        }));
+        if (cfdPackages.length === 0) {
+            return false;
+        }
+        const result = await this.environmentActions.ensurePackages({
+            requiredPackages: cfdPackages,
+            title: 'Install foam2dolfinx'
+        });
+        await this.refresh(true);
+        if (!result.success && result.missingPackages !== undefined && result.missingPackages.length > 0) {
+            this.messageService.warn(`The CFD reader is still missing: ${result.missingPackages.join(', ')}`);
         }
         return result.success;
     }

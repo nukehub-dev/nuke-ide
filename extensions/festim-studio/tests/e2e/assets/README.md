@@ -1,5 +1,9 @@
 # FESTIM benchmark e2e assets
 
+- `openfoam-channel/` — a tiny committed 2 x 2 x 2 hex OpenFOAM channel case (8 cells, 27 points,
+  patches `inlet`/`outlet`/`walls`) with two time directories and non-uniform fields. It is the
+  CFD field import fixture; its readers are verified by `tests/python/test_cfd_handoff.py`.
+  See `openfoam-channel/README.md` for the generation rule and field ranges.
 - `first-wall-benchmark.nuke-festim` — the committed `first-wall-benchmark` template state. The
   `project-templates.test.ts` fixture-sync test keeps it equal to `buildFestimProjectTemplate('first-wall-benchmark')`.
 - `pumped-interspace.nuke-festim` — the committed `pumped-interspace` template state. The
