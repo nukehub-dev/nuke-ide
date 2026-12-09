@@ -46,29 +46,66 @@ import * as path from 'path';
 import {
     BuildFfnCaseRequest,
     BuildFfnCaseResult,
+    CancelFfnRunRequest,
+    CancelFfnRunResult,
+    DiscoverFfnOpenMcDomainsRequest,
+    DiscoverFfnOpenMcDomainsResult,
     FfnEnvironmentStatus,
     FfnFinding,
+    FfnModelRunMetrics,
     FfnOpenMcApplyResult,
+    FfnOpenMcDomainCandidate,
     FfnOpenMcHandoffRequest,
     FfnOpenMcPreviewResult,
     FfnOpenMcRange,
     FfnOpenMcZoneSummary,
     FfnProbeRequest,
     FfnResidual,
+    FfnRunEvent,
+    FfnRunFieldRequest,
+    FfnRunFieldResult,
+    FfnRunFieldsResult,
+    FfnRunTemperatureRequest,
+    FfnRunTemperatureResult,
+    FfnSavedRunRequest,
     FfnSolverDescriptor,
     FfnTemplateDescriptor,
+    FfnTemplateParameter,
+    FFN_MODEL_METRIC_IDS,
     ListFfnSolversResult,
     ListFfnTutorialsResult,
     OpenFOAMStudioBackendService,
     RunFfnCaseRequest,
     RunFfnCaseResult,
+    RunFfnStreamEventsRequest,
+    RunFfnStreamEventsResult,
+    RunFfnStreamStartResult,
     SummarizeFfnResultsRequest,
     SummarizeFfnResultsResult
 } from '../common/openfoam-studio-protocol';
+import { isCustomProject } from '../common/openfoam-custom-state';
+import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../common/openfoam-studio-protocol';
+import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
 import type { OpenFOAMCaseState } from '../common/openfoam-state-schema';
+import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, savedProjectState } from './openfoam-run-store';
+import type { PendingFfnRun } from './openfoam-run-store';
+import { createSweep, exportSweep, listSweeps, prepareSweepAttempt } from './openfoam-sweep-store';
+import type { CreateFfnSweepRequest, FfnSweepExportRequest, StartFfnSweepVariantRequest } from '../common/openfoam-sweep';
 
 /** Maximum characters of captured stdout/stderr kept in memory. */
 export const MAX_CAPTURED_OUTPUT_CHARS = 1024 * 1024;
+
+/** Maximum streamed events retained per job. */
+export const MAX_STREAM_EVENTS = 2000;
+
+/** Maximum events returned by one poll. */
+export const MAX_STREAM_EVENTS_PER_POLL = 500;
+
+/** Maximum streamed log line characters kept in memory. */
+export const MAX_STREAM_LOG_CHARS = 500;
+
+/** Maximum finished jobs retained for polling. */
+export const MAX_STREAM_JOBS = 16;
 
 type AnyRecord = Record<string, unknown>;
 
@@ -77,6 +114,25 @@ interface RunningJob {
     cancelled: boolean;
     timedOut: boolean;
     timer?: NodeJS.Timeout;
+}
+
+type StreamJobStatus = 'running' | 'done' | 'cancelled' | 'error';
+
+interface RunningStreamJob {
+    id: string;
+    child: ChildProcess;
+    requestPath: string;
+    collector: FfnStreamCollector;
+    status: StreamJobStatus;
+    result?: RunFfnCaseResult;
+    error?: string;
+    cancelled: boolean;
+    timedOut: boolean;
+    stdoutLineBuffer: string;
+    stderrTail: string;
+    timer?: NodeJS.Timeout;
+    finishedAt?: number;
+    savedRun?: PendingFfnRun;
 }
 
 /** Append a chunk while keeping only the trailing capture window. */
@@ -93,6 +149,97 @@ export function appendOutputTail(buffer: string, chunk: string): string {
  */
 export function buildFfnArgs(scriptPath: string, requestPath: string): string[] {
     return [scriptPath, '--request', requestPath];
+}
+
+/** Build the argument list for a streaming run (`--stream` NDJSON mode). */
+export function buildFfnStreamArgs(scriptPath: string, requestPath: string): string[] {
+    return [scriptPath, '--request', requestPath, '--stream'];
+}
+
+/** Resolved spawn command and argv after optional source-script wrapping. */
+export interface ShellInvocation {
+    command: string;
+    args: string[];
+}
+
+/** Validation of the fixed OpenFOAM `etc/bashrc` preference. */
+export interface BashrcValidation {
+    /** Resolved absolute path, reported in every error. */
+    path: string;
+    /** Validation error; undefined when the script can be sourced. */
+    error?: string;
+}
+
+/**
+ * Validate the fixed OpenFOAM source script.
+ *
+ * The path must resolve to an existing, non-empty regular file. The wrapper
+ * passes it as argv data, so spaces and shell metacharacters are safe.
+ */
+export function validateBashrcPath(bashrc: string): BashrcValidation {
+    const resolved = path.resolve(bashrc);
+    if (process.platform === 'win32') {
+        return {
+            path: resolved,
+            error: 'The OpenFOAM source script is only supported on Linux and macOS. Clear openfoamStudio.bashrc to inherit the IDE environment.'
+        };
+    }
+    try {
+        const stat = fs.statSync(resolved);
+        if (!stat.isFile()) {
+            return { path: resolved, error: `OpenFOAM source script is not a regular file: ${resolved}` };
+        }
+        if (stat.size === 0) {
+            return { path: resolved, error: `OpenFOAM source script is empty: ${resolved}` };
+        }
+    } catch {
+        return { path: resolved, error: `OpenFOAM source script does not exist: ${resolved}` };
+    }
+    return { path: resolved };
+}
+
+/**
+ * Build the command and argv used to spawn the Python bridge.
+ *
+ * With a source script, `/bin/bash -lc` sources it first and then `exec`s the
+ * interpreter. The script path and bridge argv stay separate arguments, so no
+ * path is interpolated into shell source. Returns `undefined` when the
+ * configured script fails validation.
+ */
+export function buildShellInvocation(command: string, args: string[], bashrc?: string): ShellInvocation | undefined {
+    const trimmed = bashrc?.trim();
+    if (!trimmed) {
+        return { command, args };
+    }
+    const validation = validateBashrcPath(trimmed);
+    if (validation.error !== undefined) {
+        return undefined;
+    }
+    return {
+        command: '/bin/bash',
+        args: [
+            '-lc',
+            'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc"; exec "${bridge[@]}"',
+            'openfoam-studio',
+            validation.path,
+            command,
+            ...args
+        ]
+    };
+}
+
+/** Suggestion attached to invalid source-script findings. */
+const INVALID_BASHRC_SUGGESTION =
+    'Set openfoamStudio.bashrc to the ESI OpenFOAM etc/bashrc file, or clear it to inherit the IDE environment.';
+
+/** Build one error finding, with source-script guidance when applicable. */
+function failureFinding(error: string, code: string): FfnFinding {
+    return {
+        severity: 'error',
+        code,
+        message: error,
+        ...(code === 'openfoam.invalid-bashrc' ? { suggestion: INVALID_BASHRC_SUGGESTION } : {})
+    };
 }
 
 /** True for a plain record. */
@@ -146,9 +293,15 @@ export function toFfnEnvironmentStatus(raw: unknown): FfnEnvironmentStatus {
         ...(typeof record.openfoamVersion === 'string' ? { openfoamVersion: record.openfoamVersion } : {}),
         ...(typeof record.openfoamFlavour === 'string' ? { openfoamFlavour: record.openfoamFlavour } : {}),
         solverAvailable: record.solverAvailable === true,
+        ...(typeof record.offbeatAvailable === 'boolean' ? { offbeatAvailable: record.offbeatAvailable } : {}),
+        ...(typeof record.offbeatReady === 'boolean' ? { offbeatReady: record.offbeatReady } : {}),
         ...(typeof record.foamlibAvailable === 'boolean' ? { foamlibAvailable: record.foamlibAvailable } : {}),
         ...(typeof record.foamlibVersion === 'string' ? { foamlibVersion: record.foamlibVersion } : {}),
         mpiAvailable: record.mpiAvailable === true,
+        ...(typeof record.blockMeshAvailable === 'boolean' ? { blockMeshAvailable: record.blockMeshAvailable } : {}),
+        ...(typeof record.decomposeParAvailable === 'boolean' ? { decomposeParAvailable: record.decomposeParAvailable } : {}),
+        ...(typeof record.openmcAvailable === 'boolean' ? { openmcAvailable: record.openmcAvailable } : {}),
+        ...(typeof record.openmcVersion === 'string' ? { openmcVersion: record.openmcVersion } : {}),
         missing: stringArray(record.missing),
         findings: toFindings(record.findings),
         ...(typeof record.error === 'string' ? { error: record.error } : {})
@@ -173,17 +326,170 @@ export function toFfnBuildResult(raw: unknown): BuildFfnCaseResult {
 /** Normalize a solver run result. */
 export function toFfnRunResult(raw: unknown): RunFfnCaseResult {
     const record = isRecord(raw) ? raw : {};
-    const keff = finiteNumber(record.keff);
-    const power = finiteNumber(record.power);
+    const toolchain = isRecord(record.toolchain) ? record.toolchain : undefined;
     return {
-        success: record.success === true,
+        ...toFfnSummaryResult(record),
+        ...(toolchain === undefined
+            ? {}
+            : {
+                  toolchain: {
+                      ...(typeof toolchain.ffnVersion === 'string' ? { ffnVersion: toolchain.ffnVersion } : {}),
+                      ...(typeof toolchain.openfoamVersion === 'string' ? { openfoamVersion: toolchain.openfoamVersion } : {})
+                  }
+              }),
+        ...(typeof record.logFile === 'string' ? { logFile: record.logFile } : {}),
+        logTail: typeof record.logTail === 'string' ? record.logTail : ''
+    };
+}
+
+/** Normalize one streamed run event. */
+export function toFfnRunEvent(raw: unknown, sequence: number): FfnRunEvent | undefined {
+    if (!isRecord(raw)) {
+        return undefined;
+    }
+    const type = raw.type;
+    if (type !== 'start' && type !== 'progress' && type !== 'log' && type !== 'done' && type !== 'error') {
+        return undefined;
+    }
+    const residualRecord = isRecord(raw.residual) ? raw.residual : undefined;
+    const residualValue = residualRecord === undefined ? undefined : finiteNumber(residualRecord.value);
+    const residualLabel = residualRecord !== undefined && typeof residualRecord.label === 'string' ? residualRecord.label : undefined;
+    const time = finiteNumber(raw.time);
+    const dt = finiteNumber(raw.dt);
+    const keff = finiteNumber(raw.keff);
+    const power = finiteNumber(raw.power);
+    const line = typeof raw.line === 'string' ? raw.line.slice(0, MAX_STREAM_LOG_CHARS) : undefined;
+    const message = typeof raw.message === 'string' ? raw.message.slice(0, 2000) : undefined;
+    return {
+        type,
+        sequence,
+        ...(typeof raw.phase === 'string' ? { phase: raw.phase } : {}),
+        ...(time === undefined ? {} : { time }),
+        ...(dt === undefined ? {} : { dt }),
         ...(keff === undefined ? {} : { keff }),
         ...(power === undefined ? {} : { power }),
-        ...(typeof record.logFile === 'string' ? { logFile: record.logFile } : {}),
-        logTail: typeof record.logTail === 'string' ? record.logTail : '',
-        artifacts: stringArray(record.artifacts),
+        ...(residualLabel === undefined || residualValue === undefined ? {} : { residual: { label: residualLabel, value: residualValue } }),
+        ...(line === undefined ? {} : { line }),
+        ...(message === undefined ? {} : { message }),
+        ...(isRecord(raw.result) ? { result: toFfnRunResult(raw.result) } : {})
+    };
+}
+
+/** Bounded sequence-assigning event buffer for one streaming job. */
+export class FfnStreamCollector {
+    private readonly events: FfnRunEvent[] = [];
+    private nextSequence = 1;
+    private terminal = false;
+
+    constructor(private readonly maxEvents: number = MAX_STREAM_EVENTS) {}
+
+    /** Assign a sequence to one raw event and retain it. */
+    push(raw: unknown): FfnRunEvent | undefined {
+        const event = toFfnRunEvent(raw, this.nextSequence);
+        if (event === undefined) {
+            return undefined;
+        }
+        this.nextSequence += 1;
+        this.events.push(event);
+        if (event.type === 'done' || event.type === 'error') {
+            this.terminal = true;
+        }
+        if (this.events.length > this.maxEvents) {
+            this.events.splice(0, this.events.length - this.maxEvents);
+        }
+        return event;
+    }
+
+    /** Return events after a cursor. */
+    after(cursor: number): FfnRunEvent[] {
+        return this.events.filter((event) => (event.sequence ?? 0) > cursor);
+    }
+
+    /** Latest assigned sequence. */
+    get lastSequence(): number {
+        return this.nextSequence - 1;
+    }
+
+    /** Whether a done/error event was observed. */
+    get finished(): boolean {
+        return this.terminal;
+    }
+
+    /** Latest terminal event result. */
+    get result(): RunFfnCaseResult | undefined {
+        for (let index = this.events.length - 1; index >= 0; index--) {
+            const event = this.events[index];
+            if ((event.type === 'done' || event.type === 'error') && event.result !== undefined) {
+                return event.result;
+            }
+        }
+        return undefined;
+    }
+}
+
+/** Extract one JSON object from a streamed stdout line. */
+export function parseFfnStreamLine(line: string): AnyRecord | undefined {
+    const candidate = line.trim();
+    if (!candidate.startsWith('{') || !candidate.endsWith('}')) {
+        return undefined;
+    }
+    try {
+        const parsed: unknown = JSON.parse(candidate);
+        return isRecord(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Normalize the streaming start result. */
+export function toFfnStreamStartResult(raw: unknown): RunFfnStreamStartResult {
+    const record = isRecord(raw) ? raw : {};
+    const events = Array.isArray(record.events)
+        ? record.events.map((event, index) => toFfnRunEvent(event, index + 1)).filter((event): event is FfnRunEvent => event !== undefined)
+        : [];
+    return {
+        success: record.success === true,
+        ...(typeof record.jobId === 'string' ? { jobId: record.jobId } : {}),
+        events,
         findings: toFindings(record.findings),
         ...(typeof record.error === 'string' ? { error: record.error } : {})
+    };
+}
+
+/** Normalize one streamed events poll result. */
+export function toFfnStreamEventsResult(raw: unknown): RunFfnStreamEventsResult {
+    const record = isRecord(raw) ? raw : {};
+    const status = record.status;
+    const events = Array.isArray(record.events)
+        ? record.events
+              .map((event, index) => toFfnRunEvent(event, finiteNumber(isRecord(event) ? event.sequence : undefined) ?? index + 1))
+              .filter((event): event is FfnRunEvent => event !== undefined)
+        : [];
+    return {
+        success: record.success === true,
+        jobId: typeof record.jobId === 'string' ? record.jobId : '',
+        status: status === 'running' || status === 'done' || status === 'cancelled' || status === 'error' ? status : 'unknown',
+        events,
+        nextSequence: finiteNumber(record.nextSequence) ?? events.reduce((latest, event) => Math.max(latest, event.sequence ?? 0), 0),
+        ...(record.hasMore === true ? { hasMore: true } : {}),
+        ...(isRecord(record.result) ? { result: toFfnRunResult(record.result) } : {}),
+        ...(typeof record.error === 'string' ? { error: record.error } : {}),
+        findings: toFindings(record.findings)
+    };
+}
+
+/** Normalize a cancel result. */
+export function toFfnCancelRunResult(raw: unknown): CancelFfnRunResult {
+    const record = isRecord(raw) ? raw : {};
+    const status = record.status;
+    return {
+        success: record.success === true,
+        jobId: typeof record.jobId === 'string' ? record.jobId : '',
+        found: record.found === true,
+        cancelled: record.cancelled === true,
+        ...(status === 'running' || status === 'done' || status === 'cancelled' || status === 'error' ? { status } : {}),
+        ...(typeof record.error === 'string' ? { error: record.error } : {}),
+        findings: toFindings(record.findings)
     };
 }
 
@@ -192,6 +498,7 @@ export function toFfnSummaryResult(raw: unknown): SummarizeFfnResultsResult {
     const record = isRecord(raw) ? raw : {};
     const keff = finiteNumber(record.keff);
     const power = finiteNumber(record.power);
+    const fissionGasReleasePercent = finiteNumber(record.fissionGasReleasePercent);
     const residuals: FfnResidual[] = [];
     if (Array.isArray(record.residuals)) {
         for (const entry of record.residuals) {
@@ -207,6 +514,7 @@ export function toFfnSummaryResult(raw: unknown): SummarizeFfnResultsResult {
         success: record.success === true,
         ...(keff === undefined ? {} : { keff }),
         ...(power === undefined ? {} : { power }),
+        ...(fissionGasReleasePercent === undefined ? {} : { fissionGasReleasePercent }),
         ...(residuals.length === 0 ? {} : { residuals }),
         artifacts: stringArray(record.artifacts),
         findings: toFindings(record.findings),
@@ -246,6 +554,39 @@ export function toFfnSolverCatalogResult(raw: unknown): ListFfnSolversResult {
     };
 }
 
+/** Normalize one template parameter descriptor. */
+function toTemplateParameter(value: unknown): FfnTemplateParameter | undefined {
+    if (!isRecord(value) || typeof value.key !== 'string' || typeof value.label !== 'string') {
+        return undefined;
+    }
+    const kind = value.kind;
+    if (kind !== 'number' && kind !== 'integer' && kind !== 'boolean' && kind !== 'select') {
+        return undefined;
+    }
+    const options = Array.isArray(value.options)
+        ? value.options
+              .filter(
+                  (option): option is { value: string; label: string } =>
+                      isRecord(option) && typeof option.value === 'string' && typeof option.label === 'string'
+              )
+              .map((option) => ({ value: option.value, label: option.label }))
+        : [];
+    return {
+        key: value.key,
+        label: value.label,
+        kind,
+        ...(typeof value.unit === 'string' ? { unit: value.unit } : {}),
+        ...(typeof value.defaultValue === 'number' || typeof value.defaultValue === 'boolean' || typeof value.defaultValue === 'string'
+            ? { defaultValue: value.defaultValue }
+            : {}),
+        ...(finiteNumber(value.min) === undefined ? {} : { min: finiteNumber(value.min) }),
+        ...(finiteNumber(value.max) === undefined ? {} : { max: finiteNumber(value.max) }),
+        ...(finiteNumber(value.step) === undefined ? {} : { step: finiteNumber(value.step) }),
+        ...(typeof value.description === 'string' ? { description: value.description } : {}),
+        ...(options.length === 0 ? {} : { options })
+    };
+}
+
 /** Normalize one template descriptor. */
 function toTemplateDescriptor(value: unknown): FfnTemplateDescriptor | undefined {
     if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string') {
@@ -255,6 +596,9 @@ function toTemplateDescriptor(value: unknown): FfnTemplateDescriptor | undefined
     if (kind !== 'guided' && kind !== 'reactor' && kind !== 'fuel') {
         return undefined;
     }
+    const parameters = Array.isArray(value.parameters)
+        ? value.parameters.map(toTemplateParameter).filter((parameter): parameter is FfnTemplateParameter => parameter !== undefined)
+        : [];
     return {
         id: value.id,
         name: value.name,
@@ -262,7 +606,10 @@ function toTemplateDescriptor(value: unknown): FfnTemplateDescriptor | undefined
         description: typeof value.description === 'string' ? value.description : '',
         buildable: value.buildable === true,
         solver: typeof value.solver === 'string' ? value.solver : '',
-        ...(typeof value.reference === 'string' ? { reference: value.reference } : {})
+        ...(typeof value.reference === 'string' ? { reference: value.reference } : {}),
+        ...(typeof value.parameterSummary === 'string' ? { parameterSummary: value.parameterSummary } : {}),
+        ...(parameters.length === 0 ? {} : { parameters }),
+        ...(typeof value.limitations === 'string' ? { limitations: value.limitations } : {})
     };
 }
 
@@ -365,6 +712,43 @@ export function toFfnOpenMcApplyResult(raw: unknown): FfnOpenMcApplyResult {
     };
 }
 
+/** Normalize one discovered OpenMC domain. */
+function toOpenMcDomainCandidate(value: unknown): FfnOpenMcDomainCandidate | undefined {
+    if (!isRecord(value) || typeof value.domain !== 'string' || value.domain.trim().length === 0) {
+        return undefined;
+    }
+    const domainType = value.domainType;
+    if (domainType !== 'cell' && domainType !== 'material' && domainType !== 'universe') {
+        return undefined;
+    }
+    const fuelFraction = finiteNumber(value.fuelFraction);
+    const volume = finiteNumber(value.volume);
+    return {
+        domain: value.domain,
+        domainType,
+        ...(typeof value.id === 'string' ? { id: value.id } : {}),
+        ...(typeof value.zone === 'string' ? { zone: value.zone } : {}),
+        ...(fuelFraction === undefined ? {} : { fuelFraction }),
+        ...(typeof value.fissile === 'boolean' ? { fissile: value.fissile } : {}),
+        ...(volume === undefined ? {} : { volume })
+    };
+}
+
+/** Normalize the OpenMC domain discovery result. */
+export function toFfnOpenMcDomainsResult(raw: unknown): DiscoverFfnOpenMcDomainsResult {
+    const record = isRecord(raw) ? raw : {};
+    const domains = Array.isArray(record.domains)
+        ? record.domains.map(toOpenMcDomainCandidate).filter((domain): domain is FfnOpenMcDomainCandidate => domain !== undefined)
+        : [];
+    return {
+        success: record.success === true,
+        domains,
+        ...(typeof record.source === 'string' ? { source: record.source } : {}),
+        findings: toFindings(record.findings),
+        ...(typeof record.error === 'string' ? { error: record.error } : {})
+    };
+}
+
 /** Environment status for a missing script or interpreter. */
 function environmentFailure(error: string, code: string): FfnEnvironmentStatus {
     return {
@@ -375,44 +759,95 @@ function environmentFailure(error: string, code: string): FfnEnvironmentStatus {
         solverAvailable: false,
         mpiAvailable: false,
         missing: [code === 'openfoam.missing-python' ? 'Python interpreter' : 'OpenFOAM bridge'],
-        findings: [{ severity: 'error', code, message: error }],
+        findings: [failureFinding(error, code)],
+        error
+    };
+}
+
+/** Environment status for an unusable OpenFOAM source script. */
+function invalidBashrcEnvironmentFailure(error: string): FfnEnvironmentStatus {
+    return {
+        success: false,
+        ready: false,
+        ffnAvailable: false,
+        openfoamAvailable: false,
+        solverAvailable: false,
+        mpiAvailable: false,
+        missing: ['OpenFOAM source script'],
+        findings: [failureFinding(error, 'openfoam.invalid-bashrc')],
         error
     };
 }
 
 /** Build result for a missing script or interpreter. */
 function buildFailure(error: string, code: string): BuildFfnCaseResult {
-    return { success: false, files: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, files: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Run result for a missing script or interpreter. */
 function runFailure(error: string, code: string): RunFfnCaseResult {
-    return { success: false, logTail: '', artifacts: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, logTail: '', artifacts: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Summary result for a missing script or interpreter. */
 function summaryFailure(error: string, code: string): SummarizeFfnResultsResult {
-    return { success: false, artifacts: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, artifacts: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Solver catalog failure. */
 function solverCatalogFailure(error: string, code: string): ListFfnSolversResult {
-    return { success: false, solvers: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, solvers: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Template catalog failure. */
 function templateCatalogFailure(error: string, code: string): ListFfnTutorialsResult {
-    return { success: false, templates: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, templates: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Handoff preview failure. */
 function openMcPreviewFailure(error: string, code: string): FfnOpenMcPreviewResult {
-    return { success: false, zones: [], findings: [{ severity: 'error', code, message: error }], error };
+    return { success: false, zones: [], findings: [failureFinding(error, code)], error };
 }
 
 /** Handoff apply failure. */
 function openMcApplyFailure(error: string, code: string): FfnOpenMcApplyResult {
-    return { success: false, zones: [], findings: [{ severity: 'error', code, message: error }], changedPaths: [], error };
+    return { success: false, zones: [], findings: [failureFinding(error, code)], changedPaths: [], error };
+}
+
+/** Domain discovery failure. */
+function openMcDiscoveryFailure(error: string, code: string): DiscoverFfnOpenMcDomainsResult {
+    return { success: false, domains: [], findings: [failureFinding(error, code)], error };
+}
+
+/** Streaming start failure. */
+function streamStartFailure(error: string, code: string): RunFfnStreamStartResult {
+    return { success: false, events: [], findings: [failureFinding(error, code)], error };
+}
+
+/** Streaming poll failure for an unknown job. */
+function streamEventsFailure(jobId: string, error: string, code: string): RunFfnStreamEventsResult {
+    return {
+        success: false,
+        jobId,
+        status: 'unknown',
+        events: [],
+        nextSequence: 0,
+        findings: [{ severity: 'error', code, message: error }],
+        error
+    };
+}
+
+/** Cancel failure for an unknown job. */
+function cancelRunFailure(jobId: string, error: string, code: string): CancelFfnRunResult {
+    return {
+        success: false,
+        jobId,
+        found: false,
+        cancelled: false,
+        status: 'unknown',
+        findings: [{ severity: 'error', code, message: error }],
+        error
+    };
 }
 
 /** Find the last complete JSON object line in a stdout buffer. */
@@ -450,6 +885,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     private static jobCounter = 0;
 
     private readonly runningJobs = new Map<string, RunningJob>();
+    private readonly streamingJobs = new Map<string, RunningStreamJob>();
 
     @inject(NukeCoreBackendService)
     protected readonly nukeCoreService: NukeCoreBackendServiceInterface;
@@ -457,6 +893,12 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     /** Resolve the bundled Python service; overridable for tests. */
     protected resolveScript(): string | undefined {
         return resolvePythonScript({ packageName: 'openfoam-studio', scriptName: 'ffn_service.py' });
+    }
+
+    /** Validate the fixed source script for one spawn request. */
+    protected bashrcError(request: { bashrc?: string } | undefined): string | undefined {
+        const bashrc = request?.bashrc?.trim();
+        return bashrc ? validateBashrcPath(bashrc).error : undefined;
     }
 
     /** Probe the complete FFN toolchain. */
@@ -472,13 +914,18 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return invalidBashrcEnvironmentFailure(bashrcError);
+        }
         const payload = this.buildPayload(request, 'checkEnvironment');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             os.tmpdir(),
-            'check'
+            'check',
+            request.bashrc
         );
         return toFfnEnvironmentStatus(raw);
     }
@@ -496,18 +943,23 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return solverCatalogFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
         const payload = this.buildPayload(request, 'listSolvers');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             os.tmpdir(),
-            'solvers'
+            'solvers',
+            request.bashrc
         );
         return toFfnSolverCatalogResult(raw);
     }
 
-    /** List guided, reactor, and fuel template references. */
+    /** List guided, buildable reactor/fuel, and reference-only templates. */
     async listTutorials(request: FfnProbeRequest = {}): Promise<ListFfnTutorialsResult> {
         const scriptPath = this.resolveScript();
         if (!scriptPath) {
@@ -520,18 +972,23 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return templateCatalogFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
         const payload = this.buildPayload(request, 'listTutorials');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             os.tmpdir(),
-            'tutorials'
+            'tutorials',
+            request.bashrc
         );
         return toFfnTemplateCatalogResult(raw);
     }
 
-    /** Build a guided case through the foamForNuclear Python API. */
+    /** Build a fixed template case through the foamForNuclear Python API. */
     async buildCase(request: BuildFfnCaseRequest): Promise<BuildFfnCaseResult> {
         const scriptPath = this.resolveScript();
         if (!scriptPath) {
@@ -544,13 +1001,18 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return buildFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
         const payload = this.buildPayload(request, 'buildCase');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             this.existingDirectory(request.workingDirectory),
-            'build'
+            'build',
+            request.bashrc
         );
         return toFfnBuildResult(raw);
     }
@@ -568,15 +1030,327 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
-        const payload = this.buildPayload(request, 'runCase');
-        const raw = await this.runRequestFile<unknown>(
-            pythonCommand,
-            buildFfnArgs(scriptPath, '<request-file>'),
-            payload,
-            this.existingDirectory(request.workingDirectory),
-            'run'
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return runFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
+        let saved: PendingFfnRun | undefined;
+        let result: RunFfnCaseResult;
+        try {
+            saved = this.prepareRun(request);
+            const payload = this.buildPayload({ ...request, projectFile: saved?.snapshotFile ?? request.projectFile }, 'runCase');
+            const raw = await this.runRequestFile<unknown>(
+                pythonCommand,
+                buildFfnArgs(scriptPath, '<request-file>'),
+                payload,
+                this.existingDirectory(request.workingDirectory),
+                'run',
+                request.bashrc
+            );
+            result = toFfnRunResult(raw);
+        } catch (error) {
+            result = runFailure(String(error), 'openfoam.run-failed');
+        }
+        return saved === undefined ? result : finishSavedRun(saved, result);
+    }
+
+    async listSavedRuns(projectFile: string) {
+        return listSavedRuns(projectFile, toFfnRunResult);
+    }
+
+    async createSweep(request: CreateFfnSweepRequest) {
+        return createSweep(request);
+    }
+
+    async listSweeps(projectFile: string) {
+        return listSweeps(projectFile, () => listSavedRuns(projectFile, toFfnRunResult));
+    }
+
+    async exportSweep(request: FfnSweepExportRequest) {
+        return exportSweep(request, () => listSavedRuns(request.projectFile, toFfnRunResult));
+    }
+
+    async startSweepVariant(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult> {
+        const { projectFile, pythonCommand, bashrc } = request;
+        return this.startRunStream({ projectFile, pythonCommand, bashrc }, (jobId) =>
+            prepareSweepAttempt(request, jobId, () => listSavedRuns(projectFile, toFfnRunResult))
         );
-        return toFfnRunResult(raw);
+    }
+
+    async exportRunTemperature(request: FfnRunTemperatureRequest): Promise<FfnRunTemperatureResult> {
+        const fail = (message: string, code = 'openfoam.field-export-failed'): FfnRunTemperatureResult => ({
+            success: false,
+            findings: [{ severity: 'error', code, message }]
+        });
+        const run = (await this.listSavedRuns(request.projectFile)).runs.find((entry) => entry.id === request.runId);
+        if (run?.status !== 'succeeded' || run.templateId !== '2d-fftf' || !run.caseDirectory) {
+            return fail('Select a completed 2D FFTF run with a saved case directory.');
+        }
+        const script = this.resolveScript();
+        const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!script || !python) {
+            return fail('Select a Python environment with the foamForNuclear field reader.');
+        }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return fail(bashrcError, 'openfoam.invalid-bashrc');
+        }
+        const artifact = path.join(path.dirname(run.snapshotFile), 'coolant-temperature.vtp');
+        try {
+            const raw = await this.runRequestFile<unknown>(
+                python,
+                buildFfnArgs(script, '<request-file>'),
+                { operation: 'exportRunTemperature', caseDirectory: run.caseDirectory, artifact },
+                run.caseDirectory,
+                'temperature',
+                request.bashrc
+            );
+            const record = isRecord(raw) ? raw : {};
+            return {
+                success: record.success === true,
+                ...(record.success === true ? { artifact, time: finiteNumber(record.time) } : {}),
+                findings: toFindings(record.findings)
+            };
+        } catch (error) {
+            return fail(String(error));
+        }
+    }
+
+    private externalCaseSource(projectFile: string): string {
+        const state = savedProjectState(projectFile);
+        if (!isCustomProject(state) || state.kind !== 'external' || !state.source?.trim()) {
+            throw new Error('Select a saved external OpenFOAM case reference.');
+        }
+        const source = fs.realpathSync(path.resolve(path.dirname(projectFile), state.source));
+        const stat = fs.statSync(source);
+        if (stat.isDirectory()) {
+            return source;
+        }
+        if (stat.isFile() && path.extname(source).toLowerCase() === '.foam') {
+            return path.dirname(source);
+        }
+        throw new Error('Choose an OpenFOAM case folder or a .foam marker.');
+    }
+
+    async customCase(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult> {
+        try {
+            if (
+                ![
+                    'customEnvironment',
+                    'buildCustomCase',
+                    'inspectGmsh',
+                    'previewHeating',
+                    'inspectExternal',
+                    'casePatches',
+                    'sampleCase',
+                    'prepareFestim'
+                ].includes(request.operation)
+            ) {
+                throw new Error('Choose a supported OpenFOAM case operation.');
+            }
+            const script = this.resolveScript();
+            const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+            if (!script || !python) {
+                throw new Error('Select a Python environment to work with OpenFOAM cases.');
+            }
+            const usesTools = ['customEnvironment', 'buildCustomCase', 'inspectGmsh'].includes(request.operation);
+            const bashrc = usesTools ? request.bashrc : undefined;
+            const bashrcError = usesTools ? this.bashrcError(request) : undefined;
+            if (bashrcError !== undefined) {
+                throw new Error(bashrcError);
+            }
+            const payload: Record<string, unknown> = { operation: request.operation };
+            if (request.operation === 'previewHeating') {
+                Object.assign(payload, {
+                    statepoint: request.statepoint,
+                    tallyId: request.tallyId,
+                    score: request.score,
+                    sourceRate: request.sourceRate,
+                    size: request.size,
+                    cells: request.cells
+                });
+            } else if (request.operation !== 'customEnvironment') {
+                if (!request.projectFile?.endsWith('.nuke-openfoam')) {
+                    throw new Error('Save the OpenFOAM project first.');
+                }
+                const projectFile = fs.realpathSync(request.projectFile);
+                payload.projectFile = projectFile;
+                if (request.operation !== 'buildCustomCase' && request.operation !== 'inspectGmsh') {
+                    const run =
+                        request.runId && request.runId !== 'external'
+                            ? (await this.listSavedRuns(projectFile)).runs.find((entry) => entry.id === request.runId)
+                            : undefined;
+                    if (request.runId && request.runId !== 'external' && (run?.status !== 'succeeded' || !run.caseDirectory)) {
+                        throw new Error('Select a completed saved run first.');
+                    }
+                    payload.caseDirectory = run?.caseDirectory ?? this.externalCaseSource(projectFile);
+                    payload.fieldOutputDirectory = run?.caseDirectory
+                        ? path.join(path.dirname(run.caseDirectory), 'fields')
+                        : projectFile.slice(0, -'.nuke-openfoam'.length) + '.fields';
+                    payload.region = request.region ?? 'default';
+                    payload.timeId = request.timeId;
+                    payload.inlet = request.inlet;
+                    payload.outlet = request.outlet;
+                    if (request.operation === 'sampleCase' && run?.templateId === 'custom') {
+                        const state = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state;
+                        if (state?.solver === 'buoyantPimpleFoam' && state.thermal) {
+                            const watts = state.heating?.watts;
+                            payload.thermalBalance = {
+                                ...state.thermal,
+                                mappedPower: Array.isArray(watts) ? watts.reduce((sum, value) => sum + value, 0) : undefined
+                            };
+                        }
+                    }
+                }
+            }
+            return await this.runRequestFile<OpenFOAMCaseOperationResult>(
+                python,
+                buildFfnArgs(script, '<request-file>'),
+                payload,
+                os.tmpdir(),
+                'custom-case',
+                bashrc
+            );
+        } catch (error) {
+            return { success: false, findings: [{ severity: 'error', code: 'openfoam.custom-case-failed', message: String(error) }] };
+        }
+    }
+
+    async listRunFields(request: FfnSavedRunRequest): Promise<FfnRunFieldsResult> {
+        try {
+            const { result } = await this.runSavedFieldOperation<FfnRunFieldsResult>(request, 'listRunFields');
+            return {
+                success: result.success === true,
+                regions: Array.isArray(result.regions) ? result.regions : [],
+                findings: toFindings(result.findings)
+            };
+        } catch (error) {
+            return {
+                success: false,
+                regions: [],
+                findings: [{ code: 'openfoam.field-inventory-failed', severity: 'error', message: String(error) }]
+            };
+        }
+    }
+
+    async exportRunField(request: FfnRunFieldRequest): Promise<FfnRunFieldResult> {
+        try {
+            const { region, timeId, name } = request;
+            const { result, outputDirectory } = await this.runSavedFieldOperation<FfnRunFieldResult>(request, 'exportRunField', {
+                region,
+                timeId,
+                name
+            });
+            if (!result.success) {
+                return { success: false, findings: toFindings(result.findings) };
+            }
+            const { artifact } = result;
+            if (
+                typeof artifact !== 'string' ||
+                path.dirname(artifact) !== outputDirectory ||
+                path.extname(artifact) !== '.vtk' ||
+                !fs.lstatSync(outputDirectory).isDirectory() ||
+                !fs.lstatSync(artifact).isFile()
+            ) {
+                throw new Error('The field reader returned an artifact outside the saved run field directory.');
+            }
+            return { success: true, artifact, findings: toFindings(result.findings) };
+        } catch (error) {
+            return { success: false, findings: [{ code: 'openfoam.field-export-failed', severity: 'error', message: String(error) }] };
+        }
+    }
+
+    async summarizeRunModel(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics> {
+        try {
+            const { result } = await this.runSavedFieldOperation<unknown>(request, 'summarizeRunModel');
+            const record = isRecord(result) ? result : {};
+            const values = isRecord(record.metrics) ? record.metrics : {};
+            const metrics: FfnModelRunMetrics['metrics'] = {};
+            for (const id of FFN_MODEL_METRIC_IDS) {
+                const value = finiteNumber(values[id]);
+                if (value !== undefined) {
+                    metrics[id] = value;
+                }
+            }
+            const time = isRecord(record.time) ? record.time : {};
+            return {
+                success: record.success === true && Object.keys(metrics).length > 0,
+                ...(typeof time.id === 'string' && (time.unit === 's' || time.unit === 'h')
+                    ? { time: { id: time.id, unit: time.unit } }
+                    : {}),
+                metrics,
+                findings: toFindings(record.findings)
+            };
+        } catch (error) {
+            return {
+                success: false,
+                metrics: {},
+                findings: [{ code: 'openfoam.model-metrics-failed', severity: 'error', message: String(error) }]
+            };
+        }
+    }
+
+    private async runSavedFieldOperation<T>(
+        request: FfnSavedRunRequest,
+        operation: 'listRunFields' | 'exportRunField' | 'summarizeRunModel',
+        selection?: Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'>
+    ): Promise<{ result: T; outputDirectory: string }> {
+        const external = request.runId === 'external';
+        const run = external ? undefined : (await this.listSavedRuns(request.projectFile)).runs.find((entry) => entry.id === request.runId);
+        if (
+            !external &&
+            !hasStoppedCustomCase(run) &&
+            (run?.status !== 'succeeded' ||
+                !run.caseDirectory ||
+                !['2d-fftf', 'generic-pwr', 'custom', 'slab-1d-1g'].includes(run.templateId ?? ''))
+        ) {
+            throw new Error('Select a saved run with readable case output.');
+        }
+        const caseDirectory = external ? this.externalCaseSource(request.projectFile) : run!.caseDirectory!;
+        const outputDirectory = external
+            ? fs.realpathSync(request.projectFile).slice(0, -'.nuke-openfoam'.length) + '.fields'
+            : path.join(path.dirname(caseDirectory), 'fields');
+        const templateId = external ? 'external' : run?.templateId;
+        const script = this.resolveScript();
+        const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!script || !python) {
+            throw new Error('Select a Python environment to read saved OpenFOAM fields.');
+        }
+        const state = run ? JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state : undefined;
+        const result = await this.runRequestFile<T>(
+            python,
+            buildFfnArgs(script, '<request-file>'),
+            {
+                operation,
+                caseDirectory,
+                templateId,
+                ...(external ? { fieldOutputDirectory: outputDirectory } : {}),
+                processes: state?.run?.processes,
+                ...(operation === 'summarizeRunModel' && templateId === '2d-fftf'
+                    ? { wedgeAngle: state?.mesh?.wedgeAngle, fullCorePower: state?.metadata?.templateParameters?.power }
+                    : {}),
+                ...selection
+            },
+            caseDirectory,
+            'saved-field'
+        );
+        return { result, outputDirectory };
+    }
+
+    private prepareRun(request: RunFfnCaseRequest): PendingFfnRun | undefined {
+        if (request.saveRun !== true) {
+            if (request.restart) {
+                throw new Error('A continuation requires a private saved attempt.');
+            }
+            return undefined;
+        }
+        const projectFile = path.resolve(this.existingDirectory(request.workingDirectory), request.projectFile);
+        const point = request.restart;
+        if (point) {
+            const original = listSavedRuns(projectFile, toFfnRunResult).runs.find((entry) => entry.id === point.runId);
+            return prepareRestartRun(projectFile, point, original);
+        }
+        return prepareSavedRun(projectFile, request.processes);
     }
 
     /** Summarize an existing case directory and solver log. */
@@ -585,12 +1359,16 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         if (!scriptPath) {
             return summaryFailure('OpenFOAM service script not found.', 'openfoam.missing-service');
         }
-        const pythonCommand = await this.nukeCoreService.getPythonCommand();
+        const pythonCommand = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
         if (!pythonCommand) {
             return summaryFailure(
                 'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.',
                 'openfoam.missing-python'
             );
+        }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return summaryFailure(bashrcError, 'openfoam.invalid-bashrc');
         }
         const payload = this.buildPayload(request, 'summarizeResults');
         const raw = await this.runRequestFile<unknown>(
@@ -598,7 +1376,8 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             this.existingDirectory(),
-            'summarize'
+            'summarize',
+            request.bashrc
         );
         return toFfnSummaryResult(raw);
     }
@@ -616,13 +1395,18 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return openMcPreviewFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
         const payload = this.buildPayload(request, 'previewOpenMcNuclearData');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             this.existingDirectory(request.workingDirectory, request.modelDirectory),
-            'openmc-preview'
+            'openmc-preview',
+            request.bashrc
         );
         return toFfnOpenMcPreviewResult(raw);
     }
@@ -640,15 +1424,180 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'openfoam.missing-python'
             );
         }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return openMcApplyFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
         const payload = this.buildPayload(request, 'applyOpenMcNuclearData');
         const raw = await this.runRequestFile<unknown>(
             pythonCommand,
             buildFfnArgs(scriptPath, '<request-file>'),
             payload,
             this.existingDirectory(request.workingDirectory, request.modelDirectory),
-            'openmc-apply'
+            'openmc-apply',
+            request.bashrc
         );
         return toFfnOpenMcApplyResult(raw);
+    }
+
+    /** List OpenMC cells, materials, and universes for the handoff dialog. */
+    async discoverOpenMcDomains(request: DiscoverFfnOpenMcDomainsRequest): Promise<DiscoverFfnOpenMcDomainsResult> {
+        const scriptPath = this.resolveScript();
+        if (!scriptPath) {
+            return openMcDiscoveryFailure('OpenFOAM service script not found.', 'openfoam.missing-service');
+        }
+        const pythonCommand = request?.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return openMcDiscoveryFailure(
+                'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.',
+                'openfoam.missing-python'
+            );
+        }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return openMcDiscoveryFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
+        const payload = this.buildPayload(request, 'discoverOpenMcDomains');
+        const raw = await this.runRequestFile<unknown>(
+            pythonCommand,
+            buildFfnArgs(scriptPath, '<request-file>'),
+            payload,
+            this.existingDirectory(request.workingDirectory, request.modelDirectory),
+            'openmc-domains',
+            request.bashrc
+        );
+        return toFfnOpenMcDomainsResult(raw);
+    }
+
+    /** Start a streaming run and return a job id for polling and cancellation. */
+    async runCaseStream(request: RunFfnCaseRequest): Promise<RunFfnStreamStartResult> {
+        return this.startRunStream(request);
+    }
+
+    protected async startRunStream(
+        request: RunFfnCaseRequest,
+        prepare?: (jobId: string) => PendingFfnRun
+    ): Promise<RunFfnStreamStartResult> {
+        const scriptPath = this.resolveScript();
+        if (!scriptPath) {
+            return streamStartFailure('OpenFOAM service script not found.', 'openfoam.missing-service');
+        }
+        const pythonCommand = request?.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+        if (!pythonCommand) {
+            return streamStartFailure(
+                'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.',
+                'openfoam.missing-python'
+            );
+        }
+        const bashrcError = this.bashrcError(request);
+        if (bashrcError !== undefined) {
+            return streamStartFailure(bashrcError, 'openfoam.invalid-bashrc');
+        }
+
+        const jobId = `openfoam-stream-${Date.now()}-${OpenFOAMBackendServiceImpl.jobCounter++}`;
+        const { spawn } = await import('child_process');
+        let savedRun: PendingFfnRun | undefined;
+        let requestPath: string | undefined;
+        try {
+            savedRun = prepare === undefined ? this.prepareRun(request) : prepare(jobId);
+            const payload = this.buildPayload({ ...request, projectFile: savedRun?.snapshotFile ?? request.projectFile }, 'runCaseStream');
+            requestPath = this.writeRequestFile(payload, 'run-stream');
+            const invocation = buildShellInvocation(pythonCommand, buildFfnStreamArgs(scriptPath, requestPath), request.bashrc);
+            if (invocation === undefined) {
+                throw new Error('The OpenFOAM source script became unavailable.');
+            }
+            const child = spawn(invocation.command, invocation.args, {
+                cwd: this.existingDirectory(request.workingDirectory),
+                env: this.buildPythonEnvironment(pythonCommand),
+                stdio: ['ignore', 'pipe', 'pipe'],
+                detached: process.platform !== 'win32'
+            });
+            const job: RunningStreamJob = {
+                id: jobId,
+                child,
+                requestPath,
+                savedRun,
+                collector: new FfnStreamCollector(),
+                status: 'running',
+                cancelled: false,
+                timedOut: false,
+                stdoutLineBuffer: '',
+                stderrTail: ''
+            };
+            this.streamingJobs.set(jobId, job);
+            this.attachStreamHandlers(job);
+            job.timer = setTimeout(() => {
+                job.timedOut = true;
+                this.killStreamJob(job);
+            }, OpenFOAMBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS * 1000);
+            job.timer.unref?.();
+            this.pruneStreamJobs();
+            return { success: true, jobId, events: [], findings: [] };
+        } catch (error) {
+            if (requestPath !== undefined) {
+                this.removeRequestFile(requestPath);
+            }
+            const message = error instanceof Error ? error.message : String(error);
+            if (savedRun !== undefined) {
+                finishSavedRun(savedRun, runFailure(message, 'openfoam.stream-start-failed'));
+            }
+            return streamStartFailure(`Failed to start OpenFOAM stream: ${message}`, 'openfoam.stream-start-failed');
+        }
+    }
+
+    /** Return bounded events after a cursor for one streaming job. */
+    async runCaseStreamEvents(request: RunFfnStreamEventsRequest): Promise<RunFfnStreamEventsResult> {
+        const jobId = typeof request?.jobId === 'string' ? request.jobId : '';
+        const job = this.streamingJobs.get(jobId);
+        if (!job) {
+            return streamEventsFailure(jobId, `Unknown OpenFOAM run job: ${jobId || '(missing id)'}.`, 'openfoam.unknown-job');
+        }
+        const after = finiteNumber(request?.after) ?? 0;
+        const pending = job.collector.after(after);
+        const events = pending.slice(0, MAX_STREAM_EVENTS_PER_POLL);
+        const nextSequence = events.length > 0 ? (events[events.length - 1].sequence ?? after) : after;
+        const result = job.result ?? job.collector.result;
+        return {
+            success: true,
+            jobId,
+            status: job.finishedAt === undefined ? 'running' : job.status,
+            events,
+            nextSequence,
+            ...(pending.length > events.length ? { hasMore: true } : {}),
+            ...(result === undefined ? {} : { result }),
+            ...(job.error === undefined ? {} : { error: job.error }),
+            findings: []
+        };
+    }
+
+    /** Cancel one streaming job and kill its process group. */
+    async cancelRun(request: string | CancelFfnRunRequest): Promise<CancelFfnRunResult> {
+        const jobId = typeof request === 'string' ? request : typeof request?.jobId === 'string' ? request.jobId : '';
+        const job = this.streamingJobs.get(jobId);
+        if (!job) {
+            return cancelRunFailure(jobId, `Unknown OpenFOAM run job: ${jobId || '(missing id)'}.`, 'openfoam.unknown-job');
+        }
+        if (job.status !== 'running') {
+            return {
+                success: true,
+                jobId,
+                found: true,
+                cancelled: false,
+                status: job.status,
+                findings: []
+            };
+        }
+        job.cancelled = true;
+        job.status = 'cancelled';
+        this.killStreamJob(job);
+        return {
+            success: true,
+            jobId,
+            found: true,
+            cancelled: true,
+            status: 'cancelled',
+            findings: []
+        };
     }
 
     /** BackendApplicationContribution hook: kill jobs still running on shutdown. */
@@ -658,6 +1607,146 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             this.killJob(job);
         }
         this.runningJobs.clear();
+        for (const job of this.streamingJobs.values()) {
+            job.cancelled = true;
+            if (job.timer) {
+                clearTimeout(job.timer);
+            }
+            this.removeRequestFile(job.requestPath);
+            this.killStreamJob(job);
+        }
+        this.streamingJobs.clear();
+    }
+
+    /** Wire child-process output to the bounded event collector. */
+    private attachStreamHandlers(job: RunningStreamJob): void {
+        job.child.stdout?.on('data', (data: Buffer) => {
+            job.stdoutLineBuffer += data.toString();
+            let newline = job.stdoutLineBuffer.indexOf('\n');
+            while (newline >= 0) {
+                const line = job.stdoutLineBuffer.slice(0, newline);
+                job.stdoutLineBuffer = job.stdoutLineBuffer.slice(newline + 1);
+                this.consumeStreamLine(job, line);
+                newline = job.stdoutLineBuffer.indexOf('\n');
+            }
+            if (job.stdoutLineBuffer.length > MAX_CAPTURED_OUTPUT_CHARS) {
+                job.stdoutLineBuffer = job.stdoutLineBuffer.slice(-MAX_STREAM_LOG_CHARS);
+            }
+        });
+        job.child.stderr?.on('data', (data: Buffer) => {
+            job.stderrTail = appendOutputTail(job.stderrTail, data.toString());
+        });
+        job.child.on('error', (error) => {
+            if (job.status === 'running') {
+                this.pushStreamTerminal(job, 'error', `Failed to start OpenFOAM stream: ${error.message}`, 'openfoam.stream-start-failed');
+            }
+            this.finishStreamJob(job, undefined);
+        });
+        job.child.on('close', (code) => this.finishStreamJob(job, code));
+    }
+
+    /** Parse one streamed stdout line into the job collector. */
+    private consumeStreamLine(job: RunningStreamJob, line: string): void {
+        const parsed = parseFfnStreamLine(line);
+        if (parsed === undefined) {
+            if (line.trim().length > 0) {
+                job.collector.push({ type: 'log', line });
+            }
+            return;
+        }
+        if ((job.cancelled || job.timedOut) && (parsed.type === 'done' || parsed.type === 'error')) {
+            return;
+        }
+        const event = job.collector.push(parsed);
+        if (event === undefined) {
+            return;
+        }
+        if (event.type === 'done') {
+            job.status = job.cancelled ? 'cancelled' : 'done';
+            const result = event.result ?? runFailure('Streamed run finished without a result.', 'openfoam.stream-result');
+            event.result = result;
+            job.result = result;
+        } else if (event.type === 'error') {
+            job.status = 'error';
+            const result = event.result ?? runFailure(event.message ?? 'The streamed run failed.', 'openfoam.run-failed');
+            event.result = result;
+            job.error = event.message ?? result.error ?? 'The streamed run failed.';
+            job.result = result;
+        }
+    }
+
+    /** Push one synthesized terminal event. */
+    private pushStreamTerminal(job: RunningStreamJob, type: 'done' | 'error', message: string, code: string): void {
+        if (job.collector.finished) {
+            return;
+        }
+        const result = runFailure(message, code);
+        job.result = result;
+        job.error = type === 'error' ? message : undefined;
+        job.collector.push({ type, message, result });
+    }
+
+    /** Finalize a streaming job and keep it available for polling. */
+    private finishStreamJob(job: RunningStreamJob, code: number | null | undefined): void {
+        if (job.finishedAt !== undefined) {
+            return;
+        }
+        if (job.timer) {
+            clearTimeout(job.timer);
+        }
+        this.removeRequestFile(job.requestPath);
+        if (job.stdoutLineBuffer.trim().length > 0) {
+            this.consumeStreamLine(job, job.stdoutLineBuffer);
+            job.stdoutLineBuffer = '';
+        }
+        if (job.cancelled) {
+            job.status = 'cancelled';
+            this.pushStreamTerminal(job, 'error', 'Job cancelled.', 'openfoam.run-cancelled');
+        } else if (job.status === 'running') {
+            if (job.timedOut) {
+                job.status = 'error';
+                this.pushStreamTerminal(
+                    job,
+                    'error',
+                    `OpenFOAM run timed out after ${OpenFOAMBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS} seconds.`,
+                    'openfoam.run-timeout'
+                );
+            } else if (code === 0) {
+                job.status = 'error';
+                this.pushStreamTerminal(job, 'error', 'OpenFOAM stream ended without a result.', 'openfoam.stream-result');
+            } else {
+                const detail = job.stderrTail.trim();
+                const message = `OpenFOAM service exited with code ${code}${detail ? `: ${detail.slice(-500)}` : ''}`;
+                job.status = 'error';
+                this.pushStreamTerminal(job, 'error', message, 'openfoam.run-failed');
+            }
+        }
+        job.result = job.result ?? job.collector.result;
+        if (job.savedRun !== undefined && job.result !== undefined) {
+            job.result = finishSavedRun(job.savedRun, job.result, job.status === 'cancelled');
+        }
+        job.finishedAt = Date.now();
+        this.pruneStreamJobs();
+    }
+
+    /** Drop the oldest finished jobs while keeping active ones. */
+    private pruneStreamJobs(): void {
+        if (this.streamingJobs.size <= MAX_STREAM_JOBS) {
+            return;
+        }
+        for (const [id, candidate] of this.streamingJobs) {
+            if (candidate.finishedAt !== undefined) {
+                this.streamingJobs.delete(id);
+                if (this.streamingJobs.size <= MAX_STREAM_JOBS) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Terminate a streaming job's process group, escalating to SIGKILL. */
+    private killStreamJob(job: RunningStreamJob): void {
+        this.killChildProcess(job.child);
     }
 
     /** Return the first existing directory, or the temp directory. */
@@ -678,10 +1767,11 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         return os.tmpdir();
     }
 
-    /** Copy a request, strip the interpreter field, and set the operation. */
+    /** Copy a request, strip transport-only fields, and set the operation. */
     private buildPayload(request: object | undefined, operation: string): AnyRecord {
         const payload: AnyRecord = request === undefined ? {} : { ...(request as AnyRecord) };
         delete payload['pythonCommand'];
+        delete payload['bashrc'];
         if (payload['operation'] === undefined) {
             payload['operation'] = operation;
         }
@@ -705,24 +1795,39 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         }
     }
 
-    private async runRequestFile<T>(command: string, argvTemplate: string[], payload: AnyRecord, cwd: string, tag: string): Promise<T> {
+    private async runRequestFile<T>(
+        command: string,
+        argvTemplate: string[],
+        payload: AnyRecord,
+        cwd: string,
+        tag: string,
+        bashrc?: string
+    ): Promise<T> {
         const requestPath = this.writeRequestFile(payload, tag);
         const args = argvTemplate.map((entry) => (entry === '<request-file>' ? requestPath : entry));
         try {
-            return await this.spawnJsonService<T>(command, args, cwd);
+            return await this.spawnJsonService<T>(command, args, cwd, bashrc);
         } finally {
             this.removeRequestFile(requestPath);
         }
     }
 
     /** Spawn a one-result Python service and return the parsed JSON line. */
-    private async spawnJsonService<T>(command: string, args: string[], cwd: string): Promise<T> {
+    private async spawnJsonService<T>(command: string, args: string[], cwd: string, bashrc?: string): Promise<T> {
+        const invocation = buildShellInvocation(command, args, bashrc);
+        if (invocation === undefined) {
+            return {
+                success: false,
+                error: 'Invalid OpenFOAM source script.',
+                findings: [failureFinding('Invalid OpenFOAM source script.', 'openfoam.invalid-bashrc')]
+            } as unknown as T;
+        }
         const { spawn } = await import('child_process');
         const jobId = `openfoam-job-${Date.now()}-${OpenFOAMBackendServiceImpl.jobCounter++}`;
         const timeoutSeconds = OpenFOAMBackendServiceImpl.DEFAULT_TIMEOUT_SECONDS;
 
         return new Promise<T>((resolve) => {
-            const child = spawn(command, args, {
+            const child = spawn(invocation.command, invocation.args, {
                 cwd,
                 env: this.buildPythonEnvironment(command),
                 stdio: ['ignore', 'pipe', 'pipe'],
@@ -857,12 +1962,17 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     /** Terminate a job's process group, escalating to SIGKILL. */
     private killJob(job: RunningJob): void {
+        this.killChildProcess(job.child);
+    }
+
+    /** Signal a child process group, escalating to SIGKILL. */
+    private killChildProcess(child: ChildProcess): void {
         const signal = (name: NodeJS.Signals): void => {
             try {
-                if (process.platform !== 'win32' && job.child.pid !== undefined) {
-                    process.kill(-job.child.pid, name);
+                if (process.platform !== 'win32' && child.pid !== undefined) {
+                    process.kill(-child.pid, name);
                 } else {
-                    job.child.kill(name);
+                    child.kill(name);
                 }
             } catch {
                 // The process may already be gone.

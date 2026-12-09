@@ -31,6 +31,7 @@
  * Re-exports all command namespaces and handlers for the OpenMC Studio extension.
  *
  * - {@link EnvironmentCommands} – Environment health checks and package installation
+ * - {@link OpenFoamHandoffCommands} – OpenMC statepoint handoff to OpenFOAM Studio
  * - {@link ProjectCommands} – Project lifecycle (new, open, save)
  * - {@link SimulationCommands} – Simulation run/stop/validate and XML I/O
  * - {@link ViewCommands} – Opening widgets and dashboard tabs
@@ -40,6 +41,7 @@
  */
 
 export * from './environment-commands';
+export * from './openfoam-handoff-commands';
 export * from './project-commands';
 export * from './simulation-commands';
 export * from './view-commands';

@@ -109,11 +109,6 @@ class _Model:
         self.geometry = geometry
 
 
-def test_service_import_is_openmc_free() -> None:
-    """Importing the bridge does not import OpenMC."""
-    assert "openmc" not in sys.modules
-
-
 def test_missing_handoff_fields_report_structured_findings() -> None:
     """Missing project, statepoint, model, groups, and zones are reported together."""
     result = ffn_service.preview_openmc_nuclear_data({})

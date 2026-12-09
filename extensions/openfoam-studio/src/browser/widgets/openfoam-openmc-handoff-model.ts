@@ -37,7 +37,13 @@
  */
 
 import * as path from 'path';
-import type { FfnOpenMcHandoffRequest, FfnOpenMcPreviewResult, FfnOpenMcRange } from '../../common/openfoam-studio-protocol';
+import type {
+    DiscoverFfnOpenMcDomainsRequest,
+    FfnOpenMcDomainCandidate,
+    FfnOpenMcHandoffRequest,
+    FfnOpenMcPreviewResult,
+    FfnOpenMcRange
+} from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMFinding } from '../../common/openfoam-state-schema';
 import type { OpenFOAMActionGate } from './openfoam-dashboard-model';
 
@@ -114,17 +120,76 @@ export function createOpenMcHandoffZoneRow(key: string, overrides: Partial<Omit<
     };
 }
 
+/** Initial values carried by an OpenMC Studio sender payload. */
+export interface OpenMcHandoffPrefill {
+    /** OpenMC statepoint `.h5` path. */
+    statepointPath?: string;
+    /** OpenMC model directory. */
+    modelDirectory?: string;
+}
+
+/** Normalize one candidate domain into a valid foamForNuclear zone name. */
+export function discoveredOpenMcZoneName(domain: FfnOpenMcDomainCandidate, index: number): string {
+    const suggested = domain.zone?.trim();
+    if (suggested !== undefined && suggested.length > 0) {
+        return suggested;
+    }
+    const normalized = domain.domain
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    return normalized.length > 0 ? normalized : `zone_${index + 1}`;
+}
+
+/**
+ * Convert discovered OpenMC domains into editable handoff rows.
+ *
+ * Rows replace the current selection; the domain kind and a suggested unique
+ * zone name come from the backend, while a missing fuel fraction falls back to
+ * the fissile flag.
+ */
+export function openMcZoneRowsFromDomains(domains: readonly FfnOpenMcDomainCandidate[], keyPrefix = 'detected'): OpenMcHandoffZoneRow[] {
+    return domains.map((domain, index) =>
+        createOpenMcHandoffZoneRow(`${keyPrefix}-${index + 1}`, {
+            domain: domain.domain,
+            domainType: domain.domainType,
+            zone: discoveredOpenMcZoneName(domain, index),
+            fuelFraction: String(
+                typeof domain.fuelFraction === 'number' && Number.isFinite(domain.fuelFraction)
+                    ? domain.fuelFraction
+                    : domain.fissile === true
+                      ? 1
+                      : 0
+            )
+        })
+    );
+}
+
+/** Request used by the handoff dialog's Auto-detect domains action. */
+export function buildDiscoverDomainsRequest(form: OpenMcHandoffForm, workingDirectory?: string): DiscoverFfnOpenMcDomainsRequest {
+    const modelDirectory = form.modelDirectory.trim();
+    const statepointPath = form.statepointPath.trim();
+    const workspace = workingDirectory?.trim();
+    return {
+        ...(modelDirectory.length === 0 ? {} : { modelDirectory }),
+        ...(statepointPath.length === 0 ? {} : { statepointPath }),
+        ...(workspace === undefined || workspace.length === 0 ? {} : { workingDirectory: workspace })
+    };
+}
+
 /**
  * Create the default dialog form.
  *
  * The three default rows mirror the guided slab's fuel, cladding, and water
- * regions; only the fuel row carries a fuel fraction by default.
+ * regions; only the fuel row carries a fuel fraction by default. Sender
+ * prefill values overwrite only the matching source fields.
  */
-export function createOpenMcHandoffForm(projectFile = ''): OpenMcHandoffForm {
+export function createOpenMcHandoffForm(projectFile = '', prefill: OpenMcHandoffPrefill = {}): OpenMcHandoffForm {
     return {
         projectFile,
-        statepointPath: '',
-        modelDirectory: '',
+        statepointPath: prefill.statepointPath?.trim() ?? '',
+        modelDirectory: prefill.modelDirectory?.trim() ?? '',
         energyGroupEdges: OPENMC_HANDOFF_DEFAULT_ENERGY_GROUPS,
         delayedGroups: OPENMC_HANDOFF_DEFAULT_DELAYED_GROUPS,
         stateName: OPENMC_HANDOFF_DEFAULT_STATE_NAME,

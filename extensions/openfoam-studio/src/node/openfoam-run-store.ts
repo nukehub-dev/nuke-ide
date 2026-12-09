@@ -1,0 +1,354 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/** On-disk storage for isolated solver attempts. */
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { FfnFinding, ListSavedFfnRunsResult, RunFfnCaseResult, SavedFfnRun } from '../common/openfoam-studio-protocol';
+import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
+import type { OpenFOAMProjectState, OpenFOAMRestartPoint } from '../common/openfoam-custom-state';
+import { isCustomProject } from '../common/openfoam-custom-state';
+import { OPENFOAM_PROJECT_SUFFIX, OPENFOAM_STATE_SCHEMA_VERSION } from '../common/openfoam-state-schema';
+import type { FfnSweepRunLink } from '../common/openfoam-sweep';
+
+interface RunRecord {
+    version: 1;
+    ownerPid: number;
+    startedAt: string;
+    templateId?: string;
+    finishedAt?: string;
+    status: SavedFfnRun['status'];
+    result?: RunFfnCaseResult;
+    sweep?: FfnSweepRunLink;
+    restart?: OpenFOAMRestartPoint;
+}
+
+export interface PendingFfnRun {
+    directory: string;
+    snapshotFile: string;
+    logName: string;
+    record: RunRecord;
+}
+
+function resolveProjectFile(projectFile: string): string {
+    const source = typeof projectFile === 'string' ? fs.realpathSync(projectFile) : '';
+    if (!source.toLowerCase().endsWith(OPENFOAM_PROJECT_SUFFIX)) {
+        throw new Error('Expected a saved .nuke-openfoam project.');
+    }
+    return source;
+}
+
+export function runsDirectory(projectFile: string): string {
+    return resolveProjectFile(projectFile).slice(0, -OPENFOAM_PROJECT_SUFFIX.length) + '.runs';
+}
+
+function recordFile(directory: string): string {
+    return path.join(directory, 'run.json');
+}
+
+function writeRecord(directory: string, record: RunRecord): void {
+    const pending = path.join(directory, '.run.json.tmp');
+    fs.writeFileSync(pending, JSON.stringify(record, undefined, 2), { mode: 0o600, flag: 'wx' });
+    try {
+        fs.renameSync(pending, recordFile(directory));
+    } finally {
+        fs.rmSync(pending, { force: true });
+    }
+}
+
+function existingOwnedPath(directory: string, file: string): string | undefined {
+    const candidate = path.resolve(directory, file);
+    try {
+        const actual = fs.realpathSync(candidate);
+        const relative = path.relative(directory, actual);
+        return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) ? actual : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function savedProjectState(projectFile: string): OpenFOAMProjectState {
+    const payload = JSON.parse(fs.readFileSync(resolveProjectFile(projectFile), 'utf8'));
+    const state = payload?.state ?? payload;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new Error('The project does not contain OpenFOAM case state.');
+    }
+    return state as OpenFOAMProjectState;
+}
+
+export function ensureOwnedDirectory(directory: string): void {
+    fs.mkdirSync(directory, { recursive: true });
+    if (!fs.lstatSync(directory).isDirectory()) {
+        throw new Error('The saved-run location must be a project directory.');
+    }
+}
+
+export function prepareSavedRun(projectFile: string, processes?: number): PendingFfnRun {
+    const state = savedProjectState(projectFile);
+    if (isCustomProject(state)) {
+        if (state.kind === 'external') {
+            throw new Error('Register an authored project to run a new OpenFOAM case.');
+        }
+        if (state.mesh?.kind === 'gmsh' && state.mesh.file) {
+            state.mesh.file = path.resolve(path.dirname(resolveProjectFile(projectFile)), state.mesh.file);
+        }
+        return prepareRunSnapshot(runsDirectory(projectFile), randomUUID(), state);
+    }
+    if (typeof processes === 'number' && Number.isInteger(processes) && processes > 0 && state.run) {
+        state.run.processes = processes;
+    }
+    return prepareRunSnapshot(runsDirectory(projectFile), randomUUID(), state);
+}
+
+export function prepareRestartRun(projectFile: string, point: OpenFOAMRestartPoint, source: SavedFfnRun | undefined): PendingFfnRun {
+    const time = Number(point.timeId);
+    if (
+        !hasStoppedCustomCase(source) ||
+        typeof point.timeId !== 'string' ||
+        point.timeId.length > 64 ||
+        !/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/.test(point.timeId) ||
+        !Number.isFinite(time) ||
+        time <= 0 ||
+        !Number.isFinite(point.endTime) ||
+        point.endTime <= time
+    ) {
+        throw new Error('Select a written time from a stopped custom run and enter a later end time.');
+    }
+    const state = JSON.parse(fs.readFileSync(source.snapshotFile, 'utf8')).state as OpenFOAMProjectState;
+    if (!isCustomProject(state) || state.kind !== 'custom') {
+        throw new Error('The original attempt does not contain a custom case snapshot.');
+    }
+    if (state.mesh?.kind === 'gmsh' && state.mesh.file) {
+        const mesh = existingOwnedPath(path.dirname(source.snapshotFile), 'mesh.msh');
+        if (!mesh) {
+            throw new Error('The original attempt mesh snapshot is missing.');
+        }
+        state.mesh.file = mesh;
+    }
+    state.endTime = point.endTime;
+    return prepareRunSnapshot(runsDirectory(projectFile), randomUUID(), state, undefined, { point, caseDirectory: source.caseDirectory });
+}
+
+export function prepareRunSnapshot(
+    root: string,
+    id: string,
+    state: OpenFOAMProjectState,
+    sweep?: FfnSweepRunLink,
+    restart?: { point: OpenFOAMRestartPoint; caseDirectory: string }
+): PendingFfnRun {
+    state.artifacts = { caseDirectory: 'case' };
+    ensureOwnedDirectory(root);
+    const directory = path.join(root, id);
+    const snapshotFile = path.join(directory, 'input.json');
+    const record = {
+        version: 1,
+        ownerPid: process.pid,
+        startedAt: new Date().toISOString(),
+        status: 'running',
+        templateId: isCustomProject(state) ? state.kind : state.templateId,
+        sweep,
+        restart: restart?.point
+    } as const;
+    const staging = fs.mkdtempSync(path.join(root, '.attempt-'));
+    try {
+        if (restart) {
+            const destination = path.join(staging, 'case');
+            fs.mkdirSync(destination);
+            for (const name of ['0', 'constant', 'system', restart.point.timeId]) {
+                const folder = path.join(restart.caseDirectory, name);
+                if (!fs.lstatSync(folder).isDirectory()) {
+                    throw new Error(`The original case directory ${name} is unavailable.`);
+                }
+                fs.cpSync(folder, path.join(destination, name), {
+                    recursive: true,
+                    filter: (file) => {
+                        const entry = fs.lstatSync(file);
+                        if (entry.isSymbolicLink() || (!entry.isFile() && !entry.isDirectory())) {
+                            throw new Error('The restart folders must contain regular case files.');
+                        }
+                        return true;
+                    }
+                });
+            }
+        }
+        if (isCustomProject(state) && state.kind === 'custom' && state.mesh?.kind === 'gmsh' && state.mesh.file) {
+            const mesh = fs.realpathSync(state.mesh.file);
+            if (path.extname(mesh).toLowerCase() !== '.msh' || !fs.statSync(mesh).isFile()) {
+                throw new Error('Choose a Gmsh .msh file for the saved attempt.');
+            }
+            fs.copyFileSync(mesh, path.join(staging, 'mesh.msh'), fs.constants.COPYFILE_EXCL);
+            state.mesh.file = 'mesh.msh';
+        }
+        fs.writeFileSync(
+            path.join(staging, 'input.json'),
+            JSON.stringify({ version: OPENFOAM_STATE_SCHEMA_VERSION, state }, undefined, 2),
+            {
+                mode: 0o600,
+                flag: 'wx'
+            }
+        );
+        writeRecord(staging, record);
+        // A competing worker cannot replace a non-empty attempt directory.
+        fs.renameSync(staging, directory);
+    } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+    }
+    return {
+        directory,
+        snapshotFile,
+        logName: isCustomProject(state)
+            ? state.kind === 'custom' && state.solver === 'buoyantPimpleFoam'
+                ? 'log.buoyantPimpleFoam'
+                : 'log.icoFoam'
+            : state.solver === 'OFFBEAT'
+              ? 'log.offbeat'
+              : 'log.GeN-Foam',
+        record
+    };
+}
+
+export function finishSavedRun(run: PendingFfnRun, result: RunFfnCaseResult, cancelled = false): RunFfnCaseResult {
+    const owned = (file: string) => existingOwnedPath(run.directory, file);
+    const artifactPaths = result.artifacts.map(owned).filter((file): file is string => file !== undefined);
+    const logFile = (result.logFile && owned(result.logFile)) || owned(path.join('case', run.logName));
+    if (logFile !== undefined && !artifactPaths.includes(logFile)) {
+        artifactPaths.unshift(logFile);
+    }
+    const storedResult: RunFfnCaseResult = {
+        ...result,
+        ...(logFile === undefined ? { logFile: undefined } : { logFile: path.relative(run.directory, logFile) }),
+        artifacts: artifactPaths.map((file) => path.relative(run.directory, file))
+    };
+    const record: RunRecord = {
+        ...run.record,
+        finishedAt: new Date().toISOString(),
+        status: cancelled ? 'cancelled' : result.success ? 'succeeded' : 'failed',
+        result: storedResult
+    };
+    try {
+        writeRecord(run.directory, record);
+        return { ...result, logFile, artifacts: artifactPaths };
+    } catch (error) {
+        return {
+            ...result,
+            logFile,
+            artifacts: artifactPaths,
+            findings: [
+                ...result.findings,
+                {
+                    severity: 'warning',
+                    code: 'openfoam.run-history-write-failed',
+                    message: `Could not save the run record: ${String(error)}`
+                }
+            ]
+        };
+    }
+}
+
+function ownerIsAlive(pid: number): boolean {
+    if (!Number.isSafeInteger(pid) || pid < 1) {
+        return false;
+    }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
+export function listSavedRuns(projectFile: string, normalizeResult: (value: unknown) => RunFfnCaseResult): ListSavedFfnRunsResult {
+    const runs: SavedFfnRun[] = [];
+    const findings: FfnFinding[] = [];
+    try {
+        const root = runsDirectory(projectFile);
+        if (!fs.existsSync(root)) {
+            return { success: true, runs, findings };
+        }
+        if (!fs.lstatSync(root).isDirectory()) {
+            throw new Error('The saved-run location must be a project directory.');
+        }
+        for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+            if (!entry.isDirectory() || entry.name.startsWith('.')) {
+                continue;
+            }
+            const directory = path.join(root, entry.name);
+            try {
+                const info = recordFile(directory);
+                const snapshotFile = existingOwnedPath(directory, 'input.json');
+                if (!snapshotFile || !fs.lstatSync(info).isFile()) {
+                    throw new Error('The record or input snapshot is missing.');
+                }
+                const record = JSON.parse(fs.readFileSync(info, 'utf8')) as RunRecord;
+                if (
+                    record.version !== 1 ||
+                    !Number.isFinite(Date.parse(record.startedAt)) ||
+                    !['running', 'succeeded', 'failed', 'cancelled'].includes(record.status)
+                ) {
+                    throw new Error('The run record is invalid or has an unsupported version.');
+                }
+                const result = record.result === undefined ? undefined : normalizeResult(record.result);
+                if (result) {
+                    result.logFile =
+                        result.logFile && !path.isAbsolute(result.logFile) ? existingOwnedPath(directory, result.logFile) : undefined;
+                    result.artifacts = result.artifacts
+                        .map((file) => (path.isAbsolute(file) ? undefined : existingOwnedPath(directory, file)))
+                        .filter((file): file is string => file !== undefined);
+                }
+                const status = record.status === 'running' && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
+                runs.push({
+                    id: entry.name,
+                    templateId: typeof record.templateId === 'string' ? record.templateId : undefined,
+                    snapshotFile,
+                    caseDirectory: existingOwnedPath(directory, 'case'),
+                    startedAt: record.startedAt,
+                    finishedAt: record.finishedAt,
+                    status,
+                    sweep: record.sweep,
+                    restart: record.restart,
+                    result
+                });
+            } catch (error) {
+                findings.push({
+                    severity: 'warning',
+                    code: 'openfoam.run-record-unreadable',
+                    message: `Could not read run ${entry.name}: ${String(error)}`
+                });
+            }
+        }
+    } catch (error) {
+        findings.push({
+            severity: 'warning',
+            code: 'openfoam.run-history-unreadable',
+            message: `Could not read saved runs: ${String(error)}`
+        });
+        return { success: false, runs, findings };
+    }
+    runs.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id));
+    return { success: true, runs, findings };
+}

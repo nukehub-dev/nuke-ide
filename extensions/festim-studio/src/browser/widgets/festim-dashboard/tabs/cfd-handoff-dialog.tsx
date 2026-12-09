@@ -69,6 +69,12 @@ import {
 } from './cfd-handoff-model';
 import './cfd-handoff.css';
 
+/** Snapshot selected by OpenFOAM Studio. */
+export interface CfdHandoffPrefill {
+    foamFile: string;
+    sourceTime: number;
+}
+
 /** Props for {@link CfdHandoffDialog}. */
 export interface CfdHandoffDialogProps {
     /** Active case state; the import target. */
@@ -77,6 +83,7 @@ export interface CfdHandoffDialogProps {
     workingDirectory?: string;
     /** Active project file path; resolves the default working directory. */
     projectPath?: string;
+    prefill?: CfdHandoffPrefill;
     /** Close without writing anything. */
     onCancel(): void;
     /** Adopt a successful apply result (updated state and written paths). */
@@ -279,7 +286,22 @@ export function CfdHandoffPreviewDetails(props: { preview: CfdHandoffPreviewResu
  * Render the one-shot OpenFOAM field handoff dialog.
  */
 export function CfdHandoffDialog(props: CfdHandoffDialogProps): React.ReactElement {
-    const [form, setForm] = React.useState<CfdHandoffForm>(() => createCfdHandoffForm(props.state));
+    const [form, setForm] = React.useState<CfdHandoffForm>(() => {
+        const form = createCfdHandoffForm(props.state);
+        return props.prefill
+            ? {
+                  ...form,
+                  casePath: props.prefill.foamFile,
+                  sourceTime: String(props.prefill.sourceTime),
+                  region: '',
+                  velocityField: 'U',
+                  temperatureField: 'T',
+                  turbulentViscosityField: 'nut',
+                  sourceEnabled: false,
+                  sourceField: ''
+              }
+            : form;
+    });
     const [inspection, setInspection] = React.useState<CfdCaseInspection | undefined>();
     const [preview, setPreview] = React.useState<CfdHandoffPreviewResult | undefined>();
     const [previewConfirmed, setPreviewConfirmed] = React.useState(false);

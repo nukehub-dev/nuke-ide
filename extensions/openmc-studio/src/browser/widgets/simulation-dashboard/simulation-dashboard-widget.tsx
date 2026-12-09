@@ -50,7 +50,13 @@ import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-act
 import { NukeAskAiMenu, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCSettings, OpenMCRunSettings } from '../../../common/openmc-state-schema';
-import { SimulationProgress, SimulationStatusEvent, ValidationIssue, XMLImportReport } from '../../../common/openmc-studio-protocol';
+import {
+    SimulationProgress,
+    SimulationRunResult,
+    SimulationStatusEvent,
+    ValidationIssue,
+    XMLImportReport
+} from '../../../common/openmc-studio-protocol';
 import { buildProjectTemplate } from '../../../common/project-templates';
 import { isParticleRestartFile, needsTrackFlagForRun } from '../../../common/particle-restart';
 import { resolveCmfdRunConfig } from '../../../common/cmfd';
@@ -66,6 +72,7 @@ import {
 } from '../../capabilities/openmc-ui-context-service';
 import { OpenMCAiAskService } from '../../capabilities/openmc-ask-ai-service';
 import { OPENMC_CREATE_PROJECT_PROMPT_ACTION } from '../../capabilities/openmc-prompt-actions';
+import { OpenMcHandoffContext, pickLatestStatepoint } from '../../contributions/openfoam-handoff';
 
 /**
  * Active tab identifier for the Simulation Dashboard.
@@ -167,6 +174,8 @@ export class SimulationDashboardWidget extends ReactWidget {
     public producedTracksUri?: URI;
     /** weight_windows.h5 produced by the last completed run (surfaced as 'Open Weight Windows') */
     public producedWeightWindowsUri?: URI;
+    /** Highest-batch statepoint written by the last completed run. */
+    public producedStatepointPath?: string;
     /** Whether the current/last run is expected to write a tracks file */
     private expectTracksFile = false;
 
@@ -202,6 +211,7 @@ export class SimulationDashboardWidget extends ReactWidget {
         this.stateManager.onStateReload(() => {
             this.lastSimulationStatus = undefined;
             this.validationRan = false;
+            this.producedStatepointPath = undefined;
             this.uiContext.setValidationSummary('dashboard', undefined);
             this.updateTitle();
             this.publishUiContext();
@@ -253,6 +263,7 @@ export class SimulationDashboardWidget extends ReactWidget {
                 this.stopLogPolling();
                 this.detectProducedTracks();
                 this.detectProducedWeightWindows();
+                void this.detectProducedStatepoint(event.result);
             } else if (event.status === 'failed') {
                 const errorMsg = event.result?.error || `Exit code: ${event.result?.exitCode}`;
                 this.logToConsole(`Simulation failed: ${errorMsg}`, 'error');
@@ -1345,6 +1356,7 @@ export class SimulationDashboardWidget extends ReactWidget {
             this.expectTracksFile = captureEnabled && (args.length > 0 || !isParticleRestartFile(restartFile));
             this.producedTracksUri = undefined;
             this.producedWeightWindowsUri = undefined;
+            this.producedStatepointPath = undefined;
 
             // Note: runSimulation returns immediately, completion handled by events
             this.simulationRunner.runSimulation({
@@ -1453,6 +1465,52 @@ export class SimulationDashboardWidget extends ReactWidget {
             this.logToConsole('Weight windows file written: weight_windows.h5 — use Open Weight Windows to view it');
             this.update();
         }
+    }
+
+    /**
+     * After a completed run, resolve the highest-batch statepoint from the
+     * runner's output list, falling back to the run and configured output
+     * directories. The statepoint surface uses it for the OpenFOAM handoff.
+     * @param result - Completed simulation result with the detected output files.
+     */
+    protected async detectProducedStatepoint(result?: SimulationRunResult): Promise<void> {
+        let statepointPath = pickLatestStatepoint(result?.outputFiles ?? []);
+        if (statepointPath === undefined && this.lastSimulationDirectory !== undefined) {
+            const directories = [this.lastSimulationDirectory];
+            const outputPath = this.stateManager.getState().settings.output?.path;
+            if (outputPath) {
+                directories.push(path.isAbsolute(outputPath) ? outputPath : `${this.lastSimulationDirectory}/${outputPath}`);
+            }
+            const candidates: string[] = [];
+            for (const directory of directories) {
+                try {
+                    const directoryStat = await this.fileService.resolve(new URI(directory));
+                    for (const child of directoryStat.children ?? []) {
+                        if (!child.isDirectory) {
+                            candidates.push(child.resource.path.toString());
+                        }
+                    }
+                } catch {
+                    // Directory not readable; the other candidates still count.
+                }
+            }
+            statepointPath = pickLatestStatepoint(candidates);
+        }
+        this.producedStatepointPath = statepointPath;
+        if (statepointPath !== undefined) {
+            const fileName = statepointPath.split(/[\\/]/).pop();
+            this.logToConsole(`Statepoint written: ${fileName} — use 'Send to OpenFOAM Studio' to hand off this run`);
+        }
+        this.update();
+    }
+
+    /** Run and project context for the OpenFOAM Studio statepoint handoff. */
+    public getOpenFoamHandoffContext(): OpenMcHandoffContext {
+        return {
+            statepointPath: this.producedStatepointPath,
+            modelDirectory: this.lastSimulationDirectory,
+            projectPath: this.stateManager.projectPath
+        };
     }
 
     /**

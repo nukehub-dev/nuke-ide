@@ -1,27 +1,33 @@
 # OpenFOAM Studio User Guide
 
-OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. FFN provides the validated GeN-Foam and OFFBEAT physics; NukeIDE provides the structured case surface, environment check, run control, and results summary.
+OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. FFN provides the validated GeN-Foam and OFFBEAT physics; NukeIDE provides the structured case surface, environment check, project lifecycle, run control, and results summary.
 
 ## What you can do now
 
-- Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, and MPI.
-- Inspect the fixed solver catalog (diffusion, SP3, SN, adjoint diffusion, point kinetics, one- and two-phase thermal hydraulics, OFFBEAT).
-- Build the guided `slab-1d-1g` case: a 1.5 m one-group diffusion slab with the foamForNuclear tutorial cross sections.
-- Review the reactor and fuel reference gallery (FFTF, SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, generic PWR, and TRISO benchmarks) and the run-readiness strip.
-- Import OpenMC nuclear data from a statepoint: map domains to zones, preview ranges, then apply to a patched project copy.
-- Run the case and read k-eff, power, the log tail, and the generated artifacts; open XDMF/VTKHDF/VTX results in the native viewer.
-- Summarize an existing case directory and solver log.
-- Plan a session sweep over slab height, fuel fraction, or end time, run up to five variants in order, and compare their k-eff and power.
+- Start on the empty-project landing page with **Browse templates**, **Open project**, or a one-click **Use template** card, then follow the Case tab's dismissible **Quick start guide** through reviewing the environment and reaching the build or run step.
+- Start from a **Blank project**, save an unfinished custom case, and run a configured laminar flow case with a checked block or named Gmsh mesh.
+- Open a written OpenFOAM case, plot patch metrics over time, and send a compatible snapshot to FESTIM.
+- On the landing page, select **Use template** for a default-named project or **Browse templates** to choose a name. Use **New project** in the header to open the picker from a project.
+- Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.
+- Open, save, and reopen `.nuke-openfoam` projects with recent paths and unsaved-change protection.
+- Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
+- Review the reactor and fuel references under the Case tab disclosure (SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
+- Import OpenMC nuclear data from a statepoint, auto-detect domains, preview ranges, then apply to a patched project copy.
+- Stream a solver run with live phase, time, k-eff, power, residuals, and log lines; cancel it and inspect session history.
+- Read k-eff, power, residual charts, and generated artifacts. Open saved FFTF and OFFBEAT fields by region and time, view XDMF/VTKHDF/VTX artifacts, or export a Markdown report. Compare saved FFTF coolant and power metrics or OFFBEAT rod metrics against a reference run.
+- Open **Sweeps** to run up to five values for one guided-slab or FFTF parameter. Saved plans can resume after reopening the project.
+- Ask NukeAI to summarize or validate the case, explain or diagnose the last run, preview and undo template parameter edits, and create an unsaved project through structured capabilities.
 
 ## What is not here yet
 
-- Buildable reactor and fuel templates.
+- Generic geometry or raw OpenFOAM dictionary editing.
+- Buildable SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, or TRISO templates.
 - A bundled FFN/OpenFOAM container.
-- Any raw OpenFOAM dictionary editor.
-- A persistent sweep history or exported comparison.
-- NukeAI apply.
+- Persistent sweep history or an exported comparison.
+- NukeAI-driven run control or raw-dictionary authoring.
 
 ## Pages
 
-- [Getting Started](getting-started.md) — install the toolchain, check the environment, build and run the guided case.
-- [Coverage and Limitations](coverage.md) — supported versions, physics, and explicit boundaries.
+- [Getting Started](getting-started.md) — install the toolchain, check the environment, open a project, build, run, and review results.
+- [NukeAI](nukeai.md) — the Ask AI menu, read-only inspection, template-parameter preview/apply/undo, and project creation.
+- [Coverage and Limitations](coverage.md) — supported versions, templates, physics, and explicit boundaries.

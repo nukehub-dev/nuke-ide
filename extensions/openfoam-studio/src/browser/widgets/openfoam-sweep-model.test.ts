@@ -26,16 +26,12 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { guidedCaseParameters, createDefaultOpenFOAMForm } from './openfoam-dashboard-model';
+import { OPENFOAM_SWEEP_MAX_VARIANTS } from '../../common/openfoam-sweep';
 import {
-    buildSweepPlan,
-    compareSweepRuns,
     formatSweepDeltaKeff,
     formatSweepValue,
-    OPENFOAM_SWEEP_MAX_VARIANTS,
     parseSweepValues,
-    sweepBuildRequest,
-    sweepParameterOption,
+    sweepParameterOptions,
     sweepStatusLabel,
     sweepStatusTone
 } from './openfoam-sweep-model';
@@ -83,129 +79,18 @@ describe('parseSweepValues', () => {
     });
 });
 
-describe('buildSweepPlan', () => {
-    it('derives project names and overrides from the guided form', () => {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        form.slabHeight = '2';
-        form.fuelFraction = '0.35';
-        form.endTime = '3';
-        const { plan, findings } = buildSweepPlan(form, 'slabHeight', '1.5, 2.5');
-        expect(findings).toEqual([]);
-        expect(plan).toMatchObject({
-            parameter: 'slabHeight',
-            parameterLabel: 'Slab height',
-            values: [1.5, 2.5],
-            baseProjectName: 'ffn-guided-slab'
-        });
-        expect(plan?.variants.map((variant) => variant.projectName)).toEqual(['ffn-guided-slab-sweep-1', 'ffn-guided-slab-sweep-2']);
-        expect(plan?.variants.map((variant) => variant.label)).toEqual(['Slab height 1.5 m', 'Slab height 2.5 m']);
-        const base = guidedCaseParameters(form);
-        expect(plan?.variants[0].parameters).toEqual({ ...base, length: 1.5 });
-        expect(plan?.variants[1].parameters).toEqual({ ...base, length: 2.5 });
+describe('sweep parameters', () => {
+    it('offers the parameters of the active template', () => {
+        expect(sweepParameterOptions('slab-1d-1g')).toEqual(['slabHeight', 'fuelFraction', 'endTime']);
+        expect(sweepParameterOptions('2d-fftf')).toEqual(['inletTemperature', 'massFlowRate']);
+        expect(sweepParameterOptions('generic-pwr')).toEqual([]);
     });
 
-    it('overrides only fuel fraction or end time for those parameters', () => {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        const base = guidedCaseParameters(form);
-        const fuel = buildSweepPlan(form, 'fuelFraction', '0.2, 0.6').plan;
-        expect(fuel?.variants.map((variant) => variant.label)).toEqual(['Fuel fraction 0.2', 'Fuel fraction 0.6']);
-        expect(fuel?.variants[1].parameters).toEqual({ ...base, fuelFraction: 0.6 });
-        const endTime = buildSweepPlan(form, 'endTime', '2, 4').plan;
-        expect(endTime?.variants.map((variant) => variant.label)).toEqual(['End time 2 s', 'End time 4 s']);
-        expect(endTime?.variants[0].parameters).toEqual({ ...base, endTime: 2 });
-    });
-
-    it('falls back to the guided default name and strips a project suffix', () => {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        form.projectName = '   ';
-        expect(buildSweepPlan(form, 'endTime', '1').plan?.baseProjectName).toBe('ffn-guided-slab');
-        form.projectName = '  my-case.nuke-openfoam  ';
-        const plan = buildSweepPlan(form, 'endTime', '1, 2').plan;
-        expect(plan?.baseProjectName).toBe('my-case');
-        expect(plan?.variants.map((variant) => variant.projectName)).toEqual(['my-case-sweep-1', 'my-case-sweep-2']);
-    });
-
-    it('returns the parsing findings without a plan', () => {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        const result = buildSweepPlan(form, 'endTime', '1, nope');
-        expect(result.plan).toBeUndefined();
-        expect(result.findings.map((finding) => finding.code)).toEqual(['openfoam.sweep-invalid-value']);
-        expect(result.findings[0].path).toBe('endTime');
-    });
-
-    it('builds a request per variant from the guided output directory', () => {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        const variant = buildSweepPlan(form, 'endTime', '2').plan?.variants[0];
-        expect(variant).toBeDefined();
-        expect(sweepBuildRequest(form, variant!, '/work/nuke')).toEqual({
-            outputDirectory: '/work/nuke/openfoam-cases',
-            projectName: 'ffn-guided-slab-sweep-1',
-            templateId: 'slab-1d-1g',
-            parameters: variant!.parameters,
-            workingDirectory: '/work/nuke'
-        });
-        form.outputDirectory = '   ';
-        expect(sweepBuildRequest(form, variant!)).toBeUndefined();
-    });
-});
-
-describe('compareSweepRuns', () => {
-    function plan() {
-        const form = createDefaultOpenFOAMForm('/work/nuke');
-        return buildSweepPlan(form, 'slabHeight', '1, 1.5, 2').plan!;
-    }
-
-    it('keeps queued rows before any run', () => {
-        const comparison = compareSweepRuns(plan().variants, []);
-        expect(comparison.rows.map((row) => row.status)).toEqual(['queued', 'queued', 'queued']);
-        expect(comparison.rows.every((row) => row.deltaKeff === undefined)).toBe(true);
-        expect(comparison.rows.every((row) => row.keff === undefined)).toBe(true);
-        expect(comparison.baselineIndex).toBeUndefined();
-        expect(comparison.succeeded).toBe(0);
-        expect(comparison.failed).toBe(0);
-    });
-
-    it('uses the first successful row as the delta baseline', () => {
-        const comparison = compareSweepRuns(plan().variants, [
-            { index: 1, status: 'failed', error: 'solver diverged' },
-            { index: 2, status: 'succeeded', keff: 1.02, power: 1e8 },
-            { index: 3, status: 'succeeded', keff: 1.03, power: 1.1e8 }
-        ]);
-        expect(comparison.baselineIndex).toBe(2);
-        expect(comparison.baselineKeff).toBe(1.02);
-        expect(comparison.rows[0].deltaKeff).toBeUndefined();
-        expect(comparison.rows[1].deltaKeff).toBe(0);
-        expect(comparison.rows[2].deltaKeff).toBeCloseTo(0.01, 10);
-        expect(comparison.rows[0]).toMatchObject({ status: 'failed', error: 'solver diverged' });
-        expect(comparison.rows[1]).toMatchObject({ status: 'succeeded', keff: 1.02, power: 1e8 });
-        expect(comparison.succeeded).toBe(2);
-        expect(comparison.failed).toBe(1);
-    });
-
-    it('keeps a running row and a failed row without deltas', () => {
-        const comparison = compareSweepRuns(plan().variants, [
-            { index: 1, status: 'succeeded', keff: 1.01 },
-            { index: 2, status: 'failed', error: 'build failed' },
-            { index: 3, status: 'running' }
-        ]);
-        expect(comparison.rows.map((row) => row.status)).toEqual(['succeeded', 'failed', 'running']);
-        expect(comparison.rows[2].deltaKeff).toBeUndefined();
-        expect(comparison.rows[1].error).toBe('build failed');
-        expect(comparison.rows[0].deltaKeff).toBe(0);
-    });
-
-    it('does not pick a succeeded row without a finite k-eff as the baseline', () => {
-        const comparison = compareSweepRuns(plan().variants, [
-            { index: 1, status: 'succeeded' },
-            { index: 2, status: 'succeeded', keff: Number.NaN },
-            { index: 3, status: 'succeeded', keff: 1.04 }
-        ]);
-        expect(comparison.baselineIndex).toBe(3);
-        expect(comparison.rows.map((row) => row.deltaKeff)).toEqual([undefined, undefined, 0]);
-    });
-
-    it('tolerates a missing plan', () => {
-        expect(compareSweepRuns(undefined, undefined)).toEqual({ rows: [], succeeded: 0, failed: 0 });
+    it('checks FFTF values against the inlet temperature and mass flow limits', () => {
+        expect(parseSweepValues('inletTemperature', '250, 633.15, 1200').values).toEqual([250, 633.15, 1200]);
+        expect(codes(parseSweepValues('inletTemperature', '1201'))).toEqual(['openfoam.sweep-out-of-range']);
+        expect(parseSweepValues('massFlowRate', '1, 4800, 1e6').values).toEqual([1, 4800, 1e6]);
+        expect(codes(parseSweepValues('massFlowRate', '0.5'))).toEqual(['openfoam.sweep-out-of-range']);
     });
 });
 
@@ -231,11 +116,5 @@ describe('sweep formatting', () => {
         expect(sweepStatusTone('running')).toBe('warning');
         expect(sweepStatusTone('succeeded')).toBe('ok');
         expect(sweepStatusTone('failed')).toBe('error');
-    });
-
-    it('resolves parameter options', () => {
-        expect(sweepParameterOption('slabHeight')).toMatchObject({ label: 'Slab height', unit: 'm' });
-        expect(sweepParameterOption('fuelFraction').unit).toBeUndefined();
-        expect(sweepParameterOption('endTime')).toMatchObject({ label: 'End time', unit: 's' });
     });
 });

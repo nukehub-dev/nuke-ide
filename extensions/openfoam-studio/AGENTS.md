@@ -2,14 +2,10 @@
 
 ## Purpose
 
-Optional workbench for nuclear reactor multiphysics through **foamForNuclear (FFN)**, the
-OpenFOAM-based GeN-Foam and OFFBEAT platform. The durable artifact is a NukeIDE-owned
-`.nuke-openfoam` project built through the FFN Python API; raw OpenFOAM dictionaries are never
-authored or edited in the IDE. The shipped surface probes the toolchain, builds the guided
-one-group slab, converts an OpenMC statepoint into FFN nuclear data through a preview/apply
-handoff, runs the case, summarizes k-eff, power, residuals, and artifacts, shows read-only
-nuclear-data and template-reference summaries, plans a bounded session sweep and comparison, and
-opens artifacts through the Theia opener chain.
+Optional workbench for guided foamForNuclear models, structured custom OpenFOAM cases, and
+inspection of external case output. The durable artifact is a NukeIDE-owned `.nuke-openfoam`
+project. Guided cases build through the FFN API; custom cases export serial laminar or heated single-phase OpenFOAM cases.
+Both use managed streaming, saved runs, and native field viewing.
 
 ## Ownership
 
@@ -20,47 +16,78 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 
 - RPC (`src/common/openfoam-studio-protocol.ts`): `OpenFOAMStudioBackendService` (Symbol) at
   `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`,
-  `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `summarizeResults`,
-  `previewOpenMcNuclearData`, and `applyOpenMcNuclearData`. Every result carries `success`,
-  `findings`, and an optional `error`.
+  `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
+  `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `summarizeRunModel`, `createSweep`,
+  `listSweeps`, `startSweepVariant`, `exportSweep`, `summarizeResults`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, and
+  `applyOpenMcNuclearData`, and `customCase`. Every result carries `success`, `findings`, and an optional `error`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
-  suffix `.nuke-openfoam`, solvers `GeN-Foam`/`OFFBEAT`, template ids, structured mesh, nuclear
+  suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
   data, boundary conditions, run settings, and artifacts. `createDefaultOpenFOAMState()` returns
   the guided `slab-1d-1g` slab; `validateOpenFOAMState()` returns `openfoam.*` findings.
-- Backend (`src/node/`): spawns `python/ffn_service.py` in the nuke-core selected interpreter with
-  one temporary request JSON, reads exactly one stdout result object, and kills process groups on
-  timeout or shutdown. The Python bridge imports foamForNuclear lazily and validates before use.
-- Frontend (`src/browser/`): `OpenFOAMFrontendService` is a pass-through proxy with no physics.
-  The pure dashboard model (`widgets/openfoam-dashboard-model.ts`) owns form defaults, validation,
-  the `buildCase` request, action gates, and display formatting.
-- Guided case: `slab-1d-1g` only, built through the FFN API with editable height, axial cells,
-  cross-section, end time, time step, write interval, fuel fraction, and MPI process count. A build
-  writes `<project>.nuke-openfoam` and `<project>/` and never starts the solver. Run requires a
-  built project and a `ready` environment; build requires foamForNuclear and a workspace.
+- Project lifecycle (`src/browser/openfoam-state-manager.ts`): owns state, path, dirty flag, recent
+  paths, open/save/new, and validation through Theia `FileService`. The frontend registers a
+  `.nuke-openfoam` and `.foam` open handler, project commands, a recent-projects preference, and the hidden
+  `nuke.openfoam.openHandoff` receiver. Saved documents are `{ version, state }`.
+- Backend (`src/node/`): spawns `python/ffn_service.py` in the configured interpreter with one
+  temporary request JSON, reads one stdout result, and kills process groups. `--stream` reads bounded
+  NDJSON run events; `openfoamStudio.bashrc` wraps spawns in a validated `/bin/bash -lc` source script
+  that isolates the bridge argv from OpenFOAM's positional-parameter handling.
+  Invalid paths return `openfoam.invalid-bashrc`; the bridge imports foamForNuclear lazily.
+- Frontend (`src/browser/`): `OpenFOAMFrontendService` is a pass-through proxy with no physics; it
+  resolves project runtime settings and workspace defaults for spawn requests. Pure models own form
+  defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
+  formatting; the widget is a renderer.
+- Templates: `slab-1d-1g` (guided), `2d-fftf` (fixed reduced wedge core with sodium one-phase TH),
+  and `generic-pwr` (fixed 2D r-z OFFBEAT rod) are buildable through the FFN API. `3d-small-esfr`,
+  `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
+  `<project>.nuke-openfoam` and `<project>/` and never start the solver.
+- Run readiness requires the active solver and `blockMesh`. Parallel runs also require `mpirun`
+  and `decomposePar`. Results reports solver-specific metrics. See `docs/dev/python-backends.md`.
+- Dashboard runs preserve each attempt in `<stem>.runs/` and recover its summary, input, and log in
+  Results. Completed FFTF and OFFBEAT runs expose written region, time, and cell-field selections.
+  Exports live inside the saved attempt. Legacy `exportRunTemperature` still exports the FFTF surface.
+  See `docs/dev/architecture.md`.
+- Results compares metrics from the latest complete writes of two saved runs with the same template.
+  Sampling, scope, and units are defined in `docs/dev/python-backends.md`.
 - OpenMC handoff (`widgets/openfoam-openmc-handoff-model.ts`, `openfoam-openmc-handoff-dialog.tsx`):
-  Materials & nuclear data → **From OpenMC…** opens one dialog with project/statepoint/model, energy
-  edges, delayed groups, state name, scattering order, prompt nu-fission, and repeatable
-  domain/type/zone/fuel-fraction rows. Preview maps zones and ranges read-only; Apply writes
-  `<stem>.openmc.nuke-openfoam` and adopts its state. The original project is never overwritten and
-  the solver never runs. Validation, request building, apply gating, and formatting are pure.
-- Active project: the dashboard keeps the build project file or the patched OpenMC copy; Run,
-  Results, readiness, and the nuclear-data summary use that file/state. A handoff apply keeps the
-  case directory, clears stale run/summary results, and toasts the patched path.
-- Dashboard: Environment, Guided case (buildable card plus read-only **Reactor & fuel references**
-  for the eight catalog ids), Materials & nuclear data (state/zones/groups, fuel fraction,
-  removal/nu-fission/diffusion min/max/mean; never raw vectors; **From OpenMC…**), Run (with the
-  Run readiness strip), Results, and **Sweeps & comparison**. Pure helpers: `partitionTemplates`,
-  `summarizeNuclearData`, `describeRunReadiness`, `targetProjectFile`, `runSweepGate`.
-- Session sweep (`widgets/openfoam-sweep-model.ts`): varies one of `slabHeight`, `fuelFraction`, or
-  `endTime` over at most five unique values, runs `buildCase`/`runCase` per `<base>-sweep-<n>`
-  variant, and keeps a session-only comparison. See `docs/dev/architecture.md`.
+  Materials & Nuclear Data → **From OpenMC…** opens one dialog with project/statepoint/model, energy
+  edges, delayed groups, state name, scattering order, prompt nu-fission, repeatable
+  domain/type/zone/fuel-fraction rows, and **Auto-detect domains**. Preview maps zones and ranges
+  read-only; Apply writes `<stem>.openmc.nuke-openfoam` and adopts its state. The original project
+  is never overwritten and the solver never runs. OpenMC Studio reaches the same dialog through
+  `nuke.openmc.sendToOpenFoam`; only `.nuke-openfoam` targets are accepted.
+- The landing and New project picker offer blank drafts and templates. Incomplete custom drafts save and reopen.
+  Custom cases run icoFoam or buoyantPimpleFoam on checked block or named Gmsh meshes. See `docs/dev/python-backends.md`.
+- Heated runs expose sensible heat and mass balances. Regular OpenMC heating maps are previewed before the source is
+  saved into the case. Continuations seed a separate saved attempt from an exact written custom case time.
+- External cases use read-only source references. Generic fields, patch histories and FESTIM snapshot
+  handoff share saved source resolution with Results. See `docs/dev/architecture.md`.
+- The Case tab guides review, save, and build for the active project through a dismissible quick
+  start, toolchain checklist, and parameter form. See `docs/dev/architecture.md` for the other tabs.
+- Dirty project discards use the shared Theia `ConfirmDialog`, never `window.confirm`.
+- Dashboard context: publishes the bounded tab/project/environment/validation/run snapshot from
+  `refresh()` and synchronously on show, then hides it on hide/dispose. The header Ask AI menu resolves
+  the six OpenFOAM prompt actions and executes only the neutral NukeAI prompt command; Nuke Tools
+  mirrors Validate/Explain/Diagnose. `requestSessionReset()` clears project-scoped build/run state.
+  See `docs/dev/architecture.md`.
+- Status bar: the dashboard claims Nuke Core status-bar visibility while shown. OpenFOAM Studio also
+  owns `openfoam-studio.toolchain`, shown only while visible and labeled from the shared
+  `OpenFOAMToolchainStatusService` snapshot. Clicking it runs `nuke.openfoam.reviewEnvironment`;
+  `nuke.openfoam.checkEnvironment` re-probes. See `docs/dev/architecture.md`.
+- Project runtime executable paths are stored in local IDE settings by saved project path. The fallback is
+  nuke-core Python and the `openfoamStudio.bashrc` preference. See `docs/dev/python-backends.md`.
+- Sweeps freeze inputs in the project run store, run one variant at a time, and keep every retry.
+  The guided slab and built FFTF expose up to five values for one parameter. See `docs/dev/architecture.md`.
 - Artifacts: `openArtifact(file)` resolves `OpenerService.getOpener` (XDMF/VTKHDF/VTX →
   nuke-visualizer, others default); Run/Results rows are tooltip-labeled buttons and failures show
   the dashboard status alert. Build file lists stay informational.
-- No raw dictionary editor, shell command field, arbitrary solver input, or NukeAI capability.
-  Commands use the `nuke.openfoam.*` namespace; the dashboard is `openfoam-dashboard`, the command is
-  `nuke.openfoam.openDashboard`, and the Nuke Tools id is `openfoam.workspace.open`. See `docs/` for
-  the user and developer surfaces.
+- NukeAI boundary (`src/browser/capabilities/`): read-only case, environment, and run inspection plus
+  template-parameter and create-project preview/apply with confirmation and scoped session undo. No raw
+  dictionaries, shell commands, arbitrary solver input, direct run control, or OpenMC transport.
+  `OpenFOAMUiContextService` publishes the bounded dashboard snapshot and the context contribution omits
+  OpenFOAM actions when the dashboard is closed. Commands use the `nuke.openfoam.*` namespace; the dashboard
+  is `openfoam-dashboard`, and Nuke Tools ids include `openfoam.workspace.open` and `openfoam.environment.check`.
+  See `docs/` for the surfaces.
 - The extension is optional at build time and depends on `nuke-visualizer`; register it in both app
   dependency lists and `scripts/with-extension-set.js` when the set changes.
 
@@ -83,6 +110,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 npx lerna run build --scope openfoam-studio
 npx vitest run extensions/openfoam-studio/src/browser
 python3 -m pytest extensions/openfoam-studio/tests/python -q
+npx playwright test tests/ui/openfoam-studio.spec.ts tests/ui/a11y-openfoam.spec.ts
 ```
 
 ## Child NAD Index

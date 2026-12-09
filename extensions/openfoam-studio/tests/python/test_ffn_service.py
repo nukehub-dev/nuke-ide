@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,15 +35,16 @@ def _codes(result: dict) -> list[str]:
     return [str(finding.get("code", "")) for finding in result.get("findings", [])]
 
 
-def test_service_import_is_ffn_free() -> None:
-    """A fresh import does not touch foamForNuclear or OpenMC."""
+def test_service_import_is_dependency_free() -> None:
+    """A fresh import leaves solver and field-reader dependencies unloaded."""
     code = (
         "import sys; "
         f"sys.path.insert(0, {str(_SERVICE_DIR)!r}); "
         "import ffn_service; "
         "assert isinstance(ffn_service.HAS_FFN, bool); "
         "assert 'foamForNuclear' not in sys.modules; "
-        "assert 'openmc' not in sys.modules"
+        "assert 'openmc' not in sys.modules; "
+        "assert 'pyvista' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
@@ -97,9 +99,9 @@ def test_request_validation_is_profile_independent() -> None:
 
 
 def test_unsupported_template_is_rejected_before_dependencies(tmp_path: Path) -> None:
-    """Only the guided template is buildable."""
+    """Reference-only templates are rejected before dependency gates."""
     request = _build_request(tmp_path)
-    request["templateId"] = "2d-fftf"
+    request["templateId"] = "3d-small-esfr"
     result = ffn_service.build_case(request)
     assert result["success"] is False
     assert "openfoam.unsupported-template" in _codes(result)
@@ -120,12 +122,84 @@ def test_forced_ffn_absence_returns_structured_finding(
 def test_check_environment_forced_absence(monkeypatch: pytest.MonkeyPatch) -> None:
     """The environment probe reports a missing FFN import without raising."""
     monkeypatch.setitem(sys.modules, "foamForNuclear", None)
+    monkeypatch.setitem(sys.modules, "openmc", None)
     status = ffn_service.check_environment({})
     assert status["success"] is True
     assert status["ready"] is False
     assert status["ffnAvailable"] is False
+    assert status["openmcAvailable"] is False
     assert "foamForNuclear" in status["missing"]
     assert "openfoam.missing-ffn" in _codes(status)
+    # OpenMC is informational and must never appear as a blocking finding.
+    assert "openmc" not in " ".join(_codes(status))
+
+
+def test_check_environment_reports_optional_openmc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An installed OpenMC is reported with its version and does not affect readiness."""
+    original_module_available = ffn_service._module_available
+    monkeypatch.setattr(
+        ffn_service,
+        "_module_available",
+        lambda name: True if name == "openmc" else original_module_available(name),
+    )
+    original_version = ffn_service._distribution_version
+    monkeypatch.setattr(
+        ffn_service,
+        "_distribution_version",
+        lambda name: "0.15.2" if name == "openmc" else original_version(name),
+    )
+    status = ffn_service.check_environment({})
+    assert status["success"] is True
+    assert status["openmcAvailable"] is True
+    assert status["openmcVersion"] == "0.15.2"
+
+
+@pytest.mark.parametrize("executable", ["GeN-Foam", "offbeat"])
+def test_environment_distinguishes_solver_readiness(monkeypatch, tmp_path, executable) -> None:
+    monkeypatch.setitem(sys.modules, "foamForNuclear", SimpleNamespace())
+    monkeypatch.setattr(ffn_service, "_module_available", lambda name: name == "foamlib")
+    monkeypatch.setattr(ffn_service, "_distribution_version", lambda name: "2512")
+    monkeypatch.setenv("WM_PROJECT_VERSION", "v2606")
+    monkeypatch.setenv("WM_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        ffn_service.shutil,
+        "which",
+        lambda name: name if name in (executable, "blockMesh") else None,
+    )
+    status = ffn_service.check_environment({})
+    assert status["ready"] is (executable == "GeN-Foam")
+    assert status["offbeatReady"] is (executable == "offbeat")
+
+
+def test_parallel_failure_retains_solver_log(monkeypatch, tmp_path: Path) -> None:
+    case = tmp_path / "parallel"
+    case.mkdir()
+    project = case.with_suffix(ffn_service.PROJECT_SUFFIX)
+    project.write_text(json.dumps(ffn_service.default_state({"processes": 2})))
+    monkeypatch.setattr(
+        ffn_service, "check_environment", lambda _: {"ready": True, "mpiAvailable": True}
+    )
+    model = SimpleNamespace(settings=SimpleNamespace(application="GeN-Foam"))
+    monkeypatch.setattr(ffn_service, "_build_model", lambda *_: model)
+    prepared = []
+    monkeypatch.setitem(
+        sys.modules, "foamForNuclear", SimpleNamespace(run_preprocessing=prepared.append)
+    )
+
+    def fail_mpi(args, *, cwd, stdout, stderr, check):
+        assert cwd == case and stderr == subprocess.STDOUT and check
+        assert args == ["mpirun", "-np", "2", "GeN-Foam", "-parallel"]
+        stdout.write(b"Example solver failure\n")
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(ffn_service.subprocess, "run", fail_mpi)
+    result = ffn_service.run_case({"projectFile": str(project)})
+    assert prepared == [model]
+    assert result["success"] is False
+    assert "openfoam.run-failed" in _codes(result)
+    assert "Example solver failure" in result["logTail"]
 
 
 def test_solver_catalog() -> None:
@@ -151,7 +225,7 @@ def test_solver_catalog() -> None:
 
 
 def test_tutorial_catalog() -> None:
-    """The guided template is buildable; reactor and fuel references are not."""
+    """The guided, FFTF, and generic-PWR templates are buildable."""
     result = ffn_service.list_tutorials()
     assert result["success"] is True
     templates = {template["id"]: template for template in result["templates"]}
@@ -168,18 +242,24 @@ def test_tutorial_catalog() -> None:
     }
     assert templates["slab-1d-1g"]["buildable"] is True
     assert templates["slab-1d-1g"]["kind"] == "guided"
-    assert templates["2d-fftf"]["buildable"] is False
+    assert templates["2d-fftf"]["buildable"] is True
+    assert templates["2d-fftf"]["kind"] == "reactor"
+    assert templates["generic-pwr"]["buildable"] is True
+    assert templates["generic-pwr"]["kind"] == "fuel"
     assert templates["3d-small-esfr"]["kind"] == "reactor"
     assert templates["offbeat-fuel-pin"]["kind"] == "fuel"
     assert {templates[template_id]["kind"] for template_id in ("msr", "htgr", "sfr")} == {"reactor"}
     assert {
         templates[template_id]["kind"] for template_id in ("generic-pwr", "triso-benchmark")
     } == {"fuel"}
-    reference_only = [template for template in templates.values() if template["id"] != "slab-1d-1g"]
-    assert len(reference_only) == 8
-    assert all(template["buildable"] is False for template in reference_only)
+    buildable = {template["id"] for template in templates.values() if template["buildable"]}
+    assert buildable == {"slab-1d-1g", "2d-fftf", "generic-pwr"}
+    reference_only = [template for template in templates.values() if not template["buildable"]]
+    assert len(reference_only) == 6
+    assert all(template["limitations"] for template in reference_only)
     assert all(template["reference"].startswith("foamForNuclear") for template in reference_only)
     assert all(template["solver"] for template in reference_only)
+    assert all(template["parameters"] for template in templates.values() if template["buildable"])
 
 
 def test_unknown_operation() -> None:

@@ -1415,6 +1415,19 @@
     text-align: right;
 }
 
+.simulation-dashboard .openfoam-handoff-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.simulation-dashboard .openfoam-handoff-actions .openfoam-handoff-reason {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+}
+
 /* ============================================================================
    Empty State
    ============================================================================ */

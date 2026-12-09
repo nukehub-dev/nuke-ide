@@ -41,6 +41,7 @@ import { ApplicationShell, Widget, WidgetManager } from '@theia/core/lib/browser
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { FestimStateManager } from '../festim-state-manager';
+import type { CfdHandoffPrefill } from '../widgets/festim-dashboard/tabs/cfd-handoff-dialog';
 import { FestimDashboardWidget } from '../widgets/festim-dashboard/festim-dashboard-widget';
 
 /** Stable command id for the CFD field handoff. */
@@ -78,12 +79,23 @@ export class FestimCfdHandoffCommandsHandler implements CommandContribution {
         registry.registerCommand(FestimCfdHandoffCommands.OPEN_HANDOFF, {
             isEnabled: () => this.stateManager.hasProject,
             isVisible: () => true,
-            execute: () => this.openHandoff()
+            execute: (prefill?: CfdHandoffPrefill) => {
+                if (
+                    prefill !== undefined &&
+                    (typeof prefill.foamFile !== 'string' ||
+                        !prefill.foamFile.endsWith('.foam') ||
+                        !Number.isFinite(prefill.sourceTime) ||
+                        prefill.sourceTime < 0)
+                ) {
+                    return this.messageService.warn('Select a valid OpenFOAM snapshot.');
+                }
+                return this.openHandoff(prefill);
+            }
         });
     }
 
     /** Reveal the dashboard on Mesh and open the one-shot import dialog. */
-    protected async openHandoff(): Promise<void> {
+    protected async openHandoff(prefill?: CfdHandoffPrefill): Promise<void> {
         try {
             if (this.workspaceService.tryGetRoots().length === 0) {
                 await this.messageService.warn('Open a workspace folder before importing CFD fields.', { timeout: 5000 });
@@ -95,7 +107,7 @@ export class FestimCfdHandoffCommandsHandler implements CommandContribution {
             }
             const widget = await this.openDashboard();
             if (widget instanceof FestimDashboardWidget) {
-                widget.openCfdHandoffDialog();
+                widget.openCfdHandoffDialog(prefill);
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

@@ -12,6 +12,10 @@ import {
     waitForWorkbench,
     warmQuickOpen
 } from './helpers';
+import {
+    OPENFOAM_STATE_SCHEMA_VERSION,
+    createDefaultOpenFOAMState
+} from '../../extensions/openfoam-studio/src/common/openfoam-state-schema';
 
 /**
  * Deterministic product screenshots for the in-IDE docs. The manifest
@@ -166,6 +170,7 @@ async function clipAboveStatusBar(page: Page): Promise<{ x: number; y: number; w
  */
 interface CaptureOptions {
     mask?: Locator[];
+    endAt?: Locator;
 }
 
 function wantsCapture(id: string): boolean {
@@ -192,13 +197,27 @@ async function capture(page: Page, id: string, target?: Locator, options?: Captu
 
     if (target) {
         await expect(target).toBeVisible({ timeout: 60_000 });
-        await target.screenshot({
-            path: output,
-            animations: 'disabled',
-            caret: 'hide',
-            mask: options?.mask,
-            maskColor: '#fdfcf9'
-        });
+        if (options?.endAt !== undefined) {
+            const box = await target.boundingBox();
+            const end = await options.endAt.boundingBox();
+            if (!box || !end || end.y + end.height > box.y + box.height) {
+                throw new Error(`The content for '${id}' does not fit the capture viewport.`);
+            }
+            await page.screenshot({
+                path: output,
+                clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, end.y + end.height - box.y + 14) },
+                animations: 'disabled',
+                caret: 'hide'
+            });
+        } else {
+            await target.screenshot({
+                path: output,
+                animations: 'disabled',
+                caret: 'hide',
+                mask: options?.mask,
+                maskColor: '#fdfcf9'
+            });
+        }
     } else {
         const clip = await clipAboveStatusBar(page);
         await page.screenshot({ path: output, clip, animations: 'disabled', caret: 'hide' });
@@ -860,9 +879,41 @@ test('FESTIM OpenFOAM field handoff dialog', async ({ page }) => {
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
+test('OpenFOAM Studio custom case setup', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED || !wantsCapture('openfoam-custom-draft'), 'capture the custom case setup');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await runCommand(page, 'Open OpenFOAM Studio');
+    await page.setViewportSize({ width: 1440, height: 1850 });
+    const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+    await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+    const picker = dashboard.locator('.openfoam-new-project-dialog');
+    await picker.getByLabel('Project name', { exact: true }).fill('Heated-channel');
+    await picker.getByRole('button', { name: 'Create Project' }).click();
+    await dashboard.getByRole('button', { name: 'Use heated channel defaults' }).click();
+    await expect(dashboard.getByRole('combobox', { name: 'Custom solver' })).toContainText('buoyantPimpleFoam');
+    await expect(dashboard.getByText('Build and check mesh', { exact: true })).toBeVisible();
+    await expect(dashboard.getByText(/blockMesh (available|missing)/)).toBeVisible({ timeout: 60_000 });
+    await page.mouse.click(10, 10);
+    await capture(page, 'openfoam-custom-draft', dashboard, { endAt: dashboard.locator('.openfoam-section').last() });
+    expect(severeErrors(errors)).toEqual([]);
+});
+
 test('OpenFOAM Studio dashboard', async ({ page }) => {
     test.skip(!CAPTURE_ENABLED, 'set NUKE_DOCS_SCREENSHOTS=1 to capture docs screenshots');
-    test.skip(!wantsCapture('openfoam-dashboard'), 'targeted docs capture does not include the OpenFOAM dashboard');
+    test.setTimeout(600_000);
+    page.setDefaultTimeout(30_000);
+    const wanted = [
+        'openfoam-landing',
+        'openfoam-dashboard',
+        'openfoam-environment',
+        'openfoam-new-project',
+        'openfoam-sweeps',
+        'openfoam-results',
+        'openfoam-nukeai'
+    ].some((id) => wantsCapture(id));
+    test.skip(!wanted, 'targeted docs capture does not include the OpenFOAM dashboard');
     const errors = collectErrors(page);
     await openWorkbench(page);
     await runCommand(page, 'Open OpenFOAM Studio');
@@ -870,44 +921,222 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
     const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
 
-    // Probe the selected interpreter so the Environment section shows the real
-    // state; the capture does not require foamForNuclear or OpenFOAM.
-    await dashboard.getByRole('button', { name: 'Check environment' }).click();
-    const environment = dashboard.locator('.openfoam-section').filter({
-        has: page.locator('.nuke-section-title', { hasText: 'Environment' })
-    });
-    await expect(environment.locator('.openfoam-env-grid')).toBeVisible({ timeout: 120_000 });
-    await expect(dashboard.locator('.openfoam-header-stats .nuke-badge').first()).not.toHaveText('Not checked');
+    // Empty-workspace landing page before any project exists.
+    await expect(dashboard.locator('.openfoam-landing')).toBeVisible();
+    if (wantsCapture('openfoam-landing')) {
+        await page.setViewportSize({ width: 1440, height: 1320 });
+        await dashboard.locator('.openfoam-reference-library > summary').click();
+        await expect(dashboard.locator('.openfoam-reference-card').first()).toBeVisible();
+        await page.mouse.move(10, 10);
+        await capture(page, 'openfoam-landing', dashboard, { endAt: dashboard.locator('.openfoam-landing-gallery') });
+    }
+    await dashboard.locator('.openfoam-landing-gallery .openfoam-starter-card').filter({ hasText: 'Guided 1D reactor slab' }).click();
+    await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
 
-    // Show a project-relative output directory and hide the machine-specific
-    // interpreter path so the image documents the workflow, not this checkout.
-    await dashboard.getByLabel('Output directory', { exact: true }).fill('openfoam-cases');
+    const environmentStatus = dashboard.locator('.openfoam-stat', { hasText: 'Environment' }).locator('.openfoam-stat-value');
+    await dashboard.getByRole('button', { name: 'Check again' }).click();
+    await expect(dashboard.locator('.openfoam-env-checklist')).toBeVisible();
+    await expect(environmentStatus).toHaveText('Ready', { timeout: 60_000 });
+    await expect(dashboard.getByRole('button', { name: 'Check again' })).toHaveAttribute('aria-busy', 'false');
+
+    // Hide the machine-specific interpreter path so the image documents the
+    // workflow, not this checkout.
     await page.addStyleTag({
         content: '.openfoam-dashboard .openfoam-interpreter { display: none !important; }'
     });
-
-    // Plan a session sweep so the comparison table is visible without running FFN.
-    await dashboard.getByLabel('Sweep values', { exact: true }).fill('1, 1.25, 1.5');
-    await dashboard.getByRole('button', { name: 'Plan sweep' }).click();
-    await expect(dashboard.locator('.openfoam-sweep-table')).toBeVisible();
-    await expect(dashboard.locator('.openfoam-sweep-table tbody tr')).toHaveCount(3);
-
-    // The dashboard body scrolls inside the widget; a taller viewport keeps the
-    // header and all six sections inside the element capture.
-    await page.setViewportSize({ width: 1440, height: 3100 });
-    await dashboard.locator('.openfoam-workbench-body').evaluate((element) => {
-        element.scrollTop = 0;
-    });
-    for (const name of ['Environment', 'Guided case', 'Materials & nuclear data', 'Run', 'Results', 'Sweeps & comparison']) {
-        await expect(dashboard.locator('.nuke-section-title', { hasText: name })).toBeInViewport();
+    // Keep the docs image free of machine-specific absolute paths.
+    await dashboard
+        .locator('.openfoam-env-row', { hasText: 'Python environment' })
+        .locator('.openfoam-env-row-value')
+        .evaluate((element) => (element.textContent = 'nuke (selected)'));
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    const checklist = dashboard.locator('.openfoam-environment-checklist');
+    if ((await checklist.getAttribute('open')) === null) {
+        await checklist.locator('summary').first().click();
     }
-    await expect(dashboard.getByRole('button', { name: 'From OpenMC…', exact: true })).toBeVisible();
-    await expect(dashboard.getByRole('heading', { name: 'Session comparison' })).toBeInViewport();
-    await expect(dashboard.locator('.openfoam-sweep-table tbody tr').last()).toBeInViewport();
-    await capture(page, 'openfoam-dashboard', dashboard);
+    await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+    await capture(page, 'openfoam-environment', dashboard, { endAt: checklist });
+
+    // Case tab: collapse the environment checklist so the guide and guided
+    // form are the focus. The environment capture above keeps it open.
+    await dashboard.locator('.openfoam-environment-checklist > summary').click();
+    await page.getByRole('tab', { name: 'Case', exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 1600 });
+    await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+    if (wantsCapture('openfoam-dashboard')) {
+        await dashboard.getByLabel('Output directory', { exact: true }).evaluate((input: HTMLInputElement) => {
+            input.value = 'openfoam-cases';
+        });
+    }
+    await capture(page, 'openfoam-dashboard', dashboard, {
+        endAt: dashboard
+            .locator('.openfoam-section')
+            .filter({ has: page.getByRole('heading', { name: 'Guided case parameters', exact: true }) })
+    });
+
+    // Header Ask AI menu resolved from the published dashboard context. The
+    // popup sits below the header trigger; capture it over the Case tab.
+    if (wantsCapture('openfoam-nukeai')) {
+        const askTrigger = dashboard.getByRole('button', { name: 'Ask AI about this case', exact: true });
+        await expect(askTrigger).toBeVisible({ timeout: 60_000 });
+        await askTrigger.click();
+        const askMenu = page.locator('.nuke-ask-ai-menu-popup');
+        await expect(askMenu).toBeVisible();
+        await expect(askMenu).toHaveAttribute('role', 'menu');
+        await expect(askMenu.getByRole('menuitem')).toHaveCount(6);
+        await page.mouse.move(10, 10);
+        await page.setViewportSize({ width: 1440, height: 1100 });
+        await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+        await capture(page, 'openfoam-nukeai', dashboard, { endAt: askMenu });
+        await page.keyboard.press('Escape');
+        await expect(askMenu).toBeHidden();
+    }
+
+    // New Project opens the template picker from the project header.
+    await dashboard.getByRole('button', { name: 'New project', exact: true }).click();
+    const picker = page.locator('.openfoam-new-project-dialog');
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await capture(page, 'openfoam-new-project', picker);
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(picker).toBeHidden();
+
+    // Save a real three-variant plan through the UI without starting the solver.
+    if (wantsCapture('openfoam-sweeps')) {
+        const directory = fs.mkdtempSync(path.resolve('openfoam-docs-sweep-'));
+        const projectFile = path.join(directory, 'docs-sweep.nuke-openfoam');
+        try {
+            const state = createDefaultOpenFOAMState();
+            state.metadata.name = 'Guided slab sweep';
+            fs.writeFileSync(projectFile, JSON.stringify({ version: OPENFOAM_STATE_SCHEMA_VERSION, state }, null, 2), 'utf8');
+            await openFileByQuickOpen(page, path.basename(projectFile));
+            await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('Guided slab sweep');
+            await page.getByRole('tab', { name: 'Sweeps', exact: true }).click();
+            await dashboard.getByLabel('Sweep values', { exact: true }).fill('1, 1.25, 1.5');
+            await dashboard.getByRole('button', { name: 'Plan sweep' }).click();
+            await dashboard.getByRole('button', { name: 'Save sweep' }).click();
+            await expect(dashboard.getByRole('button', { name: 'Run sweep' })).toBeEnabled();
+            await expect(dashboard.locator('.openfoam-sweep-table tbody tr')).toHaveCount(3);
+            await page.setViewportSize({ width: 1440, height: 1100 });
+            await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+            await capture(page, 'openfoam-sweeps', dashboard, {
+                endAt: dashboard
+                    .locator('.openfoam-section')
+                    .filter({ has: page.getByRole('heading', { name: 'Sweep comparison', exact: true }) })
+            });
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    // Results: summarize the committed fixture case through the Python bridge.
+    // The log and CSV are committed, so the capture needs Python but neither
+    // foamForNuclear nor OpenFOAM.
+    if (wantsCapture('openfoam-results')) {
+        const projectDirectory = path.resolve('openfoam-cases');
+        const projectFile = path.join(projectDirectory, 'docs-results.nuke-openfoam');
+        const caseDirectory = path.resolve('tests/ui/fixtures/openfoam-results-case');
+        try {
+            fs.mkdirSync(projectDirectory, { recursive: true });
+            const state = createDefaultOpenFOAMState();
+            state.metadata.name = 'FFN slab results';
+            state.artifacts = { projectFile, caseDirectory };
+            fs.writeFileSync(projectFile, JSON.stringify({ version: OPENFOAM_STATE_SCHEMA_VERSION, state }, null, 2), 'utf8');
+            await page.waitForTimeout(500);
+            await openFileByQuickOpen(page, path.basename(projectFile));
+            await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('FFN slab results');
+            await page.getByRole('tab', { name: 'Results', exact: true }).click();
+            const resultsPanel = page.locator('.openfoam-tab-panel');
+            await resultsPanel.getByRole('button', { name: 'Summarize results', exact: true }).click();
+            await expect(dashboard.locator('.openfoam-metrics')).toBeVisible({ timeout: 180_000 });
+            await expect(dashboard.locator('.openfoam-metric-value').first()).toContainText('0.99736');
+            await expect(dashboard.locator('.openfoam-artifact-list').first()).toBeVisible();
+            // Keep the docs image free of machine-specific checkout paths.
+            await page.addStyleTag({
+                content: '.openfoam-dashboard .openfoam-artifact-dir { display: none !important; }'
+            });
+            await page.setViewportSize({ width: 1440, height: 1600 });
+            await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+            await capture(page, 'openfoam-results', dashboard, {
+                endAt: dashboard.locator('.openfoam-section').filter({ has: page.getByRole('heading', { name: 'Report', exact: true }) })
+            });
+        } finally {
+            fs.rmSync(projectFile, { force: true });
+            if (fs.existsSync(projectDirectory) && fs.readdirSync(projectDirectory).length === 0) {
+                fs.rmdirSync(projectDirectory);
+            }
+        }
+    }
+
     expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+});
+
+test('OpenFOAM Studio saved run fields', async ({ page }) => {
+    test.skip(
+        !CAPTURE_ENABLED || (!wantsCapture('openfoam-fields') && !wantsCapture('openfoam-model-metrics')),
+        'targeted docs capture does not include saved OpenFOAM results'
+    );
+    test.setTimeout(300_000);
+    const directory = fs.mkdtempSync(path.resolve('openfoam-docs-fields-'));
+    const errors = collectErrors(page);
+    try {
+        await openWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.locator('.openfoam-landing-gallery .openfoam-starter-card').filter({ hasText: '2D FFTF core' }).click();
+        const casePanel = dashboard.getByRole('tabpanel');
+        const check = casePanel.getByRole('button', { name: 'Check again', exact: true });
+        await check.click();
+        await expect(check).toHaveAttribute('aria-busy', 'false', { timeout: 60_000 });
+        await expect(dashboard.locator('.openfoam-stat', { hasText: 'Environment' })).toContainText('Ready');
+        await casePanel.getByLabel('Output directory', { exact: true }).fill(directory);
+        const transient = casePanel.getByRole('checkbox', { name: 'Transient', exact: true });
+        await transient.press('Space');
+        await expect(transient).toBeChecked();
+        await casePanel.getByLabel('End time (s)', { exact: true }).fill('0.1');
+        await casePanel.getByLabel('Time step (s)', { exact: true }).fill('0.05');
+        await casePanel.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('Case written', { timeout: 60_000 });
+        await dashboard.getByRole('tab', { name: 'Run', exact: true }).click();
+        await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+        await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
+        const fields = dashboard
+            .locator('.openfoam-section')
+            .filter({ has: page.getByRole('heading', { name: 'Saved run fields', exact: true }) });
+        await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.1 s');
+        await expect(fields.getByRole('button', { name: 'Open in viewer', exact: true })).toBeEnabled();
+        await page.setViewportSize({ width: 1440, height: 1100 });
+        await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+        await page.mouse.move(10, 10);
+        await capture(page, 'openfoam-fields', dashboard, { endAt: fields });
+        if (wantsCapture('openfoam-model-metrics')) {
+            await dashboard.getByRole('tab', { name: 'Case', exact: true }).click();
+            await casePanel.getByLabel('Coolant inlet temperature (K)', { exact: true }).fill('643.15');
+            await dashboard.getByRole('button', { name: 'Save project', exact: true }).click();
+            await expect(dashboard.locator('.openfoam-status')).toContainText('Saved ffn-fftf.nuke-openfoam.');
+            await dashboard.getByRole('tab', { name: 'Run', exact: true }).click();
+            await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
+            await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+            await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
+            const metrics = dashboard
+                .locator('.openfoam-section')
+                .filter({ has: page.getByRole('heading', { name: 'FFTF coolant and power', exact: true }) });
+            await expect(metrics.getByRole('row', { name: /^Coolant inlet temperature/ })).toContainText('643.15');
+            await metrics.getByRole('combobox', { name: 'Reference run' }).click();
+            await page.getByRole('option').last().click({ timeout: 10_000 });
+            await expect(metrics.getByRole('columnheader', { name: 'Reference run · 0.1 s' })).toBeVisible();
+            await expect(metrics.getByRole('row', { name: /^Coolant inlet temperature/ })).toContainText('633.15');
+            await page.setViewportSize({ width: 1440, height: 1250 });
+            await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
+            await page.mouse.move(10, 10);
+            await capture(page, 'openfoam-model-metrics', dashboard, { endAt: metrics });
+        }
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 });
 
 test('CAD Mesh for FESTIM options and quality', async ({ page }) => {

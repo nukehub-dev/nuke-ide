@@ -1,0 +1,216 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import { describe, expect, it, vi } from 'vitest';
+import type { PreferenceService } from '@theia/core/lib/common/preferences';
+import type { OpenFOAMStudioBackendService } from '../common/openfoam-studio-protocol';
+import { OpenFOAMFrontendService } from './openfoam-studio-frontend-service';
+
+vi.mock('./openfoam-state-manager', () => ({ OpenFOAMStateManager: class {} }));
+
+type PreferenceReader = Pick<PreferenceService, 'get'>;
+
+function serviceWith(
+    proxy: Partial<OpenFOAMStudioBackendService>,
+    preferences: PreferenceReader = { get: () => undefined }
+): OpenFOAMFrontendService {
+    const service = new OpenFOAMFrontendService();
+    (service as unknown as { proxy: OpenFOAMStudioBackendService }).proxy = proxy as OpenFOAMStudioBackendService;
+    (service as unknown as { preferences: PreferenceService }).preferences = preferences as PreferenceService;
+    return service;
+}
+
+function preferencesWith(value: unknown): PreferenceReader {
+    return { get: () => value };
+}
+
+const RUN_REQUEST = { projectFile: '/workspace/case.nuke-openfoam', workingDirectory: '/workspace' };
+
+describe('OpenFOAMFrontendService streaming pass-throughs', () => {
+    it('passes the run start request through unchanged', async () => {
+        const runCaseStream = vi.fn(async () => ({ success: true, jobId: 'job-1', events: [], findings: [] }));
+        const service = serviceWith({ runCaseStream });
+        const result = await service.runCaseStream(RUN_REQUEST);
+        expect(runCaseStream).toHaveBeenCalledWith(RUN_REQUEST);
+        expect(result.jobId).toBe('job-1');
+    });
+
+    it('passes the event cursor through unchanged', async () => {
+        const runCaseStreamEvents = vi.fn(async () => ({
+            success: true,
+            jobId: 'job-1',
+            status: 'running' as const,
+            events: [],
+            nextSequence: 7,
+            findings: []
+        }));
+        const service = serviceWith({ runCaseStreamEvents });
+        const request = { jobId: 'job-1', after: 3 };
+        const result = await service.runCaseStreamEvents(request);
+        expect(runCaseStreamEvents).toHaveBeenCalledWith(request);
+        expect(result.nextSequence).toBe(7);
+    });
+
+    it('accepts a bare job id or an object for cancel', async () => {
+        const cancelRun = vi.fn(async (request: string | { jobId: string }) => ({
+            success: true,
+            jobId: typeof request === 'string' ? request : request.jobId,
+            found: true,
+            cancelled: true,
+            findings: []
+        }));
+        const service = serviceWith({ cancelRun });
+        await service.cancelRun('job-1');
+        await service.cancelRun({ jobId: 'job-2' });
+        expect(cancelRun).toHaveBeenNthCalledWith(1, 'job-1');
+        expect(cancelRun).toHaveBeenNthCalledWith(2, { jobId: 'job-2' });
+    });
+
+    it('passes the domain discovery request through unchanged', async () => {
+        const discoverOpenMcDomains = vi.fn(async () => ({ success: true, domains: [], findings: [] }));
+        const service = serviceWith({ discoverOpenMcDomains });
+        const request = { modelDirectory: '/workspace/model', statepointPath: '/workspace/statepoint.h5' };
+        await service.discoverOpenMcDomains(request);
+        expect(discoverOpenMcDomains).toHaveBeenCalledWith(request);
+    });
+});
+
+describe('OpenFOAMFrontendService capability fallback', () => {
+    it('returns structured errors when the proxy lacks streaming', async () => {
+        const service = serviceWith({});
+        const start = await service.runCaseStream(RUN_REQUEST);
+        expect(start.success).toBe(false);
+        expect(start.findings[0].code).toBe('openfoam.unsupported-backend-capability');
+
+        const events = await service.runCaseStreamEvents({ jobId: 'job-1', after: 2 });
+        expect(events.success).toBe(false);
+        expect(events.status).toBe('unknown');
+        expect(events.nextSequence).toBe(2);
+
+        const cancel = await service.cancelRun({ jobId: 'job-1' });
+        expect(cancel.cancelled).toBe(false);
+        expect(cancel.jobId).toBe('job-1');
+
+        const discovery = await service.discoverOpenMcDomains({ modelDirectory: '/workspace/model' });
+        expect(discovery.success).toBe(false);
+        expect(discovery.domains).toEqual([]);
+    });
+});
+
+describe('OpenFOAMFrontendService source-script forwarding', () => {
+    it('uses a local project profile and lets a heat preview use a separate interpreter', async () => {
+        const runCaseStream = vi.fn(async () => ({ success: true, jobId: 'job-1', events: [], findings: [] }));
+        const customCase = vi.fn(async () => ({ success: true, findings: [] }));
+        const service = serviceWith({ runCaseStream, customCase }, preferencesWith('/workspace/bashrc'));
+        const getProjectRuntime = vi.fn(async () => ({ pythonPath: '/project/python', bashrc: '/project/bashrc' }));
+        Object.assign(service, { stateManager: { getProjectRuntime } });
+        await service.runCaseStream(RUN_REQUEST);
+        expect(getProjectRuntime).toHaveBeenCalledWith(RUN_REQUEST.projectFile);
+        expect(runCaseStream).toHaveBeenCalledWith({ ...RUN_REQUEST, pythonCommand: '/project/python', bashrc: '/project/bashrc' });
+        const heating = { operation: 'previewHeating', pythonCommand: '/openmc/python' } as const;
+        await service.customCase(heating);
+        expect(customCase).toHaveBeenCalledWith(heating);
+    });
+    const BUILD_REQUEST = {
+        outputDirectory: '/workspace',
+        projectName: 'guided',
+        templateId: 'slab-1d-1g',
+        parameters: {}
+    };
+    const HANDOFF_REQUEST = {
+        projectFile: '/workspace/case.nuke-openfoam',
+        statepointPath: '/workspace/statepoint.h5',
+        modelDirectory: '/workspace/model',
+        energyGroups: [0, 20e6],
+        delayedGroups: [1],
+        zones: [{ domain: 'Fuel', zone: 'fuel', fuelFraction: 1 }]
+    };
+
+    function forwardingProxy(): Partial<OpenFOAMStudioBackendService> {
+        return {
+            checkEnvironment: vi.fn(async () => ({
+                success: true,
+                ready: true,
+                ffnAvailable: true,
+                openfoamAvailable: true,
+                solverAvailable: true,
+                mpiAvailable: true,
+                missing: [],
+                findings: []
+            })),
+            listSolvers: vi.fn(async () => ({ success: true, solvers: [], findings: [] })),
+            listTutorials: vi.fn(async () => ({ success: true, templates: [], findings: [] })),
+            buildCase: vi.fn(async () => ({ success: true, files: [], findings: [] })),
+            runCase: vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] })),
+            runCaseStream: vi.fn(async () => ({ success: true, events: [], findings: [] })),
+            summarizeResults: vi.fn(async () => ({ success: true, artifacts: [], findings: [] })),
+            discoverOpenMcDomains: vi.fn(async () => ({ success: true, domains: [], findings: [] })),
+            previewOpenMcNuclearData: vi.fn(async () => ({ success: true, zones: [], findings: [] })),
+            applyOpenMcNuclearData: vi.fn(async () => ({ success: true, zones: [], findings: [], changedPaths: [] }))
+        };
+    }
+
+    it('merges the trimmed preference into every spawn request', async () => {
+        const proxy = forwardingProxy();
+        const service = serviceWith(proxy, preferencesWith('  /opt/openfoam/etc/bashrc  '));
+        const bashrc = '/opt/openfoam/etc/bashrc';
+
+        await service.checkEnvironment();
+        await service.listSolvers();
+        await service.listTutorials();
+        await service.buildCase(BUILD_REQUEST);
+        await service.runCase(RUN_REQUEST);
+        await service.runCaseStream(RUN_REQUEST);
+        await service.summarizeResults({ caseDirectory: '/workspace/case' });
+        await service.discoverOpenMcDomains({ modelDirectory: '/workspace/model' });
+        await service.previewOpenMcNuclearData(HANDOFF_REQUEST);
+        await service.applyOpenMcNuclearData(HANDOFF_REQUEST);
+
+        expect(proxy.checkEnvironment).toHaveBeenCalledWith({ bashrc });
+        expect(proxy.listSolvers).toHaveBeenCalledWith({ bashrc });
+        expect(proxy.listTutorials).toHaveBeenCalledWith({ bashrc });
+        expect(proxy.buildCase).toHaveBeenCalledWith({ ...BUILD_REQUEST, bashrc });
+        expect(proxy.runCase).toHaveBeenCalledWith({ ...RUN_REQUEST, bashrc });
+        expect(proxy.runCaseStream).toHaveBeenCalledWith({ ...RUN_REQUEST, bashrc });
+        expect(proxy.summarizeResults).toHaveBeenCalledWith({ caseDirectory: '/workspace/case', bashrc });
+        expect(proxy.discoverOpenMcDomains).toHaveBeenCalledWith({ modelDirectory: '/workspace/model', bashrc });
+        expect(proxy.previewOpenMcNuclearData).toHaveBeenCalledWith({ ...HANDOFF_REQUEST, bashrc });
+        expect(proxy.applyOpenMcNuclearData).toHaveBeenCalledWith({ ...HANDOFF_REQUEST, bashrc });
+    });
+
+    it('keeps a caller-provided script and ignores a blank preference', async () => {
+        const proxy = forwardingProxy();
+        const service = serviceWith(proxy, preferencesWith('   '));
+        const withScript = { ...RUN_REQUEST, bashrc: '/custom/openfoam/etc/bashrc' };
+
+        await service.runCase(withScript);
+        expect(proxy.runCase).toHaveBeenCalledWith(withScript);
+
+        await service.runCase(RUN_REQUEST);
+        expect(proxy.runCase).toHaveBeenLastCalledWith(RUN_REQUEST);
+    });
+});

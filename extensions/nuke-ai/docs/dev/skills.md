@@ -12,7 +12,8 @@ extensions/nuke-ai/skills/
 ├── nuke-visualizer/SKILL.md
 ├── nuke-workflow/SKILL.md
 ├── nuke-diagnostics/SKILL.md
-└── festim/SKILL.md
+├── festim/SKILL.md
+└── openfoam-studio/SKILL.md
 ```
 
 The backend `NukeAISkillService` exposes only the root directory over JSON-RPC at

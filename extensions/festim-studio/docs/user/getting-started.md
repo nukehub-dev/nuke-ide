@@ -50,6 +50,8 @@ With NukeAI installed, **Create a 3D case from CAD** in the dashboard’s Ask AI
 
 ### Import OpenFOAM fields
 
+OpenFOAM Studio Results → **Send to FESTIM** opens the same dialog with the case marker and written time filled in. Open or create the FESTIM target project first, then review the material, species, and source mappings before applying.
+
 **Same-mesh CFD handoff.** The import reads one single-region OpenFOAM `.foam` case (hexahedron or tetrahedron cells) and makes that case mesh the FESTIM mesh; it never interpolates across meshes. Start from a case with a mobile species and a material that carries `D_0`/`E_D` — the import never invents Arrhenius values — and leave the FESTIM mesh empty (or reuse the mesh from a previous CFD import).
 
 1. Mesh → **From CFD** → **Import OpenFOAM fields…** (also **`nuke.festim.importCfdFields`** in the Command Palette and Nuke Tools).

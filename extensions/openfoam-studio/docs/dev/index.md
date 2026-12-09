@@ -15,10 +15,14 @@ extensions/openfoam-studio/
 ├── package.json
 ├── tsconfig.json
 ├── src/
+│   ├── browser/           # tabbed dashboard, state manager, handoff dialog
 │   ├── common/            # protocol and `.nuke-openfoam` state schema
-│   └── node/              # backend service and DI module
+│   └── node/              # backend service, streaming jobs, DI module
 ├── python/
-│   └── ffn_service.py     # foamForNuclear bridge
+│   ├── ffn_service.py     # foamForNuclear bridge
+│   ├── ffn_stream.py      # bounded NDJSON run events
+│   ├── ffn_fields.py      # saved volume field inventory and export
+│   └── ffn_model_metrics.py # latest-write model measurements
 ├── tests/python/          # pytest suites
 └── docs/                  # this documentation
 ```
@@ -32,5 +36,5 @@ The package declares a frontend entry at `lib/browser/openfoam-studio-frontend-m
 - **Project suffix**: `.nuke-openfoam`.
 - **State schema**: `0.1.0`.
 - **Target FFN**: `v2512`; **target OpenFOAM**: ESI `v2606`.
-- **Guided template**: `slab-1d-1g`.
+- **Buildable templates**: `slab-1d-1g`, `2d-fftf`, `generic-pwr`.
 - **No raw dictionaries**: the Python bridge is the only writer of OpenFOAM files.

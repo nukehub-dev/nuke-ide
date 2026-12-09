@@ -1,0 +1,153 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import type { FfnFinding, FfnProbeRequest, SavedFfnRun } from './openfoam-studio-protocol';
+import type { OpenFOAMCaseState } from './openfoam-state-schema';
+
+export const OPENFOAM_SWEEP_MAX_VARIANTS = 5;
+
+/** FFTF limits match the inlet temperature and mass flow descriptors in the case catalog. */
+export const OPENFOAM_SWEEP_PARAMETERS = {
+    slabHeight: { templateId: 'slab-1d-1g', label: 'Slab height', unit: 'm', minimum: Number.MIN_VALUE, maximum: Number.MAX_VALUE },
+    fuelFraction: { templateId: 'slab-1d-1g', label: 'Fuel fraction', unit: '', minimum: 0, maximum: 1 },
+    endTime: { templateId: 'slab-1d-1g', label: 'End time', unit: 's', minimum: Number.MIN_VALUE, maximum: Number.MAX_VALUE },
+    inletTemperature: { templateId: '2d-fftf', label: 'Coolant inlet temperature', unit: 'K', minimum: 250, maximum: 1200 },
+    massFlowRate: { templateId: '2d-fftf', label: 'Primary mass flow', unit: 'kg/s', minimum: 1, maximum: 1e6 }
+} as const;
+
+export type OpenFOAMSweepParameter = keyof typeof OPENFOAM_SWEEP_PARAMETERS;
+
+export interface CreateFfnSweepRequest {
+    projectFile: string;
+    parameter: OpenFOAMSweepParameter;
+    values: number[];
+}
+
+export interface StartFfnSweepVariantRequest extends FfnProbeRequest {
+    projectFile: string;
+    sweepId: string;
+    index: number;
+    /** The last attempt the user elected to retry. Omit for an unstarted variant. */
+    retryRunId?: string;
+}
+
+export interface FfnSweepExportRequest {
+    projectFile: string;
+    sweepId: string;
+    format: 'csv' | 'json';
+}
+
+export interface FfnSweepRunLink {
+    sweepId: string;
+    index: number;
+    attempt: number;
+    jobId: string;
+}
+
+export interface FfnSweepAttempt {
+    runId: string;
+    jobId?: string;
+    status: SavedFfnRun['status'];
+    keff?: number;
+    power?: number;
+    error?: string;
+}
+
+export interface FfnSweepVariant {
+    index: number;
+    value: number;
+    attempts: FfnSweepAttempt[];
+    deltaKeff?: number;
+}
+
+export interface SavedFfnSweep {
+    id: string;
+    createdAt: string;
+    parameter: OpenFOAMSweepParameter;
+    processes: number;
+    baseName: string;
+    variants: FfnSweepVariant[];
+    baselineIndex?: number;
+    baselineKeff?: number;
+}
+
+export interface FfnSweepResult {
+    success: boolean;
+    findings: FfnFinding[];
+    sweep?: SavedFfnSweep;
+}
+
+export interface ListFfnSweepsResult {
+    success: boolean;
+    findings: FfnFinding[];
+    sweeps: SavedFfnSweep[];
+}
+
+export interface FfnSweepExportResult {
+    success: boolean;
+    findings: FfnFinding[];
+    artifact?: string;
+}
+
+export function isSweepParameter(value: unknown): value is OpenFOAMSweepParameter {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(OPENFOAM_SWEEP_PARAMETERS, value);
+}
+
+export function sweepValueFindings(parameter: OpenFOAMSweepParameter, values: readonly number[]): FfnFinding[] {
+    const { label, minimum, maximum } = OPENFOAM_SWEEP_PARAMETERS[parameter];
+    const finding = (suffix: string, message: string): FfnFinding => ({
+        severity: 'error',
+        code: 'openfoam.sweep-' + suffix,
+        message,
+        path: parameter
+    });
+    if (values.length === 0) {
+        return [finding('empty', 'Enter at least one sweep value.')];
+    }
+    if (values.length > OPENFOAM_SWEEP_MAX_VARIANTS) {
+        return [finding('too-many', 'A sweep is limited to ' + OPENFOAM_SWEEP_MAX_VARIANTS + ' values.')];
+    }
+    if (values.some((value) => !Number.isFinite(value))) {
+        return [finding('invalid-value', 'Enter finite numbers for the sweep values.')];
+    }
+    if (values.some((value) => value < minimum || value > maximum)) {
+        const range = minimum === Number.MIN_VALUE ? 'positive' : 'between ' + minimum + ' and ' + maximum;
+        return [finding('out-of-range', label + ' must be ' + range + '.')];
+    }
+    if (new Set(values).size !== values.length) {
+        return [finding('duplicate', 'Sweep values must be unique.')];
+    }
+    return [];
+}
+
+export function nextSweepVariant(sweep: SavedFfnSweep | undefined): FfnSweepVariant | undefined {
+    return sweep?.variants.find((variant) => variant.attempts.at(-1)?.status !== 'succeeded');
+}
+
+export function sweepBaseNeedsBuild(state: OpenFOAMCaseState): boolean {
+    return state.templateId === '2d-fftf' && !('geometry' in state.mesh && state.mesh.geometry === '2d-fftf-wedge');
+}

@@ -101,15 +101,17 @@ No-code graphical workbench for FESTIM finite-element hydrogen and tritium trans
 
 Nuclear reactor multiphysics through **foamForNuclear (FFN)**, the OpenFOAM-based GeN-Foam and OFFBEAT platform.
 
-- Environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, the `GeN-Foam` executable, `foamlib`, and MPI, with structured findings and source-install hints
-- Guided one-group neutron-diffusion slab (`slab-1d-1g`) built through the FFN Python API, with editable slab height, axial cells, cross-section, end time, time step, write interval, fuel fraction, and MPI process count
-- Builds write a `.nuke-openfoam` project plus the exported case directory; the build never starts the solver
-- Run and results bridge reports k-eff, power, the solver log tail, initial residuals, and artifact paths; XDMF/VTKHDF/VTX artifacts open in the native viewer
-- OpenMC statepoint → FFN nuclear-data handoff with cell/material/universe mapping, energy and delayed-group selection, preview, and a patched project copy
-- Materials & nuclear data summary plus a reactor and fuel reference gallery: FFTF, SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, generic PWR, and TRISO benchmarks, each reference-only
-- Session sweep and comparison for slab height, fuel fraction, or end time: plan up to five variants, build and run them sequentially, and compare k-eff and power against the first successful run
+- Five-tab workbench (Case, Materials & Nuclear Data, Run, Results, Sweeps) with a persistent project header, inline environment checklist, and a New Project template modal
+- `.nuke-openfoam` project open/save/reopen, recent paths, validation, and unsaved-change handling
+- Buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms; SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO cards stay reference-only
+- Environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC
+- Builds write a `.nuke-openfoam` project plus the exported case directory and never start the solver
+- Run streams solver phase, time, k-eff, power, residuals, and log lines with cancellation and session history; Results adds charts, artifact opening, and a Markdown report
+- OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy; OpenMC Studio can send a completed statepoint directly
+- Saved FFTF and OFFBEAT fields open in the native viewer by region, written time, and field
+- Saved sweeps for the guided slab and FFTF: run up to five values for one parameter, resume or retry variants, and export the comparison
 - No raw OpenFOAM dictionaries, shell command field, or arbitrary solver input: cases are authored only through the FFN API
-- Current limits: reactor and fuel templates are reference-only entries, not buildable API cases; there is no Docker bundle for FFN/OpenFOAM; sweep results are session-only with no persistent run history
+- Current limits: the FFTF template is a reduced wedge core and the PWR template is a fixed rod; foamForNuclear and OpenFOAM are installed locally
 
 [User Guide](../extensions/openfoam-studio/docs/user/getting-started.md) · [Coverage](../extensions/openfoam-studio/docs/user/coverage.md) · [Developer Guide](../extensions/openfoam-studio/docs/dev/index.md)
 

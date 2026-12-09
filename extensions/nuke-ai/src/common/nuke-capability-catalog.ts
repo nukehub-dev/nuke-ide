@@ -1100,6 +1100,96 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         chat: true
     },
     {
+        id: 'nuke.openfoam.summarizeCase',
+        toolName: 'nuke_openfoam_summarizeCase',
+        title: 'OpenFOAM case summary',
+        summary:
+            'Summarizes the active .nuke-openfoam template, path, solver, mesh, run settings, nuclear-data zone names and group counts, and environment readiness without returning cross-section vectors.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.validateCase',
+        toolName: 'nuke_openfoam_validateCase',
+        title: 'OpenFOAM case validation',
+        summary:
+            'Validates the active .nuke-openfoam state and its template parameter values and returns stable openfoam.* findings with severity and counts.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.getEnvironmentStatus',
+        toolName: 'nuke_openfoam_getEnvironmentStatus',
+        title: 'OpenFOAM environment status',
+        summary:
+            'Reports the last foamForNuclear toolchain probe: whether it ran, readiness, missing labels, and bounded findings; it never starts a probe.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.getRunStatus',
+        toolName: 'nuke_openfoam_getRunStatus',
+        title: 'OpenFOAM run status',
+        summary:
+            'Reports the current or latest run state, phase, k-eff, power, residual count, start time, and a bounded log tail; never starts, cancels, or changes a run.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.explainRun',
+        toolName: 'nuke_openfoam_explainRun',
+        title: 'OpenFOAM run explanation',
+        summary:
+            'Explains the current or latest run from the bounded status and log tail without inventing solver values or changing the case.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.diagnoseRun',
+        toolName: 'nuke_openfoam_diagnoseRun',
+        title: 'OpenFOAM run diagnosis',
+        summary:
+            'Checks the environment, project validation, run state, and log tail into read-only checks and severity-coded findings; never runs a solver.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewTemplateParameters',
+        toolName: 'nuke_openfoam_previewTemplateParameters',
+        title: 'OpenFOAM template-parameter preview',
+        summary:
+            'Validates descriptor-driven template parameter edits, returns a before/after changeSet, and stores a bounded proposal; it writes nothing and never authors raw dictionaries.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.applyTemplateParameters',
+        toolName: 'nuke_openfoam_applyTemplateParameters',
+        title: 'OpenFOAM template-parameter apply',
+        summary:
+            'Applies a previewed template-parameter edit by proposal id, rejects a stale preview, marks the project dirty, and returns a one-shot undo token; requires explicit confirmation.',
+        domain: 'openfoam',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.createProject',
+        toolName: 'nuke_openfoam_createProject',
+        title: 'OpenFOAM project creation',
+        summary:
+            'Creates an unsaved .nuke-openfoam project from a buildable template, name, and parameter overrides; rejects reference-only templates, never builds or runs, and returns a one-shot undo token; requires explicit confirmation.',
+        domain: 'openfoam',
+        risk: 'write',
+        chat: true
+    },
+    {
         id: 'nuke.docs.search',
         toolName: 'nuke_docs_search',
         title: 'Documentation search',

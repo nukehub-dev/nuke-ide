@@ -10,21 +10,39 @@
 - Every result carries `success`, `findings`, and an optional `error`. Build, run, and summary results also carry their operation-specific fields.
 - Request validation runs before dependency gates, so missing `projectName`, `templateId`, `outputDirectory`, project file, or case directory is reported identically in every profile.
 - The bridge never accepts raw OpenFOAM dictionaries or shell commands.
+- Spawn requests carry an optional `bashrc` that Node uses only to wrap the process. Node strips `bashrc` and `pythonCommand` before writing the request JSON, so the Python service never sees either transport field.
+
+## OpenFOAM source script
+
+The local project runtime profile can override nuke-core Python and `openfoamStudio.bashrc` for the saved project path. When a source script is configured, Node validates that the path is an existing, non-empty regular file and spawns the bridge as:
+
+```text
+/bin/bash -lc 'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc"; exec "${bridge[@]}"' \
+  openfoam-studio <bashrc> <python> <ffn args...>
+```
+
+The script path and bridge argv are separate arguments, so spaces and shell metacharacters in the path are data rather than shell source. The same wrapper covers one-shot probes/catalogs/builds/runs/summaries/handoffs and `runCaseStream`; the selected interpreter's directory still leads `PATH`.
+
+A missing path, a directory, or an empty file returns `openfoam.invalid-bashrc` in the operation's normal failure envelope before any process starts; `checkEnvironment` additionally reports `missing: ['OpenFOAM source script']`. The preference is unsupported on Windows. An empty value inherits the IDE process environment, which is the path to use when NukeIDE was launched from a sourced OpenFOAM shell.
 
 ## Operations
 
 | `operation`                | Required input                                                                              | Result fields                                                                          |
 | -------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `checkEnvironment`         | none                                                                                        | `ready`, interpreter, FFN/OpenFOAM/GeN-Foam/foamlib/MPI state, `missing`, findings     |
+| `checkEnvironment`         | none                                                                                        | `ready`, `offbeatReady`, interpreter, component availability, `missing`, findings      |
 | `listSolvers`              | none                                                                                        | fixed solver catalog with `available`                                                  |
-| `listTutorials`            | none                                                                                        | fixed template catalog with `buildable`                                                |
+| `listTutorials`            | none                                                                                        | fixed template catalog with `buildable`, `parameters`, `limitations`                   |
 | `buildCase`                | `outputDirectory`, `projectName`, `templateId`, `parameters`                                | `state`, `projectFile`, `caseDirectory`, `files`, findings                             |
-| `runCase`                  | `projectFile`                                                                               | `keff`, `power`, `logFile`, `logTail`, `artifacts`, findings                           |
-| `summarizeResults`         | `caseDirectory`                                                                             | `keff`, `power`, `residuals`, `artifacts`, findings                                    |
+| `runCase`                  | `projectFile`                                                                               | solver metrics, `residuals`, `logFile`, `logTail`, `artifacts`, findings               |
+| `runCaseStream`            | `projectFile`                                                                               | `jobId`, initial events, findings                                                      |
+| `runCaseStreamEvents`      | `jobId`, optional `after` cursor                                                            | `status`, bounded events, `nextSequence`, `hasMore`, terminal result                   |
+| `cancelRun`                | `jobId`                                                                                     | `found`, `cancelled`, job status, findings                                             |
+| `summarizeResults`         | `caseDirectory`                                                                             | solver metrics, `residuals`, `artifacts`, findings                                     |
+| `discoverOpenMcDomains`    | `modelDirectory` or `statepointPath`                                                        | candidate cells/materials/universes, `source`, findings                                |
 | `previewOpenMcNuclearData` | `projectFile`, `statepointPath`, `modelDirectory`, `energyGroups`, `delayedGroups`, `zones` | `stateName`, `energyGroups`, `precGroups`, zone summaries/ranges, findings             |
 | `applyOpenMcNuclearData`   | same as preview                                                                             | `state`, `projectFile`, `patchedProjectFile`, zone summaries, `changedPaths`, findings |
 
-Node strips `pythonCommand` from the payload, sets `operation` when absent, and resolves the interpreter through nuke-core.
+Node strips `pythonCommand` and `bashrc` from the payload, sets `operation` when absent, uses the selected interpreter or resolves the default through nuke-core, and optionally wraps the spawn in the validated source script.
 
 ## Environment probe
 
@@ -32,11 +50,15 @@ The probe checks:
 
 - An actual `import foamForNuclear`, plus `importlib.metadata.version("foamForNuclear")` against `v2512`.
 - `WM_PROJECT_VERSION` against ESI `v2606` and an existing `WM_PROJECT_DIR`.
-- `GeN-Foam` on `PATH`.
+- `GeN-Foam` and `offbeat` on `PATH`, checked separately.
 - `foamlib` import and distribution version.
-- `mpirun` on `PATH`.
+- `blockMesh` on `PATH` for generated serial and parallel cases.
+- `mpirun` and `decomposePar` on `PATH` for parallel cases.
+- Optional `openmc` import and distribution version.
 
-`ready` is true only when foamForNuclear and foamlib import, OpenFOAM is the supported line, and GeN-Foam is on `PATH`. Missing and mismatched items become findings with stable `openfoam.*` codes; the probe itself never raises.
+`ready` covers GeN-Foam and `offbeatReady` covers OFFBEAT. Both require compatible foamForNuclear and ESI OpenFOAM, an importable foamlib, and `blockMesh`. `offbeatAvailable` reports the executable separately. Run checks `mpirun` and `decomposePar` for requests with more than one process. Missing dependencies use stable `openfoam.*` findings.
+
+The browser projects the normalized probe onto the active solver. The Case environment card and `openfoam-studio.toolchain` status bar update from that probe when the active template changes.
 
 ## Guided build
 
@@ -54,17 +76,56 @@ Parallel cases set `decomposeParDict.numberOfSubdomains` before export. The buil
 
 The default guided parameters are the 1.5 m, 150-cell, 0.1 m × 0.1 m slab with the tutorial one-group cross sections, six delayed groups, and `endTime=1`, `deltaT=1e-9`, `writeControl=adjustableRunTime`, `writeInterval=1`, `runTimeModifiable=True`, `adjustTimeStep=True`.
 
-## Guided run
+## Templates
 
-`runCase` reads and validates `.nuke-openfoam`, checks the environment is ready, rebuilds the case from state, exports it, and calls `ffn.run(model, is_preprocessing=True)`. It does not accept a command string.
+`buildCase` dispatches on `templateId`:
 
-k-eff comes from `model.keff()` when the reactor-state file is readable, then from the last `keff = ...` line in `log.GeN-Foam`, then from the latest `uniform/reactorState` file. Power and residuals come from the log. Artifacts include the case directory, log, reactor-state files, and existing CSV/VTK files, bounded to 250 entries. A failed run still returns the log tail and artifacts found so far.
+- `slab-1d-1g` builds the guided block-mesh slab described above.
+- `2d-fftf` builds a fixed reduced wedge core with five radial zones (`DRI_IFU`, `DRI_OFU`, `DRI_CR`, `DRI_GPL`, `DRI_GEM`), one-group diffusion, and sodium one-phase thermal hydraulics. Parameters are power, inlet temperature, mass flow, transient/steady, end time, time step, and processes.
+- `generic-pwr` builds a fixed 2D r-z OFFBEAT rod from `mesh.rod_2d_rz` with UO2/MOX fuel, Zircaloy/SiC cladding, a gap/FGR model, burnup, and a time-dependent linear heat rate. Parameters are the material cards, power history, burnup model, linear heat rate, initial temperature, end time in hours, axial slices, and processes.
+
+Unsupported template ids and unknown parameter keys return `openfoam.unsupported-template` or `openfoam.unknown-parameter` before any dependency gate. Reference-only cards stay in `listTutorials` with a `limitations` reason.
+
+## Run and streaming
+
+`runCase` validates `.nuke-openfoam`, checks the selected solver, and exports the case. Serial runs use FFN preprocessing and execution. Parallel runs use FFN preprocessing and a fixed `mpirun` argument list with the solver exit status checked directly. Both use a fresh solver log for the attempt.
+
+`--stream` tails the solver log and writes bounded NDJSON events (`start`, `progress`, `log`, `done`, `error`). Node assigns sequence numbers, retains a bounded ring, and sets `hasMore` when another event page is available. The browser drains retained pages before finalizing the run. Cancellation takes priority over a late solver success event. `runCase` provides the blocking fallback.
+
+The run result includes the solver log, residuals, and artifacts. GeN-Foam pulls the last k-eff from its log and falls back to `uniform/reactorState`. OFFBEAT reports `fissionGasReleasePercent` from its last `fgr%` line. Artifacts include the case directory, solver log, reactor-state files, and CSV/VTK files, bounded to 250 entries. A failed run returns the available log tail and artifacts.
+
+### Saved volume fields
+
+`ffn_fields.py` inventories the most recent 200 positive times for the supported FFTF and OFFBEAT regions. It checks the field class and seven OpenFOAM dimensions, accepts uncompressed or gzip field files, and requires each processor shard to contain the requested field. Inventory uses the standard library. Export uses PyVista's serial or decomposed reader in the selected Python environment and does not source the solver shell.
+
+The export keeps VTK volume connectivity and the selected cell array, with one component for scalars or three for vectors. The legacy ASCII `.vtk` format lets the shared viewer derive the exterior for supported volume cells. The file name incorporates the region, time, field, and a fingerprint of the source field and mesh file metadata. Matching files are reused and new files are published atomically in the attempt's `fields/` directory.
+
+### Saved model metrics
+
+`ffn_model_metrics.py` finds the latest positive time directory shared by all shards and samples that single write. It uses the FFN field reader's class, dimension, and per-rank checks. The bridge reports the written time in seconds for FFTF and hours for the fixed OFFBEAT rod.
+
+- FFTF inlet and outlet temperature use `sum(T_i × A_i) / sum(A_i)` over the saved patch faces. Temperature rise is outlet minus inlet. The wedge target multiplies the full-core input power by the saved angle divided by 360°. The fuel-pin power uses the last `Total power in nuclearFuelPin` line within the matching solver time. GeN-Foam reports the globally reduced wedge value, including in MPI runs. Its scope is the modeled fuel-pin structures.
+- OFFBEAT peak temperature is `max(T)` over the `fuel` cell zone. Peak rod displacement is `max(||D||₂)` over the internal rod mesh, in metres on the wire and millimetres in Results. These are cell extrema at the sampled write.
+
+A missing patch, field, cell zone, reader, or log line yields a finding alongside metrics that could be measured.
+
+## Custom case driver
+
+`openfoam_custom.py` generates structured single-region `icoFoam` and `buoyantPimpleFoam` cases. `blockMesh` or `gmshToFoam` generates the topology, then `checkMesh` verifies it. Named Gmsh patch roles set the polyMesh patch types and boundary conditions in the generated velocity and pressure fields. Non-native Gmsh input is converted in a temporary directory through Gmsh, including explicit millimetre scaling.
+
+`openfoam_thermal.py` writes constant-density sensible enthalpy, k–ω SST and a volumetric `qDot` field. A finite-volume source reads `qDot` into the energy equation. `openfoam_heating.py` turns the fixed-source tally's eV/source and source rate into watts per OpenMC bin. Separable rectangular overlap distributes each bin's power, checks full coverage and conservation, and reorders the mapped W/m³ by verified OpenFOAM cell centres.
+
+The mass and heat budget samples written velocity normal to all faces, multiplied by area and constant density. Sensible energy is referenced to inlet temperature. The sampler integrates cell inventory over volume and computes its time derivative from consecutive writes. The residual is source power minus outward sensible heat and that storage rate. Heat balance inputs come from the immutable run snapshot. A custom continuation validates the original field headers, seeds the chosen time in a separate case, and restores the same heating field for a heated continuation.
+
+Generic scalar and vector inventories read the declared OpenFOAM dimensions and preserve exact saved time directories. The patch sampler integrates outlet velocity normal to the saved boundary faces and evaluates area-weighted pressure and temperature differences. A CSV under the attempt or external project stores available values by time. The FESTIM preflight requires compatible velocity, temperature, and turbulent viscosity dimensions and a supported serial topology.
 
 ## Results summary
 
-`summarizeResults` reads `log.GeN-Foam` (or an explicit log path) and returns the last k-eff and power values plus the latest `Initial residual` per equation label from `Solving for <label>, Initial residual = <value>` lines. Missing logs or k-eff values return findings rather than exceptions.
+`summarizeResults` reads `log.GeN-Foam`, `log.offbeat`, or an explicit log path. It uses the same solver-specific metrics and latest initial residual per equation as Run. Missing logs and missing GeN-Foam k-eff values are reported as findings.
 
 ## OpenMC nuclear-data handoff
+
+`discoverOpenMcDomains` reads `model.xml`, a legacy XML set, or a statepoint summary and returns candidate cells, materials, and universes with suggested unique zone names and fuel-fraction estimates. It uses stdlib XML parsing, optional `h5py` for summaries, and no OpenMC runtime.
 
 `previewOpenMcNuclearData` and `applyOpenMcNuclearData` convert selected OpenMC domains into foamForNuclear `NuclearDataZone` arrays with `NuclearDataZone.read_from_openmc`.
 
@@ -85,7 +146,7 @@ The real-profile test is gated by `NUKE_E2E_FFN=1` plus `NUKE_E2E_FFN_OPENMC_STA
 
 ## Why no raw dictionaries
 
-The project schema is the stable contract; foamForNuclear owns the OpenFOAM file layout. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface.
+The project schema is the stable contract. foamForNuclear owns the template file layout and the custom driver owns the structured OpenFOAM exports. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface.
 
 ## Dependencies
 

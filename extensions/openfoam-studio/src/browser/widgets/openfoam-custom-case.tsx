@@ -1,0 +1,597 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import * as React from '@theia/core/shared/react';
+import { NukeFormRow, NukeSection, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { customProjectFindings } from '../../common/openfoam-custom-state';
+import type { CustomPatch, OpenFOAMCustomCase, PatchRole, ThermalFlowInputs, Vector3 } from '../../common/openfoam-custom-state';
+import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../../common/openfoam-studio-protocol';
+
+const ROLES = [
+    { value: 'inlet', label: 'Inlet' },
+    { value: 'outlet', label: 'Outlet' },
+    { value: 'wall', label: 'Wall' },
+    { value: 'symmetry', label: 'Symmetry plane' }
+];
+
+const BLOCK_PATCHES: CustomPatch[] = [
+    { name: 'inlet', role: 'inlet' },
+    { name: 'outlet', role: 'outlet' },
+    { name: 'walls', role: 'wall' }
+];
+
+const CHANNEL: Partial<OpenFOAMCustomCase> = {
+    solver: 'icoFoam',
+    mesh: { kind: 'block', size: [1, 0.1, 0.1], cells: [20, 8, 8] },
+    patches: BLOCK_PATCHES,
+    viscosity: 0.001,
+    initialVelocity: [0, 0, 0],
+    initialPressure: 0,
+    inletVelocity: [0.05, 0, 0],
+    outletPressure: 0,
+    endTime: 0.2,
+    deltaT: 0.01,
+    writeInterval: 0.1
+};
+
+const HEATED_CHANNEL: Partial<OpenFOAMCustomCase> = {
+    ...CHANNEL,
+    solver: 'buoyantPimpleFoam',
+    mesh: { kind: 'block', size: [0.2, 0.05, 0.05], cells: [10, 4, 4] },
+    viscosity: 1e-6,
+    initialVelocity: [0.1, 0, 0],
+    inletVelocity: [0.1, 0, 0],
+    initialPressure: 100000,
+    outletPressure: 100000,
+    writeInterval: 0.05,
+    thermal: {
+        density: 1000,
+        heatCapacity: 4200,
+        conductivity: 0.6,
+        initialTemperature: 300,
+        inletTemperature: 300,
+        inletK: 1e-5,
+        inletOmega: 1,
+        powerDensity: 20000
+    },
+    heating: undefined
+};
+
+function VectorInput({
+    label,
+    value,
+    edit,
+    busy
+}: {
+    label: string;
+    value?: Vector3;
+    edit: (value?: Vector3) => void;
+    busy: boolean;
+}): React.ReactElement {
+    return (
+        <NukeFormRow label={label}>
+            <div className="openfoam-vector-input">
+                {(['X', 'Y', 'Z'] as const).map((axis, index) => (
+                    <input
+                        key={axis}
+                        aria-label={label + ' ' + axis}
+                        className="theia-input"
+                        type="number"
+                        step="any"
+                        placeholder={axis}
+                        defaultValue={value?.[index] ?? ''}
+                        disabled={busy}
+                        onChange={(event) => {
+                            const inputs = event.currentTarget.parentElement?.querySelectorAll('input');
+                            const values = Array.from(inputs ?? []).map((item) =>
+                                Number.isFinite(item.valueAsNumber) ? item.valueAsNumber : null
+                            );
+                            edit(values.length === 3 ? (values as Vector3) : undefined);
+                        }}
+                    />
+                ))}
+            </div>
+        </NukeFormRow>
+    );
+}
+
+interface CaseProps {
+    state: OpenFOAMCustomCase;
+    apply: (changes: Partial<OpenFOAMCustomCase>) => void;
+    busy: boolean;
+    tools?: Record<string, boolean>;
+    build?: OpenFOAMCaseOperationResult;
+    browse: () => void;
+    inspect: () => void;
+    check: () => void;
+    chooseEnvironment: () => void;
+    browseHeating: () => Promise<string | undefined>;
+    pickHeatingPython: (current?: string) => Promise<string | undefined>;
+    previewHeating: (request: Omit<OpenFOAMCaseOperation, 'operation'>) => Promise<OpenFOAMCaseOperationResult>;
+    save: () => void;
+    buildCase: () => void;
+    open: (file: string) => void;
+}
+
+export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
+    const { state, apply, busy, tools, build, open } = props;
+    const [revision, setRevision] = React.useState(0);
+    const issues = customProjectFindings(state, true);
+    const mesh = state.mesh;
+    const heated = state.solver === 'buoyantPimpleFoam';
+    const requiredTools = [
+        state.solver,
+        mesh?.kind === 'gmsh' ? 'gmshToFoam' : mesh?.kind === 'block' ? 'blockMesh' : undefined,
+        'checkMesh'
+    ];
+    const patches = state.patches ?? [];
+    const updatePatch = (index: number, next: Partial<CustomPatch>) =>
+        apply({ patches: patches.map((patch, i) => (i === index ? { ...patch, ...next } : patch)) });
+    const number = (label: string, key: 'viscosity' | 'initialPressure' | 'outletPressure' | 'endTime' | 'deltaT' | 'writeInterval') => (
+        <NukeFormRow label={label}>
+            <input
+                aria-label={label}
+                type="number"
+                step="any"
+                className="theia-input"
+                value={state[key] ?? ''}
+                disabled={busy}
+                onChange={(event) =>
+                    apply({ [key]: Number.isFinite(event.currentTarget.valueAsNumber) ? event.currentTarget.valueAsNumber : undefined })
+                }
+            />
+        </NukeFormRow>
+    );
+    return (
+        <div className="openfoam-tab-stack">
+            <NukeSection title="Custom case setup" icon="settings" className="openfoam-section">
+                <p className="openfoam-hint">{issues[0]?.message ?? 'The case inputs are ready. Build the mesh or open Run.'}</p>
+                <div className="openfoam-form-grid">
+                    <NukeFormRow label="Solver">
+                        <NukeSelect
+                            ariaLabel="Custom solver"
+                            value={state.solver ?? ''}
+                            disabled={busy}
+                            options={[
+                                { value: '', label: 'Choose a solver' },
+                                { value: 'icoFoam', label: 'Laminar incompressible flow (icoFoam)' },
+                                { value: 'buoyantPimpleFoam', label: 'Turbulent heated flow (buoyantPimpleFoam)' }
+                            ]}
+                            onChange={(value) =>
+                                apply({
+                                    solver: value === 'icoFoam' || value === 'buoyantPimpleFoam' ? value : undefined,
+                                    ...(value !== 'buoyantPimpleFoam' ? { heating: undefined } : {})
+                                })
+                            }
+                        />
+                    </NukeFormRow>
+                </div>
+                <div className="openfoam-form-footer">
+                    <button
+                        type="button"
+                        className="theia-button secondary"
+                        disabled={busy}
+                        onClick={() => {
+                            apply({ ...CHANNEL, heating: undefined });
+                            setRevision(revision + 1);
+                        }}
+                    >
+                        Use channel defaults
+                    </button>
+                    <button
+                        type="button"
+                        className="theia-button secondary"
+                        disabled={busy}
+                        onClick={() => {
+                            apply(HEATED_CHANNEL);
+                            setRevision(revision + 1);
+                        }}
+                    >
+                        Use heated channel defaults
+                    </button>
+                    <button type="button" className="theia-button secondary" disabled={busy} onClick={props.save}>
+                        Save draft
+                    </button>
+                </div>
+            </NukeSection>
+            <NukeSection title="Mesh and patches" icon="symbol-structure" className="openfoam-section">
+                <div className="openfoam-form-grid">
+                    <NukeFormRow label="Mesh source">
+                        <NukeSelect
+                            ariaLabel="Mesh source"
+                            value={mesh?.kind ?? ''}
+                            disabled={busy}
+                            options={[
+                                { value: '', label: 'Choose a mesh' },
+                                { value: 'block', label: 'Rectangular block' },
+                                { value: 'gmsh', label: 'Gmsh / CAD mesh' }
+                            ]}
+                            onChange={(kind) =>
+                                apply(
+                                    kind === 'block'
+                                        ? { mesh: { kind }, patches: BLOCK_PATCHES }
+                                        : kind === 'gmsh'
+                                          ? { mesh: { kind }, patches: [] }
+                                          : { mesh: undefined, patches: undefined }
+                                )
+                            }
+                        />
+                    </NukeFormRow>
+                    {mesh?.kind === 'block' && (
+                        <React.Fragment key={revision}>
+                            <VectorInput
+                                label="Block dimensions (m)"
+                                value={mesh.size}
+                                busy={busy}
+                                edit={(size) => apply({ mesh: { ...mesh, size } })}
+                            />
+                            <VectorInput
+                                label="Block cell counts"
+                                value={mesh.cells}
+                                busy={busy}
+                                edit={(cells) => apply({ mesh: { ...mesh, cells } })}
+                            />
+                        </React.Fragment>
+                    )}
+                    {mesh?.kind === 'gmsh' && (
+                        <NukeFormRow label="Gmsh file" hint="Use a first-order volume mesh with named physical surfaces.">
+                            <div className="openfoam-vector-input">
+                                <input
+                                    aria-label="Gmsh file"
+                                    className="theia-input"
+                                    value={mesh.file ?? ''}
+                                    disabled={busy}
+                                    onChange={(event) =>
+                                        apply({ mesh: { ...mesh, file: event.currentTarget.value || undefined }, patches: [] })
+                                    }
+                                />
+                                <button type="button" className="theia-button secondary" disabled={busy} onClick={props.browse}>
+                                    Browse
+                                </button>
+                                <button
+                                    type="button"
+                                    className="theia-button secondary"
+                                    disabled={busy || !mesh.file}
+                                    onClick={props.inspect}
+                                >
+                                    Read patches
+                                </button>
+                            </div>
+                        </NukeFormRow>
+                    )}
+                    {mesh?.kind === 'gmsh' && (
+                        <NukeFormRow label="Mesh coordinate units">
+                            <NukeSelect
+                                ariaLabel="Mesh coordinate units"
+                                value={mesh.units ?? 'm'}
+                                disabled={busy}
+                                options={[
+                                    { value: 'm', label: 'Metres (m)' },
+                                    { value: 'mm', label: 'Millimetres (mm)' }
+                                ]}
+                                onChange={(unit) => apply({ mesh: { ...mesh, units: unit === 'mm' ? 'mm' : 'm' } })}
+                            />
+                        </NukeFormRow>
+                    )}
+                </div>
+                {patches.map((patch, index) => (
+                    <div className="openfoam-form-grid openfoam-patch-row" key={index}>
+                        <NukeFormRow
+                            label={mesh?.kind === 'block' ? ['X minimum patch', 'X maximum patch', 'Side patch'][index] : 'Patch name'}
+                        >
+                            <input
+                                aria-label={'Patch name ' + (index + 1)}
+                                className="theia-input"
+                                value={patch.name}
+                                disabled={busy || mesh?.kind === 'gmsh'}
+                                onChange={(event) => updatePatch(index, { name: event.currentTarget.value })}
+                            />
+                        </NukeFormRow>
+                        <NukeFormRow label="Role">
+                            <NukeSelect
+                                ariaLabel={'Patch role ' + patch.name}
+                                value={patch.role}
+                                options={ROLES}
+                                disabled={busy}
+                                onChange={(role) => updatePatch(index, { role: role as PatchRole })}
+                            />
+                        </NukeFormRow>
+                    </div>
+                ))}
+            </NukeSection>
+            <NukeSection title="Fluid, initial values, and time" icon="settings-gear" className="openfoam-section">
+                <div className="openfoam-form-grid" key={revision}>
+                    {number('Kinematic viscosity (m²/s)', 'viscosity')}
+                    <VectorInput
+                        label="Initial velocity (m/s)"
+                        value={state.initialVelocity}
+                        busy={busy}
+                        edit={(initialVelocity) => apply({ initialVelocity })}
+                    />
+                    {number(heated ? 'Initial pressure (Pa)' : 'Initial kinematic pressure (m²/s²)', 'initialPressure')}
+                    <VectorInput
+                        label="Inlet velocity (m/s)"
+                        value={state.inletVelocity}
+                        busy={busy}
+                        edit={(inletVelocity) => apply({ inletVelocity })}
+                    />
+                    {number(heated ? 'Outlet pressure (Pa)' : 'Outlet kinematic pressure (m²/s²)', 'outletPressure')}
+                    {number('End time (s)', 'endTime')}
+                    {number('Time step (s)', 'deltaT')}
+                    {number('Write interval (s)', 'writeInterval')}
+                </div>
+            </NukeSection>
+            {heated && <HeatedFlowEditor {...props} />}
+            <NukeSection title="Build and check mesh" icon="tools" className="openfoam-section">
+                {tools && (
+                    <p className="openfoam-hint">
+                        {requiredTools
+                            .filter((tool): tool is string => tool !== undefined)
+                            .map((tool) => tool + ' ' + (tools[tool] ? 'available' : 'missing'))
+                            .join(' · ')}
+                    </p>
+                )}
+                {build?.success && (
+                    <p role="status">
+                        Mesh checked{build.cells ? ` · ${build.cells} cells` : ''}
+                        {build.patches ? ` · ${build.patches.length} patches` : ''}
+                    </p>
+                )}
+                {build?.previewWarning && <p className="openfoam-hint">{build.previewWarning}</p>}
+                <div className="openfoam-form-footer">
+                    <button type="button" className="theia-button secondary" disabled={busy} onClick={props.check}>
+                        Check custom tools
+                    </button>
+                    <button type="button" className="theia-button secondary" disabled={busy} onClick={props.chooseEnvironment}>
+                        Project runtime
+                    </button>
+                    {build?.log && (
+                        <button type="button" className="theia-button secondary" onClick={() => open(build.log!)}>
+                            Open mesh check log
+                        </button>
+                    )}
+                    {build?.meshArtifact && (
+                        <button type="button" className="theia-button secondary" onClick={() => open(build.meshArtifact!)}>
+                            Open mesh in viewer
+                        </button>
+                    )}
+                    <button type="button" className="theia-button primary" disabled={busy || issues.length > 0} onClick={props.buildCase}>
+                        Build case
+                    </button>
+                </div>
+            </NukeSection>
+        </div>
+    );
+}
+
+const THERMAL_INPUTS: [keyof ThermalFlowInputs, string][] = [
+    ['density', 'Density (kg/m³)'],
+    ['heatCapacity', 'Heat capacity (J/kg·K)'],
+    ['conductivity', 'Conductivity (W/m·K)'],
+    ['initialTemperature', 'Initial temperature (K)'],
+    ['inletTemperature', 'Inlet temperature (K)'],
+    ['inletK', 'Inlet turbulent kinetic energy (m²/s²)'],
+    ['inletOmega', 'Inlet specific dissipation rate (1/s)'],
+    ['powerDensity', 'Uniform heating (W/m³)']
+];
+
+function HeatedFlowEditor({ state, apply, busy, browseHeating, pickHeatingPython, previewHeating }: CaseProps): React.ReactElement {
+    const [statepoint, setStatepoint] = React.useState(state.heating?.statepoint ?? '');
+    const [tally, setTally] = React.useState(state.heating?.tallyId?.toString() ?? '');
+    const [source, setSource] = React.useState(state.heating?.sourceRate?.toString() ?? '');
+    const [score, setScore] = React.useState<'heating' | 'heating-local'>(state.heating?.score ?? 'heating');
+    const [python, setPython] = React.useState('');
+    const [pending, setPending] = React.useState(false);
+    const [preview, setPreview] = React.useState<{ key: string; result: OpenFOAMCaseOperationResult }>();
+    const block = state.mesh?.kind === 'block' ? state.mesh : undefined;
+    const key = JSON.stringify([block?.size, block?.cells, statepoint, tally, source, score, python]);
+    const selection = preview?.key === key ? preview.result : undefined;
+    const limits = selection?.heatMapping;
+    const disabled = pending || busy;
+    const previewMap = async () => {
+        setPending(true);
+        try {
+            setPreview({
+                key,
+                result: await previewHeating({
+                    statepoint: statepoint.trim(),
+                    tallyId: Number(tally),
+                    sourceRate: Number(source),
+                    score,
+                    size: block?.size,
+                    cells: block?.cells,
+                    pythonCommand: python || undefined
+                })
+            });
+        } catch (error) {
+            setPreview({
+                key,
+                result: { success: false, findings: [{ severity: 'error', code: 'openfoam.heat-preview', message: String(error) }] }
+            });
+        } finally {
+            setPending(false);
+        }
+    };
+    return (
+        <>
+            <NukeSection title="Thermal properties and heat source" icon="flame" className="openfoam-section">
+                <p className="openfoam-hint">The solver uses constant fluid properties, adiabatic walls and k–ω SST turbulence.</p>
+                <div className="openfoam-form-grid">
+                    {THERMAL_INPUTS.filter(([name]) => !state.heating || name !== 'powerDensity').map(([name, label]) => (
+                        <NukeFormRow key={name} label={label}>
+                            <input
+                                aria-label={label}
+                                className="theia-input"
+                                type="number"
+                                step="any"
+                                value={state.thermal?.[name] ?? ''}
+                                disabled={busy}
+                                onChange={(event) =>
+                                    apply({
+                                        thermal: {
+                                            ...state.thermal,
+                                            [name]: Number.isFinite(event.currentTarget.valueAsNumber)
+                                                ? event.currentTarget.valueAsNumber
+                                                : undefined
+                                        }
+                                    })
+                                }
+                            />
+                        </NukeFormRow>
+                    ))}
+                </div>
+                {state.heating && (
+                    <div className="openfoam-form-footer">
+                        <p role="status">
+                            Using OpenMC tally {state.heating.tallyId} ({state.heating.score}),{' '}
+                            {state.heating.watts.reduce((sum, value) => sum + value, 0).toPrecision(6)} W.
+                        </p>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={busy}
+                            onClick={() => apply({ heating: undefined })}
+                        >
+                            Use uniform heating
+                        </button>
+                    </div>
+                )}
+            </NukeSection>
+            {block && (
+                <NukeSection title="OpenMC heating" icon="flame" className="openfoam-section">
+                    <p className="openfoam-hint">
+                        Use a regular mesh tally from a fixed-source statepoint. Its bounds must match the CFD block.
+                    </p>
+                    <div className="openfoam-form-grid">
+                        <NukeFormRow label="Statepoint path">
+                            <div className="openfoam-vector-input">
+                                <input
+                                    aria-label="Heating statepoint path"
+                                    className="theia-input"
+                                    value={statepoint}
+                                    disabled={disabled}
+                                    onChange={(event) => setStatepoint(event.currentTarget.value)}
+                                />
+                                <button
+                                    type="button"
+                                    className="theia-button secondary"
+                                    disabled={disabled}
+                                    onClick={() => void browseHeating().then((file) => file && setStatepoint(file))}
+                                >
+                                    Browse statepoint
+                                </button>
+                            </div>
+                        </NukeFormRow>
+                        <NukeFormRow label="Tally ID">
+                            <input
+                                aria-label="Heating tally ID"
+                                className="theia-input"
+                                type="number"
+                                min="1"
+                                value={tally}
+                                disabled={disabled}
+                                onChange={(event) => setTally(event.currentTarget.value)}
+                            />
+                        </NukeFormRow>
+                        <NukeFormRow label="Score">
+                            <NukeSelect
+                                ariaLabel="Heating score"
+                                value={score}
+                                disabled={disabled}
+                                options={[
+                                    { value: 'heating', label: 'heating' },
+                                    { value: 'heating-local', label: 'heating-local' }
+                                ]}
+                                onChange={(value) => setScore(value === 'heating-local' ? value : 'heating')}
+                            />
+                        </NukeFormRow>
+                        <NukeFormRow label="Source rate (particles/s)">
+                            <input
+                                aria-label="Source rate (particles/s)"
+                                className="theia-input"
+                                type="number"
+                                step="any"
+                                value={source}
+                                disabled={disabled}
+                                onChange={(event) => setSource(event.currentTarget.value)}
+                            />
+                        </NukeFormRow>
+                    </div>
+                    {selection?.findings.map((finding) => (
+                        <p key={finding.code} role="alert">
+                            {finding.message}
+                        </p>
+                    ))}
+                    {limits && (
+                        <p role="status">
+                            {limits.sourceWatts.toPrecision(6)} W from OpenMC · {limits.mappedWatts.toPrecision(6)} W mapped ·{' '}
+                            {limits.cells} CFD cells · {limits.coverage * 100}% coverage
+                            {selection?.heating?.maxRelativeError != null &&
+                                ` · Largest reported bin uncertainty ${(selection.heating.maxRelativeError * 100).toPrecision(3)}%`}
+                        </p>
+                    )}
+                    <div className="openfoam-form-footer">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={disabled}
+                            onClick={() => void pickHeatingPython(python).then((value) => value !== undefined && setPython(value))}
+                        >
+                            {python ? 'Change OpenMC Python environment' : 'Choose OpenMC Python environment'}
+                        </button>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={
+                                disabled ||
+                                !statepoint.trim() ||
+                                !block.size ||
+                                !block.cells ||
+                                !Number.isInteger(Number(tally)) ||
+                                Number(tally) < 1 ||
+                                !(Number(source) > 0)
+                            }
+                            onClick={() => void previewMap()}
+                        >
+                            {pending ? 'Mapping heating…' : 'Preview heating transfer'}
+                        </button>
+                        {selection?.success && selection.heating && (
+                            <button
+                                type="button"
+                                className="theia-button primary"
+                                disabled={disabled}
+                                onClick={() => apply({ heating: selection.heating })}
+                            >
+                                Use heating map
+                            </button>
+                        )}
+                    </div>
+                </NukeSection>
+            )}
+        </>
+    );
+}

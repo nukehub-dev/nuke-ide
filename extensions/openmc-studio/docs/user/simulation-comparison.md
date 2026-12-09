@@ -49,6 +49,12 @@ In FESTIM, choose **Preview** to map the tally means onto uniform-per-volume `Pa
 
 The import uses the per-volume tally mean. Spatially resolved mesh fields are not part of this handoff. A checkpoint temperature is planned only when its mesh id matches the FESTIM case mesh. Writes land next to the saved `.nuke-festim` project; save the FESTIM case before applying.
 
+## Send a Statepoint to OpenFOAM Studio
+
+When OpenFOAM Studio is installed, each loaded statepoint card also shows **Send to OpenFOAM Studio**. The completed Simulation tab shows the same action in an **OpenFOAM Studio Handoff** card, with the run's latest statepoint and model directory already filled in. Without a completed statepoint, the action stays disabled with an inline reason.
+
+Open or build an OpenFOAM project first, then use the action; it opens OpenFOAM Studio's **Materials & Nuclear Data → From OpenMC…** dialog against the active project. OpenFOAM Studio owns the mapping: use **Auto-detect domains** to read cells, materials, and universes from the model XML, adjust the zone rows and group structure, then **Preview** and **Apply**. Apply writes a patched `.nuke-openfoam` copy; it never overwrites the original project and never starts a solver run.
+
 Builds without FESTIM Studio hide the action instead of showing a dead row. See [OpenMC Handoff](../../../festim-studio/docs/user/openmc-handoff.md) for the full preview/apply flow and limitations.
 
 ## Compare with NukeAI

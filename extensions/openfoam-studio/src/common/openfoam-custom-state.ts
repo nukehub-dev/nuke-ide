@@ -1,0 +1,270 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import type { OpenFOAMArtifacts, OpenFOAMCaseMetadata, OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
+
+export type Vector3 = [number | null, number | null, number | null];
+export type PatchRole = 'inlet' | 'outlet' | 'wall' | 'symmetry';
+export interface CustomPatch {
+    name: string;
+    role: PatchRole;
+}
+
+export type CustomMesh = { kind: 'block'; size?: Vector3; cells?: Vector3 } | { kind: 'gmsh'; file?: string; units?: 'm' | 'mm' };
+
+export interface OpenFOAMRuntimeProfile {
+    pythonPath?: string;
+    bashrc?: string;
+}
+
+export type CustomSolver = 'icoFoam' | 'buoyantPimpleFoam';
+
+export interface ThermalFlowInputs {
+    density?: number;
+    heatCapacity?: number;
+    conductivity?: number;
+    initialTemperature?: number;
+    inletTemperature?: number;
+    inletK?: number;
+    inletOmega?: number;
+    powerDensity?: number;
+}
+
+export interface OpenMCHeatingMap {
+    statepoint: string;
+    tallyId: number;
+    score: 'heating' | 'heating-local';
+    sourceRate: number;
+    dimensions: [number, number, number];
+    lower: [number, number, number];
+    upper: [number, number, number];
+    watts: number[];
+    maxRelativeError?: number | null;
+}
+
+export interface OpenFOAMRestartPoint {
+    runId: string;
+    timeId: string;
+    endTime: number;
+}
+
+export interface OpenFOAMCustomCase {
+    kind: 'custom';
+    metadata: OpenFOAMCaseMetadata;
+    solver?: CustomSolver;
+    thermal?: ThermalFlowInputs;
+    heating?: OpenMCHeatingMap;
+    mesh?: CustomMesh;
+    patches?: CustomPatch[];
+    viscosity?: number;
+    initialVelocity?: Vector3;
+    initialPressure?: number;
+    inletVelocity?: Vector3;
+    outletPressure?: number;
+    endTime?: number;
+    deltaT?: number;
+    writeInterval?: number;
+    artifacts: OpenFOAMArtifacts;
+}
+
+export interface OpenFOAMExternalCase {
+    kind: 'external';
+    metadata: OpenFOAMCaseMetadata;
+    source: string;
+    artifacts: OpenFOAMArtifacts;
+}
+
+export type OpenFOAMCustomState = OpenFOAMCustomCase | OpenFOAMExternalCase;
+export type OpenFOAMProjectState = OpenFOAMCaseState | OpenFOAMCustomState;
+
+export function isCustomProject(state: OpenFOAMProjectState): state is OpenFOAMCustomState {
+    return 'kind' in state && (state.kind === 'custom' || state.kind === 'external');
+}
+
+export function newCustomCase(name: string): OpenFOAMCustomCase {
+    const now = new Date().toISOString();
+    return { kind: 'custom', metadata: { name, description: '', created: now, modified: now }, artifacts: {} };
+}
+
+type Finding = Pick<OpenFOAMFinding, 'severity' | 'code' | 'message'>;
+const finding = (message: string): Finding => ({ severity: 'error', code: 'openfoam.custom-case-input', message });
+const vector = (value: unknown, complete: boolean): value is Vector3 =>
+    Array.isArray(value) && value.length === 3 && value.every((n) => Number.isFinite(n) || (!complete && n === null));
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+
+function validHeating(map: OpenMCHeatingMap): boolean {
+    return (
+        !!map &&
+        nonempty(map.statepoint) &&
+        positive(map.sourceRate) &&
+        Number.isInteger(map.tallyId) &&
+        map.tallyId > 0 &&
+        ['heating', 'heating-local'].includes(map.score) &&
+        vector(map.lower, true) &&
+        vector(map.upper, true) &&
+        vector(map.dimensions, true) &&
+        map.dimensions.every((n) => positive(n) && Number.isInteger(n)) &&
+        Array.isArray(map.watts) &&
+        map.watts.length <= 200_000 &&
+        map.watts.length === map.dimensions.reduce((product, n) => product * n!, 1) &&
+        map.watts.every((n) => Number.isFinite(n) && n >= 0)
+    );
+}
+
+export function customProjectFindings(state: OpenFOAMCustomState, build = false): Finding[] {
+    const findings: Finding[] = [];
+    if (
+        !nonempty(state.metadata?.name) ||
+        !nonempty(state.metadata.created) ||
+        !nonempty(state.metadata.modified) ||
+        (state.metadata.description !== undefined && typeof state.metadata.description !== 'string') ||
+        !state.artifacts ||
+        typeof state.artifacts !== 'object' ||
+        Array.isArray(state.artifacts)
+    ) {
+        findings.push(finding('Enter a project name and save a valid case document.'));
+    }
+    if (state.kind === 'external') {
+        if (!nonempty(state.source)) {
+            findings.push(finding('Choose an OpenFOAM case folder or .foam file.'));
+        }
+        return findings;
+    }
+    if ((build || state.solver !== undefined) && state.solver !== 'icoFoam' && state.solver !== 'buoyantPimpleFoam') {
+        findings.push(finding('Choose a supported flow solver.'));
+    }
+    const mesh = state.mesh;
+    if (mesh?.kind === 'block') {
+        if (
+            (build || mesh.size !== undefined) &&
+            (!vector(mesh.size, build) || !mesh.size.every((n) => positive(n) || (!build && n === null)))
+        ) {
+            findings.push(finding('Enter three positive block dimensions in metres.'));
+        }
+        if (
+            (build || mesh.cells !== undefined) &&
+            (!vector(mesh.cells, build) ||
+                !mesh.cells.every((n) => (positive(n) && Number.isInteger(n)) || (!build && n === null)) ||
+                (mesh.cells[0] ?? 1) * (mesh.cells[1] ?? 1) * (mesh.cells[2] ?? 1) > 2_000_000)
+        ) {
+            findings.push(finding('Enter three positive cell counts with at most two million cells in total.'));
+        }
+    } else if (mesh?.kind === 'gmsh') {
+        if (mesh.units !== undefined && mesh.units !== 'm' && mesh.units !== 'mm') {
+            findings.push(finding('Choose metres or millimetres for the Gmsh coordinates.'));
+        }
+        if ((build || mesh.file !== undefined) && (!nonempty(mesh.file) || !mesh.file.toLowerCase().endsWith('.msh'))) {
+            findings.push(finding('Choose a Gmsh .msh file.'));
+        }
+    } else if (build || mesh !== undefined) {
+        findings.push(finding('Choose a mesh source.'));
+    }
+    const patches = state.patches;
+    if (
+        (build || patches !== undefined) &&
+        (!Array.isArray(patches) ||
+            patches.some(
+                (patch) =>
+                    !patch ||
+                    typeof patch.name !== 'string' ||
+                    !/^[A-Za-z][A-Za-z0-9_]*$/.test(patch.name) ||
+                    !['inlet', 'outlet', 'wall', 'symmetry'].includes(patch.role)
+            ) ||
+            new Set(patches?.map((patch) => patch.name)).size !== patches?.length ||
+            (build &&
+                (!patches.some((patch) => patch.role === 'inlet') ||
+                    !patches.some((patch) => patch.role === 'outlet') ||
+                    (mesh?.kind === 'block' && patches.length !== 3))))
+    ) {
+        findings.push(finding('Assign unique patch names with an inlet and an outlet. A block has three patch groups.'));
+    }
+    for (const [label, value] of Object.entries({
+        Viscosity: state.viscosity,
+        'End time': state.endTime,
+        'Time step': state.deltaT,
+        'Write interval': state.writeInterval
+    })) {
+        if ((build || value !== undefined) && !positive(value)) {
+            findings.push(finding(`${label} must be positive.`));
+        }
+    }
+    if (
+        build &&
+        positive(state.endTime) &&
+        ((positive(state.deltaT) && state.deltaT > state.endTime) || (positive(state.writeInterval) && state.writeInterval > state.endTime))
+    ) {
+        findings.push(finding('The time step and write interval must fit within the run duration.'));
+    }
+    for (const [label, value] of Object.entries({ 'Initial velocity': state.initialVelocity, 'Inlet velocity': state.inletVelocity })) {
+        if ((build || value !== undefined) && !vector(value, build)) {
+            findings.push(finding(`${label} requires three finite components.`));
+        }
+    }
+    for (const [label, value] of Object.entries({ 'Initial pressure': state.initialPressure, 'Outlet pressure': state.outletPressure })) {
+        if ((build || value !== undefined) && !Number.isFinite(value)) {
+            findings.push(finding(`${label} must be finite.`));
+        }
+    }
+    if (state.solver === 'buoyantPimpleFoam') {
+        const spec = state.thermal;
+        for (const [label, value] of Object.entries({
+            Density: spec?.density,
+            'Heat capacity': spec?.heatCapacity,
+            Conductivity: spec?.conductivity,
+            'Initial temperature': spec?.initialTemperature,
+            'Inlet temperature': spec?.inletTemperature,
+            'Turbulent kinetic energy': spec?.inletK,
+            'Specific dissipation rate': spec?.inletOmega,
+            'Initial absolute pressure': state.initialPressure,
+            'Outlet absolute pressure': state.outletPressure
+        })) {
+            if ((build || value !== undefined) && !positive(value)) {
+                findings.push(finding(`${label} must be positive.`));
+            }
+        }
+        if (spec?.powerDensity !== undefined && (!Number.isFinite(spec.powerDensity) || spec.powerDensity < 0)) {
+            findings.push(finding('Volumetric heating must be nonnegative.'));
+        }
+    }
+    if (state.heating !== undefined) {
+        if (!validHeating(state.heating) || state.solver !== 'buoyantPimpleFoam') {
+            findings.push(finding('Preview and apply a valid OpenMC heating map for the heated solver.'));
+        } else if (
+            build &&
+            (mesh?.kind !== 'block' ||
+                !mesh.size ||
+                state.heating.lower.some((n) => Math.abs(n) > 1e-9) ||
+                state.heating.upper.some((n, index) => Math.abs(n - (mesh.size?.[index] ?? 0)) > 1e-9 + Math.abs(n) * 1e-8))
+        ) {
+            findings.push(
+                finding('The OpenMC heating mesh must match the rectangular block bounds. Preview a new map or use uniform heating.')
+            );
+        }
+    }
+    return findings;
+}

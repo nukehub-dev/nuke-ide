@@ -42,6 +42,7 @@ import type {
     FfnEnvironmentStatus,
     FfnResidual,
     FfnTemplateDescriptor,
+    FfnTemplateParameter,
     RunFfnCaseResult
 } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMFinding, OpenFOAMNuclearDataState, OpenFOAMNuclearDataZone } from '../../common/openfoam-state-schema';
@@ -310,6 +311,8 @@ export interface BuildCaseGateInput {
     environment?: FfnEnvironmentStatus;
     workspaceDirectory?: string;
     busy: boolean;
+    /** Whether a run, summary, or sweep is already running. */
+    otherActionBusy?: boolean;
 }
 
 /**
@@ -321,6 +324,9 @@ export interface BuildCaseGateInput {
 export function buildCaseGate(input: BuildCaseGateInput): OpenFOAMActionGate {
     if (input.busy) {
         return { enabled: false, reason: 'A case build is already running.' };
+    }
+    if (input.otherActionBusy === true) {
+        return { enabled: false, reason: 'Wait for the running case action to finish before building.' };
     }
     const workspace = input.workspaceDirectory?.trim();
     if (workspace === undefined || workspace.length === 0) {
@@ -341,10 +347,6 @@ export function buildCaseGate(input: BuildCaseGateInput): OpenFOAMActionGate {
     if (!isOpenFOAMFormValid(input.form)) {
         return { enabled: false, reason: 'Fix the parameter findings before building a case.' };
     }
-    const processes = parseNumber(input.form.processes);
-    if (processes !== undefined && processes > 1 && input.environment.mpiAvailable !== true) {
-        return { enabled: false, reason: 'MPI is not available; set MPI processes to 1 or install an MPI runtime.' };
-    }
     return { enabled: true };
 }
 
@@ -353,13 +355,19 @@ export interface RunCaseGateInput {
     /** Project file written by a successful build. */
     projectFile?: string;
     environment?: FfnEnvironmentStatus;
+    processes?: number;
     busy: boolean;
+    /** Whether a build, summary, or sweep is already running. */
+    otherActionBusy?: boolean;
 }
 
 /** Gate the solver run on a built project and a ready toolchain. */
 export function runCaseGate(input: RunCaseGateInput): OpenFOAMActionGate {
     if (input.busy) {
         return { enabled: false, reason: 'A case run is already in progress.' };
+    }
+    if (input.otherActionBusy === true) {
+        return { enabled: false, reason: 'Wait for the running case action to finish before starting a run.' };
     }
     if (input.projectFile === undefined || input.projectFile.trim().length === 0) {
         return { enabled: false, reason: 'Build the guided case first; the run needs a project file.' };
@@ -370,6 +378,16 @@ export function runCaseGate(input: RunCaseGateInput): OpenFOAMActionGate {
     if (!input.environment.ready) {
         return { enabled: false, reason: 'The foamForNuclear toolchain is not ready. Resolve the environment findings first.' };
     }
+    return mpiRunGate(input.environment, input.processes);
+}
+
+function mpiRunGate(environment: FfnEnvironmentStatus, processes = 1): OpenFOAMActionGate {
+    if (processes > 1 && !environment.mpiAvailable) {
+        return { enabled: false, reason: 'MPI is not available. Set MPI processes to 1 or install an MPI runtime.' };
+    }
+    if (processes > 1 && environment.decomposeParAvailable === false) {
+        return { enabled: false, reason: 'OpenFOAM decomposePar is missing. Set MPI processes to 1 or build decomposePar.' };
+    }
     return { enabled: true };
 }
 
@@ -378,18 +396,18 @@ export interface RunSweepGateInput {
     /** Whether the dashboard holds a planned sweep. */
     hasPlan: boolean;
     environment?: FfnEnvironmentStatus;
+    processes?: number;
     /** Whether a sweep is already running. */
     busy: boolean;
-    /** Workspace root; a sweep builds inside it like the single-case build. */
-    workspaceDirectory?: string;
+    projectFile?: string;
     /** Whether a build, run, or summary is already running. */
     otherActionBusy?: boolean;
 }
 
 /**
- * Gate the session sweep.
+ * Gate a saved sweep.
  *
- * A sweep builds and runs every variant, so it needs a plan, a workspace, and
+ * A sweep builds and runs every variant, so it needs a saved project and
  * the full ready toolchain; it also stays serial with the single-case actions.
  */
 export function runSweepGate(input: RunSweepGateInput): OpenFOAMActionGate {
@@ -399,9 +417,8 @@ export function runSweepGate(input: RunSweepGateInput): OpenFOAMActionGate {
     if (!input.hasPlan) {
         return { enabled: false, reason: 'Plan a sweep before running it.' };
     }
-    const workspace = input.workspaceDirectory?.trim();
-    if (workspace === undefined || workspace.length === 0) {
-        return { enabled: false, reason: 'Open a workspace folder before running a sweep.' };
+    if (!input.projectFile?.trim()) {
+        return { enabled: false, reason: 'Save the project before running a sweep.' };
     }
     if (input.otherActionBusy === true) {
         return { enabled: false, reason: 'Wait for the running case action to finish before starting a sweep.' };
@@ -412,7 +429,7 @@ export function runSweepGate(input: RunSweepGateInput): OpenFOAMActionGate {
     if (!input.environment.ready) {
         return { enabled: false, reason: 'The foamForNuclear toolchain is not ready. Resolve the environment findings first.' };
     }
-    return { enabled: true };
+    return mpiRunGate(input.environment, input.processes);
 }
 
 /** Inputs that gate a results summary. */
@@ -420,12 +437,17 @@ export interface SummarizeGateInput {
     /** Case directory written by a successful build. */
     caseDirectory?: string;
     busy: boolean;
+    /** Whether a build, run, or sweep is already running. */
+    otherActionBusy?: boolean;
 }
 
 /** Gate the results summary on an existing case directory. */
 export function summarizeGate(input: SummarizeGateInput): OpenFOAMActionGate {
     if (input.busy) {
         return { enabled: false, reason: 'A results summary is already running.' };
+    }
+    if (input.otherActionBusy === true) {
+        return { enabled: false, reason: 'Wait for the running case action to finish before summarizing results.' };
     }
     if (input.caseDirectory === undefined || input.caseDirectory.trim().length === 0) {
         return { enabled: false, reason: 'Build the guided case first; the summary reads the case directory.' };
@@ -496,7 +518,10 @@ export function formatMpiAvailability(status: FfnEnvironmentStatus | undefined):
     if (status === undefined) {
         return 'Not checked';
     }
-    return status.mpiAvailable ? 'Available on PATH' : 'Not found; serial runs only';
+    if (!status.mpiAvailable) {
+        return 'mpirun missing · serial runs only';
+    }
+    return status.decomposeParAvailable === false ? 'decomposePar missing · serial runs only' : 'Available on PATH';
 }
 
 /** Join the missing dependency labels. */
@@ -576,6 +601,11 @@ export function formatPower(value: number | undefined): string {
     return value === undefined || !Number.isFinite(value) ? '—' : value.toPrecision(6);
 }
 
+/** Format the percentage reported by the OFFBEAT fission gas release model. */
+export function formatFissionGasRelease(value: number | undefined): string {
+    return value === undefined || !Number.isFinite(value) ? '—' : `${value.toPrecision(4)}%`;
+}
+
 /** One formatted residual row. */
 export interface ResidualRow {
     label: string;
@@ -624,14 +654,22 @@ export interface OpenFOAMTemplateCard {
     solver: string;
     /** Upstream reference label when present. */
     reference?: string;
+    /** One-line parameter summary when the catalog provides one. */
+    parameterSummary?: string;
+    /** Fixed parameter surface accepted by the builder. */
+    parameters?: FfnTemplateParameter[];
+    /** Why a reference-only template is not buildable. */
+    limitations?: string;
     /** Whether the bridge can build the template. */
     buildable: boolean;
 }
 
-/** Template cards split into the buildable guided case and read-only references. */
+/** Template cards split into buildable cards and read-only references. */
 export interface OpenFOAMTemplateCards {
     /** Buildable guided template; absent when the catalog does not offer it. */
     guided?: OpenFOAMTemplateCard;
+    /** Every buildable template in catalog order. */
+    buildable: OpenFOAMTemplateCard[];
     /** Non-buildable reactor and fuel references, in catalog order. */
     references: OpenFOAMTemplateCard[];
 }
@@ -659,22 +697,26 @@ function templateCard(template: FfnTemplateDescriptor): OpenFOAMTemplateCard {
         description: template.description,
         solver: template.solver,
         ...(template.reference === undefined ? {} : { reference: template.reference }),
+        ...(template.parameterSummary === undefined ? {} : { parameterSummary: template.parameterSummary }),
+        ...(template.parameters === undefined ? {} : { parameters: template.parameters }),
+        ...(template.limitations === undefined ? {} : { limitations: template.limitations }),
         buildable: template.buildable
     };
 }
 
 /**
- * Split the tutorial catalog into the buildable guided template and the
- * read-only reactor and fuel references.
+ * Split the tutorial catalog into buildable templates and read-only references.
  *
- * Only the guided template is buildable through the dashboard; every
- * non-buildable catalog entry becomes a reference card with no build action.
+ * Any catalog entry marked buildable is offered in the gallery; non-buildable
+ * entries become reference cards with no build action.
  */
 export function partitionTemplates(templates: readonly FfnTemplateDescriptor[] | undefined): OpenFOAMTemplateCards {
     const cards = (templates ?? []).map(templateCard);
-    const guided = cards.find((card) => card.id === OPENFOAM_GUIDED_TEMPLATE_ID && card.buildable);
+    const buildable = cards.filter((card) => card.buildable);
+    const guided = buildable.find((card) => card.id === OPENFOAM_GUIDED_TEMPLATE_ID);
     return {
         ...(guided === undefined ? {} : { guided }),
+        buildable,
         references: cards.filter((card) => !card.buildable)
     };
 }

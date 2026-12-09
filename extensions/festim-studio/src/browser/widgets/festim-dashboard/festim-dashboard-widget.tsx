@@ -38,6 +38,7 @@
  * @module festim-studio/browser/widgets/festim-dashboard
  */
 
+import type { CfdHandoffPrefill } from './tabs/cfd-handoff-dialog';
 import * as React from '@theia/core/shared/react';
 import * as path from 'path';
 import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
@@ -226,6 +227,8 @@ export class FestimDashboardWidget extends ReactWidget {
     private openMcHandoffDialog?: OpenMcHandoffCommandArgs;
     /** Whether the same-mesh CFD field handoff dialog is open. */
     private cfdHandoffOpen = false;
+    private cfdHandoffPrefill?: CfdHandoffPrefill;
+    private cfdDialogRevision = 0;
     /** Whether the quick-start guide was dismissed for this session. */
     private quickStartDismissed = false;
     /** Inline project-name editing state. */
@@ -507,8 +510,10 @@ export class FestimDashboardWidget extends ReactWidget {
     }
 
     /** Open the same-mesh CFD field handoff dialog on the Mesh tab. */
-    public openCfdHandoffDialog(): void {
+    public openCfdHandoffDialog(prefill?: CfdHandoffPrefill): void {
         this.cfdHandoffOpen = true;
+        this.cfdHandoffPrefill = prefill;
+        this.cfdDialogRevision++;
         this.activateTab('mesh');
         this.update();
         window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
@@ -517,6 +522,7 @@ export class FestimDashboardWidget extends ReactWidget {
     /** Close the CFD handoff dialog without writing anything. */
     public closeCfdHandoffDialog(): void {
         this.cfdHandoffOpen = false;
+        this.cfdHandoffPrefill = undefined;
         this.update();
     }
 
@@ -669,6 +675,7 @@ export class FestimDashboardWidget extends ReactWidget {
             return;
         }
         this.cfdHandoffOpen = false;
+        this.cfdHandoffPrefill = undefined;
         this.activateTab('mesh');
         if (result.state !== undefined) {
             const previousState = this.stateManager.getState();
@@ -1683,7 +1690,9 @@ export class FestimDashboardWidget extends ReactWidget {
                 )}
                 {this.cfdHandoffOpen && (
                     <CfdHandoffDialog
+                        key={this.cfdDialogRevision}
                         state={state}
+                        prefill={this.cfdHandoffPrefill}
                         workingDirectory={this.handoffWorkingDirectory()}
                         projectPath={this.stateManager.projectPath}
                         onCancel={() => this.closeCfdHandoffDialog()}

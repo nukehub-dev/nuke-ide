@@ -132,7 +132,7 @@ Keep each item id stable. Pins use the command id and item id together so differ
 
 ## Icons
 
-Nuke Tools uses 16 px section icons. OpenMC and FESTIM use their official monochrome marks with reduced opacity in the sidebar. NukeAI uses the same flat Torus icon as its agent controls.
+Nuke Tools uses 16 px section icons. OpenMC, FESTIM, and OpenFOAM use their official monochrome marks with reduced opacity in the sidebar. NukeAI uses the same flat Torus icon as its agent controls.
 
 Use Theia `codicon` names without the `codicon-` prefix. The sidebar widget expands them with the `codicon()` helper. Examples: `tools`, `play-circle`, `package`, `server-environment`, `graph`, `dashboard`.
 

@@ -34,7 +34,7 @@ import { parseSkillFile, validateSkillDescription } from '@theia/ai-core/lib/com
 import { NUKE_CAPABILITY_CATALOG } from '../../common/nuke-capability-catalog';
 import { NukeAISkillServiceImpl, resolveNukeAISkillRoots } from './nuke-skill-service';
 
-const SKILL_NAMES = ['nuke-cad', 'openmc-studio', 'nuke-visualizer', 'nuke-workflow', 'nuke-diagnostics', 'festim'];
+const SKILL_NAMES = ['nuke-cad', 'openmc-studio', 'nuke-visualizer', 'nuke-workflow', 'nuke-diagnostics', 'festim', 'openfoam-studio'];
 
 const ALLOWED_CAPABILITY_IDS = new Set(NUKE_CAPABILITY_CATALOG.map((entry) => entry.id));
 
@@ -104,7 +104,7 @@ describe('NukeAISkillServiceImpl', () => {
         }
     });
 
-    it('returns the packaged root with the six skill directories', async () => {
+    it('returns the packaged root with every skill directory', async () => {
         const service = new NukeAISkillServiceImpl(createLogger());
 
         const roots = await service.getSkillRoots();

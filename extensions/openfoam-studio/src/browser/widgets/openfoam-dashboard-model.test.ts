@@ -280,14 +280,14 @@ describe('gates', () => {
         expect(buildCaseGate({ form, environment: partial, workspaceDirectory: '/work/nuke', busy: false }).enabled).toBe(true);
     });
 
-    it('blocks a parallel build without MPI', () => {
+    it('requires MPI at parallel run time', () => {
         form.processes = '4';
         const noMpi = readyEnvironment({ mpiAvailable: false });
         const gate = buildCaseGate({ form, environment: noMpi, workspaceDirectory: '/work/nuke', busy: false });
-        expect(gate.enabled).toBe(false);
-        expect(gate.reason).toContain('MPI');
-        form.processes = '1';
-        expect(buildCaseGate({ form, environment: noMpi, workspaceDirectory: '/work/nuke', busy: false }).enabled).toBe(true);
+        expect(gate.enabled).toBe(true);
+        const run = { projectFile: '/work/parallel.nuke-openfoam', environment: noMpi, busy: false };
+        expect(runCaseGate({ ...run, processes: 4 }).reason).toContain('MPI');
+        expect(runCaseGate({ ...run, processes: 1 }).enabled).toBe(true);
     });
 
     it('blocks building on invalid parameters or a busy request', () => {
@@ -299,6 +299,15 @@ describe('gates', () => {
         expect(buildCaseGate({ form, environment: readyEnvironment(), workspaceDirectory: '/work/nuke', busy: true }).reason).toContain(
             'already running'
         );
+        expect(
+            buildCaseGate({
+                form,
+                environment: readyEnvironment(),
+                workspaceDirectory: '/work/nuke',
+                busy: false,
+                otherActionBusy: true
+            }).reason
+        ).toContain('Wait for the running case action');
     });
 
     it('gates runs on a project file and a ready toolchain', () => {
@@ -310,32 +319,48 @@ describe('gates', () => {
             enabled: true
         });
         expect(runCaseGate({ projectFile: '/work/case.nuke-openfoam', environment: readyEnvironment(), busy: true }).enabled).toBe(false);
+        expect(
+            runCaseGate({
+                projectFile: '/work/case.nuke-openfoam',
+                environment: readyEnvironment(),
+                busy: false,
+                otherActionBusy: true
+            }).reason
+        ).toContain('Wait for the running case action');
     });
 
     it('gates the summary on a case directory', () => {
         expect(summarizeGate({ busy: false }).enabled).toBe(false);
         expect(summarizeGate({ caseDirectory: '/work/cases/guided', busy: false }).enabled).toBe(true);
         expect(summarizeGate({ caseDirectory: '/work/cases/guided', busy: true }).enabled).toBe(false);
+        expect(summarizeGate({ caseDirectory: '/work/cases/guided', busy: false, otherActionBusy: true }).reason).toContain(
+            'Wait for the running case action'
+        );
     });
 
-    it('gates a session sweep on a plan, a workspace, a ready environment, and serial actions', () => {
+    it('gates a sweep on a plan, a saved project, a ready environment, and serial actions', () => {
         expect(runSweepGate({ hasPlan: false, busy: false }).reason).toContain('Plan a sweep');
-        expect(runSweepGate({ hasPlan: true, busy: false }).reason).toContain('workspace');
-        expect(runSweepGate({ hasPlan: true, busy: false, workspaceDirectory: '/work/nuke' }).reason).toContain('Check the environment');
-        const partial = readyEnvironment({ ready: false });
-        expect(runSweepGate({ hasPlan: true, workspaceDirectory: '/work/nuke', environment: partial, busy: false }).reason).toContain(
-            'not ready'
+        expect(runSweepGate({ hasPlan: true, busy: false }).reason).toContain('Save the project');
+        expect(runSweepGate({ hasPlan: true, busy: false, projectFile: '/work/nuke/case.nuke-openfoam' }).reason).toContain(
+            'Check the environment'
         );
-        expect(runSweepGate({ hasPlan: true, workspaceDirectory: '/work/nuke', environment: readyEnvironment(), busy: false })).toEqual({
+        const partial = readyEnvironment({ ready: false });
+        expect(
+            runSweepGate({ hasPlan: true, projectFile: '/work/nuke/case.nuke-openfoam', environment: partial, busy: false }).reason
+        ).toContain('not ready');
+        expect(
+            runSweepGate({ hasPlan: true, projectFile: '/work/nuke/case.nuke-openfoam', environment: readyEnvironment(), busy: false })
+        ).toEqual({
             enabled: true
         });
         expect(
-            runSweepGate({ hasPlan: true, workspaceDirectory: '/work/nuke', environment: readyEnvironment(), busy: true }).reason
+            runSweepGate({ hasPlan: true, projectFile: '/work/nuke/case.nuke-openfoam', environment: readyEnvironment(), busy: true })
+                .reason
         ).toContain('already running');
         expect(
             runSweepGate({
                 hasPlan: true,
-                workspaceDirectory: '/work/nuke',
+                projectFile: '/work/nuke/case.nuke-openfoam',
                 environment: readyEnvironment(),
                 busy: false,
                 otherActionBusy: true
@@ -564,8 +589,8 @@ describe('template cards', () => {
     });
 
     it('treats an empty or missing catalog as no cards', () => {
-        expect(partitionTemplates(undefined)).toEqual({ references: [] });
-        expect(partitionTemplates([])).toEqual({ references: [] });
+        expect(partitionTemplates(undefined)).toEqual({ buildable: [], references: [] });
+        expect(partitionTemplates([])).toEqual({ buildable: [], references: [] });
     });
 
     it('does not mark a non-buildable guided entry as the guided card', () => {

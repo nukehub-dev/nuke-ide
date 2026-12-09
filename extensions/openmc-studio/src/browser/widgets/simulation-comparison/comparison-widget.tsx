@@ -67,6 +67,12 @@ import {
     OPENMC_EXPLAIN_COMPARISON_PROMPT_ACTION
 } from '../../capabilities/openmc-prompt-actions';
 import { buildFestimHandoffArgs, FESTIM_OPENMC_HANDOFF_COMMAND_ID, isFestimHandoffAvailable } from '../../contributions/festim-handoff';
+import {
+    buildOpenFoamHandoffPayload,
+    directoryOf,
+    isOpenFoamHandoffAvailable,
+    OPENMC_SEND_TO_OPENFOAM_COMMAND_ID
+} from '../../contributions/openfoam-handoff';
 
 // Import Plotly component from nuke-visualizer
 import { PlotlyComponent } from 'nuke-visualizer/lib/browser/plotly/plotly-component';
@@ -613,6 +619,7 @@ export class SimulationComparisonWidget extends ReactWidget {
      */
     private renderStatepointCard(sp: StatepointInfoExtended, index: number): React.ReactNode {
         const festimAvailable = isFestimHandoffAvailable((commandId) => this.commands.getCommand(commandId) !== undefined);
+        const openFoamAvailable = isOpenFoamHandoffAvailable((commandId) => this.commands.getCommand(commandId) !== undefined);
         return (
             <div key={sp.localId} className={`statepoint-card ${sp.error ? 'error' : ''} ${sp.loading ? 'loading' : ''}`}>
                 <div className="card-main">
@@ -657,6 +664,21 @@ export class SimulationComparisonWidget extends ReactWidget {
                                 >
                                     <i className="codicon codicon-cloud-download"></i>
                                     <span>Send to FESTIM</span>
+                                </button>
+                            </Tooltip>
+                        )}
+                        {openFoamAvailable && (
+                            <Tooltip
+                                content="Open OpenFOAM Studio's handoff dialog with this statepoint and its model directory. OpenFOAM Studio previews the mapping before anything is written."
+                                position="top"
+                            >
+                                <button
+                                    className="action-btn openfoam"
+                                    aria-label="Send to OpenFOAM Studio"
+                                    onClick={() => void this.sendStatepointToOpenFoam(sp)}
+                                >
+                                    <i className="codicon codicon-cloud-upload"></i>
+                                    <span>Send to OpenFOAM Studio</span>
                                 </button>
                             </Tooltip>
                         )}
@@ -2231,6 +2253,32 @@ export class SimulationComparisonWidget extends ReactWidget {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.messageService.error(`Could not open the FESTIM handoff dialog: ${message}`);
+        }
+    }
+
+    /**
+     * Open OpenFOAM Studio's handoff dialog with this statepoint.
+     *
+     * The model directory defaults to the statepoint's sibling XML files and
+     * the saved project path travels with the payload. The command id is the
+     * cross-extension contract; stripped builds hide the action.
+     * @param sp - Loaded comparison statepoint.
+     */
+    private async sendStatepointToOpenFoam(sp: StatepointInfoExtended): Promise<void> {
+        const payload = buildOpenFoamHandoffPayload({
+            statepointPath: sp.filePath,
+            modelDirectory: directoryOf(sp.filePath),
+            projectPath: this.stateManager.projectPath
+        });
+        if (payload === undefined) {
+            this.messageService.warn('This statepoint has no file path to send to OpenFOAM Studio.');
+            return;
+        }
+        try {
+            await this.commands.executeCommand(OPENMC_SEND_TO_OPENFOAM_COMMAND_ID, payload);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.messageService.error(`Could not open the OpenFOAM Studio handoff: ${message}`);
         }
     }
 

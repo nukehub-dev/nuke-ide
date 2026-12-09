@@ -1,38 +1,45 @@
 # OpenFOAM Studio
 
-OpenFOAM Studio is the NukeIDE surface for **foamForNuclear (FFN)**, the OpenFOAM-based GeN-Foam and OFFBEAT platform for nuclear reactor multiphysics. The extension does not edit OpenFOAM dictionaries: it builds cases through the foamForNuclear Python API and keeps a structured NukeIDE project.
+OpenFOAM Studio manages guided foamForNuclear reactor and fuel cases, structured laminar OpenFOAM cases, and external case output. The workbench stores a structured NukeIDE project and generates the solver files behind Build and Run.
 
 ## Current state
 
 The extension ships:
 
-- an environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, the `GeN-Foam` executable, `foamlib`, and MPI;
-- fixed solver and template catalogs, with a read-only **Reactor & fuel references** gallery for FFTF, SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, generic PWR, and TRISO benchmarks;
-- a guided one-group slab case (`slab-1d-1g`) built through the FFN API;
-- an OpenMC statepoint → FFN nuclear-data handoff (**Materials & nuclear data → From OpenMC…**): map cells, materials,
-  or universes onto zones, choose the energy and delayed group structure, preview removal/nu-fission/diffusion ranges,
-  then apply to a patched project copy;
-- a read-only **Materials & nuclear data** summary for the active project: nuclear-data state, zones, energy and delayed
-  group counts, fuel fraction, and removal, nu-fission, and diffusion min/max/mean;
-- a run bridge that rebuilds the case from the `.nuke-openfoam` state, runs preprocessing and GeN-Foam, and returns k-eff, power, the log tail, and artifact paths;
-- a log/results summarizer for k-eff, power, and residuals;
-- a **Sweeps & comparison** section that plans up to five values for slab height, fuel fraction, or end time, builds and runs each variant sequentially through the same guided form, and compares k-eff and power against the first successful run;
-- artifact buttons in the Run and Results sections that open each artifact through the standard Theia opener chain, with XDMF/VTKHDF/VTX field exports in the native field viewer.
+- an empty-project landing page with **Blank project**, **Browse templates**, **Open project**, **Open case folder**, **Create with AI**, and the Starter templates gallery;
+- a five-tab workbench (**Case**, **Materials & Nuclear Data**, **Run**, **Results**, **Sweeps**) with a persistent project header and an inline environment checklist;
+- a dismissible **Quick start guide** for setup and saving, a Run **Next step** card, and Results report and comparison guidance;
+- `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
+- an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
+- buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
+- read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
+- an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
+- streamed run status/log/residuals with cancellation and session run history;
+- Results metrics, residual and history charts, artifact opening, and portable Markdown report export;
+- a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
+- a header **Ask AI about this case** menu with read-only case, environment, and run inspection plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
+- a saved-field picker for FFTF and OFFBEAT with region and time selection;
+- serial laminar and heated flow cases with checked block and named Gmsh meshes;
+- OpenMC spatial heating, mass and sensible heat histories, and continuation from saved custom run times;
+- per-project Python and OpenFOAM runtime settings;
+- external results with scalar and vector fields, patch history, CSV and a FESTIM snapshot handoff;
+- artifact buttons that open XDMF/VTKHDF/VTX fields in the native field viewer.
 
-The durable artifact is `<project>.nuke-openfoam`, a JSON project with solver, template, mesh, nuclear data, boundary conditions, run settings, and artifact paths. Raw OpenFOAM dictionaries are not part of the project and are not editable through the bridge. An OpenMC apply writes `<stem>.openmc.nuke-openfoam` beside the original and switches the dashboard to that copy.
+The durable artifact is `<project>.nuke-openfoam`. It stores template parameters, custom case inputs, or a reference to an external case. Raw OpenFOAM dictionaries are not part of the project and are not editable through the bridge. An OpenMC apply writes `<stem>.openmc.nuke-openfoam` beside the original and switches the dashboard to that copy.
 
 ## Current limitations
 
 - The OpenMC handoff reads an existing statepoint with foamForNuclear-compatible multi-group tallies; it does not run OpenMC transport.
-- Reactor (`2d-fftf`, `3d-small-esfr`, `msr`, `htgr`, `sfr`) and fuel (`offbeat-fuel-pin`, `generic-pwr`, `triso-benchmark`) templates are listed as read-only references and cannot be built.
+- `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
+- SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported path is a local source install.
-- No generic OpenFOAM case authoring, mesh generation, snappyHexMesh, or arbitrary solver dictionaries.
-- Sweeps are bounded to one parameter and five values, stop at the first failed build or run, and keep their comparison in the session only; no run-history file is written.
-- No NukeAI apply.
+- Authored custom cases use either the icoFoam or the constant-property buoyantPimpleFoam profile. Spatial OpenMC heating requires a rectangular block.
+- Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
+- NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.
 
 ## Choose your path
 
-**I want to install the toolchain and build the guided case**
+**I want to install the toolchain, build a case, and run it**
 
 → Start with [Getting Started](user/getting-started.md) and [Coverage and Limitations](user/coverage.md).
 
@@ -48,6 +55,7 @@ docs/
 ├── user/                  # End-user guides
 │   ├── index.md
 │   ├── getting-started.md
+│   ├── nukeai.md
 │   └── coverage.md
 └── dev/                   # Developer guides
     ├── index.md

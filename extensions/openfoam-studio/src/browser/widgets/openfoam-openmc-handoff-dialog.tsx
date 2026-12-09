@@ -38,15 +38,22 @@
 
 import * as React from '@theia/core/shared/react';
 import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import type { FfnOpenMcApplyResult, FfnOpenMcHandoffRequest, FfnOpenMcPreviewResult } from '../../common/openfoam-studio-protocol';
+import type {
+    DiscoverFfnOpenMcDomainsResult,
+    FfnOpenMcApplyResult,
+    FfnOpenMcHandoffRequest,
+    FfnOpenMcPreviewResult
+} from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMFinding } from '../../common/openfoam-state-schema';
 import { artifactDisplay } from './openfoam-dashboard-model';
 import {
+    buildDiscoverDomainsRequest,
     buildOpenMcHandoffRequest,
     createOpenMcHandoffForm,
     createOpenMcHandoffZoneRow,
     formatOpenMcRange,
     openMcHandoffApplyGate,
+    openMcZoneRowsFromDomains,
     OPENMC_HANDOFF_MAX_SCATTERING_ORDER,
     OPENMC_HANDOFF_MIN_SCATTERING_ORDER,
     patchedOpenMcProjectFile,
@@ -54,7 +61,12 @@ import {
     summarizeOpenMcHandoff,
     validateOpenMcHandoffForm
 } from './openfoam-openmc-handoff-model';
-import type { OpenMcHandoffDomainType, OpenMcHandoffForm, OpenMcHandoffZoneRow } from './openfoam-openmc-handoff-model';
+import type {
+    OpenMcHandoffDomainType,
+    OpenMcHandoffForm,
+    OpenMcHandoffPrefill,
+    OpenMcHandoffZoneRow
+} from './openfoam-openmc-handoff-model';
 
 /** Props for {@link OpenFOAMOpenMcHandoffDialog}. */
 export interface OpenFOAMOpenMcHandoffDialogProps {
@@ -62,6 +74,8 @@ export interface OpenFOAMOpenMcHandoffDialogProps {
     projectFile: string;
     /** Workspace root used to resolve relative paths. */
     workingDirectory?: string;
+    /** Optional source paths supplied by the OpenMC Studio sender. */
+    prefill?: OpenMcHandoffPrefill;
     /** Close without writing anything. */
     onCancel(): void;
     /** Adopt a successful apply result and close. */
@@ -70,6 +84,12 @@ export interface OpenFOAMOpenMcHandoffDialogProps {
     preview(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcPreviewResult>;
     /** Apply the handoff and write the patched copy. */
     apply(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcApplyResult>;
+    /** Discover OpenMC domains for the entered model/statepoint. */
+    discoverDomains(request: {
+        modelDirectory?: string;
+        statepointPath?: string;
+        workingDirectory?: string;
+    }): Promise<DiscoverFfnOpenMcDomainsResult>;
 }
 
 /** Domain-kind options for one zone row. */
@@ -112,11 +132,13 @@ function FindingList(props: { findings: readonly OpenFOAMFinding[]; label: strin
     }
     const hasError = props.findings.some((finding) => finding.severity === 'error');
     return (
-        <ul className={`openfoam-findings${hasError ? ' has-error' : ''}`} role={hasError ? 'alert' : 'status'} aria-label={props.label}>
-            {props.findings.map((finding, index) => (
-                <FindingRow key={`${finding.code}-${index}`} finding={finding} />
-            ))}
-        </ul>
+        <div role={hasError ? 'alert' : 'status'}>
+            <ul className={`openfoam-findings${hasError ? ' has-error' : ''}`} aria-label={props.label}>
+                {props.findings.map((finding, index) => (
+                    <FindingRow key={`${finding.code}-${index}`} finding={finding} />
+                ))}
+            </ul>
+        </div>
     );
 }
 
@@ -162,10 +184,13 @@ function PreviewZoneTable(props: { preview: FfnOpenMcPreviewResult }): React.Rea
  * Render the OpenMC nuclear-data handoff dialog.
  */
 export function OpenFOAMOpenMcHandoffDialog(props: OpenFOAMOpenMcHandoffDialogProps): React.ReactElement {
-    const [form, setForm] = React.useState<OpenMcHandoffForm>(() => createOpenMcHandoffForm(props.projectFile));
+    const [form, setForm] = React.useState<OpenMcHandoffForm>(() => createOpenMcHandoffForm(props.projectFile, props.prefill));
     const [preview, setPreview] = React.useState<FfnOpenMcPreviewResult | undefined>();
     const [previewing, setPreviewing] = React.useState(false);
     const [applying, setApplying] = React.useState(false);
+    const [discovering, setDiscovering] = React.useState(false);
+    const [discovery, setDiscovery] = React.useState<DiscoverFfnOpenMcDomainsResult | undefined>();
+    const [discoveryError, setDiscoveryError] = React.useState<string | undefined>();
     const [error, setError] = React.useState<string | undefined>();
     const nextRowKey = React.useRef(1);
 
@@ -191,6 +216,29 @@ export function OpenFOAMOpenMcHandoffDialog(props: OpenFOAMOpenMcHandoffDialogPr
 
     const removeZone = (key: string): void => {
         updateForm({ zones: form.zones.filter((row) => row.key !== key) });
+    };
+
+    /** Discover OpenMC domains and replace the zone rows with candidates. */
+    const runDiscovery = async (): Promise<void> => {
+        setDiscovering(true);
+        setDiscovery(undefined);
+        setDiscoveryError(undefined);
+        try {
+            const result = await props.discoverDomains(buildDiscoverDomainsRequest(form, props.workingDirectory));
+            setDiscovery(result);
+            if (result.success && result.domains.length > 0) {
+                nextRowKey.current = result.domains.length;
+                setForm((current) => ({ ...current, zones: openMcZoneRowsFromDomains(result.domains) }));
+                setPreview(undefined);
+                setError(undefined);
+            } else if (result.error !== undefined) {
+                setDiscoveryError(result.error);
+            }
+        } catch (discoveryFailure) {
+            setDiscoveryError(discoveryFailure instanceof Error ? discoveryFailure.message : String(discoveryFailure));
+        } finally {
+            setDiscovering(false);
+        }
     };
 
     const runPreview = async (): Promise<void> => {
@@ -371,11 +419,55 @@ export function OpenFOAMOpenMcHandoffDialog(props: OpenFOAMOpenMcHandoffDialogPr
                         Map each OpenMC cell, material, or universe onto a foamForNuclear zone. Auto-detect resolves the name across all
                         three domain kinds.
                     </p>
-                    <button type="button" className="theia-button secondary" onClick={addZone} disabled={previewing || applying}>
-                        <i className="codicon codicon-add" aria-hidden="true" />
-                        Add zone row
-                    </button>
+                    <div className="openfoam-openmc-actions">
+                        <Tooltip
+                            content="Read the model XML or statepoint summary and replace the zone rows with its cells, materials, and universes."
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                aria-label="Auto-detect domains"
+                                aria-busy={discovering}
+                                disabled={discovering || previewing || applying}
+                                onClick={() => void runDiscovery()}
+                            >
+                                <i
+                                    className={`codicon ${discovering ? 'codicon-sync codicon-spin' : 'codicon-search'}`}
+                                    aria-hidden="true"
+                                />
+                                Auto-detect domains
+                            </button>
+                        </Tooltip>
+                        <button type="button" className="theia-button secondary" onClick={addZone} disabled={previewing || applying}>
+                            <i className="codicon codicon-add" aria-hidden="true" />
+                            Add zone row
+                        </button>
+                    </div>
                 </div>
+                {discovering && (
+                    <p className="openfoam-hint" role="status">
+                        Reading OpenMC domains…
+                    </p>
+                )}
+                {discoveryError !== undefined && (
+                    <p className="openfoam-error" role="alert">
+                        {discoveryError}
+                    </p>
+                )}
+                {discovery !== undefined && discovery.success && discovery.domains.length === 0 && discoveryError === undefined && (
+                    <p className="openfoam-hint" role="status">
+                        No OpenMC domains were discovered.
+                    </p>
+                )}
+                {discovery !== undefined && discovery.domains.length > 0 && (
+                    <p className="openfoam-hint">
+                        Replaced the zone rows with {discovery.domains.length} discovered domain
+                        {discovery.domains.length === 1 ? '' : 's'}
+                        {discovery.source !== undefined ? ` from ${discovery.source}` : ''}.
+                    </p>
+                )}
+                {discovery !== undefined && <FindingList findings={discovery.findings} label="OpenMC domain discovery findings" />}
                 {form.zones.length === 0 ? (
                     <p className="openfoam-error" role="alert">
                         At least one OpenMC domain selection is required.

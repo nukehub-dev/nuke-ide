@@ -201,10 +201,64 @@
       "description": "Settings Display units panel with the SI storage note and the five unit pickers."
     },
     {
+      "id": "openfoam-environment",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-environment.png",
+      "title": "OpenFOAM Studio inline environment checklist",
+      "description": "The Environment card with project runtime settings, the guided solver and Python checklist, and copyable installation guidance."
+    },
+    {
+      "id": "openfoam-landing",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-landing.png",
+      "title": "OpenFOAM Studio empty-project landing page",
+      "description": "The empty-project landing page with project actions, starter cards, and the expanded Reference templates library."
+    },
+    {
       "id": "openfoam-dashboard",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-dashboard.png",
-      "title": "OpenFOAM Studio dashboard",
-      "description": "Environment probe findings for the selected interpreter, the guided slab-1d-1g form with the reactor and fuel reference gallery, the Materials & nuclear data summary with the OpenMC handoff action, the Run and Results sections, and a planned Sweeps & comparison session table."
+      "title": "OpenFOAM Studio Case tab",
+      "description": "The Case tab with the project header, dismissible Quick start guide, collapsed environment checklist, and guided case parameters."
+    },
+    {
+      "id": "openfoam-new-project",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-new-project.png",
+      "title": "OpenFOAM Studio New Project dialog",
+      "description": "The modal template picker with the project name, the three buildable Guided/Reactor/Fuel templates, selection state, and the parameter preview."
+    },
+    {
+      "id": "openfoam-custom-draft",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-custom-draft.png",
+      "title": "OpenFOAM Studio custom case setup",
+      "description": "The Case tab showing a heated flow case with a rectangular mesh, named patch roles, thermal inputs, and OpenMC heating controls."
+    },
+    {
+      "id": "openfoam-sweeps",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-sweeps.png",
+      "title": "OpenFOAM Studio sweep comparison",
+      "description": "The Sweeps tab with a saved three-value slab-height plan, comparison table, and run and export actions."
+    },
+    {
+      "id": "openfoam-results",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-results.png",
+      "title": "OpenFOAM Studio Results tab",
+      "description": "A summarized slab case with real k-eff and reported power, residual bars per equation, grouped log and CSV artifacts, the session k-eff history, the Compare runs control, and the Report card naming the Markdown output."
+    },
+    {
+      "id": "openfoam-fields",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-fields.png",
+      "title": "OpenFOAM Studio saved run fields",
+      "description": "The saved FFTF run controls and the region, written time, and field selectors in Results."
+    },
+    {
+      "id": "openfoam-model-metrics",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-model-metrics.png",
+      "title": "OpenFOAM Studio FFTF model metrics comparison",
+      "description": "Two saved FFTF runs compared by coolant temperature and clearly labeled power values at their latest written times."
+    },
+    {
+      "id": "openfoam-nukeai",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-nukeai.png",
+      "title": "OpenFOAM Studio Ask AI menu",
+      "description": "The open Ask AI menu in the dashboard header with the six OpenFOAM actions: Summarize the case, Validate the case, Explain the last run, Diagnose the last run, Edit template parameters with AI, and Create a project with AI."
     }
   ]
 }

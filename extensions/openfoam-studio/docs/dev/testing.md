@@ -26,16 +26,20 @@ python3 -m ruff format --check extensions/openfoam-studio/python extensions/open
 - Solver and template catalogs.
 - TypeScript default state, JSON round-trip, group-vector mismatches, invalid mesh/run values, duplicate patches, and unknown solver/template.
 - Backend argument building, result normalization, and missing script/interpreter errors.
-- Dashboard form defaults, guided-case request construction, build/run/summarize gates, and display formatters.
-- Dashboard reference cards (`partitionTemplates` separates the guided template from the
-  eight non-buildable reactor/fuel references), nuclear-data summary formatting (state, zones,
-  group counts, fuel fraction, removal/nu-fission/diffusion min/max/mean), the four
-  run-readiness items, and the guided target project path (`targetProjectFile`).
-- Session sweep model (`openfoam-sweep-model.ts`): comma-separated value parsing and bounds
+- Dashboard form defaults, guided and descriptor template requests, build/run/summarize gates, and display formatters.
+- Project form mapping, template parameter defaults/validation, path-derived project names, and
+  `metadata.templateParameters` persistence.
+- Dashboard reference cards (`partitionTemplates` separates the three buildable templates from the
+  six non-buildable references), nuclear-data summary formatting, the four run-readiness items,
+  and the guided target project path (`targetProjectFile`).
+- State manager open/save/reopen, dirty transitions, invalid files, and recent-project capping.
+- Run-stream reduction, bounded log lines, cancellation status, and frontend RPC pass-throughs.
+- OpenMC handoff payload parsing, `.nuke-openmc` target rejection, and domain auto-detect row mapping.
+- Sweep model (`openfoam-sweep-model.ts`): template-specific choices, comma-separated value parsing, and bounds
   (five values, finite, positive, fuel fraction 0-1, unique), `<base>-sweep-<n>` project names,
   per-variant `FfnBuildParameters`, request building, status labels/tones, and comparison deltas
   against the first successful row, including failed and running rows.
-- OpenMC handoff form defaults (fuel/cladding/water zones), energy-edge and delayed-group parsing,
+- OpenMC handoff form defaults (Fuel/Cladding/Water domains and fuel/cladding/water zones), energy-edge and delayed-group parsing,
   zone/domain uniqueness and fuel-fraction rules, scan order, state name, request building,
   preview/apply gating, range formatting, and the patched `<stem>.openmc.nuke-openfoam` name.
 
@@ -47,18 +51,44 @@ The dashboard smoke runs without foamForNuclear or OpenFOAM:
 
 ```bash
 yarn build:browser
-npx playwright test tests/ui/openfoam-studio.spec.ts
+npx playwright test tests/ui/openfoam-studio.spec.ts tests/ui/a11y-openfoam.spec.ts
 ```
 
-It opens **OpenFOAM Studio** from the Command Palette, checks the Environment, Guided case, Materials & nuclear data, Run, Results, and Sweeps & comparison sections, the `slab-1d-1g` template and its parameter fields, the eight **Reactor & fuel references** cards, and the run-readiness strip, then selects **Check environment**. With a missing toolchain the section must render `openfoam.missing-*` or `openfoam.mismatch-*` findings, the status stays not ready, and **Build guided case**, **Run case**, and **Run sweep** stay disabled with a reason. A ready toolchain renders the five environment values instead. The spec fails on console severity-`error` and page errors, and never requires FFN.
+It opens **OpenFOAM Studio** from the Command Palette and checks the landing page's six-card
+reference disclosure, the header's New Project picker, the Case guide and inline environment
+checklist, the guided and descriptor-driven forms, and the `.nuke-openfoam` open handler. It also
+checks Materials, the handoff dialog, Run readiness, the Results empty state, and a three-value
+sweep plan. With a missing toolchain the environment rows render `openfoam.missing-*` or
+`openfoam.mismatch-*` findings and the run path stays disabled. A ready toolchain renders live
+values. The spec fails on browser console errors and uncaught page errors.
 
-The spec also opens **Materials & nuclear data → From OpenMC…**, checks the source, group, and zone fields (including the three default `fuel`/`cladding`/`water` rows and the row add/remove actions), and confirms **Apply** stays disabled before a preview. It points the dialog at a committed statepoint and model directory, then previews; without foamForNuclear or OpenMC the dialog must render structured `openfoam.*` findings and keep Apply disabled, and with the toolchain a successful preview opens Apply. The preview never runs the solver, and the dialog must not produce console errors.
+The OpenMC handoff check opens **Materials & Nuclear Data → From OpenMC…**, verifies the default
+`Fuel`/`fuel`, `Cladding`/`cladding`, and `Water`/`water` rows, adds/removes a row, runs
+**Auto-detect domains**, and confirms **Apply** stays disabled before a preview. It points the
+dialog at a committed statepoint and model directory, then previews; without foamForNuclear or
+OpenMC the dialog must render structured `openfoam.*` findings and keep Apply disabled, and with
+the toolchain a successful preview opens Apply. The preview never runs the solver.
 
-The new surfaces are toolchain-free Playwright targets: the eight **Reactor & fuel references** cards (`.openfoam-reference-card`, with Reactor/Fuel and Reference only badges and no build button), the Materials & nuclear data empty state, the muted Run readiness strip (`.openfoam-readiness`, `aria-label="Run readiness"` with Environment, Project, Case directory, and Log & artifacts), and the **Sweeps & comparison** section (`.openfoam-sweep-grid`, **Sweep parameter**, **Sweep values**, **Plan sweep**, **Run sweep**). The sweep smoke fills values, plans the variants, asserts the `.openfoam-sweep-table` rows with their `<base>-sweep-N` project names and **Session comparison** heading, and keeps **Run sweep** disabled without a ready environment. The OpenMC dialog uses `.openfoam-openmc-dialog` and the five OpenMC source/group/zone/preview controls. Artifact opening needs a real run: with artifacts present, Run and Results render each row as `.openfoam-artifact-button` with `aria-label="Open <absolute path>"` and open through `OpenerService`.
+The accessibility audit (`tests/ui/a11y-openfoam.spec.ts`) scans the expanded landing reference
+library, every tab, and the handoff dialog in light and dark themes with axe. It verifies the tab
+pattern and keyboard journey and checks the 800 px layout. Serious and critical violations fail.
+
+Backend sweep tests exercise concurrent starts, cancellation, retries, reopening a moved project,
+and relative comparison exports. With `NUKE_E2E_OPENFOAM_SAVED_RUNS=1`, Playwright also builds FFTF,
+saves a sweep, reloads the IDE, runs the sweep, exports JSON, and opens an attempt in Results.
+
+Saved-field tests cover gzip headers, shared MPI writes, invalid selections, cached mesh changes,
+and converter failures. The gated Python cases export real FFTF and OFFBEAT fields and check their
+cell arrays and components. `NUKE_E2E_OPENFOAM_SAVED_RUNS=1` also exercises the Results selectors on
+an earlier FFTF attempt, compares it to another saved result, then opens a vector field after a missing scalar file. Model metric tests cover face-area weighting, time-scoped wedge power, fuel-zone restriction, and displacement magnitude.
+
+Artifact opening needs a real run: with artifacts present, Run and Results render each row as
+`.openfoam-artifact-button` with `aria-label="Open <absolute path>"` and open through
+`OpenerService`.
 
 ## Full-profile e2e
 
-The real build and run tests skip unless both gates are set:
+Set both gates to run the full set of build and run checks:
 
 ```bash
 NUKE_E2E_FFN=1 \
@@ -69,25 +99,40 @@ python3 -m pytest extensions/openfoam-studio/tests/python tests/e2e/test_ffn_gui
 - `test_build_guided_case_full_profile` requires `NUKE_E2E_FFN=1` and an importable foamForNuclear. It builds into `tmp_path`, then checks the `.nuke-openfoam` payload, `system/controlDict`, `system/neutroRegion/blockMeshDict`, and the `0/` field directory.
 - `test_run_guided_case_full_profile` additionally requires `NUKE_TEST_PYTHON` and a ready environment (foamForNuclear, ESI OpenFOAM `v2606`, `GeN-Foam`). It builds, runs GeN-Foam, asserts a finite k-eff and a non-empty log, checks that post-preprocessing `constant/neutroRegion/polyMesh` (or `constant/polyMesh` for a regionless case) exists, then summarizes the same case.
 - `tests/e2e/test_ffn_guided_e2e.py` drives the guided case through `build_case`, `run_case`, and `summarize_results` with the same gates and a ready-environment check. It asserts a finite k-eff, the log tail, artifacts, the post-preprocessing polyMesh, k-eff agreement between the run and the summary, and that the `.nuke-openfoam` state carries structured fields only (no raw OpenFOAM dictionary text).
+- `test_run_reactor_and_fuel_templates` requires `NUKE_E2E_FFN=1` and a ready toolchain. It runs the default FFTF case, a two-step FFTF transient, and the one-hour PWR case. It checks written fields and summary agreement, positive transferred pin power in the transient, and reported fission gas release for PWR. These are regression cases for the reduced models.
 
-All three skip cleanly without the dependencies; the run tests report the missing environment findings when the gates are set but the toolchain is not ready. The selected interpreter must have foamForNuclear installed, and the OpenFOAM/GeN-Foam environment must be sourced before pytest starts.
+The selected interpreter must have foamForNuclear installed. Source the OpenFOAM runtime before pytest starts. The reactor and fuel run tests fail with the probe findings if enabled without the selected solver.
 
 ## Docs screenshot
 
-The dashboard image is declared in `docs/screenshots.json` and captured by the gated docs suite:
+The OpenFOAM screenshots in `docs/screenshots.json` use the ready serial toolchain. Select an FFN Python environment and source OpenFOAM through the workspace preference or the process environment before capturing:
 
 ```bash
-NUKE_DOCS_SCREENSHOTS_ONLY=openfoam-dashboard yarn docs:screenshots --skip-build
+NUKE_DOCS_SCREENSHOTS_FILTER='OpenFOAM Studio dashboard' yarn docs:screenshots --skip-build
+NUKE_DOCS_SCREENSHOTS_FILTER='OpenFOAM Studio saved run fields' yarn docs:screenshots --skip-build
 yarn docs:screenshots:check
 ```
 
-The capture opens the dashboard, runs **Check environment**, plans a three-value slab-height sweep, and records the environment findings, the six workbench sections, the Session comparison table, and the From OpenMC action; it does not need FFN or OpenFOAM and never starts a solver run.
+The capture verifies **Ready** and frames each panel around its documented content. The Results image summarizes the committed slab fixture.
+
+With the same configured runtime, `NUKE_E2E_OPENFOAM_SAVED_RUNS=1 npx playwright test tests/ui/openfoam-studio.spec.ts -g 'reopens an isolated FFTF'` runs FFTF twice, checks case isolation, reloads the IDE, and opens the saved temperature in the native viewer.
 
 ## Failure triage
 
 - `openfoam.missing-ffn` — the interpreter does not import foamForNuclear; install the pinned source build.
 - `openfoam.mismatch-openfoam` — `WM_PROJECT_VERSION` is not `v2606`; source the supported ESI environment.
 - `openfoam.missing-solver` — `GeN-Foam` is not on `PATH`.
+- `openfoam.missing-offbeat` — `offbeat` is not on `PATH`.
 - `openfoam.missing-keff` — the run completed without a k-eff write; inspect `log.GeN-Foam` and the `uniform/reactorState` files.
 
 See [Python Backends](python-backends.md) for the operation contracts and [Architecture](architecture.md) for the process model.
+
+## Custom-case verification
+
+Run the Python tests with `NUKE_E2E_OPENFOAM_CUSTOM=1` under the configured OpenFOAM runtime. They verify a real authored channel with analytical outlet flow, a named Gmsh 4.1 mesh round trip with millimetre scale, and read-only registration and FESTIM preparation using the small CFD channel fixture. Set the same gate for the optional Chromium custom run and external-to-FESTIM smoke.
+
+## Heated custom cases
+
+Set `NUKE_E2E_OPENFOAM_HEATED=1` with ESI OpenFOAM sourced and `buoyantPimpleFoam` available. The custom Python suite checks spatial power transfer, mass and sensible heat closure, FESTIM snapshot eligibility and continuation on a 160-cell channel. The overlap unit test runs with NumPy alone. The TypeScript tests check run isolation, restart provenance and interpreter selection.
+
+The same gate enables the Playwright test **continues a heated OpenFOAM run after showing the mass and heat balance**. Set `NUKE_E2E_OPENFOAM_BASHRC` to exercise the per-project source script picker. Set `NUKE_E2E_OPENFOAM_HEATING_STATEPOINT` to exercise OpenMC preview and apply with a fixed-source `heating` tally at ID 15 covering `[0, 20] × [0, 5] × [0, 5]` cm.

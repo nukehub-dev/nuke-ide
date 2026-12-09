@@ -1,0 +1,276 @@
+# *****************************************************************************
+# Copyright (C) 2024 NukeHub and others.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+# SPDX-License-Identifier: BSD-2-Clause
+# *****************************************************************************
+"""Saved OpenFOAM field inventory and export tests."""
+
+import gzip
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+
+import ffn_fields  # noqa: E402
+import ffn_model_metrics  # noqa: E402
+
+
+def write_field(directory: Path, name: str, dimensions: str, *, vector=False, compressed=False):
+    directory.mkdir(parents=True, exist_ok=True)
+    kind = "volVectorField" if vector else "volScalarField"
+    header = (
+        f"FoamFile\n{{\n    class {kind};\n    object {name};\n}}\ndimensions [{dimensions}];\n"
+    )
+    target = directory / name
+    if compressed:
+        target = target.with_suffix(".gz")
+        target.write_bytes(gzip.compress(header.encode()))
+    else:
+        target.write_text(header)
+    return target
+
+
+def test_inventory_reports_only_verified_written_times_and_regions(tmp_path, monkeypatch):
+    monkeypatch.setattr(ffn_fields, "MAX_FIELD_TIMES", 2)
+    case = tmp_path / "case"
+    write_field(case / "0/fluidRegion", "T", "0 0 0 1 0 0 0")
+    write_field(case / "0.05/fluidRegion", "T", "0 0 0 1 0 0 0")
+    write_field(case / "0.1/fluidRegion", "U", "0 1 -1 0 0 0 0", vector=True, compressed=True)
+    write_field(case / "0.1/neutroRegion", "powerDensity", "1 -1 -3 0 0 0 0")
+    write_field(case / "0.2/fluidRegion", "T", "0 1 0 0 0 0 0")
+    write_field(case / "NaN/fluidRegion", "T", "0 0 0 1 0 0 0")
+    result = ffn_fields.list_run_fields({"caseDirectory": str(case), "templateId": "2d-fftf"})
+    assert result["success"]
+    assert result["findings"][0]["code"] == "openfoam.field-times-limited"
+    coolant, neutro = result["regions"]
+    assert [step["id"] for step in coolant["times"]] == ["0.1"]
+    velocity = coolant["times"][0]["fields"][0]
+    assert (
+        velocity["name"],
+        velocity["association"],
+        velocity["components"],
+        velocity["unit"],
+    ) == (
+        "U",
+        "cell",
+        3,
+        "m/s",
+    )
+    assert neutro["times"][0]["fields"][0]["unit"] == "W/m³"
+
+
+def test_decomposed_field_must_exist_on_each_rank(tmp_path):
+    case = tmp_path / "case"
+    write_field(case / "processor0/0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+    write_field(case / "processor1/0.5/fluidRegion", "U", "0 1 -1 0 0 0 0", vector=True)
+    request = {"caseDirectory": str(case), "templateId": "2d-fftf", "processes": 2}
+    assert ffn_fields.list_run_fields(request)["regions"] == []
+    incomplete = ffn_fields.list_run_fields({**request, "processes": 3})
+    assert incomplete["findings"][0]["code"] == "openfoam.incomplete-decomposition"
+    missing = ffn_fields.export_run_field(
+        {**request, "region": "fluidRegion", "timeId": "0.5", "name": "T"}
+    )
+    assert missing["findings"][0]["code"] == "openfoam.field-unavailable"
+    invalid = ffn_fields.export_run_field(
+        {**request, "region": "fluidRegion", "timeId": "../0.5", "name": "T"}
+    )
+    assert invalid["findings"][0]["code"] == "openfoam.invalid-field-selection"
+    assert not (tmp_path / "fields").exists()
+
+
+def test_cache_tracks_selected_field_and_mesh_sources(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    field = write_field(case / "1", "T", "0 0 0 1 0 0 0")
+    mesh = case / "constant/polyMesh"
+    mesh.mkdir(parents=True)
+    points = mesh / "points"
+    points.write_text("points")
+    calls = []
+
+    class Grid:
+        def save(self, path, *, binary):
+            assert binary is False
+            path.write_text(
+                "# vtk DataFile Version 5.1\ntest VTK\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 1 float\n"
+            )
+
+    def read_grid(*args):
+        calls.append(args)
+        return Grid()
+
+    monkeypatch.setattr(ffn_fields, "_read_grid", read_grid)
+    request = {
+        "caseDirectory": str(case),
+        "templateId": "generic-pwr",
+        "region": "default",
+        "timeId": "1",
+        "name": "T",
+    }
+    first = ffn_fields.export_run_field(request)
+    assert first["success"]
+    assert ffn_fields.export_run_field(request) == first
+    assert len(calls) == 1
+    assert Path(first["artifact"]).parent == tmp_path / "fields"
+    Path(first["artifact"]).write_text("truncated")
+    assert ffn_fields.export_run_field(request) == first
+    assert len(calls) == 2
+    points.write_text("updated mesh points")
+    updated = ffn_fields.export_run_field(request)
+    assert updated["artifact"] != first["artifact"]
+    assert len(calls) == 3
+    field.unlink()
+    unavailable = ffn_fields.export_run_field(request)
+    assert unavailable["findings"][0]["code"] == "openfoam.field-unavailable"
+    assert len(calls) == 3
+
+
+def test_converter_error_preserves_inventory_and_writes_no_artifact(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    write_field(case / "1", "D", "0 1 0 0 0 0 0", vector=True)
+
+    def unavailable(*_args):
+        raise ffn_fields.FieldError("openfoam.field-reader-unavailable", "PyVista is missing")
+
+    monkeypatch.setattr(ffn_fields, "_read_grid", unavailable)
+    request = {
+        "caseDirectory": str(case),
+        "templateId": "generic-pwr",
+        "region": "default",
+        "timeId": "1",
+        "name": "D",
+    }
+    result = ffn_fields.export_run_field(request)
+    assert not result["success"]
+    assert result["findings"][0]["code"] == "openfoam.field-reader-unavailable"
+    assert ffn_fields.list_run_fields(request)["regions"][0]["times"][0]["fields"][0]["name"] == "D"
+    assert not list((tmp_path / "fields").iterdir())
+
+
+def test_model_metrics_use_area_weights_and_power_at_the_saved_write(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    write_field(case / "0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+    (case / "log.GeN-Foam").write_text(
+        "Time = 0.25\nTotal power in nuclearFuelPin = 25 W\n"
+        "Time = 0.5\nTotal power in nuclearFuelPin = 101 W\n"
+        "Total power in nuclearFuelPin = 110 W\n"
+        "Time = 0.75\nTotal power in nuclearFuelPin = 999 W\n"
+    )
+
+    class Patch:
+        n_cells = 2
+
+        def __init__(self, values):
+            self.cell_data = {"T": np.array(values), "Area": np.array([1.0, 3.0])}
+
+        def compute_cell_sizes(self, *, length, volume):
+            assert not length and not volume
+            return self
+
+    def read_blocks(_case, _shards, time, patches, fields):
+        assert time == 0.5
+        assert patches == ("/fluidRegion/patch/inlet", "/fluidRegion/patch/outlet")
+        assert fields == ("T",)
+        return {
+            "fluidRegion": {"boundary": {"inlet": Patch([500, 600]), "outlet": Patch([560, 620])}}
+        }
+
+    monkeypatch.setattr(ffn_model_metrics, "read_case_blocks", read_blocks)
+    response = ffn_model_metrics.summarize_run_model(
+        {
+            "caseDirectory": str(case),
+            "templateId": "2d-fftf",
+            "wedgeAngle": 2,
+            "fullCorePower": 180000,
+        }
+    )
+    assert response == {
+        "success": True,
+        "time": {"id": "0.5", "unit": "s"},
+        "metrics": {
+            "coolantInletTemperature": 575.0,
+            "coolantOutletTemperature": 605.0,
+            "coolantTemperatureRise": 30.0,
+            "fullCorePower": 180000,
+            "wedgeTargetPower": 1000.0,
+            "wedgeFuelPinPower": 110.0,
+        },
+        "findings": [],
+    }
+
+
+def test_rod_metrics_restrict_peak_temperature_to_fuel_and_use_vector_magnitude(
+    tmp_path, monkeypatch
+):
+    case = tmp_path / "case"
+    write_field(case / "1", "D", "0 1 0 0 0 0 0", vector=True)
+    temperature = write_field(case / "1", "T", "0 0 0 1 0 0 0")
+
+    class Grid:
+        n_cells = 2
+
+        def __init__(self, **data):
+            self.cell_data = {field: np.array(values) for field, values in data.items()}
+
+    def read_blocks(_case, _shards, time, patches, fields, *, cell_zones):
+        assert time == 1 and patches == ("internalMesh",)
+        assert cell_zones == ("T" in fields)
+        return {
+            "internalMesh": Grid(T=[700, 1200], D=[[0.003, 0.004, 0], [0, 0, 0.001]]),
+            "zones": {"cellZones": {"fuel": Grid(T=[600, 700])}},
+        }
+
+    monkeypatch.setattr(ffn_model_metrics, "read_case_blocks", read_blocks)
+    request = {"caseDirectory": str(case), "templateId": "generic-pwr"}
+    result = ffn_model_metrics.summarize_run_model(request)
+    assert result["time"] == {"id": "1", "unit": "h"}
+    assert result["metrics"] == {"peakFuelTemperature": 700, "peakRodDisplacement": 0.005}
+    temperature.unlink()
+    partial = ffn_model_metrics.summarize_run_model(request)
+    assert partial["success"]
+    assert partial["metrics"] == {"peakRodDisplacement": 0.005}
+    assert partial["findings"][0]["code"] == "openfoam.rod-field-unavailable"
+
+
+def test_model_metrics_skip_decomposition_time_missing_from_a_rank(tmp_path):
+    case = tmp_path / "case"
+    (case / "processor0/1").mkdir(parents=True)
+    for rank in ("processor0", "processor1"):
+        (case / rank / "0.5").mkdir(parents=True)
+    result = ffn_model_metrics.summarize_run_model(
+        {
+            "caseDirectory": str(case),
+            "templateId": "2d-fftf",
+            "processes": 2,
+            "wedgeAngle": 2,
+            "fullCorePower": 1800,
+        }
+    )
+    assert result["time"] == {"id": "0.5", "unit": "s"}
+    assert result["metrics"] == {"fullCorePower": 1800, "wedgeTargetPower": 10}
+    assert {finding["code"] for finding in result["findings"]} == {
+        "openfoam.coolant-metrics-unavailable",
+        "openfoam.wedge-fuel-pin-power-unavailable",
+    }

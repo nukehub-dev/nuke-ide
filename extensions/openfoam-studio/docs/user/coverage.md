@@ -4,51 +4,71 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 
 ## Supported line
 
-| Component      | Supported version | Notes                                                    |
-| -------------- | ----------------- | -------------------------------------------------------- |
-| foamForNuclear | `v2512`           | Python API at `pythonapi/foamForNuclear`.                |
-| OpenMC         | `0.15` or newer   | Optional; only the statepoint handoff reads it.          |
-| OpenFOAM       | ESI `v2606`       | `WM_PROJECT_VERSION=v2606`; other lines are rejected.    |
-| GeN-Foam       | built from FFN    | Must be on `PATH` as `GeN-Foam`.                         |
-| foamlib        | FFN dependency    | Reported by the environment probe.                       |
-| MPI            | optional          | `mpirun` enables `processes > 1`; serial runs need none. |
+| Component      | Supported version | Notes                                                 |
+| -------------- | ----------------- | ----------------------------------------------------- |
+| foamForNuclear | `v2512`           | Python API at `pythonapi/foamForNuclear`.             |
+| OpenMC         | `0.15` or newer   | Optional; only the statepoint handoff reads it.       |
+| OpenFOAM       | ESI `v2606`       | `WM_PROJECT_VERSION=v2606`; other lines are rejected. |
+| GeN-Foam       | built from FFN    | Must be on `PATH` as `GeN-Foam`.                      |
+| OFFBEAT        | built from FFN    | Must be on `PATH` as `offbeat`.                       |
+| foamlib        | FFN dependency    | Reported by the environment probe.                    |
+| MPI            | optional          | Parallel runs require `mpirun` and `decomposePar`.    |
 
 ## Covered workflow
 
-- Dashboard sections: Environment, Guided case (with read-only reactor and fuel references), Materials & nuclear data, Run, Results, and Sweeps & comparison.
-- Environment probe for foamForNuclear, OpenFOAM, GeN-Foam, foamlib, and MPI.
-- Solver catalog: `diffusionNeutronics`, `SP3Neutronics`, `SNNeutronics`, `adjointDiffusion`, `pointKinetics`, `onePhase`, `twoPhase`, `compressibleInterFoam`, `rhoPimpleFoam`, and `offbeat`.
-- Template catalog: guided `slab-1d-1g`; reference-only `2d-fftf`, `3d-small-esfr`, `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, `generic-pwr`, and `triso-benchmark`.
+- Empty-project landing page: a **No OpenFOAM project** onboarding card with Browse templates, Open project, and Create with AI, followed by the Starter templates gallery and the reference library. The five-tab workbench appears only after a project is created or opened. A dirty-project template switch uses the IDE confirmation dialog.
+- First-run guidance: a session-dismissible **Quick start guide** above the Case environment checklist and active project form offers **Review environment**, **Save project**, and **Build and run**. The header **New project** action opens the template picker. The landing page offers **Use template** on each buildable card and **Create with AI** when NukeAI is available.
+- Run guidance: a single **Next step** card leads the Run tab with **Environment missing**, **Build first**, **Ready to run**, or **Running** and one contextual action; the readiness checklist stays below it.
+- Results guidance: the empty state names the exact next action, a **Report** card names the Markdown contents and the `<stem>-results.md` path beside the project, and **Compare runs** compares the latest two session runs after the second run exists.
+- NukeAI inspection and authoring: the header **Ask AI about this case** menu resolves six structured actions (summarize, validate, explain the last run, diagnose the last run, edit template parameters, create a project) against the visible dashboard. Read actions never write; template-parameter edits preview a before/after diff, apply only on explicit confirmation, and keep a one-shot session undo; project creation starts unsaved with no build or run. Nuke Tools mirrors Validate, Explain, and Diagnose. The controls are absent when NukeAI is not part of the build.
+- Project lifecycle: open, save, save as, new, recent paths, unsaved marker, validation, and `.nuke-openfoam` open handling.
+- Environment checklist for foamForNuclear, foamlib, ESI OpenFOAM, the active template's GeN-Foam or OFFBEAT executable, MPI, and OpenMC.
+- Blank custom projects save and reopen before choosing a solver. Structured authoring covers serial laminar incompressible `icoFoam`, rectangular blocks, and first-order Gmsh meshes with named patch assignments.
+- Custom builds check the mesh and can open it in the native viewer. The runtime probe reports the chosen mesher, `checkMesh`, and `icoFoam`.
+- Existing case folders and `.foam` markers open as read-only references. Supported scalar/vector volume fields, patch history, and logs are available from Results. A compatible serial single-region snapshot can prefill the FESTIM import.
+- Buildable templates: guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr`, each with a fixed descriptor-driven parameter surface and a one-click **Use template** card on the landing page that creates an unsaved default-named project.
+- Reference-only templates: `3d-small-esfr`, `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark`.
 - Guided case build through the FFN API: structured block mesh, one nuclear-data zone, flux field with boundary conditions, `diffusionNeutronics`, steady-state ddts, and `GeN-Foam` time controls.
-- Run from `.nuke-openfoam`: rebuild, export, preprocessing, solve, and k-eff/log/artifact collection.
-- Results summary from an existing case: k-eff, power, latest initial residual per equation, and artifact paths.
-- Bounded sweep and session comparison: plan up to five values for slab height, fuel fraction, or end time; build and run each `<project>-sweep-N` variant in order; record k-eff, power, status, and delta versus the first successful run. The first failed build or run stops the sweep and keeps completed rows.
-- OpenMC to FFN nuclear-data handoff through **Materials & nuclear data → From OpenMC…**: select cells, materials,
-  or universes by name, map them onto FFN zone names with fuel fractions, set energy/delayed groups, state name,
-  scattering order, and prompt nu-fission, preview removal/nu-fission/diffusion ranges, then apply to a patched
-  `.nuke-openfoam` copy with provenance. The apply never overwrites the original and never runs OpenFOAM; the
-  dashboard switches to the patched copy.
+- 2D FFTF build: fixed five-region wedge mesh, one-group diffusion, sodium one-phase thermal hydraulics, steady or transient initialization.
+- Generic PWR build: fixed 2D r-z fuel rod, UO2/MOX and Zircaloy/SiC cards, ramp/constant power history, Lassmann/FBR burnup, and SCIANTIX fission-gas release.
+- Run from `.nuke-openfoam`: rebuild, export, preprocessing, solve, streamed status/log/residuals, cancellation, and artifact collection.
+- Results: GeN-Foam k-eff and power, OFFBEAT fission gas released when reported, residuals, session history, comparison, and artifact opening. The Markdown report `<project>-results.md` records the solver metrics, residuals, and artifacts beside the project file.
+- Saved runs retain the input snapshot, case, solver log, and summary for each individual attempt. Completed FFTF and OFFBEAT runs expose supported cell fields by region and written time. Exports keep scalar or vector arrays and volume cells for the native viewer.
+- Model metrics compare saved FFTF coolant and wedge power values or OFFBEAT fuel temperature and rod displacement at each run’s latest complete write.
+- Saved sweeps compare up to five values for one guided-slab parameter or FFTF coolant inlet temperature or primary mass flow. Completed attempts remain available in Results. Retry a failed or interrupted variant and export the comparison as CSV or JSON.
+- OpenMC to FFN nuclear-data handoff: auto-detect cells, materials, or universes from model XML, map them onto FFN zones, preview removal/nu-fission/diffusion ranges, then apply to a patched `.nuke-openfoam` copy with provenance. The apply never overwrites the original and never runs OpenFOAM.
+- OpenMC Studio **Send to OpenFOAM Studio** seam from a completed run's statepoint.
 - Project validation: solver and template identity, positive mesh/run values, matching group-vector lengths, unique patch names, supported boundary classes, and non-empty provenance paths when present.
+
+## Template scope
+
+- `2d-fftf` is a **fixed reduced 2D wedge core**, not the full FFTF LOFWOS loop model. Its representative one-group cross sections can be replaced through the OpenMC handoff.
+- `generic-pwr` is a **fixed 2D r-z rod**. Its default 35,000-hour history is a full fuel-life case; use a short end time for a smoke run.
+- The remaining reactor and fuel cards are catalog references only and cannot be built.
+- Custom geometry is authored as a rectangular block or attached as a Gmsh mesh. Template geometry follows the selected template.
 
 ## Explicit limitations
 
 - The OpenMC handoff requires the statepoint's foamForNuclear multi-group tallies and matching energy and delayed group vectors. It does not run OpenMC transport; it only reads an existing statepoint.
-- Reactor and fuel templates (`2d-fftf`, `3d-small-esfr`, `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, `generic-pwr`, `triso-benchmark`) are read-only catalog references; they cannot be built.
-- OFFBEAT is listed in the solver catalog and carries the fuel references, but no fuel-performance template is buildable.
+- OFFBEAT and GeN-Foam runtime behavior is only covered where the selected environment provides the built executables.
 - No Docker image with FFN or ESI OpenFOAM; the supported path is a local source install.
-- No generic OpenFOAM authoring: arbitrary dictionaries, solver modules, mesh tools, snappyHexMesh, and shell commands are outside the contract.
-- Sweeps are bounded to one parameter and five values. They stop at the first failed build or run, and the comparison is session-only: no run-history file, persistent project field, or exported comparison is written.
-- No NukeAI apply.
-- The FFN Python API is beta. The bridge is pinned to `v2512` and validates its calls against the guided case.
+- Structured custom builds target serial `icoFoam` and `buoyantPimpleFoam`. The heated profile uses constant properties, k–ω SST, adiabatic walls and zero gravity.
+- Spatial heating accepts fixed-source OpenMC `heating` or `heating-local` on a regular 3D mesh covering the rectangular CFD block. Results estimates mass and sensible energy balance from written fields.
+- Continuation uses a complete written time from a stopped custom attempt. Runtime selections for saved projects live in local IDE settings.
+- Sweep variants run sequentially. After reopening the project, let any running variant finish and select **Resume sweep** or **Retry variant** to continue.
+- The Run tab's live-history table is session-scoped. Results and Sweeps read durable attempts from `<stem>.runs/`.
+- NukeAI has no run control and no raw authoring: it cannot start, cancel, or reconfigure a solver, edit dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport. The guided slab keeps its guided form; AI parameter edits cover the descriptor-driven templates.
+- The FFN Python API is beta. The bridge validates calls against the guided, FFTF, and generic PWR builders.
 
 ## Readiness rules
 
-- **Environment ready**: foamForNuclear and foamlib import, OpenFOAM is ESI `v2606` with a valid `WM_PROJECT_DIR`, and `GeN-Foam` is on `PATH`. MPI remains optional; a missing MPI runtime only disables parallel runs.
-- **Build guided case**: requires foamForNuclear. It does not require OpenFOAM, GeN-Foam, or MPI because it only exports the case.
-- **Run case**: requires a ready environment and a validated `.nuke-openfoam` project.
+- **Environment ready** checks foamForNuclear, foamlib, ESI OpenFOAM `v2606`, `WM_PROJECT_DIR`, `blockMesh`, and the selected solver on `PATH`.
+- **Build case**: requires foamForNuclear and a workspace. It does not require OpenFOAM, GeN-Foam, or MPI because it only exports the case.
+- **Run case** requires a ready environment and a validated project. Multi-process runs also require `mpirun` and `decomposePar`.
 - **Summarize results**: reads the case directory and log; it never launches the solver.
-- **Run sweep**: requires a planned sweep, a ready environment, a valid guided form, and a workspace output directory. It runs sequentially with the single-case actions and stops at the first failed build or run.
-- **OpenMC handoff**: requires OpenMC and foamForNuclear in the selected environment, a validated project, a readable statepoint, and a model XML matching that statepoint. It does not require OpenFOAM, GeN-Foam, or MPI because it only converts tallies into project data.
+- **Run sweep**: requires a planned guided sweep, a ready environment, a valid guided form, and a workspace output directory.
+- **OpenMC handoff**: requires foamForNuclear in the selected environment, a validated project, a readable statepoint, and a model XML matching that statepoint.
+- **Run next step**: derives from live state only — an active run leads with Cancel, a missing or incomplete environment leads with Review environment, an unbuilt template leads with Go to Case, and a ready case leads with Run case.
 
 ## License boundary
 

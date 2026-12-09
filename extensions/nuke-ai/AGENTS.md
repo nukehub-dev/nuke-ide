@@ -36,7 +36,7 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
-  never in a per-consumer list. The rendered prompt is 245 lines within the 251-line budget (six lines of
+  never in a per-consumer list. The rendered prompt is 247 lines within the 251-line budget (four lines of
   headroom). See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
 - NukeAI's safe-edit section requires preview, a shown diff or plan, confirmation, and undo reporting for OpenMC
   settings/materials/tallies/CSG/DAGMC, FESTIM OpenMC handoff and finding fixes, and CAD feature/sketch/topology/import/assembly/drawing edits;
@@ -55,6 +55,9 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   and `applyOpenMcHandoff` is a confirmed write that is never MCP. `previewScopedChange`/`applyScopedChange` cover the nine
   adapter-owned scopes, `createProjectFromCad` is one confirmed write with two internal steps, and `previewRunPlan`/`applyRunPlan`
   preview and enqueue through Results; all five are chat-only and never MCP. See `nuke-core/docs/dev/context-actions.md`.
+- OpenFOAM joins the read-only inspection and structured authoring scopes with `nuke_openfoam_*` tools: case, environment,
+  and run reads plus confirmed template-parameter and unsaved-project creation previews. No raw dictionary, shell command,
+  arbitrary solver input, direct run control, or OpenMC transport path exists. See `../openfoam-studio/AGENTS.md`.
 - `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
   `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
   with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a

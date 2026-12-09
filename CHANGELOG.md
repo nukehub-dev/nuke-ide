@@ -72,7 +72,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: an OpenMC apply writes a patched `.nuke-openfoam` copy, adopts it as active, and never overwrites the original
 - openfoam-studio: reactor/fuel reference cards, a run-readiness strip, and result artifacts that open in the native field viewer
 - openfoam-studio: the reactor and fuel reference gallery adds generic PWR, TRISO, MSR, HTGR, and SFR cards beside FFTF, SmallESFR, and the OFFBEAT fuel pin
-- openfoam-studio: Sweeps & comparison plans up to five slab-height, fuel-fraction, or end-time variants and compares session k-eff and power
+- openfoam-studio: save, resume, retry, and export guided-slab and FFTF parameter sweeps
+- openfoam-studio: five workbench tabs, an inline environment checklist, a modal New Project template picker, and a persistent project header replace the single scroll
+- openfoam-studio: `.nuke-openfoam` projects open, save, reopen, and track recent paths with validation, dirty state, and a project open handler
+- openfoam-studio: the 2D FFTF and generic PWR fuel templates build through the FFN API with fixed descriptor-driven parameter forms
+- openfoam-studio: Run streams solver phase, time, k-eff, power, residuals, and log lines, and supports cancellation with session run history
+- openfoam-studio: Results adds residual and run-history charts, artifact opening, and portable Markdown report export
+- openfoam-studio: the OpenMC handoff auto-detects cells, materials, and universes from the model, and only `.nuke-openfoam` targets are accepted
+- openfoam-studio: a status-bar readiness item and `openfoamStudio.bashrc` setting remove the sourced-shell launch requirement
+- openfoam-studio: NukeAI inspects case/environment/run and previews template-parameter and project creation with confirmation and undo
+- openfoam-studio: a dismissible Quick start guide, Run next-step card, and Results report/compare guidance walk first-run users to a solved case
+- openfoam-studio: the dashboard header Ask AI menu exposes six OpenFOAM prompt actions with live case, environment, and run context
+- openfoam-studio: the empty-project landing page offers Browse templates, one-click template creation, and Create with AI
+- openfoam-studio: saved runs keep each case, input snapshot, and log
+- openfoam-studio: browse saved FFTF and OFFBEAT fields by region and time and open scalar or vector data in the native viewer
+- openfoam-studio: compare saved FFTF coolant and power metrics or OFFBEAT rod temperature and displacement
+- openfoam-studio: start a blank project, save it as a draft, and build and run a custom laminar flow case
+- openfoam-studio: import named Gmsh meshes from CAD, assign patch roles, and inspect mesh checks
+- openfoam-studio: open existing OpenFOAM case folders and view written scalar and vector fields
+- openfoam-studio: plot patch pressure, temperature, and flow histories and open the CSV
+- openfoam-studio: send compatible saved CFD snapshots to the FESTIM import dialog
+- openfoam-studio: author and run heated turbulent flow cases and send the resulting CFD snapshots to FESTIM
+- openfoam-studio: preview and apply conservative spatial heating from a fixed-source OpenMC tally
+- openfoam-studio: view and export mass and sensible heat balance histories for custom heated runs
+- openfoam-studio: configure a Python environment and OpenFOAM source script per project
+- openfoam-studio: continue a stopped custom run from a written time as a separate attempt
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
@@ -94,6 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: view recipes replay color-by, camera, clip, probe, compare, and capture steps with one confirmation for writes
 - openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
+- openmc-studio: completed statepoints offer Send to OpenFOAM Studio when the optional extension is installed, prefilling the handoff dialog
 - openmc-studio: validation, CSG, DAGMC, tally, and comparison add Ask AI, Explain, and Fix with AI, with previews in the AI review panel
 - openmc-studio: Ask AI groups settings, sources, materials, and tallies into one setup plan with one confirmation and one plan-level undo
 - openmc-studio: the Simulation Dashboard opens to templates, project open, and XML import when no project is active
@@ -116,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
+- openfoam-studio: the Case tab focuses on the active project with shortcuts to check the environment, save, and build
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -166,6 +192,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
+- openfoam-studio: the 2D FFTF case and one-hour PWR fuel rod solve and write fields on the supported toolchain
+- openfoam-studio: Run checks the selected solver and MPI, and OFFBEAT Results shows fission gas release
+- openfoam-studio: streamed runs retain pending progress after completion and report cancellation consistently
+- openfoam-studio: Environment identifies missing OpenFOAM utilities and keeps serial runs ready without parallel tools
+- openfoam-studio: parallel templates partition their meshes using the requested MPI process count
+- openfoam-studio: the reference template library adds spacing around its disclosure, description, and cards
+- openfoam-studio: starter template actions use higher-contrast text in light and dark themes
+- openfoam-studio: saved OFFBEAT field times display in hours
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element

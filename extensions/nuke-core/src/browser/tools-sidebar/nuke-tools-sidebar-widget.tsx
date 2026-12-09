@@ -55,6 +55,7 @@ const SECTION_ICONS = new Map([
     ['cad', codicon('nuke-cad-cube')],
     ['openmc studio', 'openmc-brand openmc-brand-openmc'],
     ['festim studio', 'nuke-domain-icon-festim'],
+    ['openfoam studio', 'nuke-domain-icon-openfoam'],
     ['visualizer', codicon('graph')],
     ['environment', codicon('terminal')],
     ['health & diagnostics', codicon('pulse')]

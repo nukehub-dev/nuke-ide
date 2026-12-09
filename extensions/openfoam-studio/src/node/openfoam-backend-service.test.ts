@@ -25,24 +25,40 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // *****************************************************************************
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { FfnOpenMcHandoffRequest } from '../common/openfoam-studio-protocol';
 import { createDefaultOpenFOAMState } from '../common/openfoam-state-schema';
 import {
     appendOutputTail,
     buildFfnArgs,
+    buildFfnStreamArgs,
+    buildShellInvocation,
+    FfnStreamCollector,
     MAX_CAPTURED_OUTPUT_CHARS,
+    MAX_STREAM_EVENTS,
     OpenFOAMBackendServiceImpl,
+    parseFfnStreamLine,
     toFfnBuildResult,
+    toFfnCancelRunResult,
     toFfnEnvironmentStatus,
     toFfnOpenMcApplyResult,
+    toFfnOpenMcDomainsResult,
     toFfnOpenMcPreviewResult,
+    toFfnRunEvent,
     toFfnRunResult,
     toFfnSolverCatalogResult,
+    toFfnStreamEventsResult,
+    toFfnStreamStartResult,
     toFfnSummaryResult,
     toFfnTemplateCatalogResult,
-    toFindings
+    toFindings,
+    validateBashrcPath
 } from './openfoam-backend-service';
+import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun } from './openfoam-run-store';
+import { prepareSweepAttempt } from './openfoam-sweep-store';
 
 const SCRIPT_PATH = '/tmp/ffn_service.py';
 const REQUEST_PATH = '/tmp/.nuke-openfoam-build-request-1700000000000-0.json';
@@ -69,9 +85,96 @@ function missingInterpreterService(): OpenFOAMBackendServiceImpl {
     return service;
 }
 
+class ResolvedScriptService extends OpenFOAMBackendServiceImpl {
+    protected override resolveScript(): string | undefined {
+        return SCRIPT_PATH;
+    }
+}
+
+function resolvedScriptService(): OpenFOAMBackendServiceImpl {
+    const service = new ResolvedScriptService();
+    (service as unknown as { nukeCoreService: { getPythonCommand: () => Promise<string> } }).nukeCoreService = {
+        getPythonCommand: async () => '/env/bin/python'
+    };
+    return service;
+}
+
 describe('buildFfnArgs', () => {
     it('routes through the FFN service with a --request file', () => {
         expect(buildFfnArgs(SCRIPT_PATH, REQUEST_PATH)).toEqual([SCRIPT_PATH, '--request', REQUEST_PATH]);
+    });
+
+    it('adds --stream for streaming jobs', () => {
+        expect(buildFfnStreamArgs(SCRIPT_PATH, REQUEST_PATH)).toEqual([SCRIPT_PATH, '--request', REQUEST_PATH, '--stream']);
+    });
+});
+
+describe('buildShellInvocation', () => {
+    it('keeps the plain interpreter when no source script is configured', () => {
+        expect(buildShellInvocation('/env/bin/python', ['service.py', '--request', REQUEST_PATH], '   ')).toEqual({
+            command: '/env/bin/python',
+            args: ['service.py', '--request', REQUEST_PATH]
+        });
+    });
+
+    it('wraps a validated source script as argv data', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
+        const bashrc = path.join(directory, 'etc bashrc $(not-a-command) ;.sh');
+        fs.writeFileSync(bashrc, 'export WM_PROJECT_VERSION=v2606\n');
+        try {
+            expect(buildShellInvocation('/env/bin/python', ['service.py'], bashrc)).toEqual({
+                command: '/bin/bash',
+                args: [
+                    '-lc',
+                    'bashrc="$1"; shift; bridge=("$@"); set --; source "$bashrc"; exec "${bridge[@]}"',
+                    'openfoam-studio',
+                    bashrc,
+                    '/env/bin/python',
+                    'service.py'
+                ]
+            });
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    it('does not leak the bridge argv into the sourced script', async () => {
+        if (process.platform === 'win32') {
+            return;
+        }
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
+        const bashrc = path.join(directory, 'bashrc.sh');
+        // OpenFOAM's etc/bashrc reads the caller's positional parameters. The
+        // wrapper must isolate them or the source script stalls; this fixture
+        // records the count before the bridge command runs.
+        fs.writeFileSync(bashrc, 'printf "positional:%s\\n" "$#"\n');
+        try {
+            const invocation = buildShellInvocation('/bin/echo', ['bridge-ok'], bashrc);
+            expect(invocation).toBeDefined();
+            const { spawnSync } = await import('child_process');
+            const result = spawnSync(invocation!.command, invocation!.args, { encoding: 'utf-8' });
+            expect(result.status).toBe(0);
+            expect(result.stdout).toBe('positional:0\nbridge-ok\n');
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects missing, empty, and non-file source scripts', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
+        const empty = path.join(directory, 'empty.sh');
+        fs.writeFileSync(empty, '');
+        try {
+            const missing = path.join(directory, 'missing.sh');
+            expect(buildShellInvocation('python', [], missing)).toBeUndefined();
+            expect(validateBashrcPath(missing).error).toContain('does not exist');
+            expect(buildShellInvocation('python', [], empty)).toBeUndefined();
+            expect(validateBashrcPath(empty).error).toContain('empty');
+            expect(buildShellInvocation('python', [], directory)).toBeUndefined();
+            expect(validateBashrcPath(directory).error).toContain('regular file');
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
     });
 });
 
@@ -112,6 +215,8 @@ describe('toFfnEnvironmentStatus', () => {
             foamlibAvailable: true,
             foamlibVersion: '1.0.0',
             mpiAvailable: true,
+            openmcAvailable: true,
+            openmcVersion: '0.15.2',
             missing: ['OpenFOAM v2606', 'GeN-Foam'],
             findings: [{ severity: 'error', code: 'openfoam.mismatch-openfoam', message: 'wrong OpenFOAM' }]
         });
@@ -128,6 +233,8 @@ describe('toFfnEnvironmentStatus', () => {
             foamlibAvailable: true,
             foamlibVersion: '1.0.0',
             mpiAvailable: true,
+            openmcAvailable: true,
+            openmcVersion: '0.15.2',
             missing: ['OpenFOAM v2606', 'GeN-Foam']
         });
         expect(status.findings[0].code).toBe('openfoam.mismatch-openfoam');
@@ -190,6 +297,102 @@ describe('toFfnRunResult', () => {
         expect(result.keff).toBeUndefined();
         expect(result.logTail).toBe('');
         expect(result.artifacts).toEqual([]);
+    });
+});
+
+describe('parseFfnStreamLine', () => {
+    it('accepts one JSON object line and rejects chatter', () => {
+        expect(parseFfnStreamLine('{"type":"progress","time":1}')).toEqual({ type: 'progress', time: 1 });
+        expect(parseFfnStreamLine('Time = 1')).toBeUndefined();
+        expect(parseFfnStreamLine('{"type":')).toBeUndefined();
+        expect(parseFfnStreamLine('[1,2,3]')).toBeUndefined();
+    });
+});
+
+describe('toFfnRunEvent', () => {
+    it('normalizes progress, residual, and bounded log lines', () => {
+        const event = toFfnRunEvent(
+            {
+                type: 'progress',
+                phase: 'running',
+                time: 12.5,
+                residual: { label: 'flux0', value: 1e-5 },
+                line: 'x'.repeat(2000)
+            },
+            7
+        );
+        expect(event).toMatchObject({
+            type: 'progress',
+            sequence: 7,
+            phase: 'running',
+            time: 12.5,
+            residual: { label: 'flux0', value: 1e-5 }
+        });
+        expect(event?.line).toHaveLength(500);
+    });
+
+    it('drops unknown event types and non-finite numbers', () => {
+        expect(toFfnRunEvent({ type: 'other' }, 1)).toBeUndefined();
+        const event = toFfnRunEvent({ type: 'progress', time: Number.NaN, keff: 1.01 }, 1);
+        expect(event?.time).toBeUndefined();
+        expect(event?.keff).toBe(1.01);
+    });
+});
+
+describe('FfnStreamCollector', () => {
+    it('assigns increasing sequences and reports terminal results', () => {
+        const collector = new FfnStreamCollector(3);
+        collector.push({ type: 'start', phase: 'queued' });
+        collector.push({ type: 'progress', time: 1 });
+        collector.push({ type: 'log', line: 'solver started' });
+        const done = collector.push({ type: 'done', result: { success: true, logTail: 'ok', artifacts: [], findings: [] } });
+        expect(done?.sequence).toBe(4);
+        expect(collector.lastSequence).toBe(4);
+        expect(collector.finished).toBe(true);
+        expect(collector.result?.success).toBe(true);
+        expect(collector.after(2).map((event) => event.sequence)).toEqual([3, 4]);
+        collector.push({ type: 'log', line: 'after done' });
+        expect(collector.after(0)).toHaveLength(3);
+    });
+
+    it('bounds retained events', () => {
+        const collector = new FfnStreamCollector(2);
+        for (let index = 0; index < MAX_STREAM_EVENTS + 5; index++) {
+            collector.push({ type: 'progress', time: index });
+        }
+        expect(collector.after(0)).toHaveLength(2);
+        expect(collector.lastSequence).toBe(MAX_STREAM_EVENTS + 5);
+    });
+});
+
+describe('toFfnStreamStartResult / toFfnStreamEventsResult / toFfnCancelRunResult', () => {
+    it('normalizes start, poll, and cancel payloads', () => {
+        const start = toFfnStreamStartResult({ success: true, jobId: 'job-1', events: [{ type: 'start' }], findings: [] });
+        expect(start).toMatchObject({ success: true, jobId: 'job-1' });
+        expect(start.events[0].sequence).toBe(1);
+
+        const poll = toFfnStreamEventsResult({
+            success: true,
+            jobId: 'job-1',
+            status: 'done',
+            events: [{ type: 'progress', sequence: 3, time: 2 }],
+            nextSequence: 3,
+            result: { success: true, keff: 1.0, logTail: '', artifacts: [], findings: [] },
+            findings: []
+        });
+        expect(poll.status).toBe('done');
+        expect(poll.result?.keff).toBe(1);
+        expect(poll.events[0].sequence).toBe(3);
+
+        const cancel = toFfnCancelRunResult({ success: true, jobId: 'job-1', found: true, cancelled: true, status: 'cancelled' });
+        expect(cancel.cancelled).toBe(true);
+    });
+
+    it('falls back to unknown for malformed polls', () => {
+        const poll = toFfnStreamEventsResult(undefined);
+        expect(poll.status).toBe('unknown');
+        expect(poll.events).toEqual([]);
+        expect(poll.nextSequence).toBe(0);
     });
 });
 
@@ -327,14 +530,47 @@ describe('toFfnTemplateCatalogResult', () => {
                     description: 'One group',
                     buildable: true,
                     solver: 'GeN-Foam',
-                    reference: 'foamForNuclear guided reactor slab'
+                    reference: 'foamForNuclear guided reactor slab',
+                    parameterSummary: 'Height and time controls',
+                    parameters: [
+                        { key: 'length', label: 'Slab height', kind: 'number', unit: 'm', defaultValue: 1.5, min: 0.01, max: 100 },
+                        { key: 'mode', label: 'Mode', kind: 'select', options: [{ value: 'a', label: 'A' }] },
+                        { key: 'bad', label: 'Bad', kind: 'other' }
+                    ]
                 },
                 { id: 'bad', name: 'Bad', kind: 'other', description: '', buildable: false, solver: '' }
             ],
             findings: []
         });
         expect(result.templates).toHaveLength(1);
-        expect(result.templates[0]).toMatchObject({ id: 'slab-1d-1g', kind: 'guided', buildable: true });
+        expect(result.templates[0]).toMatchObject({
+            id: 'slab-1d-1g',
+            kind: 'guided',
+            buildable: true,
+            parameterSummary: 'Height and time controls'
+        });
+        expect(result.templates[0].parameters).toHaveLength(2);
+        expect(result.templates[0].parameters?.[1].options).toEqual([{ value: 'a', label: 'A' }]);
+    });
+});
+
+describe('toFfnOpenMcDomainsResult', () => {
+    it('keeps cells, materials, and universes and drops malformed rows', () => {
+        const result = toFfnOpenMcDomainsResult({
+            success: true,
+            source: '/workspace/openmc/model.xml',
+            domains: [
+                { domain: 'Fuel Pellet', domainType: 'cell', id: '1', zone: 'fuel', fuelFraction: 1, fissile: true, volume: 1.5 },
+                { domain: 'Water', domainType: 'material', id: '2', zone: 'water', fuelFraction: 0 },
+                { domain: '', domainType: 'cell' },
+                { domain: 'Bad', domainType: 'surface' }
+            ],
+            findings: []
+        });
+        expect(result.success).toBe(true);
+        expect(result.source).toBe('/workspace/openmc/model.xml');
+        expect(result.domains).toHaveLength(2);
+        expect(result.domains[0]).toMatchObject({ domain: 'Fuel Pellet', domainType: 'cell', fissile: true, volume: 1.5 });
     });
 });
 
@@ -377,6 +613,20 @@ describe('backend failures', () => {
         expect(applied.zones).toEqual([]);
         expect(applied.changedPaths).toEqual([]);
         expect(applied.findings[0].code).toBe('openfoam.missing-service');
+
+        const domains = await service.discoverOpenMcDomains({ modelDirectory: '/tmp/workspace/openmc' });
+        expect(domains.success).toBe(false);
+        expect(domains.domains).toEqual([]);
+        expect(domains.findings[0].code).toBe('openfoam.missing-service');
+
+        const stream = await service.runCaseStream({ projectFile: '/tmp/workspace/guided.nuke-openfoam' });
+        expect(stream.success).toBe(false);
+        expect(stream.events).toEqual([]);
+        expect(stream.findings[0].code).toBe('openfoam.missing-service');
+
+        const unknown = await service.cancelRun('missing-job');
+        expect(unknown.success).toBe(false);
+        expect(unknown.found).toBe(false);
     });
 
     it('reports a missing interpreter before spawning', async () => {
@@ -407,5 +657,438 @@ describe('backend failures', () => {
 
         const applied = await service.applyOpenMcNuclearData(HANDOFF_REQUEST);
         expect(applied.findings[0].code).toBe('openfoam.missing-python');
+
+        const domains = await service.discoverOpenMcDomains({ modelDirectory: '/tmp/workspace/openmc' });
+        expect(domains.findings[0].code).toBe('openfoam.missing-python');
+
+        const stream = await service.runCaseStream({ projectFile: '/tmp/workspace/guided.nuke-openfoam' });
+        expect(stream.findings[0].code).toBe('openfoam.missing-python');
+    });
+
+    it('reports an invalid source script before spawning', async () => {
+        const service = resolvedScriptService();
+        const missing = path.join(os.tmpdir(), `nuke-openfoam-missing-bashrc-${Date.now()}.sh`);
+        const environment = await service.checkEnvironment({ bashrc: missing });
+        expect(environment.success).toBe(false);
+        expect(environment.ready).toBe(false);
+        expect(environment.missing).toEqual(['OpenFOAM source script']);
+        expect(environment.findings[0]).toMatchObject({ severity: 'error', code: 'openfoam.invalid-bashrc' });
+        expect(environment.error).toContain('does not exist');
+
+        const solvers = await service.listSolvers({ bashrc: missing });
+        expect(solvers.success).toBe(false);
+        expect(solvers.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const tutorials = await service.listTutorials({ bashrc: missing });
+        expect(tutorials.success).toBe(false);
+        expect(tutorials.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const build = await service.buildCase({
+            outputDirectory: '/tmp/workspace',
+            projectName: 'guided',
+            templateId: 'slab-1d-1g',
+            parameters: {},
+            bashrc: missing
+        });
+        expect(build.success).toBe(false);
+        expect(build.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const run = await service.runCase({ projectFile: '/tmp/workspace/guided.nuke-openfoam', bashrc: missing });
+        expect(run.success).toBe(false);
+        expect(run.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const summary = await service.summarizeResults({ caseDirectory: '/tmp/workspace/guided', bashrc: missing });
+        expect(summary.success).toBe(false);
+        expect(summary.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const preview = await service.previewOpenMcNuclearData({ ...HANDOFF_REQUEST, bashrc: missing });
+        expect(preview.success).toBe(false);
+        expect(preview.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const applied = await service.applyOpenMcNuclearData({ ...HANDOFF_REQUEST, bashrc: missing });
+        expect(applied.success).toBe(false);
+        expect(applied.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const domains = await service.discoverOpenMcDomains({ modelDirectory: '/tmp/workspace/openmc', bashrc: missing });
+        expect(domains.success).toBe(false);
+        expect(domains.findings[0].code).toBe('openfoam.invalid-bashrc');
+
+        const stream = await service.runCaseStream({ projectFile: '/tmp/workspace/guided.nuke-openfoam', bashrc: missing });
+        expect(stream.success).toBe(false);
+        expect(stream.findings[0].code).toBe('openfoam.invalid-bashrc');
+    });
+});
+
+const scriptedDirs: string[] = [];
+
+afterEach(() => {
+    for (const directory of scriptedDirs.splice(0)) {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+class ScriptedStreamService extends OpenFOAMBackendServiceImpl {
+    constructor(
+        private readonly scriptPath: string,
+        command: string
+    ) {
+        super();
+        (this as unknown as { nukeCoreService: { getPythonCommand: () => Promise<string> } }).nukeCoreService = {
+            getPythonCommand: async () => command
+        };
+    }
+
+    protected override resolveScript(): string | undefined {
+        return this.scriptPath;
+    }
+}
+
+function scriptedStreamService(): OpenFOAMBackendServiceImpl {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-stream-'));
+    scriptedDirs.push(directory);
+    const scriptPath = path.join(directory, 'stream.js');
+    fs.writeFileSync(
+        scriptPath,
+        `const fs = require('fs');
+const requestIndex = process.argv.indexOf('--request');
+const request = JSON.parse(fs.readFileSync(process.argv[requestIndex + 1], 'utf8'));
+const emit = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+if (request.projectFile.includes('cancel')) {
+    process.on('SIGTERM', () => {
+        emit({ type: 'done', result: { success: true, logTail: 'late completion', artifacts: [], findings: [] } });
+        process.exitCode = 0;
+        clearInterval(timer);
+    });
+    emit({ type: 'start', phase: 'running' });
+    const timer = setInterval(() => emit({ type: 'progress', time: 1 }), 25);
+} else {
+    emit({ type: 'start', phase: 'running' });
+    if (request.projectFile.includes('backlog')) {
+        for (let time = 1; time <= 600; time++) emit({ type: 'progress', time });
+    }
+    setTimeout(() => {
+        emit({ type: 'progress', time: 1, keff: 1.01, residual: { label: 'flux0', value: 1e-5 } });
+        emit({ type: 'done', result: { success: true, keff: 1.01, logTail: 'done', artifacts: [], findings: [] } });
+    }, 30);
+}
+`,
+        'utf-8'
+    );
+    return new ScriptedStreamService(scriptPath, process.execPath);
+}
+
+async function pollStream(
+    service: OpenFOAMBackendServiceImpl,
+    jobId: string,
+    predicate: (status: string, events: import('../common/openfoam-studio-protocol').FfnRunEvent[]) => boolean,
+    timeoutMs = 5000
+): Promise<{
+    events: import('../common/openfoam-studio-protocol').FfnRunEvent[];
+    status: string;
+    result?: import('../common/openfoam-studio-protocol').RunFfnCaseResult;
+}> {
+    const events: import('../common/openfoam-studio-protocol').FfnRunEvent[] = [];
+    let cursor = 0;
+    const deadline = Date.now() + timeoutMs;
+    let status = 'running';
+    let result: import('../common/openfoam-studio-protocol').RunFfnCaseResult | undefined;
+    while (Date.now() < deadline) {
+        const poll = await service.runCaseStreamEvents!({ jobId, after: cursor });
+        expect(poll.success).toBe(true);
+        events.push(...poll.events);
+        cursor = poll.nextSequence;
+        status = poll.status;
+        result = poll.result ?? result;
+        if (predicate(status, events)) {
+            return { events, status, ...(result === undefined ? {} : { result }) };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Stream job did not reach the expected state; last status ${status}.`);
+}
+
+describe('streaming jobs', () => {
+    it('streams start/progress/done events from a child process', async () => {
+        const service = scriptedStreamService();
+        try {
+            const started = await service.runCaseStream({ projectFile: '/tmp/done.nuke-openfoam' });
+            expect(started.success).toBe(true);
+            expect(started.jobId).toBeDefined();
+            const polled = await pollStream(service, started.jobId!, (status) => status === 'done');
+            expect(polled.events[0].type).toBe('start');
+            expect(polled.events.some((event) => event.type === 'progress' && event.keff === 1.01)).toBe(true);
+            expect(polled.events[polled.events.length - 1].type).toBe('done');
+            expect(polled.result?.keff).toBe(1.01);
+            expect(polled.result?.success).toBe(true);
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('cancels a running job and emits a terminal error event', async () => {
+        const service = scriptedStreamService();
+        try {
+            const started = await service.runCaseStream({ projectFile: '/tmp/cancel.nuke-openfoam' });
+            expect(started.success).toBe(true);
+            await pollStream(service, started.jobId!, (status, events) => status === 'running' && events.length > 0);
+            const cancelled = await service.cancelRun(started.jobId!);
+            expect(cancelled).toMatchObject({ success: true, found: true, cancelled: true, status: 'cancelled' });
+            const polled = await pollStream(
+                service,
+                started.jobId!,
+                (status, events) => status === 'cancelled' && events.some((event) => event.type === 'error')
+            );
+            const terminal = polled.events[polled.events.length - 1];
+            expect(terminal.type).toBe('error');
+            expect(terminal.message).toContain('cancelled');
+            expect(polled.result?.success).toBe(false);
+            expect(polled.events.some((event) => event.type === 'done')).toBe(false);
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('retains later pages when the solver finishes with an event backlog', async () => {
+        const service = scriptedStreamService();
+        try {
+            const started = await service.runCaseStream({ projectFile: '/tmp/backlog.nuke-openfoam' });
+            await pollStream(service, started.jobId!, (status) => status === 'done');
+            const first = await service.runCaseStreamEvents({ jobId: started.jobId!, after: 0 });
+            expect(first.hasMore).toBe(true);
+            expect(first.events.some((event) => event.type === 'done')).toBe(false);
+            const last = await service.runCaseStreamEvents({ jobId: started.jobId!, after: first.nextSequence });
+            expect(last.hasMore).toBeUndefined();
+            expect(last.events.at(-1)?.type).toBe('done');
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('reports unknown job ids for polling and cancel', async () => {
+        const service = new OpenFOAMBackendServiceImpl();
+        const poll = await service.runCaseStreamEvents({ jobId: 'missing' });
+        expect(poll.success).toBe(false);
+        expect(poll.status).toBe('unknown');
+        const cancel = await service.cancelRun({ jobId: 'missing' });
+        expect(cancel.success).toBe(false);
+        expect(cancel.found).toBe(false);
+    });
+});
+
+describe('saved solver runs', () => {
+    it('continues one written time from the original snapshot in a separate attempt', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-restart-'));
+        scriptedDirs.push(root);
+        const projectFile = path.join(root, 'channel.nuke-openfoam');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: { kind: 'custom', solver: 'buoyantPimpleFoam', endTime: 1 } }));
+        const original = prepareSavedRun(projectFile);
+        const caseDirectory = path.join(original.directory, 'case');
+        for (const folder of ['0', 'constant', 'system', '0.5', '1']) {
+            fs.mkdirSync(path.join(caseDirectory, folder), { recursive: true });
+        }
+        fs.writeFileSync(path.join(caseDirectory, '0.5/T'), 'original field');
+        finishSavedRun(original, { success: true, logTail: '', artifacts: [], findings: [] });
+        fs.writeFileSync(projectFile, JSON.stringify({ state: { kind: 'custom', solver: 'icoFoam', endTime: 3 } }));
+        const [source] = listSavedRuns(projectFile, toFfnRunResult).runs;
+        const point = { runId: source.id, timeId: '0.5', endTime: 2 };
+        const resumed = prepareRestartRun(projectFile, point, source);
+        expect(resumed.record.restart).toEqual(point);
+        expect(resumed.logName).toBe('log.buoyantPimpleFoam');
+        expect(JSON.parse(fs.readFileSync(resumed.snapshotFile, 'utf8')).state).toMatchObject({ solver: 'buoyantPimpleFoam', endTime: 2 });
+        const copied = path.join(resumed.directory, 'case/0.5/T');
+        expect(fs.readFileSync(copied, 'utf8')).toBe('original field');
+        fs.writeFileSync(copied, 'continued field');
+        expect(fs.readFileSync(path.join(caseDirectory, '0.5/T'), 'utf8')).toBe('original field');
+        expect(fs.existsSync(path.join(resumed.directory, 'case/1'))).toBe(false);
+        expect(() => prepareRestartRun(projectFile, point, { ...source, status: 'running' })).toThrow('stopped custom run');
+        expect(prepareRestartRun(projectFile, point, { ...source, status: 'cancelled' }).record.restart).toEqual(point);
+        expect(() => prepareRestartRun(projectFile, { ...point, endTime: 0.5 }, source)).toThrow('later end time');
+        fs.symlinkSync(projectFile, path.join(caseDirectory, '0.5/external'));
+        expect(() => prepareRestartRun(projectFile, point, source)).toThrow('regular case files');
+    });
+    it('isolates attempts and resolves their artifacts after moving the project', () => {
+        const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-history-'));
+        scriptedDirs.push(parent);
+        const original = path.join(parent, 'original');
+        fs.mkdirSync(original);
+        const project = path.join(original, 'fftf.nuke-openfoam');
+        const state = { templateId: '2d-fftf', solver: 'GeN-Foam', run: { processes: 1 }, artifacts: { caseDirectory: '/old/case' } };
+        fs.writeFileSync(project, JSON.stringify({ state }));
+        const first = prepareSavedRun(project);
+        const second = prepareSavedRun(project, 2);
+        expect(first.directory).not.toBe(second.directory);
+        expect(JSON.parse(fs.readFileSync(first.snapshotFile, 'utf8')).state).toMatchObject({
+            run: { processes: 1 },
+            artifacts: { caseDirectory: 'case' }
+        });
+        expect(JSON.parse(fs.readFileSync(second.snapshotFile, 'utf8')).state.run.processes).toBe(2);
+        for (const run of [first, second]) {
+            fs.mkdirSync(path.join(run.directory, 'case'));
+            const logFile = path.join(run.directory, 'case', 'log.GeN-Foam');
+            fs.writeFileSync(logFile, run.directory);
+            const cancelled = run === second;
+            finishSavedRun(run, { success: !cancelled, logFile, logTail: '', artifacts: [project, logFile], findings: [] }, cancelled);
+        }
+        const saveAs = path.join(original, 'copy.nuke-openfoam');
+        fs.copyFileSync(project, saveAs);
+        expect(listSavedRuns(saveAs, toFfnRunResult).runs).toEqual([]);
+        const moved = path.join(parent, 'moved');
+        fs.renameSync(original, moved);
+        const result = listSavedRuns(path.join(moved, path.basename(project)), toFfnRunResult);
+        expect(result.findings).toEqual([]);
+        expect(result.runs.map((run) => run.status).sort()).toEqual(['cancelled', 'succeeded']);
+        for (const run of result.runs) {
+            expect(run.result?.artifacts).toEqual([path.join(run.caseDirectory!, 'log.GeN-Foam')]);
+            expect(run.result?.logFile?.startsWith(moved)).toBe(true);
+        }
+    });
+});
+
+describe('saved fields', () => {
+    it('only opens a field artifact owned by the selected completed run', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-field-'));
+        scriptedDirs.push(root);
+        const projectFile = path.join(root, 'fftf.nuke-openfoam');
+        const script = path.join(root, 'field.js');
+        const outside = path.join(root, 'outside.vtk');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState('2d-fftf') }));
+        fs.writeFileSync(outside, 'external');
+        fs.writeFileSync(script, `console.log(JSON.stringify({ success: true, artifact: ${JSON.stringify(outside)}, findings: [] }));`);
+        const service = new ScriptedStreamService(script, process.execPath);
+        const attempt = prepareSavedRun(projectFile);
+        fs.mkdirSync(path.join(attempt.directory, 'case'));
+        const request = { projectFile, runId: path.basename(attempt.directory), region: 'fluidRegion', timeId: '1', name: 'T' };
+        expect(await service.exportRunField(request)).toMatchObject({ success: false });
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const result = await service.exportRunField(request);
+        expect(result.success).toBe(false);
+        expect(result.findings[0].message).toContain('outside the saved run');
+    });
+});
+
+describe('saved sweeps', () => {
+    it('resumes and retries isolated variants while retaining portable attempts and a stable baseline', async () => {
+        const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-sweep-'));
+        scriptedDirs.push(parent);
+        const original = path.join(parent, 'original');
+        fs.mkdirSync(original);
+        const fileName = 'fftf.nuke-openfoam';
+        let projectFile = path.join(original, fileName);
+        const base = createDefaultOpenFOAMState('2d-fftf');
+        const state = {
+            ...base,
+            mesh: { ...base.mesh, geometry: '2d-fftf-wedge' },
+            metadata: { ...base.metadata, templateParameters: { power: 200000000, inletTemperature: 633 } }
+        };
+        const payload = JSON.stringify({ state });
+        fs.writeFileSync(projectFile, payload);
+        const service = scriptedStreamService();
+        try {
+            expect(await service.createSweep({ projectFile, parameter: 'slabHeight', values: [2] })).toMatchObject({ success: false });
+            expect(await service.createSweep({ projectFile, parameter: 'inletTemperature', values: [1201] })).toMatchObject({
+                success: false
+            });
+            const planned = await service.createSweep({ projectFile, parameter: 'inletTemperature', values: [630, 650, 675] });
+            const sweepId = planned.sweep!.id;
+            const startFirst = { projectFile, sweepId, index: 1 };
+            const [first, duplicate] = await Promise.all([service.startSweepVariant(startFirst), service.startSweepVariant(startFirst)]);
+            const started = [first, duplicate].find((reply) => reply.success);
+            expect([first, duplicate].filter((reply) => reply.success)).toHaveLength(1);
+            await pollStream(service, started!.jobId!, (status) => status === 'done');
+            expect(fs.readFileSync(projectFile, 'utf8')).toBe(payload);
+
+            const readRuns = () => listSavedRuns(projectFile, toFfnRunResult);
+            const second = { projectFile, sweepId, index: 2 };
+            const failed = prepareSweepAttempt(second, 'failed-job', readRuns);
+            finishSavedRun(failed, { success: false, logTail: '', artifacts: [], findings: [], error: 'Toolchain unavailable' });
+            const partial = (await service.listSweeps(projectFile)).sweeps[0];
+            expect(partial.baselineKeff).toBe(1.01);
+            expect(partial.variants[2].attempts).toEqual([]);
+            expect(partial.variants[1].attempts[0]).toMatchObject({ status: 'failed', error: 'Toolchain unavailable' });
+            expect(await service.startSweepVariant(second)).toMatchObject({ success: false });
+
+            const moved = path.join(parent, 'moved');
+            fs.renameSync(original, moved);
+            projectFile = path.join(moved, fileName);
+            fs.writeFileSync(
+                projectFile,
+                JSON.stringify({ state: { ...state, metadata: { ...state.metadata, templateParameters: { power: 9 } } } })
+            );
+            const retry = await service.startSweepVariant({
+                projectFile,
+                sweepId,
+                index: 2,
+                retryRunId: partial.variants[1].attempts[0].runId
+            });
+            await pollStream(service, retry.jobId!, (status) => status === 'done');
+            const third = prepareSweepAttempt({ projectFile, sweepId, index: 3 }, 'third-job', readRuns);
+            expect(JSON.parse(fs.readFileSync(third.snapshotFile, 'utf8')).state.metadata.templateParameters).toEqual({
+                power: 200000000,
+                inletTemperature: 675
+            });
+            finishSavedRun(third, { success: true, keff: 1.02, logTail: '', artifacts: [], findings: [] });
+
+            const { sweeps, findings } = await service.listSweeps(projectFile);
+            expect(findings).toEqual([]);
+            expect(sweeps[0]).toMatchObject({ baselineIndex: 1, baselineKeff: 1.01 });
+            expect(sweeps[0].variants[1].attempts.map((entry) => entry.status)).toEqual(['failed', 'succeeded']);
+            expect(sweeps[0].variants[2].deltaKeff).toBeCloseTo(0.01);
+            const exported = await service.exportSweep({ projectFile, sweepId, format: 'json' });
+            const comparison = JSON.parse(fs.readFileSync(exported.artifact!, 'utf8'));
+            expect(comparison).toMatchObject({ version: 1, unit: 'K', baselineIndex: 1 });
+            expect(comparison.rows.map((row: { status: string }) => row.status)).toEqual(['succeeded', 'failed', 'succeeded', 'succeeded']);
+            for (const row of comparison.rows) {
+                expect(fs.existsSync(path.resolve(path.dirname(exported.artifact!), row.record))).toBe(true);
+            }
+            const csv = await service.exportSweep({ projectFile, sweepId, format: 'csv' });
+            expect(fs.readFileSync(csv.artifact!, 'utf8')).toContain('inletTemperature,K,2,650,failed,1');
+        } finally {
+            service.onStop();
+        }
+    });
+
+    it('requires an explicit retry after interruption and ignores incomplete staging directories', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-sweep-'));
+        scriptedDirs.push(directory);
+        const projectFile = path.join(directory, 'guided.nuke-openfoam');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState() }));
+        const service = new OpenFOAMBackendServiceImpl();
+        const result = await service.createSweep({ projectFile, parameter: 'endTime', values: [0.5, 1] });
+        const request = { projectFile, sweepId: result.sweep!.id, index: 1 };
+        const readRuns = () => listSavedRuns(projectFile, toFfnRunResult);
+        const first = prepareSweepAttempt(request, 'first-job', readRuns);
+        fs.mkdirSync(path.join(path.dirname(first.directory), '.attempt-incomplete'));
+        fs.writeFileSync(path.join(first.directory, 'run.json'), JSON.stringify({ ...first.record, ownerPid: -1 }));
+        const interrupted = (await service.listSweeps(projectFile)).sweeps[0].variants[0].attempts[0];
+        expect(interrupted).toMatchObject({ status: 'interrupted' });
+        expect(interrupted.jobId).toBeUndefined();
+        expect(() => prepareSweepAttempt(request, 'other-job', readRuns)).toThrow('explicit retry');
+        const retry = prepareSweepAttempt({ ...request, retryRunId: interrupted.runId }, 'retry-job', readRuns);
+        expect(retry.directory).not.toBe(first.directory);
+        expect(readRuns().findings).toEqual([]);
+    });
+
+    it('records a cancelled variant and leaves the remaining variant queued', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-cancel-sweep-'));
+        scriptedDirs.push(directory);
+        const projectFile = path.join(directory, 'guided.nuke-openfoam');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState() }));
+        const service = scriptedStreamService();
+        try {
+            const { sweep } = await service.createSweep({ projectFile, parameter: 'slabHeight', values: [1, 2] });
+            const started = await service.startSweepVariant({ projectFile, sweepId: sweep!.id, index: 1 });
+            await pollStream(service, started.jobId!, (_status, events) => events.some((event) => event.type === 'progress'));
+            expect(await service.cancelRun({ jobId: started.jobId! })).toMatchObject({ success: true, cancelled: true });
+            await pollStream(
+                service,
+                started.jobId!,
+                (status, events) => status === 'cancelled' && events.some((event) => event.type === 'error')
+            );
+            const [saved] = (await service.listSweeps(projectFile)).sweeps;
+            expect(saved.variants[0].attempts).toMatchObject([{ status: 'cancelled' }]);
+            expect(saved.variants[1].attempts).toEqual([]);
+        } finally {
+            service.onStop();
+        }
     });
 });

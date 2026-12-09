@@ -30,43 +30,109 @@
  *
  * UI-side wrapper around the {@link OpenFOAMStudioBackendService} RPC proxy.
  * The service performs no physics or case-building logic: every method is a
- * pass-through to the Node backend, which resolves the interpreter through
- * nuke-core and spawns the foamForNuclear bridge.
+ * pass-through to the Node backend, which spawns the foamForNuclear bridge.
+ * The local project runtime and workspace preference supply spawn defaults.
  *
  * @module openfoam-studio/browser
  */
 
 import { injectable, inject } from '@theia/core/shared/inversify';
+import { PreferenceService } from '@theia/core/lib/common/preferences';
 import type {
     BuildFfnCaseRequest,
     BuildFfnCaseResult,
+    CancelFfnRunRequest,
+    CancelFfnRunResult,
+    DiscoverFfnOpenMcDomainsRequest,
+    DiscoverFfnOpenMcDomainsResult,
     FfnEnvironmentStatus,
+    FfnModelRunMetrics,
     FfnOpenMcApplyResult,
     FfnOpenMcHandoffRequest,
     FfnOpenMcPreviewResult,
     FfnProbeRequest,
+    FfnRunFieldRequest,
+    FfnRunFieldResult,
+    FfnRunFieldsResult,
+    FfnRunTemperatureRequest,
+    FfnRunTemperatureResult,
+    FfnSavedRunRequest,
     ListFfnSolversResult,
     ListFfnTutorialsResult,
+    ListSavedFfnRunsResult,
     OpenFOAMStudioBackendService,
     RunFfnCaseRequest,
     RunFfnCaseResult,
+    RunFfnStreamEventsRequest,
+    RunFfnStreamEventsResult,
+    RunFfnStreamStartResult,
     SummarizeFfnResultsRequest,
     SummarizeFfnResultsResult
 } from '../common/openfoam-studio-protocol';
 import { OpenFOAMStudioBackendService as OpenFOAMStudioBackendServiceToken } from '../common/openfoam-studio-protocol';
+import type {
+    CreateFfnSweepRequest,
+    FfnSweepExportRequest,
+    FfnSweepExportResult,
+    FfnSweepResult,
+    ListFfnSweepsResult,
+    StartFfnSweepVariantRequest
+} from '../common/openfoam-sweep';
+import { OPENFOAM_BASHRC_PREFERENCE } from './openfoam-studio-preferences';
+import { OpenFOAMStateManager } from './openfoam-state-manager';
+
+/** Finding returned when a newer backend capability is unavailable. */
+function unsupportedCapability(message: string): { severity: 'error'; code: string; message: string; suggestion: string } {
+    return {
+        severity: 'error',
+        code: 'openfoam.unsupported-backend-capability',
+        message,
+        suggestion: 'Restart the IDE with a matching OpenFOAM Studio backend.'
+    };
+}
+
+import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../common/openfoam-studio-protocol';
 
 @injectable()
 export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
     @inject(OpenFOAMStudioBackendServiceToken)
     protected readonly proxy: OpenFOAMStudioBackendService;
 
+    @inject(PreferenceService)
+    protected readonly preferences: PreferenceService;
+
+    @inject(OpenFOAMStateManager)
+    protected readonly stateManager: OpenFOAMStateManager;
+
+    /** Resolve a spawn's explicit overrides, project runtime and workspace defaults. */
+    protected async withRuntime<T extends FfnProbeRequest & { projectFile?: string }>(request?: T): Promise<T | undefined> {
+        const runtime = await this.stateManager?.getProjectRuntime(request?.projectFile);
+        const raw = this.preferences.get(OPENFOAM_BASHRC_PREFERENCE);
+        const configured = typeof raw === 'string' ? raw.trim() : '';
+        const bashrc = request?.bashrc ?? runtime?.bashrc ?? configured;
+        const pythonCommand = request?.pythonCommand ?? runtime?.pythonPath;
+        if (!bashrc && !pythonCommand) {
+            return request;
+        }
+        return { ...request, ...(bashrc ? { bashrc } : {}), ...(pythonCommand ? { pythonCommand } : {}) } as T;
+    }
+
+    async customCase(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult> {
+        return (
+            (await this.proxy.customCase?.(request.operation === 'previewHeating' ? request : (await this.withRuntime(request))!)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Custom OpenFOAM cases require an updated backend.')]
+            }
+        );
+    }
+
     /**
      * Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, and MPI.
      * @param request - Optional interpreter override; omitted to use nuke-core's selection.
      * @returns Environment status with structured findings.
      */
-    checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus> {
-        return this.proxy.checkEnvironment(request);
+    async checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus> {
+        return this.proxy.checkEnvironment(await this.withRuntime(request));
     }
 
     /**
@@ -74,8 +140,8 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Optional interpreter override.
      * @returns Solver descriptors and findings.
      */
-    listSolvers(request?: FfnProbeRequest): Promise<ListFfnSolversResult> {
-        return this.proxy.listSolvers(request);
+    async listSolvers(request?: FfnProbeRequest): Promise<ListFfnSolversResult> {
+        return this.proxy.listSolvers(await this.withRuntime(request));
     }
 
     /**
@@ -83,8 +149,8 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Optional interpreter override.
      * @returns Template descriptors and findings.
      */
-    listTutorials(request?: FfnProbeRequest): Promise<ListFfnTutorialsResult> {
-        return this.proxy.listTutorials(request);
+    async listTutorials(request?: FfnProbeRequest): Promise<ListFfnTutorialsResult> {
+        return this.proxy.listTutorials(await this.withRuntime(request));
     }
 
     /**
@@ -92,8 +158,8 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Output directory, project name, template, and parameter overrides.
      * @returns Written files, the project state, and findings.
      */
-    buildCase(request: BuildFfnCaseRequest): Promise<BuildFfnCaseResult> {
-        return this.proxy.buildCase(request);
+    async buildCase(request: BuildFfnCaseRequest): Promise<BuildFfnCaseResult> {
+        return this.proxy.buildCase((await this.withRuntime(request))!);
     }
 
     /**
@@ -101,8 +167,135 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Project file, working directory, and optional process override.
      * @returns k-eff, power, log tail, artifacts, and findings.
      */
-    runCase(request: RunFfnCaseRequest): Promise<RunFfnCaseResult> {
-        return this.proxy.runCase(request);
+    async runCase(request: RunFfnCaseRequest): Promise<RunFfnCaseResult> {
+        return this.proxy.runCase((await this.withRuntime(request))!);
+    }
+
+    listSavedRuns(projectFile: string): Promise<ListSavedFfnRunsResult> {
+        return this.proxy.listSavedRuns?.(projectFile) ?? Promise.resolve({ success: true, runs: [], findings: [] });
+    }
+
+    createSweep(request: CreateFfnSweepRequest): Promise<FfnSweepResult> {
+        return (
+            this.proxy.createSweep?.(request) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot save sweeps.')] })
+        );
+    }
+
+    listSweeps(projectFile: string): Promise<ListFfnSweepsResult> {
+        return this.proxy.listSweeps?.(projectFile) ?? Promise.resolve({ success: true, sweeps: [], findings: [] });
+    }
+
+    async startSweepVariant(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult> {
+        const forwarded = (await this.withRuntime(request)) ?? request;
+        return (
+            this.proxy.startSweepVariant?.(forwarded) ??
+            Promise.resolve({ success: false, events: [], findings: [unsupportedCapability('Cannot run sweeps.')] })
+        );
+    }
+
+    exportSweep(request: FfnSweepExportRequest): Promise<FfnSweepExportResult> {
+        return (
+            this.proxy.exportSweep?.(request) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export sweep comparisons.')] })
+        );
+    }
+
+    async exportRunTemperature(request: FfnRunTemperatureRequest): Promise<FfnRunTemperatureResult> {
+        return (
+            this.proxy.exportRunTemperature?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('The backend does not support OpenFOAM field export.')] })
+        );
+    }
+
+    async listRunFields(request: FfnSavedRunRequest): Promise<FfnRunFieldsResult> {
+        return (
+            this.proxy.listRunFields?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, regions: [], findings: [unsupportedCapability('Cannot read saved fields.')] })
+        );
+    }
+
+    async exportRunField(request: FfnRunFieldRequest): Promise<FfnRunFieldResult> {
+        return (
+            this.proxy.exportRunField?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export saved fields.')] })
+        );
+    }
+
+    async summarizeRunModel(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics> {
+        return (
+            this.proxy.summarizeRunModel?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, metrics: {}, findings: [unsupportedCapability('Cannot read saved model metrics.')] })
+        );
+    }
+
+    /**
+     * Start a streamed solver run.
+     * @param request - Same request as the blocking run path.
+     * @returns A job id and immediate events, or a structured error.
+     */
+    async runCaseStream(request: RunFfnCaseRequest): Promise<RunFfnStreamStartResult> {
+        if (this.proxy.runCaseStream === undefined) {
+            const finding = unsupportedCapability('The backend does not support streamed solver runs.');
+            return { success: false, events: [], findings: [finding], error: finding.message };
+        }
+        return this.proxy.runCaseStream((await this.withRuntime(request))!);
+    }
+
+    /**
+     * Poll bounded events for one streamed run.
+     * @param request - Job id and the last consumed sequence.
+     * @returns Status, events, and the next cursor.
+     */
+    async runCaseStreamEvents(request: RunFfnStreamEventsRequest): Promise<RunFfnStreamEventsResult> {
+        if (this.proxy.runCaseStreamEvents === undefined) {
+            const finding = unsupportedCapability('The backend does not support streamed solver events.');
+            return {
+                success: false,
+                jobId: request.jobId,
+                status: 'unknown',
+                events: [],
+                nextSequence: request.after ?? 0,
+                findings: [finding],
+                error: finding.message
+            };
+        }
+        return this.proxy.runCaseStreamEvents(request);
+    }
+
+    /**
+     * Cancel a streamed solver run.
+     * @param request - Job id as a string or `{ jobId }`.
+     * @returns Whether the job was found and signalled.
+     */
+    async cancelRun(request: string | CancelFfnRunRequest): Promise<CancelFfnRunResult> {
+        const jobId = typeof request === 'string' ? request : request.jobId;
+        if (this.proxy.cancelRun === undefined) {
+            const finding = unsupportedCapability('The backend does not support cancelling streamed runs.');
+            return {
+                success: false,
+                jobId,
+                found: false,
+                cancelled: false,
+                status: 'unknown',
+                findings: [finding],
+                error: finding.message
+            };
+        }
+        return this.proxy.cancelRun(request);
+    }
+
+    /**
+     * Discover OpenMC cell/material/universe candidates for the handoff dialog.
+     * @param request - Model directory, statepoint, and workspace root.
+     * @returns Candidate domains, the supplying file, and findings.
+     */
+    async discoverOpenMcDomains(request: DiscoverFfnOpenMcDomainsRequest): Promise<DiscoverFfnOpenMcDomainsResult> {
+        if (this.proxy.discoverOpenMcDomains === undefined) {
+            const finding = unsupportedCapability('The backend does not support OpenMC domain discovery.');
+            return { success: false, domains: [], findings: [finding], error: finding.message };
+        }
+        return this.proxy.discoverOpenMcDomains((await this.withRuntime(request))!);
     }
 
     /**
@@ -110,8 +303,8 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Case directory and optional explicit log file.
      * @returns k-eff, power, residuals, artifacts, and findings.
      */
-    summarizeResults(request: SummarizeFfnResultsRequest): Promise<SummarizeFfnResultsResult> {
-        return this.proxy.summarizeResults(request);
+    async summarizeResults(request: SummarizeFfnResultsRequest): Promise<SummarizeFfnResultsResult> {
+        return this.proxy.summarizeResults((await this.withRuntime(request))!);
     }
 
     /**
@@ -119,8 +312,8 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Project, statepoint, model, group vectors, and zone selections.
      * @returns Zone summaries, ranges, and findings; writes nothing.
      */
-    previewOpenMcNuclearData(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcPreviewResult> {
-        return this.proxy.previewOpenMcNuclearData(request);
+    async previewOpenMcNuclearData(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcPreviewResult> {
+        return this.proxy.previewOpenMcNuclearData((await this.withRuntime(request))!);
     }
 
     /**
@@ -128,7 +321,7 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      * @param request - Same handoff request used for the preview.
      * @returns Updated state, patched project path, zone summaries, and findings.
      */
-    applyOpenMcNuclearData(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcApplyResult> {
-        return this.proxy.applyOpenMcNuclearData(request);
+    async applyOpenMcNuclearData(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcApplyResult> {
+        return this.proxy.applyOpenMcNuclearData((await this.withRuntime(request))!);
     }
 }

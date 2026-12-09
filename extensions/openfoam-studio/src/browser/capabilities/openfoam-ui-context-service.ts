@@ -1,0 +1,294 @@
+// *****************************************************************************
+// Copyright (C) 2026 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+/**
+ * Bounded OpenFOAM Studio UI context.
+ *
+ * The dashboard publishes the active tab, project identity, environment
+ * readiness, validation counts, and the latest run summary here. The context
+ * contribution and the read-only capabilities read one bounded snapshot and
+ * never reach into the widget. File contents, full project states, nuclear-data
+ * vectors, and unbounded logs never enter this service; strings are trimmed and
+ * every list is capped.
+ *
+ * A capability that creates or edits a project calls {@link requestSessionReset}
+ * so an open dashboard can drop a build or run that no longer matches the state.
+ *
+ * @module openfoam-studio/browser/capabilities
+ */
+
+import { injectable } from '@theia/core/shared/inversify';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { Emitter, Event } from '@theia/core/lib/common/event';
+import type {
+    NukeContextActiveTab,
+    NukeContextRunState,
+    NukeContextValidationSummary
+} from 'nuke-core/lib/common/nuke-capability-protocol';
+
+/** Maximum length of a published project path or user-facing label. */
+export const OPENFOAM_UI_CONTEXT_MAX_PATH = 512;
+
+/** Maximum length of one tab id, template id, or run phase. */
+export const OPENFOAM_UI_CONTEXT_MAX_KEY = 64;
+
+/** Maximum number of missing environment labels published. */
+export const OPENFOAM_UI_CONTEXT_MAX_MISSING = 8;
+
+/** Maximum number of characters kept from a run log tail. */
+export const OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL = 4000;
+
+/** Maximum length of the published run start timestamp. */
+export const OPENFOAM_UI_CONTEXT_MAX_TIMESTAMP = 64;
+
+/** Accepted run states. */
+const RUN_STATES: readonly NukeContextRunState[] = ['idle', 'running', 'succeeded', 'failed', 'cancelled'];
+
+/** Bounded summary of the latest OpenFOAM run. */
+export interface OpenFOAMRunSnapshot {
+    /** Lifecycle reported by the dashboard. */
+    readonly status?: NukeContextRunState;
+    /** Solver phase from the stream, such as `building` or `running`. */
+    readonly phase?: string;
+    /** Effective multiplication factor, when the run reported one. */
+    readonly keff?: number;
+    /** Thermal power, when the run reported one. */
+    readonly power?: number;
+    /** Number of residual rows in the latest snapshot. */
+    readonly residualCount?: number;
+    /** Trailing solver log, capped at {@link OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL} characters. */
+    readonly logTail?: string;
+    /** ISO start timestamp of the current or latest run. */
+    readonly startedAt?: string;
+}
+
+/** Snapshot published by {@link OpenFOAMUiContextService}. */
+export interface OpenFOAMUiContextSnapshot {
+    /** Whether the OpenFOAM Studio dashboard is currently shown. */
+    readonly dashboardVisible: boolean;
+    /** Active dashboard tab. */
+    readonly activeTab?: NukeContextActiveTab;
+    /** Lifecycle of the current or latest run. */
+    readonly runState?: NukeContextRunState;
+    /** Bounded validation counts for the active project. */
+    readonly validationSummary?: NukeContextValidationSummary;
+    /** Active template id. */
+    readonly templateId?: string;
+    /** Project file the dashboard targets, when it has one. */
+    readonly projectFile?: string;
+    /** Whether the active project has unsaved edits. */
+    readonly dirty?: boolean;
+    /** Whether the last environment probe reported a ready toolchain. */
+    readonly environmentReady?: boolean;
+    /** Missing toolchain labels from the last probe. */
+    readonly environmentMissing?: readonly string[];
+    /** Latest run summary. */
+    readonly run?: OpenFOAMRunSnapshot;
+}
+
+/** Default snapshot before the dashboard publishes anything. */
+export const OPENFOAM_UI_CONTEXT_DEFAULT_SNAPSHOT: OpenFOAMUiContextSnapshot = Object.freeze({ dashboardVisible: false });
+
+/** Strip control characters, trim, and bound one value. */
+function sanitizeText(value: unknown, maxLength: number): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    const sanitized = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    if (sanitized.length === 0) {
+        return undefined;
+    }
+    return sanitized.length > maxLength ? sanitized.slice(0, maxLength) : sanitized;
+}
+
+/** Keep a finite number. */
+function sanitizeNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Keep a finite, non-negative integer count. */
+function sanitizeCount(value: unknown): number | undefined {
+    const finite = sanitizeNumber(value);
+    return finite === undefined ? undefined : Math.max(0, Math.floor(finite));
+}
+
+/** Bound one tab descriptor. */
+function sanitizeActiveTab(value: NukeContextActiveTab | undefined): NukeContextActiveTab | undefined {
+    const id = sanitizeText(value?.id, OPENFOAM_UI_CONTEXT_MAX_KEY);
+    if (id === undefined) {
+        return undefined;
+    }
+    const label = sanitizeText(value?.label, OPENFOAM_UI_CONTEXT_MAX_PATH);
+    return { id, ...(label !== undefined ? { label } : {}) };
+}
+
+/** Bound the validation summary. */
+function sanitizeValidationSummary(value: NukeContextValidationSummary | undefined): NukeContextValidationSummary | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    const errors = sanitizeCount(value.errors);
+    const warnings = sanitizeCount(value.warnings);
+    const valid = typeof value.valid === 'boolean' ? value.valid : undefined;
+    if (errors === undefined && warnings === undefined && valid === undefined) {
+        return undefined;
+    }
+    return {
+        errors: errors ?? 0,
+        warnings: warnings ?? 0,
+        ...(valid !== undefined ? { valid } : {})
+    };
+}
+
+/** Bound the missing-environment list, dropping blanks and duplicates. */
+function sanitizeMissing(value: readonly string[] | undefined): readonly string[] | undefined {
+    if (!Array.isArray(value)) {
+        return undefined;
+    }
+    const seen = new Set<string>();
+    const labels: string[] = [];
+    for (const entry of value) {
+        if (labels.length >= OPENFOAM_UI_CONTEXT_MAX_MISSING) {
+            break;
+        }
+        const label = sanitizeText(entry, OPENFOAM_UI_CONTEXT_MAX_PATH);
+        if (label === undefined || seen.has(label)) {
+            continue;
+        }
+        seen.add(label);
+        labels.push(label);
+    }
+    return Object.freeze(labels);
+}
+
+/** Bound the run summary. */
+function sanitizeRun(value: OpenFOAMRunSnapshot | undefined): OpenFOAMRunSnapshot | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    const status = RUN_STATES.includes(value.status as NukeContextRunState) ? value.status : undefined;
+    const phase = sanitizeText(value.phase, OPENFOAM_UI_CONTEXT_MAX_KEY);
+    const keff = sanitizeNumber(value.keff);
+    const power = sanitizeNumber(value.power);
+    const residualCount = sanitizeCount(value.residualCount);
+    const logTail = sanitizeText(value.logTail, OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL);
+    const startedAt = sanitizeText(value.startedAt, OPENFOAM_UI_CONTEXT_MAX_TIMESTAMP);
+    if (
+        status === undefined &&
+        phase === undefined &&
+        keff === undefined &&
+        power === undefined &&
+        residualCount === undefined &&
+        logTail === undefined &&
+        startedAt === undefined
+    ) {
+        return undefined;
+    }
+    return Object.freeze({
+        ...(status !== undefined ? { status } : {}),
+        ...(phase !== undefined ? { phase } : {}),
+        ...(keff !== undefined ? { keff } : {}),
+        ...(power !== undefined ? { power } : {}),
+        ...(residualCount !== undefined ? { residualCount } : {}),
+        ...(logTail !== undefined ? { logTail } : {}),
+        ...(startedAt !== undefined ? { startedAt } : {})
+    });
+}
+
+/** Freeze one bounded snapshot and drop absent keys. */
+function finalizeSnapshot(snapshot: OpenFOAMUiContextSnapshot): OpenFOAMUiContextSnapshot {
+    const activeTab = sanitizeActiveTab(snapshot.activeTab);
+    const validationSummary = sanitizeValidationSummary(snapshot.validationSummary);
+    const templateId = sanitizeText(snapshot.templateId, OPENFOAM_UI_CONTEXT_MAX_KEY);
+    const projectFile = sanitizeText(snapshot.projectFile, OPENFOAM_UI_CONTEXT_MAX_PATH);
+    const environmentMissing = sanitizeMissing(snapshot.environmentMissing);
+    const run = sanitizeRun(snapshot.run);
+    return Object.freeze({
+        dashboardVisible: snapshot.dashboardVisible === true,
+        ...(activeTab !== undefined ? { activeTab } : {}),
+        ...(RUN_STATES.includes(snapshot.runState as NukeContextRunState) ? { runState: snapshot.runState } : {}),
+        ...(validationSummary !== undefined ? { validationSummary } : {}),
+        ...(templateId !== undefined ? { templateId } : {}),
+        ...(projectFile !== undefined ? { projectFile } : {}),
+        ...(typeof snapshot.dirty === 'boolean' ? { dirty: snapshot.dirty } : {}),
+        ...(typeof snapshot.environmentReady === 'boolean' ? { environmentReady: snapshot.environmentReady } : {}),
+        ...(environmentMissing !== undefined ? { environmentMissing } : {}),
+        ...(run !== undefined ? { run } : {})
+    });
+}
+
+/** Stable comparison key for a bounded snapshot. */
+function snapshotKey(snapshot: OpenFOAMUiContextSnapshot): string {
+    return JSON.stringify(snapshot);
+}
+
+/**
+ * Singleton store for the bounded OpenFOAM dashboard context. The dashboard
+ * publishes a whole snapshot; equal snapshots do not fire `onDidChange`.
+ */
+@injectable()
+export class OpenFOAMUiContextService implements Disposable {
+    protected readonly onDidChangeEmitter = new Emitter<void>();
+    protected readonly onSessionResetEmitter = new Emitter<void>();
+    protected snapshot: OpenFOAMUiContextSnapshot = OPENFOAM_UI_CONTEXT_DEFAULT_SNAPSHOT;
+
+    /** Fires after the published snapshot actually changes. */
+    readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
+
+    /** Fires when a capability asks the dashboard to drop stale build/run state. */
+    readonly onSessionReset: Event<void> = this.onSessionResetEmitter.event;
+
+    /** Current immutable snapshot. */
+    getSnapshot(): OpenFOAMUiContextSnapshot {
+        return this.snapshot;
+    }
+
+    /** Publish a whole bounded snapshot; no-op when nothing changed. */
+    publish(snapshot: OpenFOAMUiContextSnapshot): void {
+        const finalized = finalizeSnapshot(snapshot);
+        if (snapshotKey(finalized) === snapshotKey(this.snapshot)) {
+            return;
+        }
+        this.snapshot = finalized;
+        this.onDidChangeEmitter.fire();
+    }
+
+    /** Ask the dashboard to clear build/run state that no longer matches the project. */
+    requestSessionReset(): void {
+        this.onSessionResetEmitter.fire();
+    }
+
+    /** Clear every published field while keeping the dashboard hidden. */
+    reset(): void {
+        this.publish(OPENFOAM_UI_CONTEXT_DEFAULT_SNAPSHOT);
+    }
+
+    dispose(): void {
+        this.onDidChangeEmitter.dispose();
+        this.onSessionResetEmitter.dispose();
+    }
+}

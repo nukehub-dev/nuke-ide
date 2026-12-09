@@ -1,0 +1,36 @@
+/*---------------------------------------------------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  https://openfoam.com                  |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+Build  : v2606
+Exec   : GeN-Foam
+Date   : Dec 02 2026
+Time   : 10:12:44
+Host   : nuke-docs
+PID    : 41207
+Case   : openfoam-results-case
+nProcs : 1
+
+Create mesh for time = 0
+
+PIMPLE: Operating solver in steady-state mode
+PIMPLE: No convergence criteria found
+
+Starting time loop
+
+Time = 0.001
+
+smoothSolver:  Solving for Ux, Initial residual = 1.024e-05, Final residual = 6.418e-07, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 8.731e-06, Final residual = 5.102e-07, No Iterations 2
+GAMG:  Solving for p, Initial residual = 3.215e-04, Final residual = 9.842e-06, No Iterations 8
+smoothSolver:  Solving for T, Initial residual = 2.417e-07, Final residual = 1.083e-08, No Iterations 3
+
+ExecutionTime = 12.42 s  ClockTime = 13 s
+
+keff = 0.99736
+power = 1.0e+06
+
+End

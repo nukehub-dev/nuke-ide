@@ -31,8 +31,8 @@ One `--request <json>` file selects the operation; exactly one JSON object is
 printed on stdout and progress goes to stderr. Heavy foamForNuclear imports are
 lazy so this module stays importable in a minimal Python environment.
 
-The bridge builds structured nuclear cases through the foamForNuclear Python
-API. It never accepts raw OpenFOAM dictionaries or shell commands.
+The bridge builds fixed structured nuclear cases through the foamForNuclear
+Python API. It never accepts raw OpenFOAM dictionaries or shell commands.
 """
 
 from __future__ import annotations
@@ -48,24 +48,68 @@ import numbers
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
+
+from ffn_fields import export_run_field, list_run_fields
+from ffn_model_metrics import summarize_run_model
+from ffn_stream import JsonLineEmitter, follow_log
+from openfoam_custom import (
+    build_custom_case,
+    build_preview,
+    inspect_external,
+    inspect_gmsh,
+    prepare_festim,
+    read_boundary,
+    sample_case,
+)
+from openfoam_custom import (
+    environment as custom_environment,
+)
+from openfoam_heating import preview_heating
 
 TARGET_FFN_VERSION = "v2512"
 TARGET_OPENFOAM_VERSION = "v2606"
 STATE_SCHEMA_VERSION = "0.1.0"
 PROJECT_SUFFIX = ".nuke-openfoam"
 GUIDED_TEMPLATE_ID = "slab-1d-1g"
+FFTF_TEMPLATE_ID = "2d-fftf"
+GENERIC_PWR_TEMPLATE_ID = "generic-pwr"
+BUILDABLE_TEMPLATE_IDS = (GUIDED_TEMPLATE_ID, FFTF_TEMPLATE_ID, GENERIC_PWR_TEMPLATE_ID)
 GUIDED_APPLICATION = "GeN-Foam"
 GUIDED_LOG_NAME = "log.GeN-Foam"
+OFFBEAT_LOG_NAME = "log.offbeat"
 MAX_ARTIFACTS = 250
 OPENMC_DEFAULT_STATE_NAME = "openmc"
 OPENMC_DOMAIN_TYPES = ("cell", "material", "universe")
 MAX_SCATTERING_ORDER = 6
 MIN_ENERGY_GROUP_EDGES = 2
+MAX_DISCOVERED_DOMAINS = 500
+FFTF_WEDGE_ANGLE = 2.0
+FFTF_FULL_CIRCLE_SCALE = 360.0 / FFTF_WEDGE_ANGLE
+FFTF_RADIAL_ZONES = (
+    ("DRI_IFU", 0.03, 0.33),
+    ("DRI_OFU", 0.33, 0.58),
+    ("DRI_CR", 0.58, 0.70),
+    ("DRI_GPL", 0.70, 1.00),
+    ("DRI_GEM", 1.00, 1.20),
+)
+FFTF_AXIAL_LENGTH = 1.0
+FFTF_RADIAL_CELLS = 6
+FFTF_AXIAL_CELLS = 20
+PWR_FUEL_LENGTH = 0.3
+PWR_PLENUM_LENGTH = 0.02
+PWR_FUEL_RADIUS = 4.5e-3
+PWR_CLAD_INNER_RADIUS = 4.565e-3
+PWR_CLAD_OUTER_RADIUS = 5.315e-3
+PWR_FUEL_RADIAL_CELLS = 12
+PWR_CLAD_RADIAL_CELLS = 6
 
 GROUP_VECTOR_KEYS = (
     "removalXS",
@@ -142,6 +186,167 @@ SOLVER_CATALOG = [
     },
 ]
 
+
+def _parameter(
+    key: str,
+    label: str,
+    kind: str,
+    default: Any,
+    *,
+    unit: str | None = None,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    step: float | None = None,
+    description: str | None = None,
+    options: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Build one template parameter descriptor."""
+    parameter: dict[str, Any] = {
+        "key": key,
+        "label": label,
+        "kind": kind,
+        "defaultValue": default,
+    }
+    if unit is not None:
+        parameter["unit"] = unit
+    if minimum is not None:
+        parameter["min"] = minimum
+    if maximum is not None:
+        parameter["max"] = maximum
+    if step is not None:
+        parameter["step"] = step
+    if description is not None:
+        parameter["description"] = description
+    if options is not None:
+        parameter["options"] = options
+    return parameter
+
+
+GUIDED_PARAMETERS = [
+    _parameter(
+        "length", "Slab height", "number", 1.5, unit="m", minimum=0.01, maximum=100, step=0.1
+    ),
+    _parameter("cells", "Axial cells", "integer", 150, minimum=1, maximum=5000),
+    _parameter("endTime", "End time", "number", 1.0, unit="s", minimum=1e-12, step=0.1),
+    _parameter("deltaT", "Time step", "number", 1e-9, unit="s", minimum=1e-15, step=1e-9),
+    _parameter("writeInterval", "Write interval", "number", 1.0, unit="s", minimum=1e-12, step=0.1),
+    _parameter(
+        "fuelFraction", "Fuel fraction", "number", 0.4, minimum=0.000001, maximum=1, step=0.05
+    ),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+]
+
+FFTF_PARAMETERS = [
+    _parameter(
+        "power", "Reactor power", "number", 2.0e8, unit="W", minimum=1e5, maximum=2e9, step=1e6
+    ),
+    _parameter(
+        "inletTemperature",
+        "Coolant inlet temperature",
+        "number",
+        633.15,
+        unit="K",
+        minimum=250,
+        maximum=1200,
+        step=1,
+    ),
+    _parameter(
+        "massFlowRate",
+        "Primary mass flow",
+        "number",
+        4800.0,
+        unit="kg/s",
+        minimum=1,
+        maximum=1e6,
+        step=10,
+    ),
+    _parameter(
+        "transient",
+        "Transient",
+        "boolean",
+        False,
+        description="Run a transient instead of the steady-state initialization.",
+    ),
+    _parameter("endTime", "End time", "number", 1.0, unit="s", minimum=1e-6, maximum=1e6, step=1),
+    _parameter("deltaT", "Time step", "number", 1.0, unit="s", minimum=1e-9, maximum=1e4, step=0.1),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+]
+
+GENERIC_PWR_PARAMETERS = [
+    _parameter(
+        "fuelMaterial",
+        "Fuel material",
+        "select",
+        "UO2",
+        options=[
+            {"value": "UO2", "label": "UO2 (4.5% enriched)"},
+            {"value": "MOX", "label": "MOX (UO2 + PuO2)"},
+        ],
+    ),
+    _parameter(
+        "claddingMaterial",
+        "Cladding material",
+        "select",
+        "Zircaloy",
+        options=[
+            {"value": "Zircaloy", "label": "Zircaloy"},
+            {"value": "SiC", "label": "Silicon carbide"},
+        ],
+    ),
+    _parameter(
+        "powerHistory",
+        "Power history",
+        "select",
+        "ramp",
+        options=[
+            {"value": "ramp", "label": "Ramp up then down"},
+            {"value": "constant", "label": "Constant linear heat rate"},
+        ],
+    ),
+    _parameter(
+        "burnupModel",
+        "Burnup model",
+        "select",
+        "lassmann",
+        options=[
+            {"value": "lassmann", "label": "Lassmann (thermal reactor)"},
+            {"value": "fbr", "label": "Lassmann FBR (fast reactor)"},
+        ],
+    ),
+    _parameter(
+        "linearHeatRate",
+        "Linear heat rate",
+        "number",
+        20.0,
+        unit="kW/m",
+        minimum=0.001,
+        maximum=200,
+        step=1,
+    ),
+    _parameter(
+        "initialTemperature",
+        "Initial temperature",
+        "number",
+        300.0,
+        unit="K",
+        minimum=250,
+        maximum=1500,
+        step=10,
+    ),
+    _parameter(
+        "endTime",
+        "End time",
+        "number",
+        35000.0,
+        unit="h",
+        minimum=1,
+        maximum=200000,
+        step=100,
+    ),
+    _parameter("axialSlices", "Axial slices", "integer", 30, minimum=4, maximum=200),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+]
+
 TUTORIAL_CATALOG = [
     {
         "id": GUIDED_TEMPLATE_ID,
@@ -151,15 +356,23 @@ TUTORIAL_CATALOG = [
         "buildable": True,
         "solver": "GeN-Foam · diffusionNeutronics",
         "reference": "foamForNuclear guided reactor slab (1D, 1 group)",
+        "parameterSummary": "Height, axial cells, end time, time step, write interval, fuel fraction, MPI.",
+        "parameters": GUIDED_PARAMETERS,
     },
     {
-        "id": "2d-fftf",
+        "id": FFTF_TEMPLATE_ID,
         "name": "2D FFTF core",
         "kind": "reactor",
-        "description": "Fast Flux Test Facility core reference case for coupled neutronics and thermal hydraulics.",
-        "buildable": False,
-        "solver": "GeN-Foam",
+        "description": (
+            "Fixed 2D FFTF core wedge with one-group diffusion, five radial regions, and "
+            "sodium thermal hydraulics. Representative nuclear data can be replaced by the "
+            "OpenMC handoff."
+        ),
+        "buildable": True,
+        "solver": "GeN-Foam · diffusionNeutronics + onePhase",
         "reference": "foamForNuclear reactor case 2D_FFTF",
+        "parameterSummary": "Power, inlet temperature, mass flow, steady/transient, end time, time step, MPI.",
+        "parameters": FFTF_PARAMETERS,
     },
     {
         "id": "3d-small-esfr",
@@ -169,6 +382,7 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "GeN-Foam",
         "reference": "foamForNuclear reactor case 3D_SmallESFR",
+        "limitations": "Reference only: the 3D core geometry needs a dedicated mesh port.",
     },
     {
         "id": "msr",
@@ -181,6 +395,7 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "GeN-Foam",
         "reference": "foamForNuclear reactor case 2D_MSFR",
+        "limitations": "Reference only: liquid-fuel salt properties need a dedicated card set.",
     },
     {
         "id": "htgr",
@@ -193,6 +408,7 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "GeN-Foam",
         "reference": "foamForNuclear reactor case 3D_HTR-10",
+        "limitations": "Reference only: the pebble-bed core needs a dedicated mesh port.",
     },
     {
         "id": "sfr",
@@ -202,6 +418,7 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "GeN-Foam",
         "reference": "foamForNuclear reactor cases 2D_FFTF and 3D_SmallESFR",
+        "limitations": "Reference only: use the buildable 2D FFTF core for the reduced SFR case.",
     },
     {
         "id": "offbeat-fuel-pin",
@@ -211,18 +428,21 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "OFFBEAT",
         "reference": "foamForNuclear fuel-performance cases",
+        "limitations": "Reference only: choose the buildable generic PWR rod for a fuel case.",
     },
     {
-        "id": "generic-pwr",
+        "id": GENERIC_PWR_TEMPLATE_ID,
         "name": "Generic PWR fuel rod",
         "kind": "fuel",
         "description": (
             "Generic pressurized-water reactor fuel rod for OFFBEAT thermomechanics and "
             "fission-gas release."
         ),
-        "buildable": False,
+        "buildable": True,
         "solver": "OFFBEAT",
         "reference": "foamForNuclear fuel-performance case generic_pwr",
+        "parameterSummary": "Fuel/clad material, power history, burnup model, linear heat rate, end time, axial slices, MPI.",
+        "parameters": GENERIC_PWR_PARAMETERS,
     },
     {
         "id": "triso-benchmark",
@@ -235,6 +455,7 @@ TUTORIAL_CATALOG = [
         "buildable": False,
         "solver": "OFFBEAT",
         "reference": "foamForNuclear TRISO benchmark cases",
+        "limitations": "Reference only: coated-particle layers need a dedicated geometry port.",
     },
 ]
 
@@ -444,6 +665,234 @@ def default_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
+def _one_group_zone(
+    name: str,
+    *,
+    fuel_fraction: float,
+    removal_xs: float,
+    nu_fission_xs: float,
+    diffusion_coefficient: float,
+) -> dict[str, Any]:
+    """Build one representative one-group nuclear-data zone."""
+    return {
+        "name": name,
+        "fuelFraction": fuel_fraction,
+        "removalXS": [removal_xs],
+        "nuFissionXS": [nu_fission_xs],
+        "powerXS": [1.0],
+        "scatteringMatrixP0": [[0.1]],
+        "discFactor": [1.0],
+        "chiPrompt": [1.0],
+        "chiDelayed": [1.0],
+        "inverseVelocity": [7.1e-08],
+        "diffusionCoefficient": [diffusion_coefficient],
+        "integralFlux": [1.0],
+        "decayConstant": [0.0125371, 0.0300828, 0.109879, 0.325484, 1.3036, 9.51817],
+        "delayedFraction": [
+            7.2315e-05,
+            0.000609661,
+            0.000471181,
+            0.00118907,
+            0.000445487,
+            9.58515e-05,
+        ],
+    }
+
+
+def fftf_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create the fixed 2D FFTF core state."""
+    params = parameters if isinstance(parameters, dict) else {}
+    now = _now()
+    power = _positive_float(params.get("power"), 2.0e8)
+    inlet = _positive_float(params.get("inletTemperature"), 633.15)
+    mass_flow = _positive_float(params.get("massFlowRate"), 4800.0)
+    transient = bool(params.get("transient", False))
+    end_time = _positive_float(params.get("endTime"), 1200.0 if transient else 1.0)
+    delta_t = _positive_float(params.get("deltaT"), 1.0)
+    processes = _positive_int(params.get("processes"), 1)
+    zones = [
+        _one_group_zone(
+            "DRI_IFU",
+            fuel_fraction=1.0,
+            removal_xs=5.0082,
+            nu_fission_xs=5.5675,
+            diffusion_coefficient=0.1275,
+        ),
+        _one_group_zone(
+            "DRI_OFU",
+            fuel_fraction=1.0,
+            removal_xs=4.8215,
+            nu_fission_xs=5.2140,
+            diffusion_coefficient=0.1320,
+        ),
+        _one_group_zone(
+            "DRI_CR",
+            fuel_fraction=0.0,
+            removal_xs=9.5000,
+            nu_fission_xs=0.0100,
+            diffusion_coefficient=0.0930,
+        ),
+        _one_group_zone(
+            "DRI_GPL",
+            fuel_fraction=0.0,
+            removal_xs=3.2000,
+            nu_fission_xs=0.0080,
+            diffusion_coefficient=0.2100,
+        ),
+        _one_group_zone(
+            "DRI_GEM",
+            fuel_fraction=0.0,
+            removal_xs=1.6000,
+            nu_fission_xs=0.0001,
+            diffusion_coefficient=0.3400,
+        ),
+    ]
+    return {
+        "metadata": {
+            "name": "2D FFTF core",
+            "description": (
+                "Fixed 2D FFTF core wedge with coupled one-group diffusion and sodium "
+                "thermal hydraulics."
+            ),
+            "created": now,
+            "modified": now,
+            "templateParameters": {
+                "power": power,
+                "inletTemperature": inlet,
+                "massFlowRate": mass_flow,
+                "transient": transient,
+                "endTime": end_time,
+                "deltaT": delta_t,
+                "processes": processes,
+            },
+        },
+        "solver": GUIDED_APPLICATION,
+        "templateId": FFTF_TEMPLATE_ID,
+        "mesh": {
+            "kind": "blockMesh",
+            "region": "neutroRegion",
+            "length": FFTF_AXIAL_LENGTH,
+            "crossSection": [2 * FFTF_RADIAL_ZONES[-1][2], 2 * FFTF_RADIAL_ZONES[-1][2]],
+            "cells": FFTF_AXIAL_CELLS,
+            "geometry": "2d-fftf-wedge",
+            "wedgeAngle": FFTF_WEDGE_ANGLE,
+            "radialZones": [
+                {"name": name, "innerRadius": inner, "outerRadius": outer}
+                for name, inner, outer in FFTF_RADIAL_ZONES
+            ],
+        },
+        "nuclearData": {"stateName": "reference", "zones": zones},
+        "boundaryConditions": [
+            {"patch": "inlet", "kind": "fixedValue", "value": 0.0},
+            {"patch": "outlet", "kind": "zeroGradient"},
+            {"patch": "outer", "kind": "wall"},
+            {"patch": "front", "kind": "symmetry"},
+            {"patch": "back", "kind": "symmetry"},
+        ],
+        "run": {
+            "endTime": end_time,
+            "deltaT": delta_t,
+            "writeInterval": max(end_time / 10.0, delta_t),
+            "writeControl": "adjustableRunTime",
+            "adjustTimeStep": transient,
+            "processes": processes,
+            "transient": transient,
+        },
+        "artifacts": {},
+    }
+
+
+def generic_pwr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create the fixed generic PWR fuel-rod state."""
+    params = parameters if isinstance(parameters, dict) else {}
+    now = _now()
+    fuel_material = str(params.get("fuelMaterial") or "UO2").strip()
+    cladding_material = str(params.get("claddingMaterial") or "Zircaloy").strip()
+    power_history = str(params.get("powerHistory") or "ramp").strip()
+    burnup_model = str(params.get("burnupModel") or "lassmann").strip()
+    linear_heat_rate = _positive_float(params.get("linearHeatRate"), 20.0)
+    initial_temperature = _positive_float(params.get("initialTemperature"), 300.0)
+    end_time = _positive_float(params.get("endTime"), 35000.0)
+    axial_slices = _positive_int(params.get("axialSlices"), 30)
+    processes = _positive_int(params.get("processes"), 1)
+    zone = _one_group_zone(
+        "fuel",
+        fuel_fraction=1.0,
+        removal_xs=0.5,
+        nu_fission_xs=0.1,
+        diffusion_coefficient=0.01,
+    )
+    return {
+        "metadata": {
+            "name": "Generic PWR fuel rod",
+            "description": (
+                "Fixed 2D r-z generic PWR fuel rod for OFFBEAT thermomechanics, fission-gas "
+                "release, and burnup."
+            ),
+            "created": now,
+            "modified": now,
+            "templateParameters": {
+                "fuelMaterial": fuel_material,
+                "claddingMaterial": cladding_material,
+                "powerHistory": power_history,
+                "burnupModel": burnup_model,
+                "linearHeatRate": linear_heat_rate,
+                "initialTemperature": initial_temperature,
+                "endTime": end_time,
+                "axialSlices": axial_slices,
+                "processes": processes,
+            },
+        },
+        "solver": "OFFBEAT",
+        "templateId": GENERIC_PWR_TEMPLATE_ID,
+        "mesh": {
+            "kind": "blockMesh",
+            "region": "region0",
+            "length": PWR_FUEL_LENGTH + PWR_PLENUM_LENGTH,
+            "crossSection": [2 * PWR_CLAD_OUTER_RADIUS, 2 * PWR_CLAD_OUTER_RADIUS],
+            "cells": axial_slices,
+            "geometry": "generic-pwr-2d-rz",
+            "fuelRadius": PWR_FUEL_RADIUS,
+            "cladInnerRadius": PWR_CLAD_INNER_RADIUS,
+            "cladOuterRadius": PWR_CLAD_OUTER_RADIUS,
+            "axialSlices": axial_slices,
+        },
+        "nuclearData": {"stateName": "fuel-performance", "zones": [zone]},
+        "boundaryConditions": [
+            {"patch": "cladOuter", "kind": "fixedValue", "value": initial_temperature},
+            {"patch": "fuelTop", "kind": "zeroGradient"},
+            {"patch": "fuelBottom", "kind": "zeroGradient"},
+        ],
+        "run": {
+            "endTime": end_time,
+            "deltaT": 1.0,
+            "writeInterval": max(end_time / 100.0, 1.0),
+            "writeControl": "timeStep",
+            "adjustTimeStep": True,
+            "processes": processes,
+            "timeUnit": "hours",
+        },
+        "artifacts": {},
+    }
+
+
+def _state_for_template(template_id: str, parameters: Any) -> dict[str, Any]:
+    """Build the project state for one buildable template."""
+    params = parameters if isinstance(parameters, dict) else None
+    if template_id == GUIDED_TEMPLATE_ID:
+        return default_state(params)
+    if template_id == FFTF_TEMPLATE_ID:
+        return fftf_state(params)
+    if template_id == GENERIC_PWR_TEMPLATE_ID:
+        return generic_pwr_state(params)
+    raise ValueError(f"Template '{template_id}' is not buildable.")
+
+
+def _log_name(state: dict[str, Any]) -> str:
+    """Return the solver log file name for one state."""
+    return OFFBEAT_LOG_NAME if state.get("solver") == "OFFBEAT" else GUIDED_LOG_NAME
+
+
 def _validate_parameters(parameters: Any) -> list[dict[str, Any]]:
     """Validate guided-case parameter overrides."""
     if parameters is None:
@@ -513,6 +962,170 @@ def _validate_parameters(parameters: Any) -> list[dict[str, Any]]:
     return findings
 
 
+def _template_parameter_keys(template_id: str) -> set[str]:
+    """Return the accepted parameter keys for one buildable template."""
+    for template in TUTORIAL_CATALOG:
+        if template["id"] == template_id:
+            keys = {parameter["key"] for parameter in template.get("parameters", [])}
+            if template_id == GUIDED_TEMPLATE_ID:
+                keys.add("crossSection")
+            return keys
+    return set()
+
+
+def _validate_parameter_choice(
+    parameters: dict[str, Any],
+    key: str,
+    choices: tuple[str, ...],
+    findings: list[dict[str, Any]],
+) -> None:
+    """Validate one string-choice parameter."""
+    value = parameters.get(key)
+    if value is not None and value not in choices:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"{key} must be one of: {', '.join(choices)}.",
+                path=f"parameters.{key}",
+            )
+        )
+
+
+def _validate_positive_parameter(
+    parameters: dict[str, Any],
+    key: str,
+    findings: list[dict[str, Any]],
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> None:
+    """Validate one positive numeric parameter with optional bounds."""
+    value = parameters.get(key)
+    if value is None:
+        return
+    if not _is_number(value) or value <= 0:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"{key} must be positive.",
+                path=f"parameters.{key}",
+            )
+        )
+        return
+    if minimum is not None and value < minimum:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"{key} must be at least {minimum}.",
+                path=f"parameters.{key}",
+            )
+        )
+    if maximum is not None and value > maximum:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"{key} must be at most {maximum}.",
+                path=f"parameters.{key}",
+            )
+        )
+
+
+def _validate_integer_parameter(
+    parameters: dict[str, Any],
+    key: str,
+    findings: list[dict[str, Any]],
+    *,
+    minimum: int = 1,
+    maximum: int = 256,
+) -> None:
+    """Validate one bounded integer parameter."""
+    value = parameters.get(key)
+    if value is None:
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum or value > maximum:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"{key} must be an integer from {minimum} to {maximum}.",
+                path=f"parameters.{key}",
+            )
+        )
+
+
+def _validate_fftf_parameters(parameters: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the fixed 2D FFTF parameter surface."""
+    findings: list[dict[str, Any]] = []
+    _validate_positive_parameter(parameters, "power", findings, minimum=1e5, maximum=2e9)
+    _validate_positive_parameter(
+        parameters, "inletTemperature", findings, minimum=250, maximum=1200
+    )
+    _validate_positive_parameter(parameters, "massFlowRate", findings, minimum=1, maximum=1e6)
+    _validate_positive_parameter(parameters, "endTime", findings, minimum=1e-6, maximum=1e6)
+    _validate_positive_parameter(parameters, "deltaT", findings, minimum=1e-9, maximum=1e4)
+    _validate_integer_parameter(parameters, "processes", findings)
+    transient = parameters.get("transient")
+    if transient is not None and not isinstance(transient, bool):
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                "transient must be a boolean.",
+                path="parameters.transient",
+            )
+        )
+    return findings
+
+
+def _validate_generic_pwr_parameters(parameters: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the fixed generic PWR fuel-rod parameter surface."""
+    findings: list[dict[str, Any]] = []
+    _validate_parameter_choice(parameters, "fuelMaterial", ("UO2", "MOX"), findings)
+    _validate_parameter_choice(parameters, "claddingMaterial", ("Zircaloy", "SiC"), findings)
+    _validate_parameter_choice(parameters, "powerHistory", ("ramp", "constant"), findings)
+    _validate_parameter_choice(parameters, "burnupModel", ("lassmann", "fbr"), findings)
+    _validate_positive_parameter(parameters, "linearHeatRate", findings, minimum=0.001, maximum=200)
+    _validate_positive_parameter(
+        parameters, "initialTemperature", findings, minimum=250, maximum=1500
+    )
+    _validate_positive_parameter(parameters, "endTime", findings, minimum=1, maximum=200000)
+    _validate_integer_parameter(parameters, "axialSlices", findings, minimum=4, maximum=200)
+    _validate_integer_parameter(parameters, "processes", findings)
+    return findings
+
+
+def _validate_template_parameters(template_id: str, parameters: Any) -> list[dict[str, Any]]:
+    """Validate parameter keys and values for a buildable template."""
+    if parameters is None:
+        return []
+    if not isinstance(parameters, dict):
+        return [_finding("error", "openfoam.invalid-parameters", "Parameters must be an object.")]
+    findings: list[dict[str, Any]] = []
+    allowed = _template_parameter_keys(template_id)
+    for key in parameters:
+        if key not in allowed:
+            findings.append(
+                _finding(
+                    "error",
+                    "openfoam.unknown-parameter",
+                    f"Unknown parameter '{key}' for template '{template_id}'.",
+                    suggestion="Use only the template parameters reported by listTutorials.",
+                    path=f"parameters.{key}",
+                )
+            )
+    if template_id == GUIDED_TEMPLATE_ID:
+        findings.extend(_validate_parameters(parameters))
+    elif template_id == FFTF_TEMPLATE_ID:
+        findings.extend(_validate_fftf_parameters(parameters))
+    elif template_id == GENERIC_PWR_TEMPLATE_ID:
+        findings.extend(_validate_generic_pwr_parameters(parameters))
+    return findings
+
+
 def _validate_build_request(request: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate buildCase fields before any dependency gate."""
     findings: list[dict[str, Any]] = []
@@ -526,13 +1139,15 @@ def _validate_build_request(request: dict[str, Any]) -> list[dict[str, Any]]:
                 path="templateId",
             )
         )
-    elif template != GUIDED_TEMPLATE_ID:
+    elif template not in BUILDABLE_TEMPLATE_IDS:
         findings.append(
             _finding(
                 "error",
                 "openfoam.unsupported-template",
                 f"Template '{template}' is not buildable yet.",
-                suggestion=f"Use the guided template '{GUIDED_TEMPLATE_ID}'.",
+                suggestion="Use one of the buildable templates: "
+                + ", ".join(BUILDABLE_TEMPLATE_IDS)
+                + ".",
                 path="templateId",
             )
         )
@@ -565,7 +1180,8 @@ def _validate_build_request(request: dict[str, Any]) -> list[dict[str, Any]]:
                 path="outputDirectory",
             )
         )
-    findings.extend(_validate_parameters(request.get("parameters")))
+    if isinstance(template, str) and template in BUILDABLE_TEMPLATE_IDS:
+        findings.extend(_validate_template_parameters(template, request.get("parameters")))
     return findings
 
 
@@ -859,11 +1475,49 @@ def _resolve_project_name(name: str) -> str:
     return candidate
 
 
-def _build_model(state: dict[str, Any], case_directory: Path) -> Any:
-    """Build and export the guided case through the foamForNuclear API."""
+def _import_ffn() -> Any:
+    """Import foamForNuclear lazily so the bridge stays importable without it."""
     import foamForNuclear as ffn
-    import foamForNuclear.boundaryConditions as bc
-    import foamForNuclear.mesh as mesh
+
+    return ffn
+
+
+def _export_model(model: Any, case_directory: Path) -> None:
+    """Export a model from its parent directory and restore the absolute path."""
+    _print_progress(f"Exporting case to {case_directory}")
+    cwd = os.getcwd()
+    os.chdir(case_directory.parent)
+    try:
+        model.caseFolder = case_directory.name
+        model.export_to_openfoam()
+    finally:
+        os.chdir(cwd)
+    model.caseFolder = str(case_directory)
+
+
+def _build_model(state: dict[str, Any], case_directory: Path) -> Any:
+    """Build and export a case state through the foamForNuclear API."""
+    template = state.get("templateId")
+    ffn = _import_ffn()
+    if template == GUIDED_TEMPLATE_ID:
+        return _build_guided_model(ffn, state, case_directory)
+    if template == FFTF_TEMPLATE_ID:
+        return _build_fftf_model(ffn, state, case_directory)
+    if template == GENERIC_PWR_TEMPLATE_ID:
+        return _build_generic_pwr_model(ffn, state, case_directory)
+    raise ValueError(f"Template '{template}' is not buildable.")
+
+
+def _configure_decomposition(ffn: Any, solver: Any, processes: int) -> None:
+    if processes > 1:
+        solver.decomposeParDict.numberOfSubdomains = processes
+        solver.decomposeParDict.simpleCoeffs["n"] = ffn.common.Vector(1, 1, processes)
+
+
+def _build_guided_model(ffn: Any, state: dict[str, Any], case_directory: Path) -> Any:
+    """Build and export the guided case through the foamForNuclear API."""
+    bc = ffn.boundaryConditions
+    mesh = ffn.mesh
 
     if state.get("solver") != GUIDED_APPLICATION:
         raise ValueError("Only GeN-Foam guided cases are supported by the builder.")
@@ -932,8 +1586,7 @@ def _build_model(state: dict[str, Any], case_directory: Path) -> Any:
     neutronics_solver.timeFolder = time_folder
     neutronics_solver.fvSchemes.ddtSchemes["default"] = "steadyState"
     processes = _positive_int(state.get("run", {}).get("processes"), 1)
-    if processes > 1:
-        neutronics_solver.decomposeParDict.numberOfSubdomains = processes
+    _configure_decomposition(ffn, neutronics_solver, processes)
 
     nuclear_data = neutronics_solver.nuclearData
     nuclear_state = ffn.nuclearData.NuclearDataState(
@@ -958,15 +1611,494 @@ def _build_model(state: dict[str, Any], case_directory: Path) -> Any:
     settings.runTimeModifiable = True
     settings.adjustTimeStep = bool(state["run"].get("adjustTimeStep", True))
 
-    _print_progress(f"Exporting case to {case_directory}")
-    cwd = os.getcwd()
-    os.chdir(case_directory.parent)
-    try:
-        model.export_to_openfoam()
-    finally:
-        os.chdir(cwd)
-    model.caseFolder = str(case_directory)
+    _export_model(model, case_directory)
     return model
+
+
+def _build_fftf_mesh(ffn: Any, region: str) -> Any:
+    """Build the fixed 2D FFTF wedge mesh with its five radial regions."""
+    mesh = ffn.mesh
+
+    block_mesh = mesh.BlockMesh(region=region)
+    blocks = []
+    for name, inner, outer in FFTF_RADIAL_ZONES:
+        blocks.append(
+            block_mesh.create_wedge(
+                name,
+                inner,
+                outer,
+                0.0,
+                FFTF_AXIAL_LENGTH,
+                FFTF_WEDGE_ANGLE,
+                FFTF_RADIAL_CELLS,
+                FFTF_AXIAL_CELLS,
+            )
+        )
+
+    front = mesh.Face("front", boundaryType="wedge")
+    back = mesh.Face("back", boundaryType="wedge")
+    bottom = mesh.Face("inlet")
+    top = mesh.Face("outlet")
+    inner_face = mesh.Face("inner", boundaryType="wall")
+    outer_face = mesh.Face("outer", boundaryType="wall")
+    for block in blocks:
+        front.add_sub_face(block.frontFace())
+        back.add_sub_face(block.backFace())
+        bottom.add_sub_face(block.bottomFace())
+        top.add_sub_face(block.topFace())
+    inner_face.add_sub_face(blocks[0].leftFace())
+    outer_face.add_sub_face(blocks[-1].rightFace())
+    for face in (front, back, bottom, top, inner_face, outer_face):
+        block_mesh.add_boundary(face)
+    return block_mesh
+
+
+def _apply_fftf_flux_boundaries(ffn: Any, field: Any) -> None:
+    """Apply the neutron-flux boundary set to the FFTF core."""
+    bc = ffn.boundaryConditions
+
+    field.set_boundary_condition("front", bc.Wedge())
+    field.set_boundary_condition("back", bc.Wedge())
+    field.set_boundary_condition("inlet", bc.ZeroGradient())
+    field.set_boundary_condition("outlet", bc.ZeroGradient())
+    field.set_boundary_condition("inner", bc.ZeroGradient())
+    field.set_boundary_condition("outer", bc.FixedValue(0.0))
+
+
+def _build_fftf_model(ffn: Any, state: dict[str, Any], case_directory: Path) -> Any:
+    """Build the fixed 2D FFTF core through the foamForNuclear API."""
+    params = state.get("metadata", {}).get("templateParameters", {})
+    if not isinstance(params, dict):
+        params = {}
+    power = _positive_float(params.get("power"), 2.0e8) / FFTF_FULL_CIRCLE_SCALE
+    inlet_temperature = _positive_float(params.get("inletTemperature"), 633.15)
+    mass_flow = _positive_float(params.get("massFlowRate"), 4800.0) / FFTF_FULL_CIRCLE_SCALE
+    transient = bool(state.get("run", {}).get("transient", params.get("transient", False)))
+    processes = _positive_int(state.get("run", {}).get("processes"), 1)
+
+    neutro_mesh = _build_fftf_mesh(ffn, "neutroRegion")
+    fluid_mesh = _build_fftf_mesh(ffn, "fluidRegion")
+
+    time_folder = ffn.TimeFolder(0)
+    default_flux = ffn.fields.Field("defaultFlux", region="neutroRegion")
+    default_flux.dimensions = ffn.fields.Dimension(default="flux")
+    default_flux.internalField = 1e21
+    _apply_fftf_flux_boundaries(ffn, default_flux)
+    time_folder.append(default_flux)
+
+    temperature = ffn.fields.Field("T", region="fluidRegion")
+    temperature.dimensions = ffn.fields.Dimension(default="T")
+    temperature.internalField = inlet_temperature
+    temperature.set_boundary_condition(
+        "inlet", ffn.boundaryConditions.FixedValue(inlet_temperature)
+    )
+    temperature.set_boundary_condition("outlet", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("inner", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("outer", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    temperature.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(temperature)
+
+    velocity = ffn.fields.Field("U", region="fluidRegion")
+    velocity.dimensions = ffn.fields.Dimension(default="U")
+    velocity.internalField = ffn.common.Vector(0, 0, 1)
+    velocity.set_boundary_condition(
+        "inlet",
+        ffn.boundaryConditions.FlowRateInletVelocity(
+            value=ffn.common.Vector(0, 0, 1),
+            massFlowRate=mass_flow,
+            extrapolateProfile=True,
+        ),
+    )
+    velocity.set_boundary_condition("outlet", ffn.boundaryConditions.ZeroGradient())
+    velocity.set_boundary_condition("inner", ffn.boundaryConditions.Slip())
+    velocity.set_boundary_condition("outer", ffn.boundaryConditions.Slip())
+    velocity.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    velocity.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(velocity)
+
+    pressure = ffn.fields.Field("p", region="fluidRegion")
+    pressure.dimensions = ffn.fields.Dimension(default="p")
+    pressure.internalField = 1e5
+    pressure.set_boundary_condition("inlet", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("outlet", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("inner", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("outer", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    pressure.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(pressure)
+
+    pressure_rgh = ffn.fields.Field("p_rgh", region="fluidRegion")
+    pressure_rgh.dimensions = ffn.fields.Dimension(default="p")
+    pressure_rgh.internalField = 1e5
+    pressure_rgh.set_boundary_condition("inlet", ffn.boundaryConditions.FixedFluxPressure(1e5))
+    pressure_rgh.set_boundary_condition("outlet", ffn.boundaryConditions.FixedValue(1e5))
+    pressure_rgh.set_boundary_condition("inner", ffn.boundaryConditions.ZeroGradient())
+    pressure_rgh.set_boundary_condition("outer", ffn.boundaryConditions.ZeroGradient())
+    pressure_rgh.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    pressure_rgh.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(pressure_rgh)
+
+    neutronics_solver = ffn.solvers.NeutronicsSolver(
+        region="neutroRegion",
+        solver="diffusionNeutronics",
+        mesh=neutro_mesh,
+        power=power,
+    )
+    neutronics_solver.fields.append(default_flux)
+    neutronics_solver.timeFolder = time_folder
+    neutronics_solver.fvSchemes.ddtSchemes["default"] = "backward" if transient else "steadyState"
+    _configure_decomposition(ffn, neutronics_solver, processes)
+    nuclear_data = neutronics_solver.nuclearData
+    nuclear_data.add_state(
+        ffn.nuclearData.NuclearDataState(
+            name=str(state.get("nuclearData", {}).get("stateName") or "reference"),
+            zones=[
+                _make_nuclear_zone(ffn, zone)
+                for zone in state.get("nuclearData", {}).get("zones", [])
+                if isinstance(zone, dict)
+            ],
+        )
+    )
+
+    thermal_solver = ffn.solvers.thermal_hydraulics.OnePhase(
+        region="fluidRegion",
+        mesh=fluid_mesh,
+        removeBaffles=True,
+    )
+    thermal_solver.fluid.thermophysicalProperties = ffn.thermo.SodiumConst(
+        pRef=1.0e5,
+        molWeight=22.989769,
+        rho=1000.0,
+        Cp=850.0,
+        Hf=0.0,
+        Sf=0.0,
+        mu=1.8e-4,
+        kappa=65.0,
+        Pr=5.6664993e-3,
+    )
+    thermal_solver.fluid.turbulenceProperties.simulationType = "laminar"
+    for name, _inner, _outer in FFTF_RADIAL_ZONES:
+        structure = ffn.porous_medium.Structure(
+            zones=[name],
+            volumeFraction=0.45,
+            Dh=0.006,
+        )
+        structure.passiveProperties = ffn.porous_medium.PassiveProperties(
+            volumetricArea=4.0,
+            rho=7700.0,
+            Cp=500.0,
+            T=inlet_temperature,
+        )
+        if name in ("DRI_IFU", "DRI_OFU"):
+            structure.powerModel = ffn.porous_medium.power_models.NuclearFuelPin(
+                fuelInnerRadius=0.0012,
+                fuelOuterRadius=0.004715,
+                cladInnerRadius=0.004865,
+                cladOuterRadius=0.005365,
+                fuelMeshSize=16,
+                cladMeshSize=4,
+                fuelRho=10480.0,
+                fuelCp=250.0,
+                fuelK=3.0,
+                cladRho=7500.0,
+                cladCp=500.0,
+                cladK=20.0,
+                fuelT=inlet_temperature,
+                cladT=inlet_temperature,
+                gapH=3000.0,
+            )
+        thermal_solver.structures.append(structure)
+        thermal_solver.fluid_structure.dragModels.append(
+            ffn.porous_medium.drag.ReynoldsPower(coeff=0.687, exp=-0.25, zones=[name])
+        )
+        thermal_solver.fluid_structure.heatTransferModels.append(
+            ffn.porous_medium.heat_transfer.NusseltReynoldsPrandtlPower(
+                const=4.82,
+                coeff=0.0185,
+                expRe=0.827,
+                expPr=0.827,
+                zones=[name],
+            )
+        )
+    thermal_solver.fvSchemes.ddtSchemes["default"] = "backward"
+    div_schemes = thermal_solver.fvSchemes.divSchemes
+    div_schemes["default"] = "none"
+    div_schemes["div(alphaRhoPhi,U)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhiNu,U)"] = "Gauss linear"
+    div_schemes["div(alphaRhoPhi,he)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhi,K)"] = "Gauss upwind"
+    thermal_solver.fvSchemes.laplacianSchemes["default"] = "Gauss linear uncorrected"
+    thermal_solver.fvSchemes.snGradSchemes["default"] = "uncorrected"
+    thermal_solution = ffn.numerics.fvSolution()
+    thermal_solution.add_fvSolutionSolver(
+        "p_rgh.*",
+        ffn.numerics.fvSolutionSolver(solver="GAMG", smoother="DIC", tolerance=1e-8, relTol=0),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        "e.*",
+        ffn.numerics.fvSolutionSolver(
+            solver="smoothSolver",
+            smoother="symGaussSeidel",
+            tolerance=1e-8,
+            relTol=0,
+            minIter=0,
+        ),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        "h.*",
+        ffn.numerics.fvSolutionSolver(
+            solver="smoothSolver",
+            smoother="symGaussSeidel",
+            tolerance=1e-8,
+            relTol=0,
+            minIter=0,
+        ),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        ".*",
+        ffn.numerics.fvSolutionSolver(
+            solver="PBiCGStab",
+            preconditioner="diagonal",
+            tolerance=1e-6,
+            relTol=0.001,
+        ),
+    )
+    thermal_solver.fvSolution = thermal_solution
+    thermal_solver.pimpleOptions.nOuterCorrectors = 2
+    _configure_decomposition(ffn, thermal_solver, processes)
+
+    solvers = ffn.solvers.Solvers([neutronics_solver, thermal_solver])
+    coupling = ffn.coupling.Coupling(solvers)
+    coupling.add_field_transfer(
+        neutronics_solver, thermal_solver, "powerDensity", "powerDensityStructure"
+    )
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TCool")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "thermo:rho", "rhoCool")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TFuel")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TClad")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TStructMech")
+
+    model = ffn.Case(
+        solvers=solvers,
+        coupling=coupling,
+        timeFolders=[time_folder],
+        caseFolder=case_directory.name,
+    )
+    settings = model.settings
+    settings.application = GUIDED_APPLICATION
+    settings.startTime = 0
+    settings.endTime = _positive_float(state.get("run", {}).get("endTime"), 1.0)
+    settings.deltaT = _positive_float(state.get("run", {}).get("deltaT"), 1.0)
+    settings.writeControl = str(state.get("run", {}).get("writeControl") or "adjustableRunTime")
+    settings.writeInterval = _positive_float(state.get("run", {}).get("writeInterval"), 1.0)
+    settings.runTimeModifiable = True
+    settings.adjustTimeStep = transient
+    _export_model(model, case_directory)
+    return model
+
+
+def _build_generic_pwr_model(ffn: Any, state: dict[str, Any], case_directory: Path) -> Any:
+    """Build the fixed generic PWR fuel rod through the OFFBEAT Python API."""
+    mesh = ffn.mesh
+    offbeat = ffn.offbeat_lib
+    behaviour = offbeat.behaviour
+    burnup = offbeat.burnup
+    fast_flux = offbeat.fast_flux
+    gap_gas = offbeat.gap_gas
+    heat_source = offbeat.heat_source
+    laws = offbeat.laws
+    materials = offbeat.materials
+    mechanics_solver = offbeat.mechanics_solver
+    neutronics_solver = offbeat.neutronics_solver
+    profiles = offbeat.profiles
+    thermal_solver = offbeat.thermal_solver
+    ActinideDict = offbeat.materials.models.ActinideDict
+
+    params = state.get("metadata", {}).get("templateParameters", {})
+    if not isinstance(params, dict):
+        params = {}
+    fuel_material = str(params.get("fuelMaterial") or "UO2")
+    cladding_material = str(params.get("claddingMaterial") or "Zircaloy")
+    power_history = str(params.get("powerHistory") or "ramp")
+    burnup_model = str(params.get("burnupModel") or "lassmann")
+    linear_heat_rate = _positive_float(params.get("linearHeatRate"), 20.0) * 1e3
+    initial_temperature = _positive_float(params.get("initialTemperature"), 300.0)
+    end_time = _positive_float(params.get("endTime"), 35000.0)
+    axial_slices = _positive_int(params.get("axialSlices"), 30)
+    processes = _positive_int(state.get("run", {}).get("processes"), 1)
+    # Keep a distinct ramp knot when the run ends at the usual one-hour knot.
+    ramp_time = 1.0 if end_time > 1.0 else end_time / 2.0
+    time_points = [0.0, ramp_time, end_time]
+    coolant_temperatures = list(zip(time_points, (300.0, 600.0, 600.0), strict=True))
+    coolant_pressures = list(zip(time_points, (1e5, 1e7, 1e7), strict=True))
+
+    rod_mesh = mesh.rod_2d_rz(
+        fuel_length=PWR_FUEL_LENGTH,
+        plenum_length=PWR_PLENUM_LENGTH,
+        fuel_ri=0.0,
+        fuel_ro=PWR_FUEL_RADIUS,
+        clad_ri=PWR_CLAD_INNER_RADIUS,
+        clad_ro=PWR_CLAD_OUTER_RADIUS,
+        fuel_nr=PWR_FUEL_RADIAL_CELLS,
+        fuel_nz=axial_slices,
+        clad_nr=PWR_CLAD_RADIAL_CELLS,
+        clad_nz=axial_slices + 2,
+        updateAMI=False,
+    )
+
+    temperature = ffn.fields.Temperature(
+        internalField=initial_temperature,
+        boundaryField={
+            "fuelOuter": ffn.boundaryConditions.FuelRodGap(
+                value=initial_temperature, roughness=2e-6, relax=0.1
+            ),
+            "cladInner": ffn.boundaryConditions.FuelRodGap(
+                value=initial_temperature, roughness=0.5e-6, relax=0.1
+            ),
+            "cladOuter": ffn.boundaryConditions.UniformFixedValue(
+                uniformValue=coolant_temperatures
+            ),
+        },
+    )
+    displacement = ffn.fields.Displacement(
+        internalField=[0, 0, 0],
+        boundaryField={
+            "fuelOuter": ffn.boundaryConditions.GapContact(
+                value=[0, 0, 0], penaltyFactor=0.1, relaxInterfacePressure=0.1
+            ),
+            "cladInner": ffn.boundaryConditions.GapContact(
+                value=[0, 0, 0], penaltyFactor=0.1, relaxInterfacePressure=0.1
+            ),
+            "cladOuter": ffn.boundaryConditions.CoolantPressure(
+                value=[0, 0, 0],
+                coolantPressureList=coolant_pressures,
+            ),
+            "fuelBottom": ffn.boundaryConditions.FixedDisplacementZeroShear(value=[0, 0, 0]),
+            "cladBottom": ffn.boundaryConditions.FixedDisplacementZeroShear(value=[0, 0, 0]),
+            "fuelTop": ffn.boundaryConditions.PlenumSpringPressure(
+                value=[0, 0, 0],
+                fuelTopPatches=["fuelTop"],
+                topCapInnerPatches=["cladTop"],
+                springModulus=3.5e3,
+                planeStrain=True,
+            ),
+            "cladTop": ffn.boundaryConditions.TopCladRingPressure(
+                value=[0, 0, 0],
+                topCapOuterRadius=PWR_CLAD_OUTER_RADIUS + 1e-5,
+                topCapInnerRadius=PWR_CLAD_INNER_RADIUS + 1e-5,
+                coolantPressureList=coolant_pressures,
+                planeStrain=True,
+            ),
+        },
+    )
+    gap_gas_field = ffn.fields.GapGas(gasPressure=2.25e6)
+    neutron_flux = ffn.fields.NeutronFlux0(
+        internalField=0.0,
+        boundaryField={"fuelOuter": ffn.boundaryConditions.FixedValue(value=1)},
+    )
+
+    if fuel_material == "MOX":
+        fuel = materials.UO2(name="fuel", rGrain=5e-6)
+        fuel.isotopes = {
+            "U": ActinideDict(
+                ratioOverMetal=0.94,
+                massNumbers=[235, 238],
+                weightFractions=[0.0025, 0.9975],
+            ),
+            "Pu": ActinideDict(
+                ratioOverMetal=0.06,
+                massNumbers=[239, 240],
+                weightFractions=[0.6, 0.4],
+            ),
+        }
+    else:
+        fuel = materials.UO2(name="fuel", rGrain=5e-6)
+        fuel.isotopes = {
+            "U": ActinideDict(
+                ratioOverMetal=1.0,
+                massNumbers=[235, 238],
+                weightFractions=[0.045, 0.955],
+            )
+        }
+    fuel.damage = materials.damage.IsotropicCracking()
+    fuel.densification = behaviour.densification.UO2Frapcon(resinteringDensityChange=1)
+    fuel.relocation = behaviour.relocation.UO2Frapcon(
+        GapCold=2 * (PWR_CLAD_INNER_RADIUS - PWR_FUEL_RADIUS),
+        DiamCold=2 * PWR_FUEL_RADIUS,
+        outerPatch="fuelOuter",
+        recoveryFraction=0.5,
+    )
+    fuel.swelling = behaviour.swelling.UO2Frapcon()
+
+    if cladding_material == "SiC":
+        cladding = materials.SiC(name="cladding")
+    else:
+        cladding = materials.Zircaloy(name="cladding")
+        cladding.constitutiveLaw = laws.MisesPlasticCreep(
+            yieldStress=laws.yield_stress.Constant(sigmaY=1e9),
+            creep=laws.creep.Limback(relax=0.9),
+        )
+
+    case = ffn.OffbeatCase(mesh=rod_mesh, caseFolder=case_directory.name)
+    case.neutronicsSolver = neutronics_solver.Diffusion()
+    case.burnup = (
+        burnup.LassmannFBR(convergencePrecision=1e-6)
+        if burnup_model == "fbr"
+        else burnup.Lassmann(convergencePrecision=1e-6)
+    )
+    case.thermalSolver = thermal_solver.SolidConduction()
+    case.mechanicsSolver = mechanics_solver.SmallStrain()
+    case.gapGasModel = gap_gas.Frapcon(
+        gapPatches=["fuelOuter", "cladInner"],
+        topFuelPatches=["fuelTop"],
+        bottomFuelPatches=["fuelBottom"],
+    )
+    lhgr = (
+        [linear_heat_rate, linear_heat_rate, linear_heat_rate]
+        if power_history == "constant"
+        else [0.0, linear_heat_rate, linear_heat_rate / 2.0]
+    )
+    case.heatSource = heat_source.TimeDependentLhgr(
+        timePoints=time_points,
+        lhgr=lhgr,
+        materials=("fuel",),
+        axialProfile=profiles.axial_profile.Flat(),
+        radialProfile=profiles.radial_profile.Flat(),
+        useExternalReferenceDimensions=True,
+        zMin=0.0,
+        zMax=PWR_FUEL_LENGTH,
+        volumeFraction=1.0,
+    )
+    case.fastFlux = fast_flux.TimeDependentAxialProfile(
+        timePoints=time_points,
+        fastFlux=[0.0, 2e13, 1e13],
+        materials=("fuel", "cladding"),
+    )
+    case.fissionGasRelease = offbeat.fgr.SCIANTIX()
+    case.materials = [fuel, cladding]
+    case.fields = [temperature, gap_gas_field, displacement, neutron_flux]
+    case.solver.fvSolution.solvers["D"].solver = "PBiCGStab"
+    case.stressAnalysis.nCorrectors = {"default": 1, "D": 3}
+    case.stressAnalysis.maxOuterIter = 100
+    case.settings.endTime = end_time
+    case.settings.deltaT = 0.001
+    case.settings.writeControl = "timeStep"
+    case.settings.writeInterval = 100
+    case.settings.userTime = "hours"
+    case.settings.adjustableTimeStep = True
+    case.settings.maxDeltaT = 100
+    case.settings.minDeltaT = 0.01
+    case.settings.maxRelativeDeltaTIncrease = 1e9
+    case.settings.minRelativeDeltaTDecrease = 1e9
+    case.settings.maxRelativePowerIncrease = 1e9
+    case.settings.maxRelativePowerDecrease = 1e9
+    case.settings.maxBurnupIncrease = 0.1
+    case.settings.maxAverageCreep = 1e-4
+    case.settings.maxMaximumCreep = 1e-4
+    _configure_decomposition(ffn, case.solver, processes)
+    _export_model(case, case_directory)
+    return case
 
 
 def _make_boundary_condition(boundary_module: Any, boundary: dict[str, Any]) -> Any:
@@ -1007,7 +2139,7 @@ def _make_nuclear_zone(ffn: Any, zone: dict[str, Any]) -> Any:
 
 
 def check_environment(_request: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, and MPI."""
+    """Probe foamForNuclear, OpenFOAM, both solvers, foamlib, MPI, and OpenMC."""
     _print_progress("Checking foamForNuclear and OpenFOAM environment")
     findings: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -1121,7 +2253,19 @@ def check_environment(_request: dict[str, Any] | None = None) -> dict[str, Any]:
         )
         missing.append("foamlib")
 
+    block_mesh_available = shutil.which("blockMesh") is not None
+    if openfoam_available and not block_mesh_available:
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.missing-block-mesh",
+                "The OpenFOAM blockMesh utility is not on PATH.",
+            )
+        )
+        missing.append("blockMesh")
+
     mpi_available = shutil.which("mpirun") is not None
+    decompose_par_available = shutil.which("decomposePar") is not None
     if not mpi_available:
         findings.append(
             _finding(
@@ -1132,11 +2276,31 @@ def check_environment(_request: dict[str, Any] | None = None) -> dict[str, Any]:
             )
         )
         missing.append("mpirun")
+    elif openfoam_available and not decompose_par_available:
+        findings.append(
+            _finding(
+                "warning",
+                "openfoam.missing-decompose-par",
+                "Parallel runs require the OpenFOAM decomposePar utility.",
+            )
+        )
 
-    ready = ffn_available and openfoam_available and solver_available and foamlib_available
+    # OpenMC is only needed for the nuclear-data handoff; it is informational
+    # here and never affects readiness or blocks a build.
+    openmc_available = _module_available("openmc")
+    openmc_version = _distribution_version("openmc")
+
+    offbeat_available = shutil.which("offbeat") is not None
+    ffn_compatible = ffn_available and (
+        ffn_version is None
+        or _normalize_version(ffn_version) == _normalize_version(TARGET_FFN_VERSION)
+    )
+    common_ready = (
+        ffn_compatible and openfoam_available and foamlib_available and block_mesh_available
+    )
     return {
         "success": True,
-        "ready": ready,
+        "ready": common_ready and solver_available,
         "pythonCommand": sys.executable,
         "ffnAvailable": ffn_available,
         "ffnVersion": ffn_version,
@@ -1144,9 +2308,15 @@ def check_environment(_request: dict[str, Any] | None = None) -> dict[str, Any]:
         "openfoamVersion": openfoam_version,
         "openfoamFlavour": openfoam_flavour,
         "solverAvailable": solver_available,
+        "offbeatAvailable": offbeat_available,
+        "offbeatReady": common_ready and offbeat_available,
         "mpiAvailable": mpi_available,
+        "blockMeshAvailable": block_mesh_available,
+        "decomposeParAvailable": decompose_par_available,
         "foamlibAvailable": foamlib_available,
         "foamlibVersion": foamlib_version,
+        "openmcAvailable": openmc_available,
+        "openmcVersion": openmc_version,
         "missing": missing,
         "findings": findings,
     }
@@ -1172,7 +2342,7 @@ def list_tutorials(_request: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def build_case(request: dict[str, Any]) -> dict[str, Any]:
-    """Build a guided case through the foamForNuclear Python API."""
+    """Build a fixed template case through the foamForNuclear Python API."""
     findings = _validate_build_request(request)
     if findings:
         return {
@@ -1207,8 +2377,9 @@ def build_case(request: dict[str, Any]) -> dict[str, Any]:
         )
         return {"success": False, "files": [], "findings": [finding], "error": finding["message"]}
 
-    _print_progress("Validating guided case parameters")
-    state = default_state(request.get("parameters"))
+    template_id = str(request["templateId"])
+    _print_progress(f"Validating {template_id} case parameters")
+    state = _state_for_template(template_id, request.get("parameters"))
     state_findings = _validate_state(state)
     if state_findings:
         return {
@@ -1228,15 +2399,16 @@ def build_case(request: dict[str, Any]) -> dict[str, Any]:
         finding = _finding(
             "error",
             "openfoam.build-failed",
-            f"Could not build the guided case: {exc}",
+            f"Could not build the {template_id} case: {exc}",
             suggestion="Check the foamForNuclear and OpenFOAM environment, then retry.",
         )
         return {"success": False, "files": [], "findings": [finding], "error": finding["message"]}
 
+    log_name = _log_name(state)
     state["artifacts"] = {
         "caseDirectory": str(case_directory),
         "projectFile": str(project_file),
-        "logFile": str(case_directory / GUIDED_LOG_NAME),
+        "logFile": str(case_directory / log_name),
     }
     try:
         _write_json(project_file, {"version": STATE_SCHEMA_VERSION, "state": state})
@@ -1251,11 +2423,11 @@ def build_case(request: dict[str, Any]) -> dict[str, Any]:
         _finding(
             "info",
             "openfoam.case-built",
-            "Guided case exported; the solver has not been run.",
+            f"{template_id} case exported; the solver has not been run.",
             path=str(case_directory),
         )
     ]
-    _print_progress("Guided case exported")
+    _print_progress(f"{template_id} case exported")
     return {
         "success": True,
         "state": state,
@@ -1266,20 +2438,113 @@ def build_case(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def run_case(request: dict[str, Any]) -> dict[str, Any]:
-    """Run an existing `.nuke-openfoam` project."""
+def _run_failure(**fields: Any) -> dict[str, Any]:
+    """Build one failed run result with stable defaults."""
+    return {
+        "success": False,
+        "logTail": "",
+        "artifacts": [],
+        **fields,
+    }
+
+
+def _continue_custom_case(case, state, restart):
+    from ffn_fields import _time, discover_field
+    from openfoam_thermal import SOLVER, THERMAL_FIELDS
+
+    if not isinstance(restart, dict):
+        raise ValueError("Choose a written time to continue.")
+    time_id = restart.get("timeId")
+    start = _time(time_id)
+    end = restart.get("endTime")
+    if start is None or start <= 0 or not _is_finite_number(end) or end <= start:
+        raise ValueError("Choose a written time and a later end time.")
+    fields = THERMAL_FIELDS if state["solver"] == SOLVER else ("U", "p")
+    missing = [name for name in fields if discover_field(case, "default", time_id, name) is None]
+    if missing:
+        raise ValueError("The written time is missing restart fields: " + ", ".join(missing))
+    if state["solver"] == SOLVER:
+        shutil.copyfile(case / "0/qDot", case / time_id / "qDot")
+    control = case / "system/controlDict"
+    content = control.read_text(encoding="utf-8")
+    duration = end - start
+    for name, value in (
+        ("startTime", time_id),
+        ("endTime", end),
+        ("deltaT", min(state["deltaT"], duration)),
+        ("writeInterval", min(state["writeInterval"], duration)),
+    ):
+        content, count = re.subn(rf"(?m)^({name}\s+)[^;]+;", rf"\g<1>{value};", content)
+        if count != 1:
+            raise ValueError(f"The stored controlDict requires exactly one {name} entry.")
+    control.write_text(content, encoding="utf-8")
+
+
+def _run_custom_project(state, project_file, emit, restart=None):
+    case = project_file.parent / "case"
+    solver = state.get("solver")
+    if solver not in ("icoFoam", "buoyantPimpleFoam"):
+        raise ValueError("Choose a supported custom OpenFOAM solver.")
+    log = case / f"log.{solver}"
+    stop_follow = None
+    try:
+        if not shutil.which(solver):
+            raise ValueError(f"{solver} is missing from the configured OpenFOAM runtime.")
+        if emit:
+            emit({"type": "start", "phase": "building"})
+        if restart is None:
+            build_custom_case(state, case, project_file.parent)
+        else:
+            _continue_custom_case(case, state, restart)
+        with log.open("wb") as output:
+            if emit:
+                emit({"type": "start", "phase": "running"})
+                stop_follow = follow_log(log, emit)
+            subprocess.run([solver], cwd=case, stdout=output, stderr=subprocess.STDOUT, check=True)
+        result = {
+            "success": True,
+            "logFile": str(log),
+            "logTail": _log_tail(log),
+            "artifacts": [str(log)] + ([str(case / "log.checkMesh")] if restart is None else []),
+            "findings": [],
+        }
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        finding = _finding("error", "openfoam.custom-run-failed", str(error), path=str(case))
+        result = _run_failure(findings=[finding], error=str(error), logTail=_log_tail(log))
+    finally:
+        if stop_follow is not None:
+            stop_follow()
+    if emit:
+        phase = "done" if result["success"] else "run"
+        emit(
+            {
+                "type": "done" if result["success"] else "error",
+                "phase": phase,
+                "result": result,
+                "message": result.get("error"),
+            }
+        )
+    return result
+
+
+def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any]:
+    """Run an existing `.nuke-openfoam` project, optionally emitting events."""
     project_value = request.get("projectFile")
     if not isinstance(project_value, str) or not project_value.strip():
         finding = _finding(
             "error", "openfoam.missing-project", "A project file is required.", path="projectFile"
         )
-        return {
-            "success": False,
-            "logTail": "",
-            "artifacts": [],
-            "findings": [finding],
-            "error": finding["message"],
-        }
+        result = _run_failure(findings=[finding], error=finding["message"])
+        if emit is not None:
+            emit(
+                {
+                    "type": "error",
+                    "phase": "validate",
+                    "result": result,
+                    "message": finding["message"],
+                }
+            )
+        return result
 
     project_file = Path(project_value).expanduser()
     if not project_file.is_absolute():
@@ -1298,13 +2563,17 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
             f"Project file not found: {project_file}",
             path=str(project_file),
         )
-        return {
-            "success": False,
-            "logTail": "",
-            "artifacts": [],
-            "findings": [finding],
-            "error": finding["message"],
-        }
+        result = _run_failure(findings=[finding], error=finding["message"])
+        if emit is not None:
+            emit(
+                {
+                    "type": "error",
+                    "phase": "validate",
+                    "result": result,
+                    "message": finding["message"],
+                }
+            )
+        return result
 
     try:
         state = _load_project(project_file)
@@ -1312,13 +2581,20 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
         finding = _finding(
             "error", "openfoam.invalid-project", f"Could not read project file: {exc}"
         )
-        return {
-            "success": False,
-            "logTail": "",
-            "artifacts": [],
-            "findings": [finding],
-            "error": finding["message"],
-        }
+        result = _run_failure(findings=[finding], error=finding["message"])
+        if emit is not None:
+            emit(
+                {
+                    "type": "error",
+                    "phase": "validate",
+                    "result": result,
+                    "message": finding["message"],
+                }
+            )
+        return result
+
+    if state.get("kind") == "custom":
+        return _run_custom_project(state, project_file, emit, request.get("restart"))
 
     findings = _validate_state(state)
     processes = request.get("processes")
@@ -1335,31 +2611,67 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
                 )
             )
     if findings:
-        return {
-            "success": False,
-            "logTail": "",
-            "artifacts": [],
-            "findings": findings,
-            "error": findings[0]["message"],
-        }
+        result = _run_failure(findings=findings, error=findings[0]["message"])
+        if emit is not None:
+            emit(
+                {
+                    "type": "error",
+                    "phase": "validate",
+                    "result": result,
+                    "message": findings[0]["message"],
+                }
+            )
+        return result
 
+    if emit is not None:
+        emit({"type": "start", "phase": "environment"})
+    offbeat = state["solver"] == "OFFBEAT"
+    solver = state["solver"]
+    processes = state["run"]["processes"]
     environment = check_environment({})
     environment_findings = [
-        finding for finding in environment.get("findings", []) if finding.get("severity") != "info"
+        finding
+        for finding in environment.get("findings", [])
+        if finding.get("severity") != "info"
+        and not (offbeat and finding["code"] == "openfoam.missing-solver")
+        and not (
+            processes == 1
+            and finding["code"] in ("openfoam.missing-mpi", "openfoam.missing-decompose-par")
+        )
     ]
-    if not environment.get("ready"):
+    if offbeat and not environment["offbeatAvailable"]:
+        environment_findings.append(
+            _finding(
+                "error",
+                "openfoam.missing-offbeat",
+                "The OFFBEAT executable (offbeat) is not on PATH.",
+                suggestion="Build OFFBEAT from foamForNuclear and put offbeat on PATH.",
+            )
+        )
+    ready = environment["offbeatReady"] if offbeat else environment["ready"]
+    parallel_ready = (
+        environment["mpiAvailable"] and environment.get("decomposeParAvailable") is not False
+    )
+    if not ready or (processes > 1 and not parallel_ready):
         blocked = _finding(
             "error",
             "openfoam.environment-not-ready",
-            "The foamForNuclear toolchain is not ready; run the environment check and fix its findings.",
+            f"The {solver} toolchain is not ready for a {processes}-process run. Review the environment findings.",
         )
-        return {
-            "success": False,
-            "logTail": "",
-            "artifacts": [],
-            "findings": [*environment_findings, blocked],
-            "error": blocked["message"],
-        }
+        result = _run_failure(
+            findings=[*environment_findings, blocked],
+            error=blocked["message"],
+        )
+        if emit is not None:
+            emit(
+                {
+                    "type": "error",
+                    "phase": "environment",
+                    "result": result,
+                    "message": blocked["message"],
+                }
+            )
+        return result
 
     artifacts_state = state.get("artifacts") if isinstance(state.get("artifacts"), dict) else {}
     case_value = artifacts_state.get("caseDirectory")
@@ -1370,64 +2682,95 @@ def run_case(request: dict[str, Any]) -> dict[str, Any]:
     else:
         case_directory = project_file.parent / project_file.stem
     case_directory = case_directory.resolve()
+    log_file = case_directory / _log_name(state)
 
+    close_log = None
     try:
+        if emit is not None:
+            emit({"type": "start", "phase": "building"})
         _print_progress("Building foamForNuclear model from project state")
         model = _build_model(state, case_directory)
-        _print_progress("Running GeN-Foam")
+        log_file.write_text("", encoding="utf-8")
+        if emit is not None:
+            emit({"type": "start", "phase": "running"})
+            close_log = follow_log(log_file, emit)
+        _print_progress(f"Running {solver}")
         import foamForNuclear as ffn
 
-        ffn.run(model, is_preprocessing=True)
+        if processes == 1:
+            ffn.run(model, is_preprocessing=True)
+        else:
+            # FFN v2512 sends MPI output through tee without checking the solver exit status.
+            ffn.run_preprocessing(model)
+            with log_file.open("wb") as log:
+                subprocess.run(
+                    ["mpirun", "-np", str(processes), model.settings.application, "-parallel"],
+                    cwd=case_directory,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=True,
+                )
+        log_text = (
+            log_file.read_text(encoding="utf-8", errors="ignore") if log_file.is_file() else ""
+        )
+        if not log_text.strip():
+            raise RuntimeError(f"{solver} did not write its solver log.")
     except Exception as exc:
         traceback.print_exc(file=sys.stderr)
-        log_file = case_directory / GUIDED_LOG_NAME
         log_tail = _log_tail(log_file)
         finding = _finding(
             "error",
             "openfoam.run-failed",
-            f"GeN-Foam did not complete: {exc}",
+            f"{solver} did not complete: {exc}",
             suggestion="Inspect the solver log and the environment check findings.",
             path=str(log_file) if log_file.exists() else str(case_directory),
         )
-        return {
-            "success": False,
-            "logFile": str(log_file) if log_file.exists() else None,
-            "logTail": log_tail,
-            "artifacts": _collect_artifacts(case_directory),
-            "findings": [*environment_findings, finding],
-            "error": finding["message"],
-        }
-
-    log_file = case_directory / GUIDED_LOG_NAME
-    log_text = log_file.read_text(encoding="utf-8", errors="ignore") if log_file.is_file() else ""
-    keff = None
-    try:
-        keff = float(model.keff())
-    except Exception:
-        keff = _parse_keff(log_text)
-    if keff is None:
-        keff = _read_reactor_state(case_directory)
-    power = _parse_power(log_text)
-    findings = list(environment_findings)
-    if keff is None:
-        findings.append(
-            _finding(
-                "warning",
-                "openfoam.missing-keff",
-                "The solver finished without reporting k-eff.",
-                path=str(log_file) if log_file.exists() else str(case_directory),
-            )
+        result = _run_failure(
+            logFile=str(log_file) if log_file.exists() else None,
+            logTail=log_tail,
+            artifacts=_collect_artifacts(case_directory),
+            findings=[*environment_findings, finding],
+            error=finding["message"],
         )
-    _print_progress("GeN-Foam run completed")
-    return {
+        if emit is not None:
+            emit({"type": "error", "phase": "run", "result": result, "message": finding["message"]})
+        return result
+    finally:
+        if close_log is not None:
+            close_log()
+
+    metrics = _solver_log_metrics(log_text, case_directory, log_file, offbeat, environment_findings)
+    _print_progress(f"{solver} run completed")
+    result = {
         "success": True,
-        "keff": keff,
-        "power": power,
-        "logFile": str(log_file) if log_file.exists() else None,
+        **metrics,
+        "toolchain": {key: environment.get(key) for key in ("ffnVersion", "openfoamVersion")},
+        "logFile": str(log_file),
         "logTail": _log_tail(log_file),
         "artifacts": _collect_artifacts(case_directory),
-        "findings": findings,
+        "findings": environment_findings,
     }
+    if emit is not None:
+        emit({"type": "done", "phase": "done", "result": result})
+    return result
+
+
+def run_case(request: dict[str, Any]) -> dict[str, Any]:
+    """Run an existing `.nuke-openfoam` project (blocking compatibility path)."""
+    return _run_case(request)
+
+
+def run_case_stream(request: dict[str, Any], stream: Any | None = None) -> dict[str, Any]:
+    """Run a project and stream bounded NDJSON events on stdout."""
+    emitter = JsonLineEmitter(stream)
+    emitter({"type": "start", "phase": "queued"})
+    try:
+        result = _run_case(request, emitter.emit)
+    except Exception as exc:
+        traceback.print_exc(file=sys.stderr)
+        result = _run_failure(error=str(exc))
+        emitter({"type": "error", "phase": "run", "result": result, "message": str(exc)})
+    return result
 
 
 def summarize_results(request: dict[str, Any]) -> dict[str, Any]:
@@ -1459,11 +2802,12 @@ def summarize_results(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     log_value = request.get("logFile")
-    log_file = (
-        Path(log_value).expanduser()
-        if isinstance(log_value, str) and log_value
-        else case_directory / GUIDED_LOG_NAME
-    )
+    if isinstance(log_value, str) and log_value:
+        log_file = Path(log_value).expanduser()
+    elif (case_directory / GUIDED_LOG_NAME).is_file():
+        log_file = case_directory / GUIDED_LOG_NAME
+    else:
+        log_file = case_directory / OFFBEAT_LOG_NAME
     if not log_file.is_absolute():
         log_file = case_directory / log_file
     log_file = log_file.resolve()
@@ -1482,11 +2826,82 @@ def summarize_results(request: dict[str, Any]) -> dict[str, Any]:
             )
         )
 
+    metrics = _solver_log_metrics(
+        log_text, case_directory, log_file, log_file.name == OFFBEAT_LOG_NAME, findings
+    )
+    return {
+        "success": True,
+        **metrics,
+        "artifacts": _collect_artifacts(case_directory),
+        "findings": findings,
+    }
+
+
+def export_run_temperature(request: dict[str, Any]) -> dict[str, Any]:
+    """Export the latest written FFTF coolant temperature as a native viewer artifact."""
+    try:
+        case = Path(request["caseDirectory"]).resolve(strict=True)
+        artifact = Path(request["artifact"]).resolve()
+        if artifact.parent != case.parent or artifact.name != "coolant-temperature.vtp":
+            raise ValueError("The temperature artifact must be next to the saved case.")
+        import pyvista
+
+        marker = case / "foam.foam"
+        marker.touch(exist_ok=True)
+        if (case / "processor0").is_dir():
+            reader = pyvista.POpenFOAMReader(marker)
+            reader.case_type = "decomposed"
+        else:
+            reader = pyvista.OpenFOAMReader(marker)
+        times = [time for time in reader.time_values if math.isfinite(time) and time > 0]
+        if not times:
+            raise ValueError("This run has no written coolant time step.")
+        time = max(times)
+        reader.set_active_time_value(time)
+        reader.disable_all_patch_arrays()
+        reader.enable_patch_array("/fluidRegion/internalMesh")
+        reader.disable_all_cell_arrays()
+        reader.enable_cell_array("T")
+        reader.cell_to_point_creation = False
+        grid = reader.read()["fluidRegion"]["internalMesh"]
+        if not grid.n_cells or "T" not in grid.cell_data:
+            raise ValueError("The latest time does not contain a coolant temperature field.")
+        surface = grid.extract_surface(pass_pointid=False, pass_cellid=False).triangulate()
+        with tempfile.TemporaryDirectory(prefix=".temperature-", dir=artifact.parent) as staging:
+            temporary = Path(staging) / artifact.name
+            surface.save(temporary, binary=False)
+            temporary.replace(artifact)
+        return {"success": True, "time": time, "findings": []}
+    except Exception as exc:
+        return {
+            "success": False,
+            "findings": [
+                _finding(
+                    "error",
+                    "openfoam.field-export-failed",
+                    f"Could not export coolant temperature: {exc}",
+                    suggestion="Use the Python environment with PyVista and a completed FFTF field write.",
+                )
+            ],
+        }
+
+
+def _solver_log_metrics(
+    log_text: str,
+    case_directory: Path,
+    log_file: Path,
+    offbeat: bool,
+    findings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    residuals = _parse_residuals(log_text)
+    if offbeat:
+        return {
+            "fissionGasReleasePercent": _last_log_number(r"^\s*fgr%\s+([-+0-9.eE]+)", log_text),
+            "residuals": residuals,
+        }
     keff = _parse_keff(log_text)
     if keff is None:
         keff = _read_reactor_state(case_directory)
-    power = _parse_power(log_text)
-    residuals = _parse_residuals(log_text)
     if keff is None:
         findings.append(
             _finding(
@@ -1496,14 +2911,7 @@ def summarize_results(request: dict[str, Any]) -> dict[str, Any]:
                 path=str(log_file),
             )
         )
-    return {
-        "success": True,
-        "keff": keff,
-        "power": power,
-        "residuals": residuals,
-        "artifacts": _collect_artifacts(case_directory),
-        "findings": findings,
-    }
+    return {"keff": keff, "power": _parse_power(log_text), "residuals": residuals}
 
 
 class _ClosedSummaryFile:
@@ -2409,28 +3817,26 @@ def apply_openmc_nuclear_data(request: dict[str, Any]) -> dict[str, Any]:
     return _openmc_handoff(request, apply_changes=True)
 
 
-def _parse_keff(text: str) -> float | None:
-    """Extract the last k-eff value from a solver log."""
-    matches = re.findall(r"keff_?\s*=\s*([-+0-9.eE]+)", text)
+def _last_log_number(pattern: str, text: str) -> float | None:
+    """Read the last matching finite scalar from a solver log."""
+    matches = re.findall(pattern, text, re.MULTILINE)
     if not matches:
         return None
     try:
         value = float(matches[-1])
     except ValueError:
         return None
-    return value if value == value else None
+    return value if math.isfinite(value) else None
+
+
+def _parse_keff(text: str) -> float | None:
+    """Extract the last k-eff value from a solver log."""
+    return _last_log_number(r"keff_?\s*=\s*([-+0-9.eE]+)", text)
 
 
 def _parse_power(text: str) -> float | None:
     """Extract the last power value from a solver log."""
-    matches = re.findall(r"(?<![\w.])power\s*=\s*([-+0-9.eE]+)", text)
-    if not matches:
-        return None
-    try:
-        value = float(matches[-1])
-    except ValueError:
-        return None
-    return value if value == value else None
+    return _last_log_number(r"(?<![\w.])power\s*=\s*([-+0-9.eE]+)", text)
 
 
 def _parse_residuals(text: str) -> list[dict[str, Any]]:
@@ -2439,9 +3845,11 @@ def _parse_residuals(text: str) -> list[dict[str, Any]]:
     latest: dict[str, float] = {}
     for label, value in matches:
         try:
-            latest[label.strip()] = float(value)
+            number = float(value)
         except ValueError:
             continue
+        if math.isfinite(number):
+            latest[label.strip()] = number
     return [{"label": label, "value": value} for label, value in latest.items()]
 
 
@@ -2493,7 +3901,7 @@ def _collect_artifacts(case_directory: Path) -> list[str]:
     if not case_directory.is_dir():
         return []
     artifacts: list[str] = [str(case_directory)]
-    for name in (GUIDED_LOG_NAME, "foam.foam", "Allrun.prerun"):
+    for name in (GUIDED_LOG_NAME, OFFBEAT_LOG_NAME, "foam.foam", "Allrun.prerun"):
         candidate = case_directory / name
         if candidate.exists():
             artifacts.append(str(candidate))
@@ -2517,6 +3925,366 @@ def _collect_artifacts(case_directory: Path) -> list[str]:
     return unique[:MAX_ARTIFACTS]
 
 
+def _local_tag(tag: str) -> str:
+    """Strip an XML namespace from an ElementTree tag."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xml_root(path: Path) -> Any:
+    """Parse one XML file with a structured error."""
+    try:
+        return ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError) as exc:
+        raise _HandoffError(
+            "openfoam.openmc-model",
+            f"Could not read OpenMC XML {path}: {exc}",
+            suggestion="Re-export the OpenMC model XML.",
+            path="modelDirectory",
+        ) from exc
+
+
+def _openmc_material_rows(materials_root: Any) -> dict[str, dict[str, Any]]:
+    """Index OpenMC materials by id with a fuel-fraction estimate."""
+    fissile = {"U233", "U235", "PU239", "PU241"}
+    materials: dict[str, dict[str, Any]] = {}
+    for element in materials_root.iter():
+        if _local_tag(element.tag) != "material":
+            continue
+        material_id = element.get("id") or ""
+        name = element.get("name") or f"material-{material_id}"
+        nuclides = {
+            (child.get("name") or "").upper()
+            for child in element
+            if _local_tag(child.tag) == "nuclide"
+        }
+        has_fissile = bool(nuclides & fissile)
+        materials[material_id] = {
+            "domain": name,
+            "domainType": "material",
+            "id": material_id,
+            "fissile": has_fissile,
+            "fuelFraction": 1.0 if has_fissile else 0.0,
+        }
+    return materials
+
+
+def _openmc_geometry_rows(
+    geometry_root: Any, materials: dict[str, dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return cell and universe candidate rows from OpenMC geometry XML."""
+    cells: list[dict[str, Any]] = []
+    universes: dict[str, dict[str, Any]] = {}
+    for element in geometry_root.iter():
+        tag = _local_tag(element.tag)
+        if tag == "cell":
+            cell_id = element.get("id") or ""
+            name = element.get("name") or f"cell-{cell_id}"
+            material_id = element.get("material")
+            fill = element.get("fill")
+            material = materials.get(material_id or "")
+            fuel_fraction = 0.0
+            if material is not None and fill is None:
+                fuel_fraction = float(material["fuelFraction"])
+            row: dict[str, Any] = {
+                "domain": name,
+                "domainType": "cell",
+                "id": cell_id,
+                "fissile": fuel_fraction > 0,
+                "fuelFraction": fuel_fraction,
+            }
+            try:
+                volume = float(element.get("volume") or "")
+            except ValueError:
+                volume = -1.0
+            if volume > 0:
+                row["volume"] = volume
+            cells.append(row)
+            universe_id = element.get("universe")
+            if universe_id is not None:
+                entry = universes.setdefault(
+                    universe_id,
+                    {
+                        "domain": f"universe-{universe_id}",
+                        "domainType": "universe",
+                        "id": universe_id,
+                        "fissile": False,
+                        "fuelFraction": 0.0,
+                    },
+                )
+                if fuel_fraction > float(entry["fuelFraction"]):
+                    entry["fuelFraction"] = fuel_fraction
+                    entry["fissile"] = True
+        elif tag == "universe":
+            universe_id = element.get("id") or ""
+            name = element.get("name") or f"universe-{universe_id}"
+            entry = universes.setdefault(
+                universe_id,
+                {
+                    "domain": name,
+                    "domainType": "universe",
+                    "id": universe_id,
+                    "fissile": False,
+                    "fuelFraction": 0.0,
+                },
+            )
+            if element.get("name"):
+                entry["domain"] = name
+    return cells, list(universes.values())
+
+
+def _unique_domain_zone(name: str, used: set[str]) -> str:
+    """Slugify a domain name into a unique zone suggestion."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "zone"
+    if base[0].isdigit():
+        base = f"zone-{base}"
+    candidate = base
+    suffix = 2
+    while candidate in used:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    used.add(candidate)
+    return candidate
+
+
+def _summary_h5_rows(summary_path: Path) -> list[dict[str, Any]]:
+    """Read candidate domain names from an OpenMC summary file when h5py exists."""
+    try:
+        import h5py
+    except Exception as exc:
+        raise _HandoffError(
+            "openfoam.openmc-summary",
+            "h5py is not available; point modelDirectory at the OpenMC XML files.",
+            suggestion="Install h5py or export model.xml next to the statepoint.",
+            path="statepointPath",
+        ) from exc
+    rows: list[dict[str, Any]] = []
+    try:
+        with h5py.File(summary_path, "r") as handle:
+            for group_name, domain_type in (
+                ("cells", "cell"),
+                ("materials", "material"),
+                ("universes", "universe"),
+            ):
+                group = handle.get(group_name)
+                if group is None:
+                    continue
+                names: list[str] = []
+                if isinstance(group, h5py.Dataset):
+                    names = [_decode_h5(value) for value in group[()]]
+                elif "names" in group:
+                    names = [_decode_h5(value) for value in group["names"][()]]
+                else:
+                    for key in group.keys():
+                        item = group[key]
+                        name = item.attrs.get("name") if hasattr(item, "attrs") else None
+                        if name:
+                            names.append(_decode_h5(name))
+                for index, name in enumerate(names):
+                    if not name:
+                        continue
+                    rows.append(
+                        {
+                            "domain": name,
+                            "domainType": domain_type,
+                            "id": str(index),
+                            "fissile": False,
+                            "fuelFraction": 0.0,
+                        }
+                    )
+    except _HandoffError:
+        raise
+    except Exception as exc:
+        raise _HandoffError(
+            "openfoam.openmc-summary",
+            f"Could not read OpenMC summary {summary_path}: {exc}",
+            suggestion="Export model.xml next to the statepoint.",
+            path="statepointPath",
+        ) from exc
+    return rows
+
+
+def _decode_h5(value: Any) -> str:
+    """Decode one HDF5 string value."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="ignore")
+    return str(value)
+
+
+def _openmc_model_sources(model_path: Path) -> tuple[Any | None, Any | None, str]:
+    """Resolve OpenMC materials and geometry XML roots."""
+    if model_path.is_file():
+        root = _xml_root(model_path)
+        materials_root = None
+        geometry_root = None
+        for child in root.iter():
+            tag = _local_tag(child.tag)
+            if tag == "materials" and materials_root is None:
+                materials_root = child
+            elif tag == "geometry" and geometry_root is None:
+                geometry_root = child
+        if materials_root is None and geometry_root is None:
+            raise _HandoffError(
+                "openfoam.openmc-model",
+                f"{model_path} is not an OpenMC XML model.",
+                suggestion="Point modelDirectory at model.xml or the exported XML files.",
+                path="modelDirectory",
+            )
+        return materials_root, geometry_root, str(model_path)
+    if not model_path.is_dir():
+        raise _HandoffError(
+            "openfoam.openmc-model",
+            f"OpenMC model path not found: {model_path}",
+            suggestion="Point modelDirectory at model.xml or the exported XML files.",
+            path="modelDirectory",
+        )
+    model_xml = model_path / "model.xml"
+    if model_xml.is_file():
+        return _openmc_model_sources(model_xml)
+    materials_xml = model_path / "materials.xml"
+    geometry_xml = model_path / "geometry.xml"
+    if not materials_xml.is_file() and not geometry_xml.is_file():
+        raise _HandoffError(
+            "openfoam.openmc-model",
+            f"No OpenMC XML found in {model_path}.",
+            suggestion="Export model.xml or geometry.xml and materials.xml next to the statepoint.",
+            path="modelDirectory",
+        )
+    return (
+        _xml_root(materials_xml) if materials_xml.is_file() else None,
+        _xml_root(geometry_xml) if geometry_xml.is_file() else None,
+        str(model_path),
+    )
+
+
+def discover_openmc_domains(request: dict[str, Any]) -> dict[str, Any]:
+    """List OpenMC cells, materials, and universes for the handoff dialog."""
+    findings: list[dict[str, Any]] = []
+    working_directory = request.get("workingDirectory")
+    model_value = request.get("modelDirectory")
+    statepoint_value = request.get("statepointPath")
+    if not isinstance(model_value, str) or not model_value.strip():
+        model_value = None
+    if not isinstance(statepoint_value, str) or not statepoint_value.strip():
+        statepoint_value = None
+    if model_value is None and statepoint_value is None:
+        finding = _finding(
+            "error",
+            "openfoam.missing-openmc-model",
+            "An OpenMC model directory or statepoint is required.",
+            suggestion="Point at model.xml, the exported OpenMC XML files, or a statepoint.h5.",
+            path="modelDirectory",
+        )
+        return {"success": False, "domains": [], "findings": [finding], "error": finding["message"]}
+
+    rows: list[dict[str, Any]] = []
+    source = ""
+    if model_value is not None:
+        model_path = _resolve_request_path(model_value, working_directory)
+        if not model_path.exists():
+            finding = _finding(
+                "error",
+                "openfoam.openmc-model",
+                f"OpenMC model path not found: {model_path}",
+                suggestion="Point modelDirectory at model.xml or the exported XML files.",
+                path="modelDirectory",
+            )
+            return {
+                "success": False,
+                "domains": [],
+                "findings": [finding],
+                "error": finding["message"],
+            }
+        try:
+            materials_root, geometry_root, source = _openmc_model_sources(model_path)
+            materials = _openmc_material_rows(materials_root) if materials_root is not None else {}
+            cells, universes = (
+                _openmc_geometry_rows(geometry_root, materials)
+                if geometry_root is not None
+                else ([], [])
+            )
+            rows = [*cells, *materials.values(), *universes]
+        except _HandoffError as exc:
+            finding = _finding(
+                "error", exc.code, str(exc), suggestion=exc.suggestion, path=exc.path
+            )
+            return {
+                "success": False,
+                "domains": [],
+                "findings": [finding],
+                "error": finding["message"],
+            }
+
+    if not rows and statepoint_value is not None:
+        statepoint_path = _resolve_request_path(statepoint_value, working_directory)
+        if not statepoint_path.is_file():
+            finding = _finding(
+                "error",
+                "openfoam.openmc-read-failed",
+                f"OpenMC statepoint not found: {statepoint_path}",
+                suggestion="Point statepointPath at the OpenMC statepoint.h5.",
+                path="statepointPath",
+            )
+            return {
+                "success": False,
+                "domains": [],
+                "findings": [finding],
+                "error": finding["message"],
+            }
+        summary_path = statepoint_path.with_name("summary.h5")
+        if summary_path.is_file():
+            try:
+                rows = _summary_h5_rows(summary_path)
+                source = str(summary_path)
+            except _HandoffError as exc:
+                findings.append(
+                    _finding(
+                        "warning", exc.code, str(exc), suggestion=exc.suggestion, path=exc.path
+                    )
+                )
+        else:
+            findings.append(
+                _finding(
+                    "warning",
+                    "openfoam.openmc-summary",
+                    "No summary.h5 was found next to the statepoint and no model XML was provided.",
+                    suggestion="Provide modelDirectory for domain auto-detection.",
+                    path=str(statepoint_path),
+                )
+            )
+
+    zone_names: set[str] = set()
+    domains: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        key = (row.get("domainType", ""), row.get("domain", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        domain = dict(row)
+        domain["zone"] = _unique_domain_zone(str(domain.get("domain") or ""), zone_names)
+        domains.append(domain)
+        if len(domains) >= MAX_DISCOVERED_DOMAINS:
+            break
+    order = {"cell": 0, "material": 1, "universe": 2}
+    domains.sort(
+        key=lambda entry: (order.get(entry.get("domainType", ""), 9), entry.get("domain", ""))
+    )
+    if not domains:
+        finding = _finding(
+            "warning",
+            "openfoam.openmc-no-domains",
+            "The OpenMC model did not expose any named cells, materials, or universes.",
+            suggestion="Name the OpenMC domains before exporting the model XML.",
+        )
+        findings.append(finding)
+    return {
+        "success": True,
+        "domains": domains,
+        "source": source,
+        "findings": findings,
+    }
+
+
 def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     """Route one request to its operation."""
     operation = request.get("operation")
@@ -2532,27 +4300,103 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return run_case(request)
     if operation == "summarizeResults":
         return summarize_results(request)
+    if operation == "exportRunTemperature":
+        return export_run_temperature(request)
+    if operation == "previewHeating":
+        try:
+            return {"success": True, **preview_heating(request), "findings": []}
+        except (ValueError, OSError, RuntimeError, TypeError, KeyError, LookupError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.heating-preview", str(error))],
+            }
+    if operation == "customEnvironment":
+        return {"success": True, "tools": custom_environment(), "findings": []}
+    if operation in ("buildCustomCase", "inspectGmsh"):
+        try:
+            project = Path(request["projectFile"]).resolve(strict=True)
+            state = _load_project(project)
+            if state.get("kind") != "custom":
+                raise ValueError("Select a saved custom OpenFOAM project.")
+            result = (
+                inspect_gmsh(state, project.parent)
+                if operation == "inspectGmsh"
+                else build_preview(state, project.with_suffix(".builds"), project.parent)
+            )
+            return {"success": True, **result, "findings": []}
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.custom-build-failed", str(error))],
+            }
+    if operation in ("inspectExternal", "sampleCase", "prepareFestim", "casePatches"):
+        try:
+            case = Path(request["caseDirectory"]).resolve(strict=True)
+            if operation == "inspectExternal":
+                return inspect_external(case)
+            if operation == "casePatches":
+                result = {"patches": read_boundary(case, request.get("region", "default"))}
+            else:
+                result = (sample_case if operation == "sampleCase" else prepare_festim)(
+                    case, request
+                )
+            return {"success": True, **result, "findings": []}
+        except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.case-operation-failed", str(error))],
+            }
+    if operation == "listRunFields":
+        return list_run_fields(request)
+    if operation == "exportRunField":
+        return export_run_field(request)
+    if operation == "summarizeRunModel":
+        return summarize_run_model(request)
     if operation in ("previewOpenMcNuclearData", "previewOpenMcHandoff"):
         return preview_openmc_nuclear_data(request)
     if operation in ("applyOpenMcNuclearData", "applyOpenMcHandoff"):
         return apply_openmc_nuclear_data(request)
+    if operation in ("discoverOpenMcDomains", "discoverOpenMcDomainsRequest"):
+        return discover_openmc_domains(request)
     finding = _finding(
         "error",
         "openfoam.unknown-operation",
         f"Unknown operation '{operation}'.",
         suggestion=(
             "Use checkEnvironment, listSolvers, listTutorials, buildCase, runCase, "
-            "summarizeResults, previewOpenMcNuclearData, or applyOpenMcNuclearData."
+            "runCaseStream, summarizeResults, discoverOpenMcDomains, "
+            "previewOpenMcNuclearData, or applyOpenMcNuclearData."
         ),
         path="operation",
     )
     return {"success": False, "findings": [finding], "error": finding["message"]}
 
 
+def dispatch_stream(request: dict[str, Any], stream: Any | None = None) -> dict[str, Any]:
+    """Route a streaming request; only run operations emit NDJSON events."""
+    operation = request.get("operation")
+    emitter = JsonLineEmitter(stream)
+    if operation in ("runCase", "runCaseStream"):
+        return run_case_stream(request, stream=stream)
+    emitter(
+        {
+            "type": "error",
+            "phase": "dispatch",
+            "message": f"Operation '{operation}' does not support streaming.",
+        }
+    )
+    return {"success": False, "error": f"Operation '{operation}' does not support streaming."}
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point: read one JSON request and print one JSON result."""
     parser = argparse.ArgumentParser(description="foamForNuclear bridge for openfoam-studio.")
     parser.add_argument("--request", required=True, help="Path to the JSON request file.")
+    parser.add_argument(
+        "--stream",
+        action="store_true",
+        help="Emit bounded NDJSON run events instead of one result object.",
+    )
     args = parser.parse_args(argv)
     real_stdout = sys.stdout
     try:
@@ -2562,6 +4406,17 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(json.dumps({"success": False, "error": str(exc)}), file=real_stdout)
         return 1
+    if args.stream:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                result = dispatch_stream(request, stream=real_stdout)
+        except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
+            JsonLineEmitter(real_stdout).emit(
+                {"type": "error", "phase": "run", "message": str(exc)}
+            )
+            return 1
+        return 0 if result.get("success") else 1
     try:
         with contextlib.redirect_stdout(sys.stderr):
             result = dispatch(request)
