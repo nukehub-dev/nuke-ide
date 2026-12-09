@@ -1060,7 +1060,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (!view || this.comparisonRangeEndpoint) {
             return;
         }
-        this.comparisonRangeEndpoint = comparisonRangeBus.link(view.sessionId, this.id, (range) => this.onComparisonRange(range));
+        this.comparisonRangeEndpoint = comparisonRangeBus.link(
+            view.sessionId,
+            this.id,
+            (range) => this.onComparisonRange(range),
+            this.comparisonRangeQuantity() !== undefined
+        );
         // A detach disposed the endpoint (and with it this view's range);
         // republish after every attach so the shared union stays complete.
         this.publishComparisonRange();
@@ -1073,7 +1078,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Union update from the range bus: cache it and apply it while shared range is on. */
-    private onComparisonRange(range: ComparisonRange | undefined): void {
+    protected onComparisonRange(range: ComparisonRange | undefined): void {
         const previous = this.comparisonUnion;
         const unchanged =
             previous === undefined ? range === undefined : range !== undefined && previous[0] === range[0] && previous[1] === range[1];
@@ -1087,9 +1092,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.update();
     }
 
-    /** Apply the union as a custom mapping window (no-op without a union). */
+    /** Apply the union as a custom mapping window. */
     private applyComparisonUnion(range: ComparisonRange | undefined): void {
         if (!range) {
+            this.applyProps({ rangeMode: this.comparisonRestoreRangeMode, customRange: this.comparisonRestoreCustomRange });
             return;
         }
         this.applyProps({ rangeMode: 'custom', customRange: [range[0], range[1]] });
@@ -1117,8 +1123,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Publish the active data range (undefined clears this pane's contribution). */
-    private publishComparisonRange(): void {
-        this.comparisonRangeEndpoint?.publish(this.getActiveDataRange());
+    protected publishComparisonRange(): void {
+        this.comparisonRangeEndpoint?.publish(this.getActiveDataRange(), this.comparisonRangeQuantity() ?? undefined);
+    }
+
+    /** Series hosts provide a physical quantity key or null while the displayed array is unavailable. */
+    protected comparisonRangeQuantity(): string | null | undefined {
+        return undefined;
     }
 
     /** (Re)subscribe the link endpoint when the viewed file changes; drops it while there is no linkable file. */
@@ -1299,6 +1310,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                           linkCameras: this.comparisonView.linkCameras,
                           sharedRange: this.comparisonView.sharedRange,
                           showLabels: this.comparisonView.showLabels,
+                          requiresMatchingQuantity: this.comparisonRangeQuantity() !== undefined,
                           ...(this.comparisonUnion ? { range: [this.comparisonUnion[0], this.comparisonUnion[1]] as const } : {})
                       }
                   }
@@ -2785,6 +2797,34 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         return Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.01, 1e-9);
     }
 
+    protected get surfacePickingEnabled(): boolean {
+        return false;
+    }
+
+    protected onSurfaceCellPicked(_cell: number): void {}
+
+    private surfacePointerOrigin?: { x: number; y: number };
+
+    private pickSurfaceCell(event: MouseEvent): void {
+        const model = this.model;
+        const origin = this.surfacePointerOrigin;
+        if (!model?.triangleCells || !origin || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) {
+            return;
+        }
+        const planes = this.toThreePlanes();
+        const candidate = this.canvasDataIntersections(event).find(
+            (hit) =>
+                hit.object.visible &&
+                this.probeHitKind(hit.object) === 'mesh' &&
+                hit.faceIndex !== undefined &&
+                planes.every((plane) => plane.distanceToPoint(hit.point) >= -1e-9)
+        );
+        const cell = candidate?.faceIndex != null ? model.triangleCells[candidate.faceIndex] : undefined;
+        if (cell !== undefined) {
+            this.onSurfaceCellPicked(cell);
+        }
+    }
+
     /**
      * Canvas click while the measure tool is active: raycast the data meshes
      * and record the surface point. Probe picking takes precedence on the same
@@ -2799,29 +2839,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             return;
         }
         if (!this.measure.active) {
+            if (this.surfacePickingEnabled) {
+                this.pickSurfaceCell(event);
+            }
             return;
         }
-        const canvas = this.renderer?.domElement;
-        const camera = this.camera;
-        const dataGroup = this.dataGroup;
-        if (!canvas || !camera || !dataGroup) {
-            return;
-        }
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-            return;
-        }
-        const ndc = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-        const raycaster = new THREE.Raycaster();
-        raycaster.params.Points.threshold = this.measurePickTolerance();
-        raycaster.params.Line.threshold = this.measurePickTolerance();
-        raycaster.setFromCamera(ndc, camera);
-        // Data meshes only (never the measure overlay itself): a miss leaves
-        // the session untouched so stray clicks cannot commit bogus pairs.
-        const hit = raycaster.intersectObjects(dataGroup.children, true)[0];
+        const [hit] = this.canvasDataIntersections(event);
         if (!hit) {
             return;
         }
@@ -2842,27 +2865,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      */
     private onProbeClick(event: MouseEvent): void {
         const model = this.model;
-        const canvas = this.renderer?.domElement;
-        const camera = this.camera;
-        const dataGroup = this.dataGroup;
-        if (!model || !canvas || !camera || !dataGroup) {
+        if (!model) {
             return;
         }
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-            return;
-        }
-        const ndc = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-        const raycaster = new THREE.Raycaster();
-        raycaster.params.Points.threshold = this.measurePickTolerance();
-        raycaster.params.Line.threshold = this.measurePickTolerance();
-        raycaster.setFromCamera(ndc, camera);
         let intersection: THREE.Intersection | undefined;
         let kind: ProbeHit['kind'] | undefined;
-        for (const candidate of raycaster.intersectObjects(dataGroup.children, true)) {
+        for (const candidate of this.canvasDataIntersections(event)) {
             const classified = this.probeHitKind(candidate.object);
             if (classified !== undefined) {
                 intersection = candidate;
@@ -2893,6 +2901,28 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.probeSamples = [sample, ...this.probeSamples].slice(0, PROBE_SAMPLE_ROW_CAP);
         this.syncProbeMarkers();
         this.update();
+    }
+
+    private canvasDataIntersections(event: MouseEvent): THREE.Intersection[] {
+        const canvas = this.renderer?.domElement;
+        const camera = this.camera;
+        const dataGroup = this.dataGroup;
+        if (!canvas || !camera || !dataGroup) {
+            return [];
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return [];
+        }
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.params.Points.threshold = this.measurePickTolerance();
+        raycaster.params.Line.threshold = this.measurePickTolerance();
+        raycaster.setFromCamera(ndc, camera);
+        return raycaster.intersectObjects(dataGroup.children, true);
     }
 
     /** Classify a data-group hit for probing (undefined = overlay or non-data geometry). */
@@ -3394,7 +3424,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // inside this widget — plain canvas clicks otherwise leave focus on
         // <body> and Escape dead-ends.
         this.renderer.domElement.tabIndex = 0;
-        this.renderer.domElement.addEventListener('pointerdown', () => this.renderer?.domElement.focus());
+        this.renderer.domElement.addEventListener('pointerdown', (event) => {
+            if (this.surfacePickingEnabled && event.button === 0) {
+                this.surfacePointerOrigin = { x: event.clientX, y: event.clientY };
+            }
+            this.renderer?.domElement.focus();
+        });
         this.renderer.localClippingEnabled = true;
         this.host.appendChild(this.renderer.domElement);
         this.scene = new THREE.Scene();

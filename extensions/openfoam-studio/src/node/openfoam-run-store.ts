@@ -48,6 +48,7 @@ interface RunRecord {
     startedAt: string;
     templateId?: string;
     solver?: CustomSolver;
+    processes?: number;
     remote?: OpenFOAMRemoteTarget;
     fieldsDownloaded?: boolean;
     finishedAt?: string;
@@ -187,6 +188,7 @@ export function prepareRunSnapshot(
         sweep,
         restart: restart?.point,
         solver: isCustomProject(state) && state.kind === 'custom' ? state.solver : undefined,
+        processes: isCustomProject(state) && state.kind === 'custom' ? (state.processes ?? 1) : undefined,
         remote
     } as const;
     const staging = fs.mkdtempSync(path.join(root, '.attempt-'));
@@ -352,6 +354,18 @@ function ownerIsAlive(pid: number): boolean {
     }
 }
 
+function customRunContext(snapshot: string): { solver?: CustomSolver; processes?: number } {
+    try {
+        const state = JSON.parse(fs.readFileSync(snapshot, 'utf8')).state as OpenFOAMProjectState;
+        if (isCustomProject(state) && state.kind === 'custom') {
+            return { solver: state.solver, processes: state.processes };
+        }
+    } catch {
+        // A damaged snapshot can still have a readable run log.
+    }
+    return {};
+}
+
 export function listSavedRuns(projectFile: string, normalizeResult: (value: unknown) => RunFfnCaseResult): ListSavedFfnRunsResult {
     const runs: SavedFfnRun[] = [];
     const findings: FfnFinding[] = [];
@@ -392,6 +406,11 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                 }
                 const status =
                     record.status === 'running' && !record.remote && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
+                const context =
+                    record.templateId === 'custom' && (!record.solver || !Number.isInteger(record.processes))
+                        ? customRunContext(snapshotFile)
+                        : undefined;
+                const processes = record.processes ?? context?.processes;
                 runs.push({
                     id: entry.name,
                     templateId: typeof record.templateId === 'string' ? record.templateId : undefined,
@@ -400,7 +419,8 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                     startedAt: record.startedAt,
                     finishedAt: record.finishedAt,
                     status,
-                    solver: record.solver,
+                    solver: record.solver ?? context?.solver,
+                    ...(Number.isInteger(processes) ? { processes } : {}),
                     remote: record.remote,
                     sweep: record.sweep,
                     restart: record.restart,

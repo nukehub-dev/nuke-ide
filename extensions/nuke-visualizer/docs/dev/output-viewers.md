@@ -66,9 +66,13 @@ cancellation, and failure settle one inline dismissible notice, and the pre-expo
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
 
+### Tagged surface picking
+
+`NativeSurfaceSelectionWidget` consumes an owned native VTK surface, a scalar cell-tag array and a catalog. It maps clicks through the native triangle-to-cell table, respects clipping, and uses the selection overlay for the chosen group. The host owns the domain IDs, display labels, validation, and edits. Isolation uses native cell thresholding.
+
 ### Managed native field series
 
-`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Managed playback stays out of the generic file comparison picker.
+`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel.
 
 ### XDMF / VTKHDF / VTX Field Exports
 
@@ -142,6 +146,8 @@ per-session range bus; every pane publishes its **active-array data range** and 
 which is applied as a custom range while _Shared color range_ is on. Camera links reuse `cameraLinkBus` under a
 `comparison:<id>` key, applying direction only so differently scaled models keep their own framing. The generic
 native viewer and the DAGMC viewer both implement the `ComparisonViewHost` surface; no data is preloaded.
+
+Field-series hosts request quantity-aware sharing. Their range key includes the source quantity identity and the active vector component. The bus supplies a range only when all panes provide the same key and a usable range. A missing frame or an incompatible selection clears the union. Paired series match physical times in seconds while preserving original written labels and expose the source-supplied `orderedMeshId` as a cell correspondence check for the same visible regions and time.
 
 ### The Color-By Contract
 

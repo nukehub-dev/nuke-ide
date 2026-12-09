@@ -310,7 +310,7 @@ export class VisualizerComparisonContribution implements CommandContribution {
      * arrange the panes, and refresh Viewer Settings. Joined panes are
      * unlinked again if any later step fails.
      */
-    protected async startComparison(selected: readonly ComparisonPaneWidget[]): Promise<void> {
+    async startComparison(selected: readonly ComparisonPaneWidget[]): Promise<void> {
         if (selected.length < MIN_COMPARISON_VIEWS || selected.length > MAX_COMPARISON_VIEWS) {
             throw new Error(`A comparison needs between ${MIN_COMPARISON_VIEWS} and ${MAX_COMPARISON_VIEWS} views.`);
         }
@@ -352,7 +352,7 @@ export class VisualizerComparisonContribution implements CommandContribution {
             this.refreshSettingsPanel();
 
             const labels = session.panes.map((pane) => pane.label).join(', ');
-            await this.messageService.info(`Comparing ${session.panes.length} views — cameras and color ranges linked. Panes: ${labels}.`);
+            void this.messageService.info(`Comparing ${session.panes.length} views with linked cameras. Panes: ${labels}.`);
         } catch (error) {
             for (const viewer of joined) {
                 if (!viewer.isDisposed) {

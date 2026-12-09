@@ -84,6 +84,14 @@ an earlier FFTF attempt, compares it to another saved result, then opens a vecto
 
 Run playback tests cover exact written-time names, field compatibility, bounded cache eviction, and attempt-owned exports. With `NUKE_E2E_OPENFOAM_CHT=1`, the Python tests compare regional temperatures from serial, local MPI, and reconstructed single-write case layouts. The browser test opens the authored fluid–solid run, changes the visible regions and field, and verifies that stepping preserves the clip plane and fixed range.
 
+The gated CHT browser test also compares two runs with different meshes and write schedules. It checks the latest common write, a step without a matching write, **Match written time**, and shared range removal for incompatible quantities. The Python checks verify that different field values on the same ordered mesh keep its identity, and that changing the exported regions changes it.
+
+Readiness tests cover a mesher-only toolchain, parallel launcher requirements, a field-only interpreter, and the local SSH fixture. The fixture runs **Test connection** against its fake SSH transport and checks that no job or remote case is created. Set `NUKE_E2E_OPENFOAM_SSH_FIXTURE=1` for the browser test only when the IDE backend's PATH contains a local SSH test double for `openfoam-test-cluster`.
+
+With `NUKE_E2E_OPENFOAM_CUSTOM=1`, Chromium converts a small named Gmsh channel, picks a face, assigns roles, and checks the effect of replacing one physical group. The CHT smoke checks that both generated interface sides are selectable and that the form reports their pairing. The Python tests read back the polygon tags, coordinate scaling, and matching CHT face counts.
+
+With `NUKE_E2E_OPENFOAM_CAD=1`, the CAD and Studio suites share a two-volume CAD fixture. The Python test exports it through CAD, checks the group inventory and interface, rejects a wrong interface, mismatched CAD units, and quadratic tetrahedra, then solves and checks the 0.1 s interface heat against the v2606 reference. The Chromium test opens the CAD handoff, saves and reopens the Studio draft, and continues the saved attempt after the original mesh file changes.
+
 Artifact opening needs a real run: with artifacts present, Run and Results render each row as
 `.openfoam-artifact-button` with `aria-label="Open <absolute path>"` and open through
 `OpenerService`.

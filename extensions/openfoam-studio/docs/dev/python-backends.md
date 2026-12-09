@@ -60,6 +60,10 @@ The probe checks:
 
 The browser projects the normalized probe onto the active solver. The Case environment card and `openfoam-studio.toolchain` status bar update from that probe when the active template changes.
 
+Custom runtime discovery checks the selected executables on PATH and reads the Gmsh header when a source is selected. Legacy ASCII 2.2 meshes in metres can flow through `gmshToFoam` directly. Other Gmsh inputs require the Python Gmsh package. The saved-field reader probe imports PyVista with VTK in the unsourced project interpreter.
+
+The explicit remote connection check uses the existing OpenSSH transport with strict host-key checking. Its Bash probe sources the configured setup and only reads the OpenFOAM version and command availability. It reports stable setup, connection, and missing-tool findings without returning SSH stderr. A successful Slurm check establishes required command availability in the SSH session. Missing accounting and cancellation commands are warnings. Allocation, partition access and compute-node runtime are verified when the scheduler launches a job.
+
 ## Guided build
 
 `buildCase` maps the `.nuke-openfoam` state onto the foamForNuclear API:
@@ -117,6 +121,8 @@ A missing patch, field, cell zone, reader, or log line yields a finding alongsid
 
 `openfoam_thermal.py` writes constant-density sensible enthalpy, k–ω SST and a volumetric `qDot` field. A finite-volume source reads `qDot` into the energy equation. `openfoam_heating.py` turns the fixed-source tally's eV/source and source rate into watts per OpenMC bin. Separable rectangular overlap distributes each bin's power, checks full coverage and conservation, and reorders the mapped W/m³ by verified OpenFOAM cell centres.
 
+For named conjugate meshes, `openfoam_regional.py` validates first-order tetrahedra, disjoint physical volume groups, and named surfaces. It normalizes the selected groups to `fluid` and `solid`, scales coordinates to metres, and uses `gmshToFoam` followed by `splitMeshRegions -cellZonesOnly -useFaceZones`. Each generated mapped wall must cover the full selected physical interface. The paired patch names are normalized for the existing interface fields and heat report. Build changes fluid patch types to their assigned roles, fixes the exposed solid temperature, and requires both regional checks to pass with one connected region each. The named mesh profile runs with one process.
+
 Thermal runs write OpenFOAM `surfaceFieldValue` reports for signed and absolute mass flux, mass flux weighted by temperature, and patch pressure. `volFieldValue` reports the integrated source and peak cell temperature. `wallHeatFlux` reports conducted heat for configured thermal walls. Patch history prefers these solver reports and estimates mass flux from written velocity and face areas when the reports are absent. Sensible energy is referenced to inlet temperature. The sampler integrates cell inventory over volume and computes its time derivative from consecutive writes. The residual adds wall heat to source power, then subtracts outward sensible heat and the storage rate. The relative residual uses the largest magnitude among those terms. Heat balance inputs come from the immutable run snapshot. A custom continuation validates the original field headers, seeds the chosen time in a separate case, and restores the same heating field for a heated continuation.
 
 For a tetrahedral Gmsh mesh, the mapper intersects relevant OpenMC tally voxels with each first-order tetrahedron and divides overlapping bin power by actual CFD volume. The preview reports uncovered power and refuses overlapping CFD cells. The project stores the source grid and the target mesh kind. The driver recomputes cell values on build from the checked mesh.
@@ -130,6 +136,12 @@ Custom MPI launches use a stream-owned process group, simple axial decomposition
 Heated-block sweeps freeze the custom state and vary one refinement factor or fixed time step per attempt. The planner guards the cell-count limit and requires compatible write and end times. Attempt records and comparison exports carry the latest common solver report time, pressure drop, weighted outlet temperature and peak cell temperature.
 
 Generic scalar and vector inventories read the declared OpenFOAM dimensions and preserve exact saved time directories. The patch sampler integrates outlet velocity normal to the saved boundary faces and evaluates area-weighted pressure and temperature differences. A CSV under the attempt or external project stores available values by time. The FESTIM preflight requires compatible velocity, temperature, and turbulent viscosity dimensions and a supported serial topology.
+
+### Boundary previews
+
+`inspectGmsh` reads named physical patches from the converted mesh before role assignment. It returns the source SHA-256 and units as a revision. Build rechecks the revision before and after Gmsh conversion. Legacy drafts can still rely on boundary-name validation.
+
+`openfoam_boundaries.py` reads the patch surfaces independently of the volume quality export. It writes a bounded ASCII VTK polygon mesh with a `boundaryId` cell array. The inventory carries each tag's region, name, face count, geometry signature, and generated pairing where present. A missing PyVista installation or an oversized surface leaves the mesh inventory available for role assignment.
 
 ## Results summary
 

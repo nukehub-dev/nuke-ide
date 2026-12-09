@@ -2284,3 +2284,22 @@
     color: var(--theia-textLink-foreground);
     font-size: 12px;
 }
+
+.openfoam-action-readiness {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-boundary-tools {
+    margin-block: 12px;
+    align-items: end;
+}
+
+.openfoam-boundary-tools > button {
+    justify-self: start;
+}
+
+.openfoam-patch-row.is-selected {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 3px;
+    border-radius: 4px;
+}

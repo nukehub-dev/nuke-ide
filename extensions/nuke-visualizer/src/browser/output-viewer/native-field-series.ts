@@ -28,6 +28,7 @@
 import type URI from '@theia/core/lib/common/uri';
 
 export interface NativeSeriesQuantity {
+    /** Cross-source identity including association, physical dimensions, units and component count. */
     id: string;
     label: string;
     unit: string;
@@ -52,7 +53,46 @@ export interface NativeFieldSeriesSource {
     regions: readonly NativeSeriesRegion[];
     quantities: readonly NativeSeriesQuantity[];
     initialQuantityId: string;
-    loadFrame(refs: readonly string[]): Promise<{ uri: URI; arrayName: string }>;
+    loadFrame(refs: readonly string[]): Promise<{ uri: URI; arrayName: string; orderedMeshId?: string }>;
+}
+
+export interface NativeSeriesSelection {
+    timeId: string;
+    quantityId?: string;
+}
+
+export function seriesTimeSeconds(value: number, unit: string): number | undefined {
+    const seconds = unit === 's' ? value : unit === 'h' ? value * 3600 : undefined;
+    return seconds !== undefined && Number.isFinite(seconds) ? seconds : undefined;
+}
+
+export function findSeriesTime(source: NativeFieldSeriesSource, seconds: number): NativeSeriesStep | undefined {
+    const matches = source.steps.filter((step) => seriesTimeSeconds(step.value, source.timeUnit) === seconds);
+    return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Start the two views at their latest unambiguous common write, with a common quantity if present. */
+export function alignSeriesComparison(
+    left: NativeFieldSeriesSource,
+    right: NativeFieldSeriesSource
+): [NativeSeriesSelection, NativeSeriesSelection] | undefined {
+    for (const step of [...left.steps].reverse()) {
+        const seconds = seriesTimeSeconds(step.value, left.timeUnit);
+        if (seconds === undefined || findSeriesTime(left, seconds) !== step) {
+            continue;
+        }
+        const match = findSeriesTime(right, seconds);
+        if (match) {
+            const available = new Set(match.fields.map(({ quantityId }) => quantityId));
+            const common = new Set(step.fields.map(({ quantityId }) => quantityId).filter((id) => available.has(id)));
+            const quantityId = common.has(left.initialQuantityId) ? left.initialQuantityId : common.values().next().value;
+            return [
+                { timeId: step.id, quantityId: quantityId ?? step.fields[0]?.quantityId },
+                { timeId: match.id, quantityId: quantityId ?? match.fields[0]?.quantityId }
+            ];
+        }
+    }
+    return undefined;
 }
 
 export function selectSeriesRegions(

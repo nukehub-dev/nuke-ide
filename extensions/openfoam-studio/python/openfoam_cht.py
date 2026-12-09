@@ -47,44 +47,18 @@ def _boundary_condition(method, temperature):
     )
 
 
-def build_layered_case(case: Path, state: dict, patches: dict, quality_args: tuple) -> dict:
-    from openfoam_custom import (
-        _command,
-        _control,
-        _fields,
-        _numeric,
-        _tuple,
-        _vector,
-        _write,
-        read_boundary,
-    )
-    from openfoam_thermal import write_thermal_case
+def _build_layered_mesh(case: Path, mesh: dict, layer: dict, patches: dict) -> Path:
+    from openfoam_custom import _command, _numeric, _tuple, _vector, _write
 
-    mesh = state["mesh"]
-    layer = state.get("solidLayer")
-    if mesh["kind"] != "block" or not isinstance(layer, dict):
-        raise ValueError("Choose a rectangular channel and enter the solid cover properties.")
     if tuple(patches.values()) != ("inlet", "outlet", "wall") or any(
         name in patches for name in (*INTERFACE, EXTERIOR)
     ):
         raise ValueError(
             "Assign inlet, outlet, and wall to the three channel patches, in that order, using distinct names."
         )
-    if state.get("heating") is not None:
-        raise ValueError("Choose uniform volumetric heating for the fluid–solid profile.")
     x, y, z = _vector(mesh.get("size"), positive=True)
     nx, ny, nz = _vector(mesh.get("cells"), positive=True)
-    thickness, density, cp, conductivity, initial, exterior = (
-        _numeric(layer.get(key), positive=True)
-        for key in (
-            "thickness",
-            "density",
-            "heatCapacity",
-            "conductivity",
-            "initialTemperature",
-            "exteriorTemperature",
-        )
-    )
+    thickness = _numeric(layer.get("thickness"), positive=True)
     layers = layer.get("cells")
     if (
         any(type(count) is not int or count < 1 for count in (nx, ny, nz, layers))
@@ -93,7 +67,6 @@ def build_layered_case(case: Path, state: dict, patches: dict, quality_args: tup
         raise ValueError(
             "Specify integer cell counts totaling no more than two million for both regions."
         )
-    _control(case, state)
     points = " ".join(
         _tuple((px, py, pz))
         for pz in (0, z, z + thickness)
@@ -122,7 +95,64 @@ boundary
 """,
     )
     _command(case, "blockMesh")
-    split_log = _command(case, "splitMeshRegions", "-cellZonesOnly", "-overwrite")
+    return _command(case, "splitMeshRegions", "-cellZonesOnly", "-overwrite")
+
+
+def build_cht_case(
+    case: Path, state: dict, patches: dict, quality_args: tuple, project: Path
+) -> dict:
+    from openfoam_custom import (
+        _command,
+        _control,
+        _fields,
+        _numeric,
+        _set_patch_types,
+        _write,
+        read_boundary,
+    )
+    from openfoam_regional import prepare_regional_mesh
+    from openfoam_thermal import write_thermal_case
+
+    mesh = state["mesh"]
+    layer = state.get("solidLayer")
+    if not isinstance(layer, dict):
+        raise ValueError("Enter the solid material and exterior temperature.")
+    if state.get("heating") is not None:
+        raise ValueError("Choose uniform volumetric heating for the fluid–solid profile.")
+    density, cp, conductivity, initial, exterior = (
+        _numeric(layer.get(key), positive=True)
+        for key in (
+            "density",
+            "heatCapacity",
+            "conductivity",
+            "initialTemperature",
+            "exteriorTemperature",
+        )
+    )
+    _control(case, state)
+    if mesh["kind"] == "block":
+        logs = [_build_layered_mesh(case, mesh, layer, patches)]
+    else:
+        _, logs = prepare_regional_mesh(case, mesh, project, require_selection=True)
+        expected = {patch["name"] for patch in read_boundary(case, FLUID)} - {INTERFACE[0]}
+        if set(patches) != expected:
+            raise ValueError("Assign a role to every fluid exterior patch. Read the patches again.")
+        _set_patch_types(case / "constant/fluid/polyMesh/boundary", patches)
+        solid_exterior = {
+            patch["name"]: "wall"
+            for patch in read_boundary(case, SOLID)
+            if patch["name"] != INTERFACE[1]
+        }
+        _set_patch_types(case / "constant/solid/polyMesh/boundary", solid_exterior)
+    exterior_patches = [
+        patch["name"] for patch in read_boundary(case, SOLID) if patch["name"] != INTERFACE[1]
+    ]
+    fixed_temperature = "\n    ".join(
+        f"{patch} {{ type fixedValue; value uniform {exterior}; }}" for patch in exterior_patches
+    )
+    calculated_pressure = "\n    ".join(
+        f"{patch} {{ type calculated; value uniform 100000; }}" for patch in exterior_patches
+    )
     _write(case, "constant/regionProperties", "regions (fluid (fluid) solid (solid));")
     checks = []
     for region in (FLUID, SOLID):
@@ -130,7 +160,8 @@ boundary
         renamed = log.with_name(f"log.checkMesh.{region}")
         log.rename(renamed)
         checks.append(str(renamed))
-        if "Mesh OK." not in renamed.read_text(encoding="utf-8", errors="replace"):
+        text = renamed.read_text(encoding="utf-8", errors="replace")
+        if "Mesh OK." not in text or "Number of regions: 1 (OK)." not in text:
             raise ValueError(f"The {region} mesh did not pass checkMesh. Inspect {renamed}.")
     channel_patches = {**patches, INTERFACE[0]: "wall"}
     fluid_temperature = state.get("thermal", {}).get("initialTemperature")
@@ -201,7 +232,7 @@ internalField uniform {initial};
 boundaryField
 {{
     solid_to_fluid {{ type {_boundary_condition("solidThermo", initial)} }}
-    solidExterior {{ type fixedValue; value uniform {exterior}; }}
+    {fixed_temperature}
 }}
 """,
         "volScalarField",
@@ -209,14 +240,14 @@ boundaryField
     _write(
         case,
         "0/solid/p",
-        """
+        f"""
 dimensions [1 -1 -2 0 0 0 0];
 internalField uniform 100000;
 boundaryField
-{
-    solid_to_fluid { type calculated; value uniform 100000; }
-    solidExterior { type calculated; value uniform 100000; }
-}
+{{
+    solid_to_fluid {{ type calculated; value uniform 100000; }}
+    {calculated_pressure}
+}}
 """,
         "volScalarField",
     )
@@ -265,7 +296,7 @@ PIMPLE { nNonOrthogonalCorrectors 1; }
     return {
         "patches": read_boundary(case, FLUID),
         "log": checks[0],
-        "logs": [str(split_log), *checks],
+        "logs": [*(str(log) for log in logs), *checks],
     }
 
 

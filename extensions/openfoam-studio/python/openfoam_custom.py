@@ -38,12 +38,14 @@ import tempfile
 from pathlib import Path
 
 from ffn_fields import _owned_directory, read_case_blocks
+from openfoam_boundaries import boundary_preview, mesh_revision
 from openfoam_cht import SOLVER as CHT_SOLVER
-from openfoam_cht import build_layered_case
+from openfoam_cht import build_cht_case
 from openfoam_thermal import SOLVER as HEATED_SOLVER
 from openfoam_thermal import write_thermal_case
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+_GMSH_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
 _BOUNDARY = re.compile(r"(?m)^\s*([A-Za-z][\w.-]*)\s*\{([^{}]*)\}")
 _ROLES = {"inlet": "patch", "outlet": "patch", "wall": "wall", "symmetry": "symmetryPlane"}
 _BLOCK_FACES = ("(0 4 7 3)", "(1 2 6 5)", "(0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7)")
@@ -89,10 +91,10 @@ def _vector(value, *, positive=False):
     return tuple(_numeric(n, positive=positive) for n in value)
 
 
-def _word(value):
-    if not isinstance(value, str) or _NAME.fullmatch(value) is None:
+def _word(value, pattern=_NAME):
+    if not isinstance(value, str) or pattern.fullmatch(value) is None:
         raise ValueError(
-            "Patch names must start with a letter and use letters, digits or underscores."
+            "Patch names must start with a letter and use supported OpenFOAM name characters."
         )
     return value
 
@@ -181,14 +183,18 @@ def read_boundary(case: Path, region: str = "default") -> list[dict]:
     ]
 
 
-def _convert_gmsh(case: Path, source: Path, units: str) -> None:
-    if not source.is_file() or source.suffix.lower() != ".msh" or units not in ("m", "mm"):
+def gmsh_needs_conversion(source: Path, units: str) -> bool:
+    if not source.is_file() or source.suffix.lower() != ".msh" or units not in ("m", "cm", "mm"):
         raise ValueError("Choose a Gmsh .msh file and specify its coordinate units.")
     with source.open("rb") as handle:
         marker, fmt = handle.readline(100).strip(), handle.readline(100).split()
     if marker != b"$MeshFormat":
         raise ValueError("The file does not contain a Gmsh mesh header.")
-    if fmt[:2] == [b"2.2", b"0"] and units == "m":
+    return fmt[:2] != [b"2.2", b"0"] or units != "m"
+
+
+def _convert_gmsh(case: Path, source: Path, units: str) -> None:
+    if not gmsh_needs_conversion(source, units):
         _command(case, "gmshToFoam", str(source))
         return
     try:
@@ -210,14 +216,17 @@ def _convert_gmsh(case: Path, source: Path, units: str) -> None:
                 raise ValueError("Export first-order volume elements from the CAD mesher.")
             gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
             gmsh.option.setNumber("Mesh.Binary", 0)
-            gmsh.option.setNumber("Mesh.ScalingFactor", 0.001 if units == "mm" else 1)
+            gmsh.option.setNumber("Mesh.ScalingFactor", {"mm": 0.001, "cm": 0.01, "m": 1}[units])
             gmsh.write(str(mesh))
         finally:
             gmsh.finalize()
         _command(case, "gmshToFoam", str(mesh))
 
 
-def inspect_gmsh(state: dict, project_directory: Path) -> dict:
+def inspect_gmsh(state: dict, project_directory: Path, root: Path | None = None) -> dict:
+    from openfoam_cht import FLUID, INTERFACE, SOLID
+    from openfoam_regional import prepare_regional_mesh
+
     mesh = state.get("mesh")
     if (
         not isinstance(mesh, dict)
@@ -228,6 +237,9 @@ def inspect_gmsh(state: dict, project_directory: Path) -> dict:
     source = (project_directory / mesh["file"]).resolve(strict=True)
     if not source.is_file() or source.suffix.lower() != ".msh":
         raise ValueError("Choose a Gmsh .msh file.")
+    units = mesh.get("units", "m")
+    revision = mesh_revision(source, units)
+    conjugate = state.get("solver") == CHT_SOLVER
     with tempfile.TemporaryDirectory(prefix="nuke-openfoam-gmsh-") as staging:
         case = Path(staging)
         _write(
@@ -235,21 +247,74 @@ def inspect_gmsh(state: dict, project_directory: Path) -> dict:
             "system/controlDict",
             "application icoFoam; startTime 0; endTime 1; deltaT 1; writeInterval 1;",
         )
-        _convert_gmsh(case, source, mesh.get("units", "m"))
-        patches = read_boundary(case)
+        result = {"meshRevision": revision}
+        if conjugate:
+            _control(
+                case,
+                {
+                    "solver": CHT_SOLVER,
+                    "viscosity": 1e-6,
+                    "endTime": 1,
+                    "deltaT": 1,
+                    "writeInterval": 1,
+                },
+            )
+            groups, logs = prepare_regional_mesh(
+                case, mesh, project_directory, require_selection=False
+            )
+            result["regionalGroups"] = groups
+            if not logs:
+                return result
+        else:
+            _convert_gmsh(case, source, units)
+        if mesh_revision(source, units) != revision:
+            raise ValueError(
+                "The Gmsh source changed while reading its patches. Read the patches again."
+            )
+        patches = (
+            [patch for patch in read_boundary(case, FLUID) if patch["name"] != INTERFACE[0]]
+            if conjugate
+            else read_boundary(case)
+        )
         if not patches:
             raise ValueError("The mesh does not contain boundary patches.")
-        return {"patches": patches}
+        result["patches"] = patches
+        if root is not None:
+            root.mkdir(exist_ok=True)
+            if not _owned_directory(root):
+                raise ValueError("The build directory must belong to this project.")
+            (case / "0").mkdir(exist_ok=True)
+            folder = root / ("boundary-" + revision.replace(":", "-"))
+            if conjugate:
+                selected = "\0".join(
+                    mesh["regional"][key] for key in ("fluid", "solid", "interface")
+                )
+                folder = folder.with_name(
+                    f"{folder.name}-{hashlib.sha256(selected.encode()).hexdigest()[:12]}"
+                )
+            result.update(
+                boundary_preview(case, folder, (FLUID, SOLID) if conjugate else ("default",), units)
+            )
+        return result
 
 
-def _gmsh(case, mesh_path, units, patches):
+def _gmsh(case, mesh_path, units, patches, revision=None):
     source = Path(mesh_path).expanduser().resolve(strict=True)
+    if revision is not None and mesh_revision(source, units) != revision:
+        raise ValueError(
+            "The Gmsh source or coordinate units changed. Read its patches again before building."
+        )
     _convert_gmsh(case, source, units)
+    if revision is not None and mesh_revision(source, units) != revision:
+        raise ValueError("The Gmsh source changed while building. Read its patches again.")
     found = {entry["name"] for entry in read_boundary(case)}
     if found != set(patches):
         expected = ", ".join(sorted(found)) or "none"
         raise ValueError(f"Assign a role to every non-empty mesh patch. Mesh patches: {expected}.")
-    boundary = case / "constant/polyMesh/boundary"
+    _set_patch_types(case / "constant/polyMesh/boundary", patches)
+
+
+def _set_patch_types(boundary: Path, patches: dict) -> None:
     original = boundary.read_text(encoding="utf-8")
 
     def patch_type(match):
@@ -380,8 +445,19 @@ def build_custom_case(
     entries = state.get("patches")
     if not isinstance(entries, list):
         raise ValueError("Assign inlet, outlet, wall, or symmetry roles to the mesh patches.")
+    if mesh["kind"] == "gmsh":
+        if mesh.get("needsReview"):
+            raise ValueError("Read the selected Gmsh patches before building.")
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("review"):
+                raise ValueError(
+                    f"Review the assignment for Gmsh patch {entry.get('name')} before building."
+                )
+    pattern = _GMSH_NAME if mesh["kind"] == "gmsh" else _NAME
     patches = {
-        _word(entry.get("name")): entry.get("role") for entry in entries if isinstance(entry, dict)
+        _word(entry.get("name"), pattern): entry.get("role")
+        for entry in entries
+        if isinstance(entry, dict)
     }
     if (
         len(patches) != len(entries)
@@ -394,7 +470,9 @@ def build_custom_case(
         raise ValueError("Build into a new empty case directory.")
     args = ("-writeFields", "(" + " ".join(_QUALITY_FIELDS) + ")") if inspect_quality else ()
     if state["solver"] == CHT_SOLVER:
-        return build_layered_case(case, state, patches, args)
+        if mesh["kind"] == "gmsh" and state.get("processes", 1) != 1:
+            raise ValueError("Named fluid–solid meshes use one OpenFOAM process.")
+        return build_cht_case(case, state, patches, args, project_directory)
     _control(case, state)
     if mesh["kind"] == "block":
         _block(case, mesh, patches)
@@ -402,7 +480,7 @@ def build_custom_case(
         file = mesh.get("file")
         if not isinstance(file, str) or not file.strip():
             raise ValueError("Choose a Gmsh .msh file.")
-        _gmsh(case, project_directory / file, mesh.get("units", "m"), patches)
+        _gmsh(case, project_directory / file, mesh.get("units", "m"), patches, mesh.get("revision"))
     actual = read_boundary(case)
     if set(patches) != {entry["name"] for entry in actual}:
         raise ValueError("The mesher did not preserve every assigned patch.")
@@ -465,6 +543,8 @@ def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
         result.update(meshArtifact=str(artifact), cells=mesh.n_cells)
     except Exception as error:
         result["previewWarning"] = f"Mesh checked successfully. The viewer export failed: {error}"
+    regions = ("fluid", "solid") if state["solver"] == CHT_SOLVER else ("default",)
+    result.update(boundary_preview(case, case, regions, state["mesh"].get("units", "m")))
     return result
 
 

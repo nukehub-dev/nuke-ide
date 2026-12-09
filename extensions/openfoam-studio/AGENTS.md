@@ -41,14 +41,16 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   and `generic-pwr` (fixed 2D r-z OFFBEAT rod) are buildable through the FFN API. `3d-small-esfr`,
   `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
   `<project>.nuke-openfoam` and `<project>/` and never start the solver.
-- Run readiness requires the active solver and `blockMesh`. Parallel runs also require `mpirun`
-  and `decomposePar`. Results reports solver-specific metrics. See `docs/dev/python-backends.md`.
+- Custom readiness scopes the probe to mesh build, local run, remote preparation, or saved-field reading. Remote connection checks
+  are explicit and read-only. Guided templates keep their own environment checks. See `docs/dev/python-backends.md`.
 - Dashboard runs preserve each attempt in `<stem>.runs/` and recover its summary, input, and log in
   Results. Completed FFTF and OFFBEAT runs expose written region, time, and cell-field selections.
   Exports live inside the saved attempt. Legacy `exportRunTemperature` still exports the FFTF surface.
   Run playback serves exact times and compatible cell quantities to Nuke Visualizer. See `docs/dev/architecture.md`.
 - Results compares metrics from the latest complete writes of two saved runs with the same template.
   Sampling, scope, and units are defined in `docs/dev/python-backends.md`.
+- Saved field comparison opens two owned attempts in linked Visualizer panes. Shared scales require matching quantity and component.
+  See `docs/dev/architecture.md`.
 - OpenMC handoff (`widgets/openfoam-openmc-handoff-model.ts`, `openfoam-openmc-handoff-dialog.tsx`):
   Materials & Nuclear Data → **From OpenMC…** opens one dialog with project/statepoint/model, energy
   edges, delayed groups, state name, scattering order, prompt nu-fission, repeatable
@@ -58,8 +60,11 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `nuke.openmc.sendToOpenFoam`; only `.nuke-openfoam` targets are accepted.
 - The landing and New project picker offer blank drafts and templates. Incomplete custom drafts save and reopen.
   Custom cases support icoFoam and buoyantPimpleFoam on checked block or named Gmsh meshes, and chtMultiRegionFoam on a
-  rectangular fluid–solid channel. See `docs/dev/python-backends.md`.
-- The fluid–solid profile checks both regions and saves interface heat history. Continuation requires matching fluid and solid fields.
+  rectangular fluid–solid channel or a named conformal Gmsh mesh. See `docs/dev/python-backends.md`.
+- Boundary previews use region and patch name as the selection identity. Gmsh assignments preserve verified roles and require review
+  after geometry changes. See `docs/dev/architecture.md`.
+- The fluid–solid profile checks both regions and saves interface heat history. CAD handoffs keep source units and mesh revision.
+  Named meshes run in serial. Continuation requires matching fluid and solid fields. See `docs/dev/python-backends.md`.
 - Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm.
   Downloads keep the selected time and preserve the remote outcome. See `docs/dev/architecture.md`.
 - Heated custom cases support thermal wall conditions, inlet ramps, local MPI, and saved block convergence sweeps.

@@ -102,7 +102,7 @@ export function createRunViewerSource(
                         'Could not load the saved run frame.'
                 );
             }
-            return { uri: FileUri.create(result.artifact), arrayName: first.field.name };
+            return { uri: FileUri.create(result.artifact), arrayName: first.field.name, orderedMeshId: result.orderedMeshId };
         }
     };
 }

@@ -394,6 +394,8 @@ environment variable.
 
 ## OpenFOAM case scaffolding
 
+To model fluid–solid heat transfer, save a CAD document with two conformal volumes. Name both volumes, their exterior surfaces, and their shared interface in the region manifest. Open **OpenFOAM Case** and select **Send fluid–solid mesh to OpenFOAM Studio**. CAD exports a first-order Gmsh volume mesh and passes the document's coordinate units. OpenFOAM Studio opens a draft for assigning the named volumes, shared interface, and fluid patches. [OpenFOAM Studio handoff workflow](../../../openfoam-studio/docs/user/getting-started.md#use-a-named-cad-mesh-for-fluidsolid-heat-transfer)
+
 1. Build or import a CAD model so that a `model.step` file exists.
 2. Create a region manifest with named surfaces for boundary patches
    (e.g., `inlet`, `outlet`, `walls`).

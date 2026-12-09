@@ -90,13 +90,32 @@ Opening a project restores its completed run records in **Results → Saved runs
 
 1. Select **Blank project** on the landing page or in the header’s **New project** picker. Name the project and select **Create Project**.
 2. Select **Save draft** at any point. A saved draft can reopen with incomplete inputs, including before a solver is selected.
-3. In **Case**, choose **Laminar incompressible flow (icoFoam)**, **Turbulent heated flow (buoyantPimpleFoam)**, or **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)**. Single-region cases accept a rectangular block or **Gmsh / CAD mesh**. Set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
+3. In **Case**, choose **Laminar incompressible flow (icoFoam)**, **Turbulent heated flow (buoyantPimpleFoam)**, or **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)**. Choose a rectangular block or **Gmsh / CAD mesh**. Set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
 4. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Open mesh quality fields** opens the checked mesh with per-cell non-orthogonality, skewness, volume, and volume ratio. **Run → Run case** builds and streams a new attempt and displays the peak Courant number as the solver reports it.
 5. Open **Results → Saved run fields** to inspect the fields at a written time. Move the project with its `.runs` folder to preserve attempts.
 
-For a CAD mesh, choose a first-order Gmsh volume mesh with named physical surfaces, set **Mesh coordinate units**, and select **Read patches**. Assign every nonempty patch. The selected Python environment needs the Gmsh package for 4.x, binary, or millimetre inputs. ASCII Gmsh 2.2 in metres can go directly through `gmshToFoam`. The mesh is copied into each saved attempt.
+For a single-region CAD mesh, choose a first-order Gmsh volume mesh with named physical surfaces, set **Mesh coordinate units**, and select **Read patches**. Assign every nonempty patch. The selected Python environment needs the Gmsh package for 4.x, binary, or coordinates supplied in centimetres or millimetres. ASCII Gmsh 2.2 in metres can go directly through `gmshToFoam`. The mesh is copied into each saved attempt.
 
 ![OpenFOAM Studio heated custom case setup](images/openfoam-custom-draft.png)
+
+### Assign a boundary from the 3D preview
+
+In **Case → Mesh and patches**, select a named Gmsh mesh and choose **Read patches**. New patches start unassigned. Select **Open boundary preview** to open the surface beside the project. Click a face to select its patch in the form, or use **Boundary patch** or **Pick boundary** with the keyboard. Choose its **Role** in the Case tab. The preview reports face counts and displays coordinates in metres. It uses PyVista and VTK from the project's Python environment. If the preview is unavailable, you can assign roles from the boundary list.
+
+When a Gmsh source changes, use **Read patches** again. Studio keeps roles for matching geometry, marks changed patches for review, and lists missing patches beside their old assignments. Confirm the role of a changed patch, remove obsolete assignments, and assign new patches before building.
+
+A built fluid–solid case lists both sides of the generated interface. Select either side to see its mate. Use **Isolate boundary** to see an interior face, or use the viewer's clipping controls. The generated interface and solid exterior are read-only.
+
+### Check the runtime for each action
+
+The custom case shows the effective Python interpreter and OpenFOAM source under **Build and check mesh** and **Run custom case**. Use **Project runtime** to change them and **Check custom tools** to check them again.
+
+| Action       | Requirements                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build mesh   | The selected mesher and `checkMesh`. A fluid–solid case also needs `splitMeshRegions`. Gmsh formats that require conversion use the Gmsh Python package. Mapped tetrahedral heating uses PyVista, VTK and SciPy. |
+| Run locally  | The mesh tools and selected solver. Multi-process runs also need `mpirun`, `decomposePar` and `reconstructPar`. A continuation uses the saved attempt's solver and process count.                                |
+| Run remotely | The local mesh tools, the IDE backend's OpenSSH client, and a compatible runtime on the selected host. Use **Test connection** to see the remote tools.                                                          |
+| View results | A saved written field and a Python environment with PyVista and VTK. Download a remote write in **Run** before opening it.                                                                                       |
 
 ### Add heat to a custom case
 
@@ -112,6 +131,16 @@ Use **Build case** with `blockMesh`, `splitMeshRegions`, and `checkMesh` on the 
 
 ![OpenFOAM Studio conjugate heat transfer case and solid cover inputs](images/openfoam-solid-cover.png)
 
+### Use a named CAD mesh for fluid–solid heat transfer
+
+From a saved CAD document, open the **OpenFOAM Case** panel and choose **Send fluid–solid mesh to OpenFOAM Studio**. The handoff opens a draft and carries the CAD document's coordinate units. You can also choose **Gmsh / CAD mesh** in an existing fluid–solid draft and supply a `.msh` file. Use a conformal mesh with first-order tetrahedra, two physical volume groups, named exterior patches, and one named surface covering the entire shared interface.
+
+1. Save the draft when prompted and select **Read named groups**. Choose the **Fluid volume group**, **Solid volume group**, and **Interface surface group**, then select **Read patches**.
+2. Assign the fluid inlet, outlet, and remaining patch roles. Use **Open boundary preview** to check the paired interface. **Solid material** supplies the density, heat capacity, conductivity, initial temperature, and exterior temperature for all exposed solid patches.
+3. Select **Build case** to check both regions and then run with **MPI processes** set to 1. The project runtime needs the Gmsh Python package, `gmshToFoam`, `splitMeshRegions`, and `checkMesh`. Results provides regional fields, interface heat history, and continuation at a common write.
+
+The draft keeps the source path, group selections, units, and verified mesh revision. Each attempt keeps its own mesh copy. Read the patches again after exporting a replacement mesh. [CAD mesh export](../../../nuke-cad/docs/user/getting-started.md#openfoam-case-scaffolding)
+
 ### Run with local MPI
 
 Set **MPI processes** in Case to a number greater than one. The selected runtime needs `decomposePar`, `mpirun`, and `reconstructPar`. OpenFOAM Studio reconstructs the saved fields after the solver finishes, so completed snapshots use the same Results and FESTIM handoff as single-process runs. A complete written checkpoint can also be continued from the saved processor folders.
@@ -120,9 +149,10 @@ Set **MPI processes** in Case to a number greater than one. The selected runtime
 
 1. Save an authored custom project. In **Run → Remote runs**, choose **SSH** or **Slurm over SSH** and enter a configured SSH alias or `user@host`. Establish the host key and key-based login in your OpenSSH client first. The IDE backend needs the `ssh` executable and access to that configuration.
 2. Enter the absolute **Remote OpenFOAM setup script** path if OpenFOAM is absent from the remote login environment. For Slurm, enter a **Slurm partition** if required and set the **Slurm time limit (minutes)**. **Save remote profile** remembers these settings on this IDE.
-3. Select **Submit remote run**. Studio builds and checks the mesh using the local project runtime. The remote system needs a compatible OpenFOAM solver and its utilities. SSH launches directly on the selected Linux host. Slurm submits with `sbatch` and uses `srun` for parallel work. **MPI processes** sets the task count in either mode.
-4. In **Remote attempt**, select a saved attempt and use **Refresh remote status** or **Follow progress**. Reopening the project restores the attempt list. Polling uses the original host and launcher. **Cancel remote job** stops a queued or running attempt.
-5. After a job stops, choose **Written time to download** and select **Download selected time**. Studio downloads that field snapshot and available reports and logs. For an interrupted parallel job, it reconstructs the selected write on the remote host first. Open **Results** to inspect or continue locally from a complete checkpoint.
+3. Select **Test connection** to check the remote setup, available solver and launcher commands, and the reported OpenFOAM version. The check needs no submission. After changing the host, launcher, setup script, solver, or process count, check the new selection again. You can submit an unchecked profile, or retest a profile with a reported failure after correcting it.
+4. Select **Submit remote run**. Studio builds and checks the mesh using the local project runtime. The remote system needs a compatible OpenFOAM solver and its utilities. SSH launches directly on the selected Linux host. Slurm submits with `sbatch` and uses `srun` for parallel work. **MPI processes** sets the task count in either mode.
+5. In **Remote attempt**, select a saved attempt and use **Refresh remote status** or **Follow progress**. Reopening the project restores the attempt list. Polling uses the original host and launcher. **Cancel remote job** stops a queued or running attempt.
+6. After a job stops, choose **Written time to download** and select **Download selected time**. Studio downloads that field snapshot and available reports and logs. For an interrupted parallel job, it reconstructs the selected write on the remote host first. Open **Results** to inspect or continue locally from a complete checkpoint.
 
 Remote working files stay under `~/.cache/nuke-openfoam/` on the selected host. Slurm status uses `squeue` and falls back to `sacct`. The remote setup script is evaluated by Bash. Interrupted parallel recovery uses `flock` and `reconstructPar`.
 
@@ -263,6 +293,14 @@ Select **Open run in Visualizer** to open the saved attempt and start at its lat
 Enable **Fixed color range** to hold the current color scale while stepping. Adjust the endpoints under **Viewer Settings → Range**. Camera and clip settings persist across steps. For the fluid–solid case, enable both regions, choose temperature, and use the clip control in the viewer's bottom bar to cut through the shared interface. See the [Nuke Visualizer guide](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback).
 
 A remote attempt shows the writes downloaded to this workspace. Use **Refresh fields** in Results and reopen the run viewer to include newly downloaded times. Playback reads the saved data in the project's Python environment with PyVista and VTK. The individual **Open in viewer** action is also available for a single field or an external case.
+
+### Compare saved fields in Nuke Visualizer
+
+In **Results → Saved run fields**, select **Compare in Visualizer** and choose a second saved attempt from the same project. Both panes start at the latest common written time when one is available. Otherwise, each starts at its own latest write. Scrub each pane independently or use **Match written time** when the other pane's time exists in this attempt. Each pane labels its actual written time and visible regions.
+
+The pane cameras share their viewing direction. **Viewer Settings → Comparison** controls camera linking and the shared color range. To share a range, select the same field and vector component on both sides. For remote attempts, download the desired writes before opening the comparison.
+
+The comparison reports whether exported mesh and cell order agree for the displayed regions at a common time. It displays both original fields side by side. [Nuke Visualizer comparison controls](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback)
 
 ### Compare model metrics
 

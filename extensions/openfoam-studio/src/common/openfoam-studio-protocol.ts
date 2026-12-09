@@ -36,7 +36,15 @@
  * @module openfoam-studio/common
  */
 
-import type { CustomSolver, OpenFOAMRemoteProfile, OpenFOAMRestartPoint, OpenMCHeatingMap, Vector3 } from './openfoam-custom-state';
+import type {
+    CustomSolver,
+    GmshUnits,
+    OpenFOAMRemoteProfile,
+    OpenFOAMRestartPoint,
+    OpenMCHeatingMap,
+    RegionalGmshGroups,
+    Vector3
+} from './openfoam-custom-state';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
 import { OPENFOAM_STATE_SCHEMA_VERSION } from './openfoam-state-schema';
 import type {
@@ -268,6 +276,7 @@ export interface RunFfnCaseRequest {
 /** One durable solver attempt. Paths are resolved by the backend for the active checkout. */
 export interface SavedFfnRun {
     solver?: CustomSolver;
+    processes?: number;
     remote?: OpenFOAMRemoteTarget;
     restart?: OpenFOAMRestartPoint;
     id: string;
@@ -351,6 +360,7 @@ export interface FfnRunFrameRequest extends FfnSavedRunRequest {
 export interface FfnRunFieldResult {
     success: boolean;
     artifact?: string;
+    orderedMeshId?: string;
     findings: FfnFinding[];
 }
 
@@ -734,9 +744,18 @@ export interface OpenFOAMPatchInfo {
     faces: number;
 }
 
+export interface OpenFOAMBoundaryInfo extends OpenFOAMPatchInfo {
+    region: string;
+    tag: number;
+    locked: boolean;
+    pair?: { region: string; name: string };
+    signature?: string;
+}
+
 export interface OpenFOAMCaseOperation extends FfnProbeRequest {
     operation:
         | 'customEnvironment'
+        | 'fieldEnvironment'
         | 'buildCustomCase'
         | 'inspectGmsh'
         | 'previewHeating'
@@ -746,6 +765,10 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
         | 'prepareFestim'
         | 'casePatches';
     projectFile?: string;
+    gmshSource?: string;
+    gmshUnits?: GmshUnits;
+    regionalGmsh?: boolean;
+    mappedTetrahedra?: boolean;
     runId?: string;
     region?: string;
     timeId?: string;
@@ -788,7 +811,9 @@ export interface OpenFOAMRemoteJob {
 
 export interface OpenFOAMRemoteRequest extends FfnProbeRequest {
     projectFile: string;
-    action: 'submit' | 'status' | 'cancel' | 'fetch';
+    action: 'check' | 'submit' | 'status' | 'cancel' | 'fetch';
+    solver?: CustomSolver;
+    processes?: number;
     remoteProfile: OpenFOAMRemoteProfile;
     runId?: string;
     timeId?: string;
@@ -799,6 +824,7 @@ export interface OpenFOAMRemoteResult {
     findings: FfnFinding[];
     runId?: string;
     job?: OpenFOAMRemoteJob;
+    connection?: { openfoamVersion?: string; tools: string[] };
     downloadedTime?: string;
     logFile?: string;
     logTail?: string;
@@ -806,6 +832,8 @@ export interface OpenFOAMRemoteResult {
 }
 
 export interface OpenFOAMCaseOperationResult {
+    runtime?: { pythonCommand?: string; bashrc?: string; openfoamVersion?: string };
+    buildFindings?: FfnFinding[];
     interfaceSeries?: OpenFOAMInterfaceSample[];
     producer?: OpenFOAMSnapshotProducer;
     quality?: {
@@ -830,6 +858,12 @@ export interface OpenFOAMCaseOperationResult {
     tools?: Record<string, boolean>;
     caseDirectory?: string;
     meshArtifact?: string;
+    boundaryArtifact?: string;
+    boundaries?: OpenFOAMBoundaryInfo[];
+    boundarySourceUnits?: GmshUnits;
+    boundaryWarning?: string;
+    meshRevision?: string;
+    regionalGroups?: RegionalGmshGroups;
     cells?: number;
     patches?: OpenFOAMPatchInfo[];
     log?: string;

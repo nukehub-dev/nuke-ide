@@ -26,8 +26,11 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
+import { OpenFOAMReadiness } from './openfoam-readiness';
+import type { CustomReadiness } from './openfoam-readiness-model';
+import { DEFAULT_BOUNDARY_REGION, boundaryKey, boundaryLabel } from './openfoam-boundary-model';
 import { NukeFormRow, NukeSection, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
-import { customProjectFindings } from '../../common/openfoam-custom-state';
+import { customProjectFindings, isGmshUnits } from '../../common/openfoam-custom-state';
 import type {
     CustomPatch,
     OpenFOAMCustomCase,
@@ -99,6 +102,10 @@ const SOLID_DEFAULTS: OpenFOAMSolidLayer = {
     exteriorTemperature: 330
 };
 
+export function conjugateDefaults(): Partial<OpenFOAMCustomCase> {
+    return { ...HEATED_CHANNEL, solver: 'chtMultiRegionFoam', solidLayer: SOLID_DEFAULTS };
+}
+
 const SOLID_INPUTS: [keyof OpenFOAMSolidLayer, string][] = [
     ['thickness', 'Solid thickness (m)'],
     ['cells', 'Cells through the solid'],
@@ -151,8 +158,13 @@ interface CaseProps {
     state: OpenFOAMCustomCase;
     apply: (changes: Partial<OpenFOAMCustomCase>) => void;
     busy: boolean;
-    tools?: Record<string, boolean>;
+    readiness: CustomReadiness;
+    checking: boolean;
     build?: OpenFOAMCaseOperationResult;
+    boundaryPreview?: OpenFOAMCaseOperationResult;
+    selectedBoundary?: string;
+    selectBoundary: (key: string) => void;
+    openBoundaryPreview: () => void;
     projectFile?: string;
     browse: () => void;
     inspect: () => void;
@@ -167,23 +179,20 @@ interface CaseProps {
 }
 
 export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
-    const { state, apply, busy, tools, build, open } = props;
+    const { state, apply, busy, readiness, build, open } = props;
     const [revision, setRevision] = React.useState(0);
     const issues = customProjectFindings(state, true);
     const mesh = state.mesh;
     const conjugate = state.solver === 'chtMultiRegionFoam';
+    const namedConjugate = conjugate && mesh?.kind === 'gmsh';
     const heated = conjugate || state.solver === 'buoyantPimpleFoam';
     const solidCheck = conjugate
         ? build?.logs?.find((log) => log.endsWith('/log.checkMesh.solid') || log.endsWith('\\log.checkMesh.solid'))
         : undefined;
-    const requiredTools = [
-        state.solver,
-        mesh?.kind === 'gmsh' ? 'gmshToFoam' : mesh?.kind === 'block' ? 'blockMesh' : undefined,
-        'checkMesh',
-        ...(conjugate ? ['splitMeshRegions'] : []),
-        ...((state.processes ?? 1) > 1 ? ['decomposePar', 'mpirun', 'reconstructPar'] : [])
-    ];
     const patches = state.patches ?? [];
+    const boundaries = props.boundaryPreview?.boundaries ?? [];
+    const selectedBoundary = boundaries.find((item) => boundaryKey(item) === props.selectedBoundary);
+    const patchRegion = conjugate ? 'fluid' : DEFAULT_BOUNDARY_REGION;
     const updatePatch = (index: number, next: Partial<CustomPatch>) =>
         apply({ patches: patches.map((patch, i) => (i === index ? { ...patch, ...next } : patch)) });
     const number = (
@@ -226,19 +235,25 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                                         value === 'icoFoam' || value === 'buoyantPimpleFoam' || value === 'chtMultiRegionFoam'
                                             ? value
                                             : undefined,
-                                    ...(value === 'chtMultiRegionFoam'
+                                    ...(mesh?.kind === 'gmsh' && (value === 'chtMultiRegionFoam') !== conjugate
                                         ? {
-                                              patches:
-                                                  mesh?.kind === 'block' && patches.length === 3
-                                                      ? patches.map((patch, index) => ({
-                                                            name: patch.name,
-                                                            role: BLOCK_PATCHES[index].role,
-                                                            thermal: index === 2 ? patch.thermal : undefined
-                                                        }))
-                                                      : BLOCK_PATCHES,
-                                              mesh: mesh?.kind === 'block' ? mesh : { kind: 'block' }
+                                              mesh: { ...mesh, needsReview: true },
+                                              patches: [],
+                                              ...(value === 'chtMultiRegionFoam' ? { processes: 1 } : {})
                                           }
-                                        : {}),
+                                        : value === 'chtMultiRegionFoam'
+                                          ? {
+                                                patches:
+                                                    mesh?.kind === 'block' && patches.length === 3
+                                                        ? patches.map((patch, index) => ({
+                                                              name: patch.name,
+                                                              role: BLOCK_PATCHES[index].role,
+                                                              thermal: index === 2 ? patch.thermal : undefined
+                                                          }))
+                                                        : BLOCK_PATCHES,
+                                                mesh: mesh?.kind === 'block' ? mesh : { kind: 'block' }
+                                            }
+                                          : {}),
                                     ...(value !== 'buoyantPimpleFoam' ? { heating: undefined } : {})
                                 })
                             }
@@ -274,11 +289,11 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                             className="theia-button secondary"
                             disabled={busy}
                             onClick={() => {
-                                apply({ ...HEATED_CHANNEL, solver: 'chtMultiRegionFoam', solidLayer: SOLID_DEFAULTS });
+                                apply({ ...conjugateDefaults(), ...(namedConjugate ? { mesh, patches } : {}) });
                                 setRevision(revision + 1);
                             }}
                         >
-                            Use fluid–solid channel defaults
+                            {namedConjugate ? 'Use fluid–solid defaults' : 'Use fluid–solid channel defaults'}
                         </button>
                     )}
                     <button type="button" className="theia-button secondary" disabled={busy} onClick={props.save}>
@@ -292,7 +307,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                         <NukeSelect
                             ariaLabel="Mesh source"
                             value={mesh?.kind ?? ''}
-                            disabled={busy || conjugate}
+                            disabled={busy}
                             options={[
                                 { value: '', label: 'Choose a mesh' },
                                 { value: 'block', label: 'Rectangular block' },
@@ -303,7 +318,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                                     kind === 'block'
                                         ? { mesh: { kind }, patches: BLOCK_PATCHES, heating: undefined }
                                         : kind === 'gmsh'
-                                          ? { mesh: { kind }, patches: [], heating: undefined }
+                                          ? { mesh: { kind }, patches: [], heating: undefined, ...(conjugate ? { processes: 1 } : {}) }
                                           : { mesh: undefined, patches: undefined, heating: undefined }
                                 )
                             }
@@ -335,8 +350,13 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                                     disabled={busy}
                                     onChange={(event) =>
                                         apply({
-                                            mesh: { ...mesh, file: event.currentTarget.value || undefined },
-                                            patches: [],
+                                            mesh: {
+                                                kind: 'gmsh',
+                                                file: event.currentTarget.value || undefined,
+                                                units: mesh.units,
+                                                revision: mesh.revision,
+                                                needsReview: true
+                                            },
                                             heating: undefined
                                         })
                                     }
@@ -350,7 +370,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                                     disabled={busy || !mesh.file}
                                     onClick={props.inspect}
                                 >
-                                    Read patches
+                                    {namedConjugate && !mesh.regionalGroups ? 'Read named groups' : 'Read patches'}
                                 </button>
                             </div>
                         </NukeFormRow>
@@ -360,89 +380,200 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                             <NukeSelect
                                 ariaLabel="Mesh coordinate units"
                                 value={mesh.units ?? 'm'}
-                                disabled={busy}
+                                disabled={busy || !!mesh.origin}
                                 options={[
                                     { value: 'm', label: 'Metres (m)' },
+                                    { value: 'cm', label: 'Centimetres (cm)' },
                                     { value: 'mm', label: 'Millimetres (mm)' }
                                 ]}
-                                onChange={(unit) => apply({ mesh: { ...mesh, units: unit === 'mm' ? 'mm' : 'm' } })}
-                            />
-                        </NukeFormRow>
-                    )}
-                </div>
-                {patches.map((patch, index) => (
-                    <div className="openfoam-form-grid openfoam-patch-row" key={index}>
-                        <NukeFormRow
-                            label={mesh?.kind === 'block' ? ['X minimum patch', 'X maximum patch', 'Side patch'][index] : 'Patch name'}
-                        >
-                            <input
-                                aria-label={'Patch name ' + (index + 1)}
-                                className="theia-input"
-                                value={patch.name}
-                                disabled={busy || mesh?.kind === 'gmsh'}
-                                onChange={(event) => updatePatch(index, { name: event.currentTarget.value })}
-                            />
-                        </NukeFormRow>
-                        <NukeFormRow label="Role">
-                            <NukeSelect
-                                ariaLabel={'Patch role ' + patch.name}
-                                value={patch.role}
-                                options={ROLES}
-                                disabled={busy || conjugate}
-                                onChange={(role) =>
-                                    updatePatch(index, { role: role as PatchRole, thermal: role === 'wall' ? patch.thermal : undefined })
+                                onChange={(unit) =>
+                                    apply({
+                                        mesh: { ...mesh, units: isGmshUnits(unit) ? unit : 'm', needsReview: true },
+                                        heating: undefined
+                                    })
                                 }
                             />
                         </NukeFormRow>
-                        {heated && patch.role === 'wall' && (
-                            <>
-                                <NukeFormRow label="Wall thermal condition">
-                                    <NukeSelect
-                                        ariaLabel={'Thermal condition for ' + patch.name}
-                                        value={patch.thermal?.kind ?? ''}
-                                        disabled={busy}
-                                        options={[
-                                            { value: '', label: 'Adiabatic' },
-                                            { value: 'temperature', label: 'Fixed temperature' },
-                                            { value: 'heatFlux', label: 'Imposed heat flux' }
-                                        ]}
-                                        onChange={(kind) =>
-                                            updatePatch(index, {
-                                                thermal: kind === 'temperature' || kind === 'heatFlux' ? { kind } : undefined
-                                            })
-                                        }
-                                    />
-                                </NukeFormRow>
-                                {patch.thermal && (
-                                    <NukeFormRow
-                                        label={
-                                            patch.thermal.kind === 'temperature' ? 'Wall temperature (K)' : 'Inward wall heat flux (W/m²)'
-                                        }
-                                    >
-                                        <input
-                                            type="number"
-                                            step="any"
-                                            className="theia-input"
-                                            aria-label={'Thermal value for ' + patch.name}
-                                            disabled={busy}
-                                            value={patch.thermal.value ?? ''}
-                                            onChange={(event) =>
+                    )}
+                    {namedConjugate &&
+                        mesh.regionalGroups &&
+                        (
+                            [
+                                ['fluid', 'Fluid volume group', mesh.regionalGroups.volumes],
+                                ['solid', 'Solid volume group', mesh.regionalGroups.volumes],
+                                ['interface', 'Interface surface group', mesh.regionalGroups.surfaces]
+                            ] as const
+                        ).map(([key, label, names]) => (
+                            <NukeFormRow key={key} label={label}>
+                                <NukeSelect
+                                    ariaLabel={label}
+                                    value={mesh.regional?.[key] ?? ''}
+                                    options={[
+                                        { value: '', label: 'Choose a group' },
+                                        ...names.map((name) => ({ value: name, label: name }))
+                                    ]}
+                                    disabled={busy}
+                                    onChange={(name) =>
+                                        apply({
+                                            mesh: { ...mesh, regional: { ...mesh.regional, [key]: name || undefined }, needsReview: true }
+                                        })
+                                    }
+                                />
+                            </NukeFormRow>
+                        ))}
+                </div>
+                {mesh?.kind === 'gmsh' && mesh.origin && <p className="openfoam-hint">CAD source · {mesh.origin.source}</p>}
+                {boundaries.length > 0 && (
+                    <div className="openfoam-form-grid openfoam-boundary-tools">
+                        <NukeFormRow label="Boundary patch">
+                            <NukeSelect
+                                ariaLabel="Boundary patch"
+                                value={props.selectedBoundary ?? ''}
+                                options={[
+                                    { value: '', label: 'Select boundary', disabled: true },
+                                    ...boundaries.map((item) => ({ value: boundaryKey(item), label: boundaryLabel(item) }))
+                                ]}
+                                onChange={props.selectBoundary}
+                            />
+                        </NukeFormRow>
+                        {props.boundaryPreview?.boundaryArtifact && (
+                            <button type="button" className="theia-button secondary" onClick={props.openBoundaryPreview}>
+                                Open boundary preview
+                            </button>
+                        )}
+                    </div>
+                )}
+                {boundaries.length > 0 && props.boundaryPreview?.boundarySourceUnits && (
+                    <p className="openfoam-hint">
+                        Source units {props.boundaryPreview.boundarySourceUnits} · Preview coordinates in metres
+                    </p>
+                )}
+                {selectedBoundary?.locked && (
+                    <p className="openfoam-hint" role="status">
+                        {boundaryLabel(selectedBoundary)} · Read-only
+                    </p>
+                )}
+                {props.boundaryPreview?.boundaryWarning && <p className="openfoam-hint">{props.boundaryPreview.boundaryWarning}</p>}
+                {patches.map((patch, index) => {
+                    const key = boundaryKey({ region: patchRegion, name: patch.name });
+                    return (
+                        <div
+                            className={`openfoam-form-grid openfoam-patch-row${key === props.selectedBoundary ? ' is-selected' : ''}`}
+                            data-boundary-key={key}
+                            key={index}
+                        >
+                            <NukeFormRow
+                                label={mesh?.kind === 'block' ? ['X minimum patch', 'X maximum patch', 'Side patch'][index] : 'Patch name'}
+                            >
+                                <input
+                                    aria-label={'Patch name ' + (index + 1)}
+                                    className="theia-input"
+                                    value={patch.name}
+                                    disabled={busy || mesh?.kind === 'gmsh'}
+                                    onChange={(event) => updatePatch(index, { name: event.currentTarget.value })}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Role">
+                                {patch.review === 'missing' ? (
+                                    <>
+                                        <p className="openfoam-hint">Missing from the current mesh.</p>
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary"
+                                            aria-label={'Remove obsolete patch ' + patch.name}
+                                            onClick={() => apply({ patches: patches.filter((_, i) => i !== index) })}
+                                        >
+                                            Remove obsolete patch
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <NukeSelect
+                                            ariaLabel={'Patch role ' + patch.name}
+                                            value={patch.role ?? ''}
+                                            options={
+                                                mesh?.kind === 'gmsh'
+                                                    ? [{ value: '', label: 'Unassigned', disabled: true }, ...ROLES]
+                                                    : ROLES
+                                            }
+                                            disabled={busy || (conjugate && !namedConjugate)}
+                                            onChange={(role) => {
                                                 updatePatch(index, {
-                                                    thermal: {
-                                                        kind: patch.thermal!.kind,
-                                                        value: Number.isFinite(event.currentTarget.valueAsNumber)
-                                                            ? event.currentTarget.valueAsNumber
-                                                            : undefined
-                                                    }
+                                                    role: role as PatchRole,
+                                                    review: undefined,
+                                                    thermal: role === 'wall' ? patch.thermal : undefined
+                                                });
+                                                props.selectBoundary(key);
+                                            }}
+                                        />
+                                        {patch.review === 'changed' && (
+                                            <>
+                                                <p className="openfoam-hint">The boundary geometry changed.</p>
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary"
+                                                    disabled={busy}
+                                                    onClick={() => updatePatch(index, { review: undefined })}
+                                                >
+                                                    Confirm role for {patch.name}
+                                                </button>
+                                            </>
+                                        )}
+                                    </>
+                                )}
+                            </NukeFormRow>
+                            {heated && patch.role === 'wall' && (
+                                <>
+                                    <NukeFormRow label="Wall thermal condition">
+                                        <NukeSelect
+                                            ariaLabel={'Thermal condition for ' + patch.name}
+                                            value={patch.thermal?.kind ?? ''}
+                                            disabled={busy}
+                                            options={[
+                                                { value: '', label: 'Adiabatic' },
+                                                { value: 'temperature', label: 'Fixed temperature' },
+                                                { value: 'heatFlux', label: 'Imposed heat flux' }
+                                            ]}
+                                            onChange={(kind) =>
+                                                updatePatch(index, {
+                                                    thermal: kind === 'temperature' || kind === 'heatFlux' ? { kind } : undefined
                                                 })
                                             }
                                         />
                                     </NukeFormRow>
-                                )}
-                            </>
-                        )}
-                    </div>
-                ))}
+                                    {patch.thermal && (
+                                        <NukeFormRow
+                                            label={
+                                                patch.thermal.kind === 'temperature'
+                                                    ? 'Wall temperature (K)'
+                                                    : 'Inward wall heat flux (W/m²)'
+                                            }
+                                        >
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                className="theia-input"
+                                                aria-label={'Thermal value for ' + patch.name}
+                                                disabled={busy}
+                                                value={patch.thermal.value ?? ''}
+                                                onChange={(event) =>
+                                                    updatePatch(index, {
+                                                        thermal: {
+                                                            kind: patch.thermal!.kind,
+                                                            value: Number.isFinite(event.currentTarget.valueAsNumber)
+                                                                ? event.currentTarget.valueAsNumber
+                                                                : undefined
+                                                        }
+                                                    })
+                                                }
+                                            />
+                                        </NukeFormRow>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    );
+                })}
             </NukeSection>
             <NukeSection title="Fluid, initial values, and time" icon="settings-gear" className="openfoam-section">
                 <div className="openfoam-form-grid" key={revision}>
@@ -469,39 +600,38 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
             </NukeSection>
             {heated && <HeatedFlowEditor {...props} />}
             {conjugate && (
-                <NukeSection title="Solid cover" icon="layers" className="openfoam-section">
+                <NukeSection title={namedConjugate ? 'Solid material' : 'Solid cover'} icon="layers" className="openfoam-section">
                     <p className="openfoam-hint">
-                        The solid occupies the top of the channel. Its exposed faces use the exterior temperature.
+                        {namedConjugate
+                            ? 'The named solid volume uses the exterior temperature on every exposed patch.'
+                            : 'The solid occupies the top of the channel. Its exposed faces use the exterior temperature.'}
                     </p>
                     <div className="openfoam-form-grid">
-                        {SOLID_INPUTS.map(([field, label]) => (
-                            <NukeFormRow key={field} label={label}>
-                                <input
-                                    aria-label={label}
-                                    type="number"
-                                    step={field === 'cells' ? '1' : 'any'}
-                                    className="theia-input"
-                                    value={state.solidLayer?.[field] ?? ''}
-                                    disabled={busy}
-                                    onChange={(event) => {
-                                        const value = event.currentTarget.valueAsNumber;
-                                        apply({ solidLayer: { ...state.solidLayer, [field]: Number.isFinite(value) ? value : undefined } });
-                                    }}
-                                />
-                            </NukeFormRow>
-                        ))}
+                        {SOLID_INPUTS.filter(([field]) => !namedConjugate || (field !== 'cells' && field !== 'thickness')).map(
+                            ([field, label]) => (
+                                <NukeFormRow key={field} label={label}>
+                                    <input
+                                        aria-label={label}
+                                        type="number"
+                                        step={field === 'cells' ? '1' : 'any'}
+                                        className="theia-input"
+                                        value={state.solidLayer?.[field] ?? ''}
+                                        disabled={busy}
+                                        onChange={(event) => {
+                                            const value = event.currentTarget.valueAsNumber;
+                                            apply({
+                                                solidLayer: { ...state.solidLayer, [field]: Number.isFinite(value) ? value : undefined }
+                                            });
+                                        }}
+                                    />
+                                </NukeFormRow>
+                            )
+                        )}
                     </div>
                 </NukeSection>
             )}
             <NukeSection title="Build and check mesh" icon="tools" className="openfoam-section">
-                {tools && (
-                    <p className="openfoam-hint">
-                        {requiredTools
-                            .filter((tool): tool is string => tool !== undefined)
-                            .map((tool) => tool + ' ' + (tools[tool] ? 'available' : 'missing'))
-                            .join(' · ')}
-                    </p>
-                )}
+                <OpenFOAMReadiness action="build" readiness={readiness} />
                 {build?.success && (
                     <p role="status">
                         {conjugate ? 'Fluid and solid meshes checked' : 'Mesh checked'}
@@ -533,7 +663,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     </dl>
                 )}
                 <div className="openfoam-form-footer">
-                    <button type="button" className="theia-button secondary" disabled={busy} onClick={props.check}>
+                    <button type="button" className="theia-button secondary" disabled={busy || props.checking} onClick={props.check}>
                         Check custom tools
                     </button>
                     <button type="button" className="theia-button secondary" disabled={busy} onClick={props.chooseEnvironment}>
@@ -554,7 +684,12 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                             {conjugate ? 'Open fluid mesh quality fields' : 'Open mesh quality fields'}
                         </button>
                     )}
-                    <button type="button" className="theia-button primary" disabled={busy || issues.length > 0} onClick={props.buildCase}>
+                    <button
+                        type="button"
+                        className="theia-button primary"
+                        disabled={busy || readiness.state !== 'ready'}
+                        onClick={props.buildCase}
+                    >
                         Build case
                     </button>
                 </div>

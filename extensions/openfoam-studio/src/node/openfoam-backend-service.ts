@@ -1168,12 +1168,27 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             if (!script || !python) {
                 throw new Error('Select a Python environment for OpenFOAM Studio.');
             }
-            if (!['submit', 'status', 'cancel', 'fetch'].includes(request.action)) {
+            if (!['check', 'submit', 'status', 'cancel', 'fetch'].includes(request.action)) {
                 throw new Error('Choose an available remote action.');
             }
             const problem = remoteProfileProblem(request.remoteProfile);
             if (problem) {
                 throw new Error(problem);
+            }
+            if (request.action === 'check') {
+                return await this.runRequestFile<OpenFOAMRemoteResult>(
+                    python,
+                    buildFfnArgs(script, '<request-file>'),
+                    {
+                        operation: 'remoteJob',
+                        action: 'check',
+                        remoteProfile: request.remoteProfile,
+                        solver: request.solver,
+                        processes: request.processes
+                    },
+                    os.tmpdir(),
+                    'remote-check'
+                );
             }
             const target = { host: request.remoteProfile.host, mode: request.remoteProfile.mode };
             if (request.action === 'submit') {
@@ -1237,10 +1252,15 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     }
 
     async customCase(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult> {
+        const isProbe = request.operation === 'customEnvironment' || request.operation === 'fieldEnvironment';
+        let runtime: OpenFOAMCaseOperationResult['runtime'] = isProbe
+            ? { pythonCommand: request.pythonCommand, bashrc: request.operation === 'customEnvironment' ? request.bashrc : undefined }
+            : undefined;
         try {
             if (
                 ![
                     'customEnvironment',
+                    'fieldEnvironment',
                     'buildCustomCase',
                     'inspectGmsh',
                     'previewHeating',
@@ -1255,6 +1275,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             }
             const script = this.resolveScript();
             const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+            if (runtime) {
+                runtime = { ...runtime, pythonCommand: python };
+            }
             if (!script || !python) {
                 throw new Error('Select a Python environment to work with OpenFOAM cases.');
             }
@@ -1291,7 +1314,17 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     size: request.size,
                     cells: request.cells
                 });
-            } else if (request.operation !== 'customEnvironment') {
+            } else if (request.operation === 'customEnvironment') {
+                if (request.gmshSource) {
+                    const base = request.projectFile ? path.dirname(request.projectFile) : undefined;
+                    if (path.isAbsolute(request.gmshSource) || base) {
+                        payload.gmshSource = base ? path.resolve(base, request.gmshSource) : request.gmshSource;
+                        payload.gmshUnits = request.gmshUnits ?? 'm';
+                        payload.regionalGmsh = request.regionalGmsh === true;
+                    }
+                }
+                payload.mappedTetrahedra = request.mappedTetrahedra === true;
+            } else if (!isProbe) {
                 if (!request.projectFile?.endsWith('.nuke-openfoam')) {
                     throw new Error('Save the OpenFOAM project first.');
                 }
@@ -1353,7 +1386,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     }
                 }
             }
-            return await this.runRequestFile<OpenFOAMCaseOperationResult>(
+            const result = await this.runRequestFile<OpenFOAMCaseOperationResult>(
                 python,
                 buildFfnArgs(script, '<request-file>'),
                 payload,
@@ -1361,8 +1394,33 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'custom-case',
                 bashrc
             );
+            if (result.boundaryArtifact && !this.ownsBoundaryPreview(payload.projectFile, result.boundaryArtifact)) {
+                result.boundaryArtifact = undefined;
+                result.boundaryWarning = 'The boundary reader did not return a project-owned surface preview.';
+            }
+            return runtime ? { ...result, runtime: { ...runtime, ...result.runtime } } : result;
         } catch (error) {
-            return { success: false, findings: [{ severity: 'error', code: 'openfoam.custom-case-failed', message: String(error) }] };
+            return {
+                success: false,
+                runtime,
+                findings: [{ severity: 'error', code: 'openfoam.custom-case-failed', message: String(error) }]
+            };
+        }
+    }
+
+    private ownsBoundaryPreview(projectFile: unknown, artifact: string): boolean {
+        if (typeof projectFile !== 'string' || typeof artifact !== 'string' || path.basename(artifact) !== 'boundaries.vtk') {
+            return false;
+        }
+        const root = projectFile.slice(0, -'.nuke-openfoam'.length) + '.builds';
+        const folder = path.dirname(artifact);
+        if (path.dirname(folder) !== root) {
+            return false;
+        }
+        try {
+            return fs.lstatSync(root).isDirectory() && fs.lstatSync(folder).isDirectory() && fs.lstatSync(artifact).isFile();
+        } catch {
+            return false;
         }
     }
 
@@ -1413,7 +1471,15 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             ) {
                 throw new Error('The field reader returned an artifact outside the saved run field directory.');
             }
-            return { success: true, artifact, findings: toFindings(result.findings) };
+            const orderedMeshId = result.orderedMeshId;
+            return {
+                success: true,
+                artifact,
+                ...(operation === 'exportRunFrame' && typeof orderedMeshId === 'string' && /^[0-9a-f]{64}$/.test(orderedMeshId)
+                    ? { orderedMeshId }
+                    : {}),
+                findings: toFindings(result.findings)
+            };
         } catch (error) {
             return { success: false, findings: [{ code: 'openfoam.field-export-failed', severity: 'error', message: String(error) }] };
         }

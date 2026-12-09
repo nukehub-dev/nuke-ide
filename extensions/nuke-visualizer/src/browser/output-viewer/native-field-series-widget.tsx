@@ -27,18 +27,32 @@
 
 import * as React from 'react';
 import { injectable, postConstruct } from '@theia/core/shared/inversify';
+import { Emitter } from '@theia/core/lib/common/event';
 import { NukeCheckbox, NukeSelect, ViewBadge } from 'nuke-essentials/lib/theme/browser/components';
 import { NativeVtkViewerWidget } from '../plugins/openmc/widgets/native-vtk-viewer-widget';
-import { parseNativeVtk, readVtkText } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
-import { MAGNITUDE_COMPONENT } from '../viewer-core/scalar-mapping';
+import { parseNativeVtk, readVtkText, type NativeVtkDataArray } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
+import { MAGNITUDE_COMPONENT, tupleScalar } from '../viewer-core/scalar-mapping';
+import type { ComparisonRange } from '../viewer-core/comparison-session';
 import { TimeStepControls } from '../viewer-core/time-step-controls';
-import { NativeFieldSeriesSource, selectSeriesRegions } from './native-field-series';
+import {
+    NativeFieldSeriesSource,
+    NativeSeriesSelection,
+    findSeriesTime,
+    selectSeriesRegions,
+    seriesTimeSeconds
+} from './native-field-series';
+
+interface DisplayedFrame {
+    revision: number;
+    arrayName: string;
+    time?: number;
+    regions: string[];
+    orderedMeshId?: string;
+}
 
 @injectable()
 export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     static override readonly ID = 'native-field-series-widget';
-    readonly supportsComparison = false;
-
     private source: NativeFieldSeriesSource | undefined;
     private stepIndex = 0;
     private quantityId = '';
@@ -52,17 +66,26 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     private notice = '';
     private referenceBounds: ReturnType<NativeVtkViewerWidget['clipBounds']>;
     private installedQuantity = '';
+    private displayedFrame?: DisplayedFrame;
+    private peer?: NativeFieldSeriesWidget;
+    private componentRange?: { array: NativeVtkDataArray; component: number; range?: [number, number] };
+    private readonly settingsChanged = new Emitter<void>();
+    readonly onDidChangeViewerSettings = this.settingsChanged.event;
 
     @postConstruct()
     protected override init(): void {
         super.init();
+        this.toDispose.push(this.settingsChanged);
         this.addClass('nuke-native-field-series');
         this.title.label = 'Run fields';
     }
 
-    setSource(source: NativeFieldSeriesSource): void {
+    setSource(source: NativeFieldSeriesSource, selection?: NativeSeriesSelection): void {
+        if (selection) {
+            this.playing = false;
+        }
         const previous = this.source;
-        const previousTime = previous?.steps[this.stepIndex].id;
+        const previousTime = selection?.timeId ?? previous?.steps[this.stepIndex]?.id;
         const keepTime = source.steps.findIndex((step) => step.id === previousTime);
         const knownRegions = new Set(previous?.regions.map(({ id }) => id));
         this.visible = new Set(source.regions.filter(({ id }) => !knownRegions.has(id) || this.visible.has(id)).map(({ id }) => id));
@@ -73,10 +96,69 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         this.title.label = source.label;
         this.title.caption = source.label;
         this.stepIndex = keepTime >= 0 ? keepTime : source.steps.length - 1;
-        if (!source.quantities.some(({ id }) => id === this.quantityId)) {
+        if (selection?.quantityId && source.quantities.some(({ id }) => id === selection.quantityId)) {
+            this.quantityId = selection.quantityId;
+        } else if (!source.quantities.some(({ id }) => id === this.quantityId)) {
             this.quantityId = source.initialQuantityId;
         }
         this.requestFrame();
+    }
+
+    pairWith(peer: NativeFieldSeriesWidget): void {
+        this.clearPeer();
+        peer.clearPeer();
+        this.peer = peer;
+        peer.peer = this;
+        this.update();
+        peer.update();
+    }
+
+    private clearPeer(): void {
+        if (this.peer) {
+            this.peer.peer = undefined;
+            this.peer.update();
+            this.peer = undefined;
+        }
+    }
+
+    override leaveComparison(): void {
+        this.clearPeer();
+        super.leaveComparison();
+    }
+
+    protected override comparisonRangeQuantity(): string | null {
+        const frame = this.displayedFrame;
+        return frame?.revision === this.revision && this.colorBy === `Cell: ${frame.arrayName}`
+            ? JSON.stringify([this.installedQuantity, this.component])
+            : null;
+    }
+
+    protected override onComparisonRange(range: ComparisonRange | undefined): void {
+        super.onComparisonRange(range);
+        this.settingsChanged.fire();
+    }
+
+    override getActiveDataRange(): [number, number] | undefined {
+        const array = this.model?.cellArrays.find(({ name }) => this.colorBy === `Cell: ${name}`);
+        if (!array || !this.comparisonRangeQuantity()) {
+            return undefined;
+        }
+        if (array.components === 1 || this.component < 0 || this.component >= array.components) {
+            return array.range;
+        }
+        if (this.componentRange?.array !== array || this.componentRange.component !== this.component) {
+            let min = Infinity;
+            let max = -Infinity;
+            for (let cell = 0; cell < array.values.length / array.components; cell++) {
+                const value = tupleScalar(array.values, array.components, cell, this.component);
+                if (Number.isFinite(value)) {
+                    min = Math.min(min, value);
+                    max = Math.max(max, value);
+                }
+            }
+            this.componentRange = { array, component: this.component, ...(min <= max ? { range: [min, max] } : {}) };
+        }
+        return this.componentRange.range;
     }
 
     protected override clipBounds(): ReturnType<NativeVtkViewerWidget['clipBounds']> {
@@ -97,6 +179,9 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         clearTimeout(this.timer);
         this.timer = undefined;
         this.notice = `Loading ${this.stepLabel(this.stepIndex)}…`;
+        this.publishComparisonRange();
+        this.settingsChanged.fire();
+        this.peer?.update();
         this.update();
         void this.loadRequestedFrame();
     }
@@ -120,7 +205,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         }
         this.pending = true;
         try {
-            const { uri, arrayName } = await source.loadFrame(refs);
+            const { uri, arrayName, orderedMeshId } = await source.loadFrame(refs);
             if (this.isDisposed || revision !== this.revision) {
                 return;
             }
@@ -134,6 +219,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             const first = this.model === undefined;
             const newQuantity = this.installedQuantity !== quantity.id;
             this.fileUri = uri;
+            this.componentRange = undefined;
             this.installVtkModel(model, first);
             this.referenceBounds ??= super.clipBounds();
             if (newQuantity) {
@@ -146,6 +232,14 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
                 this.applyViewerSettings({ scalarBarTitle: `${quantity.label} (${quantity.unit})` });
             }
             this.installedQuantity = quantity.id;
+            this.displayedFrame = {
+                revision,
+                arrayName,
+                time: seriesTimeSeconds(source.steps[this.stepIndex].value, source.timeUnit),
+                regions: [...shown].sort(),
+                orderedMeshId
+            };
+            this.publishComparisonRange();
             this.showing = `${time} · ${quantity.label} (${quantity.unit}) · ${shown.map(label).join(', ')}`;
             this.notice = missing.length ? `Unavailable at ${time} for ${missing.map(label).join(', ')}.` : '';
         } catch (error) {
@@ -156,7 +250,9 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         } finally {
             this.pending = false;
             if (!this.isDisposed) {
+                this.settingsChanged.fire();
                 this.update();
+                this.peer?.update();
                 void this.loadRequestedFrame();
                 this.schedulePlayback();
             }
@@ -178,6 +274,49 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         return this.showing ? <ViewBadge text={this.showing} /> : undefined;
     }
 
+    private renderPairedFrame(source: NativeFieldSeriesSource): React.ReactNode {
+        const peer = this.peer;
+        if (!peer) {
+            return null;
+        }
+        const left = this.displayedFrame;
+        const right = peer.displayedFrame;
+        const leftTime = left?.time;
+        const rightTime = right?.time;
+        const match = rightTime === undefined ? undefined : findSeriesTime(source, rightTime);
+        let note = 'Waiting for both selected frames.';
+        if (left && right && left.revision === this.revision && right.revision === peer.revision) {
+            if (leftTime === undefined || rightTime === undefined || leftTime !== rightTime) {
+                note = match ? 'The panes show different written times.' : 'The other pane’s time has no matching write in this run.';
+            } else if (left.regions.join('/') !== right.regions.join('/')) {
+                note = 'The panes show different regions.';
+            } else if (!left.orderedMeshId || !right.orderedMeshId) {
+                note = 'Cell correspondence could not be verified.';
+            } else if (left.orderedMeshId !== right.orderedMeshId) {
+                note = 'The exported meshes or cell order differ.';
+            } else {
+                note = 'Exported mesh and cell order match.';
+            }
+        }
+        return (
+            <div className="openmc-output-viewer-header">
+                <span className="openmc-output-viewer-hint">{note}</span>
+                {match && right?.revision === peer.revision && match.id !== source.steps[this.stepIndex].id && (
+                    <button
+                        className="theia-button secondary"
+                        type="button"
+                        onClick={() => {
+                            this.stepIndex = source.steps.indexOf(match);
+                            this.requestFrame();
+                        }}
+                    >
+                        Match written time
+                    </button>
+                )}
+            </div>
+        );
+    }
+
     protected override renderHeader(): React.ReactNode {
         const source = this.source;
         if (!source) {
@@ -196,17 +335,19 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
                             this.requestFrame();
                         }}
                     />
-                    <NukeCheckbox
-                        checked={range?.mode === 'custom'}
-                        disabled={!range || this.installedQuantity !== this.quantityId}
-                        onChange={(checked) => {
-                            if (range) {
-                                this.applyViewerSettings({ range: checked ? [range.min, range.max] : 'auto' });
-                            }
-                        }}
-                    >
-                        Fixed color range
-                    </NukeCheckbox>
+                    {!this.getComparisonView()?.sharedRange && (
+                        <NukeCheckbox
+                            checked={range?.mode === 'custom'}
+                            disabled={!range || this.installedQuantity !== this.quantityId}
+                            onChange={(checked) => {
+                                if (range) {
+                                    this.applyViewerSettings({ range: checked ? [range.min, range.max] : 'auto' });
+                                }
+                            }}
+                        >
+                            Fixed color range
+                        </NukeCheckbox>
+                    )}
                     {source.regions.map(({ id, label }) => (
                         <NukeCheckbox
                             key={id}
@@ -254,6 +395,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
                         </button>
                     )}
                 </TimeStepControls>
+                {this.renderPairedFrame(source)}
                 {this.notice && (
                     <div className="openmc-output-viewer-hint" role="status">
                         {this.notice}
@@ -265,6 +407,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     }
 
     override dispose(): void {
+        this.clearPeer();
         clearTimeout(this.timer);
         super.dispose();
     }

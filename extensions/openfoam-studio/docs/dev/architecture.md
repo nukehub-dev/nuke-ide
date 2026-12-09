@@ -90,13 +90,23 @@ The project envelope accepts template states and two additive project kinds. A `
 
 The `customCase` RPC probes tools, inspects a Gmsh mesh, builds and checks an authored case, reads external case metadata, samples patch or fluid–solid interface history, or prepares a FESTIM handoff. Node resolves the saved project or owned run ID and chooses derived artifact paths. Custom attempts use the existing managed run stream and isolated run store. A Gmsh mesh is copied into the attempt and referenced from its frozen input snapshot.
 
+### Boundary assignment
+
+Gmsh inspection converts the input in a temporary case and returns named patches, verified face counts, and a source revision that includes coordinate units. An optional preview publishes a tagged polygon dataset in the project's build directory. The stable selection identity is the region and patch name. Integer tags index the current preview. Geometry signatures let a replacement mesh preserve unchanged assignments and flag changed or missing patches. The saved revision is checked again at Build. Older authored cases can still build with their stored patch names.
+
+Studio owns the assignment form and project state. The native surface selector highlights tagged faces and calls Studio on a pick. The fluid–solid preview publishes both generated interface sides and their pairing after a checked Build. The role form treats generated boundaries as read-only.
+
 ### Remote custom attempts
 
-The `remoteJob` RPC supports submit, status, cancel and exact-time fetch. Node creates an owned saved attempt before making a connection and records its original SSH host and launcher. Status and cancel use that pair and the saved attempt ID, so reconnecting requires no live frontend state. The remote profile lives alongside the IDE-local runtime settings. The portable project state carries the case and process count.
+The `remoteJob` RPC supports an explicit connection check, submit, status, cancel and exact-time fetch. The check receives the proposed profile, solver and process count directly. It returns the remote version and command availability without creating an attempt. For submit, Node creates an owned saved attempt before making a connection and records its original SSH host and launcher. Status and cancel use that pair and the saved attempt ID, so reconnecting requires no live frontend state. The remote profile lives alongside the IDE-local runtime settings. The portable project state carries the case and process count.
 
 Python generates and checks the case locally, ships the generated case and a fixed worker over SSH, and stores remote output by attempt ID. Downloads validate staged fields before publishing a checkpoint in the saved case. A fetched write from a failed or cancelled job retains that outcome in Results. Continuation uses a new local run and its own snapshot.
 
 External field inventory and export reuse the written-field RPC with the external case reference as source. The reader uses the original marker or a temporary read-only view of its folders. Results opens the FESTIM command via the neutral registry, passing the marker and exact written time. See [Python backends](python-backends.md).
+
+### Custom readiness
+
+`customEnvironment` reports the Python and sourced OpenFOAM runtime, fixed tool availability, and dependencies for the selected mesh. `fieldEnvironment` runs in the same unsourced Python path as saved frame export. The dashboard matches results to the current project and runtime, and derives gates for build, local run, local preparation for remote runs, and viewing written fields. Continuation uses the solver and rank count from the saved attempt record, with the input snapshot as a fallback for older attempts. The remote check follows the proposed host, launcher, solver, and rank count, while status, cancel, and retrieval follow the attempt's pinned target.
 
 ## Saved runs
 
@@ -105,6 +115,10 @@ The Dashboard sends `saveRun` on both streamed and blocking Run requests. The No
 `listSavedRuns` restores the records without a Python process. The Results selector loads the selected run's summary and opens its snapshot and log. `listRunFields` and `exportRunField` resolve the saved attempt on the backend and reject unfinished or unsupported runs. Field selectors use the exact written time directory ID. The backend validates that the returned file belongs to the attempt's `fields/` directory before using the standard opener. The older `exportRunTemperature` surface RPC is retained for existing callers. See [Python backends](python-backends.md) for discovery and export.
 
 The run viewer source assigns opaque references to the reviewed inventory of a single attempt. It groups cell fields only when their name, dimensions, component count, and units agree, and sends the exact written time and selected regions through `exportRunFrame`. Node uses the same owned-run resolution and checks the returned VTK file against that attempt's `frames/` directory. The Visualizer owns time, visibility, and display controls. External case references continue to use the individual field picker.
+
+The Results comparison verifies both saved inventories before opening the two field-series panes. `exportRunFrame` provides an optional `orderedMeshId` from the exported VTK point coordinates, connectivity and types in cell order. Visualizer checks it together with the visible region set and physical time, while displaying the original fields side by side.
+
+The CAD command `nuke.openfoam.importRegionalMesh` accepts a native `.msh` path, saved CAD document path, and coordinate units. Studio creates an unsaved fluid–solid draft and preserves the producer path and units. `inspectGmsh` first returns the named group catalog. After selection it returns fluid exterior patches and the paired regional inventory. A build checks the saved mesh revision against the input before writing solver dictionaries. The run store freezes the source mesh together with the input snapshot.
 
 `summarizeRunModel` measures supported saved FFTF and OFFBEAT cases read-only. It uses the same run ownership and Python reader checks as field export. Node supplies the FFTF wedge angle and power from the immutable input snapshot. The Results comparison loads the selected attempt and one same-template reference independently and computes deltas from available metrics. A missing measurement leaves the solver result and other metrics accessible.
 

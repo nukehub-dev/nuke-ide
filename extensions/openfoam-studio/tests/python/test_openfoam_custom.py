@@ -39,6 +39,7 @@ from ffn_service import run_case, run_case_stream
 from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
+    build_preview,
     inspect_external,
     inspect_gmsh,
     prepare_festim,
@@ -286,7 +287,23 @@ def test_named_gmsh_41_roundtrip_preserves_patches_and_units(tmp_path):
         {"name": name, "role": role}
         for name, role in zip(names, ("inlet", "outlet", "wall"), strict=True)
     ]
-    assert {patch["name"] for patch in inspect_gmsh(state, tmp_path)["patches"]} == set(names)
+    pyvista = pytest.importorskip("pyvista")
+    inspection = inspect_gmsh(state, tmp_path, tmp_path / "builds")
+    catalog = {patch["name"]: patch for patch in inspection["boundaries"]}
+    assert set(catalog) == set(names)
+    assert inspection["boundarySourceUnits"] == "mm"
+    preview = pyvista.read(inspection["boundaryArtifact"])
+    assert preview.bounds[1] == pytest.approx(0.1)
+    assert set(preview.cell_data["boundaryId"]) == {patch["tag"] for patch in catalog.values()}
+    for name, x in (("inletCAD", 0.0), ("outletCAD", 0.1)):
+        patch = catalog[name]
+        mask = preview.cell_data["boundaryId"] == patch["tag"]
+        assert mask.sum() == patch["faces"]
+        assert preview.extract_cells(mask).points[:, 0] == pytest.approx(x)
+    state["mesh"]["revision"] = inspection["meshRevision"]
+    rechecked = inspect_gmsh(state, tmp_path, tmp_path / "builds")
+    assert rechecked["boundaries"] == inspection["boundaries"]
+    assert rechecked["boundaryArtifact"] == inspection["boundaryArtifact"]
     built = build_custom_case(state, tmp_path / "case", tmp_path)
     assert "bounding box (0 0 0) (0.1 0.05 0.05)" in Path(built["log"]).read_text()
     assert {patch["name"]: patch["type"] for patch in built["patches"]} == {
@@ -299,15 +316,14 @@ def test_named_gmsh_41_roundtrip_preserves_patches_and_units(tmp_path):
     (tmp_path / "case").rename(tmp_path / "mesh-check")
     result = run_case({"projectFile": str(project)})
     assert result["success"], result
+    source = tmp_path / "channel.msh"
+    source.write_bytes(source.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="Read its patches again"):
+        build_custom_case(state, tmp_path / "stale", tmp_path)
 
 
-@pytest.mark.skipif(
-    os.environ.get("NUKE_E2E_OPENFOAM_CHT") != "1",
-    reason="Requires OpenFOAM with conjugate heat transfer and MPI.",
-)
-@pytest.mark.parametrize("ranks", [1, 2])
-def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
-    state = {
+def conjugate_channel_state(ranks=1):
+    return {
         **channel_state(),
         "solver": "chtMultiRegionFoam",
         "mesh": {"kind": "block", "size": [0.2, 0.05, 0.05], "cells": [10, 4, 4]},
@@ -339,6 +355,15 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
         "writeInterval": 0.05,
         "processes": ranks,
     }
+
+
+@pytest.mark.skipif(
+    os.environ.get("NUKE_E2E_OPENFOAM_CHT") != "1",
+    reason="Requires OpenFOAM with conjugate heat transfer and MPI.",
+)
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
+    state = conjugate_channel_state(ranks)
     project = tmp_path / "input.json"
     project.write_text(json.dumps({"state": state}))
     result = run_case({"projectFile": str(project)})
@@ -353,6 +378,21 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
     assert set(regions) == {"fluid", "solid"}
     assert all(any(time["id"] == "0.1" for time in times) for times in regions.values())
     pyvista = pytest.importorskip("pyvista")
+    if ranks == 1:
+        preview = build_preview(state, tmp_path / "layer-preview", tmp_path)
+        patches = {item["name"]: item for item in preview["boundaries"]}
+        assert patches["fluid_to_solid"]["locked"]
+        assert patches["fluid_to_solid"]["pair"] == {"region": "solid", "name": "solid_to_fluid"}
+        assert patches["solid_to_fluid"]["pair"] == {"region": "fluid", "name": "fluid_to_solid"}
+        assert patches["solidExterior"]["locked"]
+        assert not patches["feed"]["locked"]
+        surface = pyvista.read(preview["boundaryArtifact"])
+        for name in ("fluid_to_solid", "solid_to_fluid"):
+            tag = patches[name]["tag"]
+            paired_surface = surface.extract_cells(surface.cell_data["boundaryId"] == tag)
+            assert paired_surface.n_cells == 2 * patches[name]["faces"]
+            assert paired_surface.points[:, 2] == pytest.approx(0.05)
+
     frame = {
         "caseDirectory": str(case),
         "templateId": "custom",
@@ -362,15 +402,21 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
         "dimensions": [0, 0, 0, 1, 0, 0, 0],
         "name": "T",
     }
+    mesh_ids = set()
     for time in ("0.05", "0.1"):
         response = export_run_frame({**frame, "timeId": time})
         assert response["success"], response
+        assert response["orderedMeshId"] and len(response["orderedMeshId"]) == 64
+        mesh_ids.add(response["orderedMeshId"])
         dataset = pyvista.read(response["artifact"])
         assert dataset.n_cells == 280
         assert len(dataset.cell_data["T"]) == 280
         assert min(dataset.cell_data["T"]) < 310
         assert max(dataset.cell_data["T"]) > 320
         assert export_run_frame({**frame, "timeId": time})["artifact"] == response["artifact"]
+    assert len(mesh_ids) == 1
+    fluid_only = export_run_frame({**frame, "timeId": "0.1", "regions": ["fluid"]})
+    assert fluid_only["success"] and fluid_only["orderedMeshId"] not in mesh_ids
     assert not export_run_frame({**frame, "timeId": "0.10"})["success"]
     assert not export_run_frame({**frame, "timeId": "0.1", "components": 3})["success"]
     series = interface_history(case)
@@ -400,3 +446,99 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
     assert (restart / "case/0.2/fluid/T").is_file()
     assert (restart / "case/0.2/solid/T").is_file()
     assert interface_history(restart / "case")[-1]["imbalanceWatts"] == pytest.approx(0, abs=1e-7)
+
+
+@pytest.mark.skipif(
+    os.environ.get("NUKE_E2E_OPENFOAM_CAD") != "1",
+    reason="Requires CAD Gmsh export and the OpenFOAM conjugate solver.",
+)
+def test_cad_conjugate_mesh_solves_and_checks_groups(tmp_path, monkeypatch):
+    repository = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(repository / "extensions/nuke-cad/python"))
+    pytest.importorskip("build123d")
+    gmsh = pytest.importorskip("gmsh")
+    pytest.importorskip("pyvista")
+    from geometry_service import build_document
+
+    for suffix in ("nuke-cad", "regions.json"):
+        shutil.copyfile(
+            repository / f"tests/ui/fixtures/cad-conjugate-channel.{suffix}",
+            tmp_path / f"channel.{suffix}",
+        )
+    source = tmp_path / "channel.nuke-cad"
+    cad = build_document(str(source), export_mesh=True, export_dagmc=False, export_xdmf=False)
+    assert cad["success"] and cad["meshSuccess"], cad.get("meshError")
+    state = conjugate_channel_state()
+    mesh = state["mesh"] = {
+        "kind": "gmsh",
+        "file": cad["meshPath"],
+        "units": "mm",
+        "origin": {"source": str(source), "units": "mm"},
+    }
+    catalog = inspect_gmsh(state, tmp_path)
+    assert catalog["regionalGroups"]["volumes"] == ["coverVolume", "waterVolume"]
+    assert "patches" not in catalog
+    mesh["regional"] = {"fluid": "waterVolume", "solid": "coverVolume", "interface": "topCover"}
+    with pytest.raises(ValueError, match="every shared"):
+        inspect_gmsh(state, tmp_path)
+    mesh["regional"]["interface"] = "contact"
+    mesh["units"] = "m"
+    with pytest.raises(ValueError, match="units must agree"):
+        inspect_gmsh(state, tmp_path)
+    mesh["units"] = "mm"
+    inspection = inspect_gmsh(state, tmp_path, tmp_path / "builds")
+    boundary = {row["name"]: row for row in inspection["boundaries"]}
+    assert boundary["fluid_to_solid"]["faces"] == boundary["solid_to_fluid"]["faces"] > 0
+    assert boundary["topCover"]["locked"] and not boundary["feed"]["locked"]
+    state["patches"] = [
+        {"name": row["name"], "role": {"feed": "inlet", "exit": "outlet"}.get(row["name"], "wall")}
+        for row in inspection["patches"]
+    ]
+    mesh["revision"] = inspection["meshRevision"]
+    project = tmp_path / "input.json"
+    project.write_text(json.dumps({"state": state}))
+    case = tmp_path / "case"
+    result = run_case({"projectFile": str(project)})
+    assert result["success"], result
+    heat = interface_history(case)
+    assert [row["time"] for row in heat] == [0.05, 0.1]
+    # Reference for this CAD geometry, material setup and 0.1 s write with v2606.
+    assert heat[-1]["fluidWatts"] == pytest.approx(50.74, abs=2.5)
+    assert heat[-1]["fluidWatts"] == pytest.approx(-heat[-1]["solidWatts"], abs=1e-6)
+    assert all((case / "0.1" / region / "T").is_file() for region in ("fluid", "solid"))
+    readback = list_run_fields({"caseDirectory": str(case), "templateId": "custom"})
+    assert {region["id"] for region in readback["regions"]} == {"fluid", "solid"}
+
+    changed = tmp_path / "changed.msh"
+    changed.write_bytes(Path(mesh["file"]).read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="Read the named patches again"):
+        build_custom_case(
+            {**state, "mesh": {**mesh, "file": str(changed)}}, tmp_path / "stale", tmp_path
+        )
+
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.open(mesh["file"])
+        gmsh.model.mesh.setOrder(2)
+        high_order = tmp_path / "quadratic.msh"
+        gmsh.write(str(high_order))
+        gmsh.clear()
+        gmsh.open(mesh["file"])
+        gmsh.model.mesh.reverse(gmsh.model.getEntities(3)[:1])
+        inverted = tmp_path / "inverted.msh"
+        gmsh.write(str(inverted))
+        gmsh.clear()
+        gmsh.open(mesh["file"])
+        gmsh.model.removePhysicalGroups(gmsh.model.getPhysicalGroups(3)[:1])
+        missing = tmp_path / "missing-volume.msh"
+        gmsh.write(str(missing))
+    finally:
+        gmsh.finalize()
+    for invalid, message in (
+        (high_order, "first-order tetrahedra"),
+        (inverted, "inverted or degenerate"),
+        (missing, "exactly two named volume"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            inspect_gmsh({**state, "mesh": {**mesh, "file": str(invalid)}}, tmp_path)

@@ -527,6 +527,24 @@ def _prune_frames(directory: Path, current: Path) -> None:
             total += size
 
 
+def _ordered_mesh_id(artifact: Path) -> str | None:
+    """Hash the exported points, cell connectivity and cell types in file order."""
+    digest = hashlib.sha256()
+    sections = set()
+    with artifact.open("rb") as handle:
+        for line in iter(lambda: handle.readline(65536), b""):
+            if not line.endswith(b"\n") or line.startswith(b"POINT_DATA "):
+                return None
+            if line.startswith(b"CELL_DATA "):
+                return digest.hexdigest() if len(sections) == 3 else None
+            for name in (b"POINTS", b"CELLS", b"CELL_TYPES"):
+                if line.startswith(name + b" "):
+                    sections.add(name)
+            if sections:
+                digest.update(line)
+    return None
+
+
 def export_run_frame(request: dict[str, Any]) -> dict[str, Any]:
     """Render one compatible cell quantity across selected regions of a written frame."""
     try:
@@ -596,7 +614,13 @@ def export_run_frame(request: dict[str, Any]) -> dict[str, Any]:
             # surface reader cancels faces only when they share point IDs.
             grid = grids[0].merge(grids[1:], merge_points=False) if len(grids) > 1 else grids[0]
             _write_volume(grid, artifact, case, sources, fingerprint)
+        ordered_mesh_id = _ordered_mesh_id(artifact)
         _prune_frames(directory, artifact)
-        return {"success": True, "artifact": str(artifact), "findings": []}
+        return {
+            "success": True,
+            "artifact": str(artifact),
+            "orderedMeshId": ordered_mesh_id,
+            "findings": [],
+        }
     except Exception as error:
         return _failure(error, "openfoam.frame-export-failed")

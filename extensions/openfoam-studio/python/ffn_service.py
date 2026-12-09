@@ -66,6 +66,7 @@ from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
     build_preview,
+    gmsh_needs_conversion,
     inspect_external,
     inspect_gmsh,
     prepare_festim,
@@ -4342,6 +4343,52 @@ def discover_openmc_domains(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _field_reader_available() -> bool:
+    try:
+        import pyvista
+
+        return hasattr(pyvista, "OpenFOAMReader") and hasattr(pyvista, "POpenFOAMReader")
+    except Exception:
+        return False
+
+
+def check_custom_runtime(request: dict[str, Any]) -> dict[str, Any]:
+    tools = {**custom_environment(), "ssh": shutil.which("ssh") is not None}
+    build_findings = []
+    gmsh_file = request.get("gmshSource")
+    if gmsh_file:
+        try:
+            if gmsh_needs_conversion(Path(gmsh_file), request.get("gmshUnits", "m")) or request.get(
+                "regionalGmsh"
+            ):
+                try:
+                    import gmsh  # noqa: F401
+
+                    tools["Gmsh Python package"] = True
+                except Exception:
+                    tools["Gmsh Python package"] = False
+        except (OSError, ValueError) as error:
+            build_findings.append(_finding("error", "openfoam.mesh-input-unavailable", str(error)))
+    if request.get("mappedTetrahedra") is True:
+        tools["PyVista and VTK"] = _field_reader_available()
+        try:
+            import scipy.spatial  # noqa: F401
+
+            tools["SciPy"] = True
+        except Exception:
+            tools["SciPy"] = False
+    return {
+        "success": True,
+        "tools": tools,
+        "buildFindings": build_findings,
+        "runtime": {
+            "pythonCommand": sys.executable,
+            "openfoamVersion": os.environ.get("WM_PROJECT_VERSION"),
+        },
+        "findings": [],
+    }
+
+
 def dispatch(request: dict[str, Any]) -> dict[str, Any]:
     """Route one request to its operation."""
     operation = request.get("operation")
@@ -4371,12 +4418,21 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 "findings": [_finding("error", "openfoam.interface-sampling", str(error))],
             }
     if operation == "remoteJob":
-        from openfoam_remote import RemotePreparationError, cancel, fetch, status, submit
+        from openfoam_remote import (
+            RemotePreparationError,
+            cancel,
+            fetch,
+            probe_connection,
+            status,
+            submit,
+        )
 
         try:
             action = request["action"]
-            snapshot = Path(request["projectFile"]).resolve(strict=True)
             profile = request["remoteProfile"]
+            if action == "check":
+                return probe_connection(profile, request.get("solver"), request.get("processes"))
+            snapshot = Path(request["projectFile"]).resolve(strict=True)
             if action == "fetch":
                 return {
                     "success": True,
@@ -4404,7 +4460,14 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 "findings": [_finding("error", "openfoam.heating-preview", str(error))],
             }
     if operation == "customEnvironment":
-        return {"success": True, "tools": custom_environment(), "findings": []}
+        return check_custom_runtime(request)
+    if operation == "fieldEnvironment":
+        return {
+            "success": True,
+            "tools": {"PyVista and VTK": _field_reader_available()},
+            "runtime": {"pythonCommand": sys.executable},
+            "findings": [],
+        }
     if operation in ("buildCustomCase", "inspectGmsh"):
         try:
             project = Path(request["projectFile"]).resolve(strict=True)
@@ -4412,7 +4475,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             if state.get("kind") != "custom":
                 raise ValueError("Select a saved custom OpenFOAM project.")
             result = (
-                inspect_gmsh(state, project.parent)
+                inspect_gmsh(state, project.parent, project.with_suffix(".builds"))
                 if operation == "inspectGmsh"
                 else build_preview(state, project.with_suffix(".builds"), project.parent)
             )

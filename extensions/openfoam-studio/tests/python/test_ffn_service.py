@@ -262,6 +262,38 @@ def test_tutorial_catalog() -> None:
     assert all(template["parameters"] for template in templates.values() if template["buildable"])
 
 
+def test_custom_runtime_dependencies_follow_mesh_and_field_actions(monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "gmsh", None)
+    monkeypatch.setitem(sys.modules, "pyvista", None)
+    monkeypatch.setattr(
+        ffn_service, "custom_environment", lambda: {"blockMesh": True, "checkMesh": True}
+    )
+    monkeypatch.setattr(
+        ffn_service.shutil, "which", lambda name: "/bin/ssh" if name == "ssh" else None
+    )
+
+    def no_subprocess(*_args, **_kwargs):
+        pytest.fail("A local readiness probe must not start a subprocess.")
+
+    monkeypatch.setattr(ffn_service.subprocess, "run", no_subprocess)
+    source = tmp_path / "mesh.msh"
+    source.write_text("$MeshFormat\n2.2 0 8\n")
+    request = {"operation": "customEnvironment", "gmshSource": str(source)}
+    standard = ffn_service.dispatch(request)
+    assert standard["tools"] == {"blockMesh": True, "checkMesh": True, "ssh": True}
+    assert standard["runtime"]["pythonCommand"] == sys.executable
+    assert not standard["buildFindings"]
+    converted = ffn_service.dispatch({**request, "gmshUnits": "mm"})
+    assert converted["tools"]["Gmsh Python package"] is False
+    source.write_text("$MeshFormat\n4.1 1 8\n")
+    assert ffn_service.dispatch(request)["tools"]["Gmsh Python package"] is False
+    fields = ffn_service.dispatch({"operation": "fieldEnvironment"})
+    assert fields["tools"] == {"PyVista and VTK": False}
+    assert "openfoamVersion" not in fields["runtime"]
+
+
 def test_unknown_operation() -> None:
     """An unknown operation returns a structured error."""
     result = ffn_service.dispatch({"operation": "deleteEverything"})

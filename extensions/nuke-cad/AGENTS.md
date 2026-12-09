@@ -216,6 +216,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   cell/facet tags from blocks/sidesets, exterior-facet fallback; see `docs/dev/fem-mesh-foam.md`), CalculiX FEM
   (`fem_service.py`, manifest-first cards), OpenFOAM scaffolding + per-solid STL
   (`foam_service.py`), and the `job_service.py` run-layer with `cancelJob` RPC.
+- **Send fluid–solid mesh to OpenFOAM Studio** exports the saved CAD document's named Gmsh mesh and passes its original units.
+  The receiver owns region roles and solver inputs. See `docs/dev/fem-mesh-foam.md`.
 - Microstructure generator (`nuke.cad.generateMicrostructure`, `python/microstructure_service.py`): deterministic
   scipy Voronoi + shapely grains, planar gmsh faces, STEP/tess/2D XDMF/regions/handoff. Volume `grain`=1/`grain_boundary`=2,
   facets `left`=1/`right`=2, `Grid` names; scipy/shapely optional reference packages. See `docs/dev/microstructure.md`.

@@ -43,9 +43,14 @@ import { injectable, inject, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
+import { FileUri } from '@theia/core/lib/common/file-uri';
+import { NativeSurfaceSelectionWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-surface-selection-widget';
 import { NativeFieldSeriesWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series-widget';
+import { alignSeriesComparison } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
+import { VisualizerComparisonContribution } from 'nuke-visualizer/lib/browser/contributions/visualizer-comparison-contribution';
 import { ConfirmDialog, SingleTextInputDialog } from '@theia/core/lib/browser/dialogs';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
+import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { QuickPickService } from '@theia/core/lib/browser/quick-input';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { CommandRegistry } from '@theia/core/lib/common/command';
@@ -179,7 +184,11 @@ import { customProjectFindings, isCustomProject, newCustomCase } from '../../com
 import type { OpenFOAMCustomCase, OpenFOAMCustomState, OpenFOAMRestartPoint } from '../../common/openfoam-custom-state';
 import type { OpenFOAMCaseOperationResult } from '../../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../../common/openfoam-studio-protocol';
-import { OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
+import { OPENFOAM_BASHRC_PREFERENCE } from '../openfoam-studio-preferences';
+import { OpenFOAMReadiness } from './openfoam-readiness';
+import { boundaryGeometryKey, boundaryKey, boundaryLabel, reconcileGmshBoundaries } from './openfoam-boundary-model';
+import { customReadiness, customReadinessReason, type ProbeState } from './openfoam-readiness-model';
+import { conjugateDefaults, OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
 import { createRunViewerSource } from './openfoam-run-viewer-source';
 import { OpenFOAMPatchHistory } from './openfoam-patch-history';
 import { OpenFOAMInterfaceHistory } from './openfoam-interface-history';
@@ -255,6 +264,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     @inject(WidgetManager)
     protected readonly widgetManager!: WidgetManager;
 
+    @inject(VisualizerComparisonContribution)
+    protected readonly visualizerComparison: VisualizerComparisonContribution;
+
     @inject(OpenerService)
     protected readonly openerService: OpenerService;
 
@@ -275,6 +287,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     @inject(CommandRegistry)
     protected readonly commands: CommandRegistry;
+
+    @inject(PreferenceService)
+    protected readonly preferences!: PreferenceService;
 
     @inject(QuickPickService)
     protected readonly quickPick: QuickPickService;
@@ -392,6 +407,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected selectedSavedRunId?: string;
     protected savedRunsRequest = 0;
     protected fieldExportBusy = false;
+    private fieldComparisonBusy = false;
     protected fieldInventory?: FfnRunFieldsResult;
     protected fieldRunId?: string;
     protected fieldRequest = 0;
@@ -453,6 +469,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
         this.toDispose.push(
             this.stateManager.onProjectPathChange(() => {
+                this.invalidateCustomRuntime();
+                this.clearBoundaryPreview();
+                queueMicrotask(() => {
+                    if (this.customProject?.kind === 'custom' && !this.isDisposed) {
+                        void this.checkCustomTools();
+                    }
+                });
                 this.resetRunArtifacts();
                 this.savedRunsRequest++;
                 this.savedRuns = [];
@@ -472,6 +495,23 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.stateManager.onDirtyChange(() => {
                 this.updateTitle();
                 this.refresh();
+            })
+        );
+        let workspacePython = this.nukeCore.getStatus().environment?.pythonPath;
+        this.toDispose.push(
+            this.nukeCore.onStatusChanged(({ environment }) => {
+                const python = environment?.pythonPath;
+                if (python !== workspacePython) {
+                    workspacePython = python;
+                    this.refreshCustomRuntime();
+                }
+            })
+        );
+        this.toDispose.push(
+            this.preferences.onPreferenceChanged(({ preferenceName }) => {
+                if (preferenceName === OPENFOAM_BASHRC_PREFERENCE && this.customProject?.kind === 'custom') {
+                    this.refreshCustomRuntime();
+                }
             })
         );
         this.toDispose.push(this.stateManager.onRecentProjectsChange(() => this.refresh()));
@@ -532,6 +572,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     public dispose(): void {
+        this.clearBoundaryPreview();
         this.dashboardActive = false;
         this.uiContext.publish({ dashboardVisible: false });
         this.toolchainStatus.setDashboardVisible(false);
@@ -575,8 +616,16 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return state;
     }
 
-    protected customTools?: Record<string, boolean>;
+    protected customProbe: ProbeState = { state: 'unchecked' };
+    protected fieldProbe: ProbeState = { state: 'unchecked' };
+    private customProbeRequest = 0;
+    private customProbeTask?: Promise<void>;
+
     protected customBuild?: OpenFOAMCaseOperationResult;
+    private boundaryPreview?: OpenFOAMCaseOperationResult;
+    private boundarySelection?: string;
+    private boundaryViewer?: NativeSurfaceSelectionWidget;
+
     protected externalInspection?: OpenFOAMCaseOperationResult;
     protected customBusy = false;
     protected newProjectChoice?: string;
@@ -681,19 +730,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             const reason =
                 custom.kind === 'external'
                     ? 'Run an authored project to create a new attempt.'
-                    : (customProjectFindings(custom, true)[0]?.message ??
-                      (this.runBusy || this.customBusy
-                          ? 'Wait for the current operation.'
-                          : !custom.solver || !this.customTools?.[custom.solver]
-                            ? 'Check the custom toolchain for the selected solver.'
-                            : !this.customTools.checkMesh || !this.customTools[custom.mesh?.kind === 'gmsh' ? 'gmshToFoam' : 'blockMesh']
-                              ? 'Check the custom toolchain for the selected mesher and checkMesh.'
-                              : custom.solver === 'chtMultiRegionFoam' && !this.customTools.splitMeshRegions
-                                ? 'Check splitMeshRegions for the fluid–solid mesh.'
-                                : (custom.processes ?? 1) > 1 &&
-                                    ['decomposePar', 'mpirun', 'reconstructPar'].some((tool) => !this.customTools?.[tool])
-                                  ? 'Check decomposePar, mpirun and reconstructPar for parallel runs.'
-                                  : undefined));
+                    : this.runBusy || this.customBusy
+                      ? 'Wait for the current operation.'
+                      : customReadinessReason(customReadiness({ action: 'local', probe: this.customProbe, draft: custom }));
             return reason ? { enabled: false, reason } : { enabled: true };
         }
         if (!this.activeTemplateBuilt()) {
@@ -842,6 +881,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Reset every tab-local surface after a project switch. */
     public resetProjectScopedState(): void {
+        this.invalidateCustomRuntime();
+        this.clearBoundaryPreview();
         this.buildResult = undefined;
         this.builtTemplateId = undefined;
         this.caseFileCount = undefined;
@@ -1071,7 +1112,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     /** Probe the selected environment and refresh the template catalog. */
     protected async checkEnvironment(): Promise<void> {
         if (this.customProject) {
-            await this.checkCustomTools();
+            if (this.customProject.kind === 'external') {
+                await this.loadSavedFields(true);
+            } else {
+                await this.checkCustomTools();
+            }
             return;
         }
         if (this.environmentBusy) {
@@ -1195,12 +1240,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         await this.stateManager.setProjectRuntime(projectFile, { ...profile, [field]: value.trim() || undefined });
-        this.customTools = undefined;
-        this.customBuild = undefined;
         this.environment = undefined;
-        if (this.customProject?.kind === 'custom') {
-            await this.checkCustomTools();
-        } else if (!this.customProject) {
+        if (this.customProject) {
+            this.refreshCustomRuntime();
+        } else {
             await this.checkEnvironment();
         }
     }
@@ -1315,10 +1358,16 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         const projectFile = this.projectFile();
+        if (custom?.kind === 'custom' && this.customProbe.state !== 'checked') {
+            await this.checkCustomTools();
+            if (projectFile !== this.projectFile()) {
+                return;
+            }
+        }
         const solver = restart ? 'OpenFOAM continuation' : custom?.kind === 'custom' ? custom.solver : this.activeSolver;
-        const gate = restart
-            ? { enabled: !this.runBusy && !this.customBusy, reason: 'Wait for the current operation.' }
-            : this.activeRunGate();
+        const origin = restart ? this.savedRuns.find(({ id }) => id === restart.runId) : undefined;
+        const restartReason = restart ? this.continuationReason(origin) : undefined;
+        const gate = restart ? { enabled: !restartReason, reason: restartReason } : this.activeRunGate();
         if (!gate.enabled || projectFile === undefined) {
             this.statusMessage = { tone: 'error', text: gate.reason ?? 'The case cannot be run yet.' };
             this.refresh();
@@ -1799,10 +1848,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     protected resetSavedFields(): void {
         this.fieldRequest++;
+        this.fieldProbe = { state: 'unchecked' };
         this.fieldRunId = undefined;
         this.fieldInventory = undefined;
         this.fieldSelection = undefined;
         this.fieldExportBusy = false;
+        this.fieldComparisonBusy = false;
         this.fieldExportFindings = [];
     }
 
@@ -1821,6 +1872,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.resetSavedFields();
         this.fieldRunId = run.id;
         const request = this.fieldRequest;
+        if (this.customProject) {
+            this.fieldProbe = { state: 'checking' };
+            void this.probeRuntime('fieldEnvironment', projectFile).then((result) => {
+                if (request === this.fieldRequest && !this.isDisposed) {
+                    this.fieldProbe = { state: 'checked', result };
+                    this.refresh();
+                }
+            });
+        }
         this.refresh();
         try {
             const inventory = await this.frontendService.listRunFields({ projectFile, runId: run.id });
@@ -1871,15 +1931,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             if (this.isDisposed || request !== this.fieldRequest) {
                 return;
             }
-            const source = createRunViewerSource(
-                projectFile,
-                run.id,
-                `${new URI(projectFile).path.name} · ${run.id}`,
-                run.templateId === 'generic-pwr' ? 'h' : 's',
-                inventory.regions,
-                (selection) => this.frontendService.exportRunFrame(selection)
-            );
-            widget.setSource(source);
+            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory));
             if (!widget.isAttached) {
                 await this.shell.addWidget(widget, { area: 'main' });
             }
@@ -1887,6 +1939,102 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         } catch (error) {
             if (request === this.fieldRequest && !this.isDisposed) {
                 this.fieldExportFindings = [{ code: 'openfoam.frame-export-failed', severity: 'error', message: this.errorMessage(error) }];
+                this.refresh();
+            }
+        }
+    }
+
+    private savedRunViewerSource(
+        projectFile: string,
+        run: SavedFfnRun,
+        inventory: FfnRunFieldsResult
+    ): ReturnType<typeof createRunViewerSource> {
+        return createRunViewerSource(
+            projectFile,
+            run.id,
+            `${new URI(projectFile).path.name} · ${run.id}`,
+            run.templateId === 'generic-pwr' ? 'h' : 's',
+            inventory.regions,
+            (selection) => this.frontendService.exportRunFrame(selection)
+        );
+    }
+
+    private comparisonCandidates(run: SavedFfnRun): SavedFfnRun[] {
+        return this.savedRuns.filter((other) => other.id !== run.id && other.templateId !== 'external' && this.hasSavedFields(other));
+    }
+
+    private async compareSavedRun(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        const inventory = this.fieldInventory;
+        if (!projectFile || !inventory?.success || !inventory.regions.some(({ times }) => times.length) || this.fieldComparisonBusy) {
+            return;
+        }
+        const request = this.fieldRequest;
+        const current = () => request === this.fieldRequest && !this.isDisposed;
+        this.fieldComparisonBusy = true;
+        this.fieldExportFindings = [];
+        this.refresh();
+        try {
+            const picked = await this.quickPick.show(
+                this.comparisonCandidates(run).map((candidate) => ({
+                    label: new Date(candidate.startedAt).toLocaleString(),
+                    description: candidate.id,
+                    detail: candidate.status,
+                    run: candidate
+                })),
+                { title: 'Compare in Visualizer', placeholder: 'Choose the second saved attempt' }
+            );
+            const other = picked?.run;
+            if (!other || !current()) {
+                return;
+            }
+            const otherInventory = await this.frontendService.listRunFields({ projectFile, runId: other.id });
+            if (!current()) {
+                return;
+            }
+            if (!otherInventory.success || !otherInventory.regions.some(({ times }) => times.length)) {
+                throw new Error(otherInventory.findings[0]?.message ?? 'The selected attempt has no locally available written fields.');
+            }
+            const sources = [
+                this.savedRunViewerSource(projectFile, run, inventory),
+                this.savedRunViewerSource(projectFile, other, otherInventory)
+            ] as const;
+            const initial = alignSeriesComparison(...sources);
+            const pair = `${projectFile}:${run.id}:${other.id}`;
+            const [left, right] = await Promise.all(
+                ['left', 'right'].map((side) =>
+                    this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
+                        id: `${NativeFieldSeriesWidget.ID}:compare:${pair}:${side}`
+                    })
+                )
+            );
+            if (!current()) {
+                return;
+            }
+            for (const [index, widget] of [left, right].entries()) {
+                widget.leaveComparison();
+                const source = sources[index];
+                widget.setSource(
+                    source,
+                    initial?.[index] ?? { timeId: source.steps[source.steps.length - 1].id, quantityId: source.initialQuantityId }
+                );
+            }
+            if (!left.isAttached) {
+                await this.shell.addWidget(left, { area: 'main' });
+            }
+            if (current()) {
+                await this.visualizerComparison.startComparison([left, right]);
+                left.pairWith(right);
+            }
+        } catch (error) {
+            if (current()) {
+                this.fieldExportFindings = [
+                    { code: 'openfoam.run-comparison-failed', severity: 'error', message: this.errorMessage(error) }
+                ];
+            }
+        } finally {
+            if (current()) {
+                this.fieldComparisonBusy = false;
                 this.refresh();
             }
         }
@@ -2246,6 +2394,38 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.showTab('case');
     }
 
+    public async importRegionalMesh(payload: unknown): Promise<boolean> {
+        if (!payload || typeof payload !== 'object') {
+            return false;
+        }
+        const { file, source, units } = payload as { file?: unknown; source?: unknown; units?: unknown };
+        if (
+            typeof file !== 'string' ||
+            !file.startsWith('/') ||
+            !file.toLowerCase().endsWith('.msh') ||
+            typeof source !== 'string' ||
+            !source.startsWith('/') ||
+            !source.toLowerCase().endsWith('.nuke-cad') ||
+            (units !== 'm' && units !== 'cm' && units !== 'mm')
+        ) {
+            return false;
+        }
+        const meshFile = await this.fileService.resolve(FileUri.create(file));
+        if (meshFile.isDirectory || !(await this.confirmDiscard('import the CAD mesh'))) {
+            return false;
+        }
+        this.adoptCustomProject({
+            ...newCustomCase(new URI(source).path.name),
+            ...conjugateDefaults(),
+            mesh: { kind: 'gmsh', file, units, origin: { source, units }, needsReview: true },
+            patches: []
+        });
+        this.statusMessage = { tone: 'info', text: 'CAD mesh imported. Read named groups and review the fluid and solid properties.' };
+        this.refresh();
+        void this.checkCustomTools();
+        return true;
+    }
+
     protected async openExternalCase(): Promise<void> {
         const source = await this.fileDialogService.showOpenDialog({
             title: 'Open OpenFOAM Case',
@@ -2271,24 +2451,100 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.adoptCustomProject({ kind: 'external', metadata: draft.metadata, source: source.path.toString(), artifacts: {} });
     }
 
-    protected async checkCustomTools(): Promise<void> {
-        try {
-            const status = await this.frontendService.customCase({ operation: 'customEnvironment' });
-            this.customTools = status.tools;
-            if (!status.success) {
-                this.statusMessage = { tone: 'error', text: status.findings[0]?.message ?? 'Could not check the custom toolchain.' };
-            }
-        } catch (error) {
-            this.statusMessage = { tone: 'error', text: this.errorMessage(error) };
+    private invalidateCustomRuntime(): void {
+        this.customProbeRequest++;
+        this.customProbeTask = undefined;
+        this.customProbe = { state: 'unchecked' };
+        this.customBuild = undefined;
+    }
+
+    private refreshCustomRuntime(): void {
+        const current = this.customProject;
+        if (!current || this.isDisposed) {
+            return;
+        }
+        this.invalidateCustomRuntime();
+        if (current.kind === 'custom') {
+            void this.checkCustomTools();
+        }
+        if (this.activeTab === 'results') {
+            void this.loadSavedFields(true);
+        } else {
+            this.resetSavedFields();
         }
         this.refresh();
+    }
+
+    private async probeRuntime(
+        operation: 'customEnvironment' | 'fieldEnvironment',
+        projectFile = this.projectFile()
+    ): Promise<OpenFOAMCaseOperationResult> {
+        try {
+            const draft = this.customProject;
+            const mesh = operation === 'customEnvironment' && draft?.kind === 'custom' ? draft.mesh : undefined;
+            return await this.frontendService.customCase({
+                operation,
+                projectFile,
+                ...(mesh?.kind === 'gmsh' && draft?.kind === 'custom'
+                    ? {
+                          gmshSource: mesh.file,
+                          gmshUnits: mesh.units,
+                          regionalGmsh: draft.solver === 'chtMultiRegionFoam',
+                          mappedTetrahedra: draft.heating?.target === 'tetrahedral'
+                      }
+                    : {})
+            });
+        } catch (error) {
+            return {
+                success: false,
+                findings: [{ severity: 'error', code: 'openfoam.runtime-check-failed', message: this.errorMessage(error) }]
+            };
+        }
+    }
+
+    protected checkCustomTools(): Promise<void> {
+        if (this.customProbeTask) {
+            return this.customProbeTask;
+        }
+        const request = ++this.customProbeRequest;
+        this.customProbe = { state: 'checking' };
+        this.refresh();
+        this.customProbeTask = this.probeRuntime('customEnvironment').then((result) => {
+            if (request === this.customProbeRequest && !this.isDisposed) {
+                this.customProbe = { state: 'checked', result };
+                this.customProbeTask = undefined;
+                this.refresh();
+            }
+        });
+        return this.customProbeTask;
+    }
+
+    private continuationReason(run: SavedFfnRun | undefined): string | undefined {
+        if (!hasStoppedCustomCase(run)) {
+            return 'Select a stopped custom attempt with local fields.';
+        }
+        if (this.runBusy || this.customBusy) {
+            return 'Wait for the current operation.';
+        }
+        return customReadinessReason(
+            customReadiness({ action: 'continuation', probe: this.customProbe, solver: run.solver, processes: run.processes })
+        );
     }
 
     protected editCustomCase(changes: Partial<OpenFOAMCustomCase>): void {
         const state = this.customProject;
         if (state?.kind === 'custom') {
             this.customBuild = undefined;
-            this.stateManager.setState({ ...state, ...changes });
+            const draft = { ...state, ...changes };
+            if (boundaryGeometryKey(state) !== boundaryGeometryKey(draft)) {
+                this.clearBoundaryPreview();
+            }
+            this.stateManager.setState(draft);
+            const meshContext = (input: OpenFOAMCustomCase): string =>
+                input.mesh?.kind === 'gmsh' ? JSON.stringify([input.mesh.file, input.mesh.units, input.heating?.target, input.solver]) : '';
+            if (meshContext(state) !== meshContext(draft)) {
+                this.refreshCustomRuntime();
+            }
         }
     }
 
@@ -2301,17 +2557,38 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             filters: { 'Gmsh mesh': ['msh'] }
         });
         if (file) {
-            this.editCustomCase({ mesh: { kind: 'gmsh', file: file.path.toString() }, patches: [] });
+            const mesh = this.customProject?.kind === 'custom' ? this.customProject.mesh : undefined;
+            if (mesh?.kind === 'gmsh' && mesh.file !== file.path.toString()) {
+                this.editCustomCase({
+                    mesh: { kind: 'gmsh', file: file.path.toString(), units: mesh.units, revision: mesh.revision, needsReview: true },
+                    heating: undefined
+                });
+            }
         }
     }
 
     protected async customBuildAction(operation: 'buildCustomCase' | 'inspectGmsh'): Promise<void> {
-        if (this.customBusy) {
+        if (this.customBusy || this.runBusy) {
             return;
         }
         const projectFile = this.stateManager.dirty || !this.projectFile() ? await this.saveProject() : this.projectFile();
         if (!projectFile) {
             return;
+        }
+        if (operation === 'buildCustomCase') {
+            if (this.customProbe.state !== 'checked') {
+                await this.checkCustomTools();
+            }
+            const draft = this.customProject;
+            if (
+                this.projectFile() !== projectFile ||
+                this.customBusy ||
+                this.runBusy ||
+                draft?.kind !== 'custom' ||
+                customReadiness({ action: 'build', probe: this.customProbe, draft }).state !== 'ready'
+            ) {
+                return;
+            }
         }
         const initial = this.stateManager.state;
         this.customBusy = true;
@@ -2321,24 +2598,122 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             if (initial !== this.stateManager.state) {
                 return;
             }
-            if (operation === 'inspectGmsh' && result.success && result.patches) {
-                const existing = this.customProject?.kind === 'custom' ? (this.customProject.patches ?? []) : [];
-                this.editCustomCase({
-                    patches: result.patches.map((patch) => ({
-                        name: patch.name,
-                        role:
-                            existing.find((entry) => entry.name === patch.name)?.role ??
-                            (/inlet/i.test(patch.name) ? 'inlet' : /outlet/i.test(patch.name) ? 'outlet' : 'wall')
-                    }))
-                });
+            const draft = this.customProject;
+            if (operation === 'inspectGmsh' && draft?.kind === 'custom' && draft.mesh?.kind === 'gmsh' && result.success) {
+                this.clearBoundaryPreview();
+                const mesh = draft.mesh;
+                if (result.patches) {
+                    this.editCustomCase({
+                        mesh: { ...mesh, regionalGroups: result.regionalGroups, revision: result.meshRevision, needsReview: false },
+                        patches: reconcileGmshBoundaries(
+                            draft.patches ?? [],
+                            result.boundaries?.filter(
+                                ({ region, locked }) => !locked && region === (draft.solver === 'chtMultiRegionFoam' ? 'fluid' : 'default')
+                            ) ?? result.patches,
+                            mesh.revision !== undefined && mesh.revision !== result.meshRevision
+                        )
+                    });
+                    this.boundaryPreview = result;
+                } else if (result.regionalGroups) {
+                    const { fluid, solid, interface: surface } = mesh.regional ?? {};
+                    const { volumes, surfaces } = result.regionalGroups;
+                    this.editCustomCase({
+                        mesh: {
+                            ...mesh,
+                            regionalGroups: result.regionalGroups,
+                            needsReview: true,
+                            regional: {
+                                fluid: fluid && volumes.includes(fluid) ? fluid : undefined,
+                                solid: solid && solid !== fluid && volumes.includes(solid) ? solid : undefined,
+                                interface: surface && surfaces.includes(surface) ? surface : undefined
+                            }
+                        }
+                    });
+                }
             } else if (operation === 'buildCustomCase') {
                 this.customBuild = result;
+                if (result.success && !this.boundaryPreview?.boundaryArtifact) {
+                    this.boundaryPreview = result;
+                }
             }
             this.statusMessage = result.success ? undefined : { tone: 'error', text: result.findings[0]?.message ?? 'Case setup failed.' };
         } catch (error) {
             this.statusMessage = { tone: 'error', text: this.errorMessage(error) };
         } finally {
             this.customBusy = false;
+            this.refresh();
+        }
+    }
+
+    private clearBoundaryPreview(): void {
+        this.boundaryPreview = undefined;
+        this.boundarySelection = undefined;
+        this.boundaryViewer?.dispose();
+        this.boundaryViewer = undefined;
+    }
+
+    private selectBoundary(key: string, reveal = false): void {
+        const selected = this.boundaryPreview?.boundaries?.find((item) => boundaryKey(item) === key);
+        if (!selected || this.boundarySelection === key) {
+            return;
+        }
+        this.boundarySelection = key;
+        if (this.boundaryViewer && !this.boundaryViewer.isDisposed) {
+            this.boundaryViewer.selectGroup(selected.tag);
+        }
+        this.refresh();
+        if (reveal) {
+            const rows = this.node.querySelectorAll<HTMLElement>('[data-boundary-key]');
+            Array.from(rows)
+                .find((row) => row.dataset.boundaryKey === key)
+                ?.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    private async openBoundaryViewer(): Promise<void> {
+        const preview = this.boundaryPreview;
+        const projectFile = this.projectFile();
+        if (!projectFile || !preview?.boundaryArtifact || !preview.boundaries?.length) {
+            return;
+        }
+        try {
+            const widget = await this.widgetManager.getOrCreateWidget<NativeSurfaceSelectionWidget>(NativeSurfaceSelectionWidget.ID, {
+                id: `${NativeSurfaceSelectionWidget.ID}:${projectFile}`
+            });
+            if (this.boundaryPreview !== preview || this.isDisposed) {
+                return;
+            }
+            this.boundaryViewer = widget;
+            const boundaries = preview.boundaries;
+            if (!widget.isAttached) {
+                await this.shell.addWidget(widget, { area: 'main', mode: 'split-right', ref: this });
+            }
+            if (this.boundaryPreview !== preview || this.isDisposed) {
+                return;
+            }
+            await this.shell.activateWidget(widget.id);
+            if (this.boundaryPreview !== preview || widget.isDisposed) {
+                return;
+            }
+            await widget.setSource(
+                {
+                    uri: FileUri.create(preview.boundaryArtifact),
+                    label: 'OpenFOAM boundary preview',
+                    tagArray: 'boundaryId',
+                    groups: boundaries.map((item) => ({ tag: item.tag, label: boundaryLabel(item) })),
+                    onSelect: (tag) => {
+                        if (this.boundaryPreview === preview && !this.isDisposed) {
+                            const picked = boundaries.find((item) => item.tag === tag);
+                            if (picked) {
+                                this.selectBoundary(boundaryKey(picked), true);
+                            }
+                        }
+                    }
+                },
+                boundaries.find((item) => boundaryKey(item) === this.boundarySelection)?.tag
+            );
+        } catch (error) {
+            this.statusMessage = { tone: 'error', text: this.errorMessage(error) };
             this.refresh();
         }
     }
@@ -2377,8 +2752,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 state={state}
                 apply={(changes) => this.editCustomCase(changes)}
                 busy={this.customBusy || this.runBusy}
-                tools={this.customTools}
+                readiness={customReadiness({ action: 'build', probe: this.customProbe, draft: state })}
+                checking={this.customProbe.state === 'checking'}
                 build={this.customBuild}
+                boundaryPreview={this.boundaryPreview}
+                selectedBoundary={this.boundarySelection}
+                selectBoundary={(key) => this.selectBoundary(key, true)}
+                openBoundaryPreview={() => void this.openBoundaryViewer()}
                 projectFile={this.projectFile()}
                 browse={() => void this.browseCustomMesh()}
                 inspect={() => void this.customBuildAction('inspectGmsh')}
@@ -2406,12 +2786,21 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     protected renderCustomRun(reason?: string): React.ReactNode {
         const projectFile = this.projectFile();
+        const draft = this.customProject?.kind === 'custom' ? this.customProject : undefined;
+        const local = customReadiness({ action: 'local', probe: this.customProbe, draft });
+        const remote = customReadiness({ action: 'remote', probe: this.customProbe, draft });
         return (
             <div className="openfoam-tab-stack">
                 <NukeSection title="Run custom case" icon="play" className="openfoam-section">
-                    {reason && <p className="openfoam-hint">{reason}</p>}
+                    <OpenFOAMReadiness action="local" readiness={local} />
+                    {reason && local.state === 'ready' && <p className="openfoam-hint">{reason}</p>}
                     <div className="openfoam-form-footer">
-                        <button type="button" className="theia-button secondary" onClick={() => void this.checkCustomTools()}>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={this.customProbe.state === 'checking'}
+                            onClick={() => void this.checkCustomTools()}
+                        >
                             Check custom tools
                         </button>
                         {this.streamActive ? (
@@ -2435,11 +2824,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         )}
                     </div>
                 </NukeSection>
-                {projectFile && this.customProject?.kind === 'custom' ? (
+                {projectFile && draft ? (
                     <OpenFOAMRemoteJobs
                         key={projectFile}
                         projectFile={projectFile}
-                        canSubmit={!this.customBusy && customProjectFindings(this.customProject, true).length === 0}
+                        readiness={remote}
+                        busy={this.customBusy || this.runBusy}
+                        solver={draft.solver}
+                        processes={draft.processes ?? 1}
+                        runtimeRevision={this.customProbeRequest}
                         service={this.frontendService}
                         stateManager={this.stateManager}
                         runs={this.savedRuns}
@@ -2491,6 +2884,18 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     </NukeSection>
                 ) : (
                     this.renderSavedRuns(saved, this.runBusy)
+                )}
+                {saved?.remote && !saved.caseDirectory && (
+                    <NukeSection title="View results" icon="layers" className="openfoam-section">
+                        <p className="openfoam-hint">
+                            {saved.status === 'running'
+                                ? `Follow the running attempt on ${saved.remote.host} in Run.`
+                                : `Download a written time from ${saved.remote.host} in Run to view its fields.`}
+                        </p>
+                        <button type="button" className="theia-button secondary" onClick={() => this.showTab('run')}>
+                            Open Run tab
+                        </button>
+                    </NukeSection>
                 )}
                 {this.renderSavedRunFields(saved)}
                 {saved?.solver === 'chtMultiRegionFoam' && saved.status === 'succeeded' && projectFile && (
@@ -2691,10 +3096,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             if (this.runBusy || this.customBusy || this.sweepBusy || variant.attempts.at(-1)?.status === 'running') {
                 return 'Wait for the current solver operation.';
             }
-            if (!this.customTools?.buoyantPimpleFoam || !this.customTools.blockMesh || !this.customTools.checkMesh) {
-                return 'Check the heated case tools in Case.';
+            const draft = this.customProject;
+            if (draft?.kind !== 'custom') {
+                return 'Open the authored heated case.';
             }
-            return undefined;
+            return customReadinessReason(
+                customReadiness({
+                    action: 'local',
+                    probe: this.customProbe,
+                    mesh: { kind: 'block' },
+                    solver: 'buoyantPimpleFoam',
+                    processes: sweep.processes
+                })
+            );
         }
         return runSweepGate({
             hasPlan: true,
@@ -2925,9 +3339,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
         this.setEnvironmentExpanded(true);
         this.showTab('case');
-        if (this.customProject) {
+        if (this.customProject?.kind === 'custom') {
             void this.checkCustomTools();
-        } else if (focusMissing) {
+        } else if (focusMissing && !this.customProject) {
             this.focusFirstUnreadyEnvironmentRow();
         } else {
             this.refresh();
@@ -3196,15 +3610,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             onClick={() => this.openEnvironmentSetup(true)}
                         >
                             <span className={`openfoam-stat-value openfoam-tone-${tone}`}>
-                                {this.customProject
-                                    ? this.customProject.kind === 'custom' &&
-                                      this.customProject.solver &&
-                                      this.customTools?.[this.customProject.solver]
-                                        ? `${this.customProject.solver} ready`
-                                        : 'Check tools'
-                                    : environmentLabel(this.activeEnvironment)}
+                                {this.customProject ? 'Project runtime' : environmentLabel(this.activeEnvironment)}
                             </span>
-                            <span className="openfoam-stat-label">Environment</span>
+                            <span className="openfoam-stat-label">{this.customProject ? 'Settings' : 'Environment'}</span>
                         </button>
                     </Tooltip>
                 </div>
@@ -4534,7 +4942,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 this.refresh();
                             }}
                             ariaLabel="Saved run"
-                            disabled={running || this.summarizeBusy || this.fieldExportBusy}
+                            disabled={running || this.summarizeBusy || this.fieldExportBusy || this.fieldComparisonBusy}
                             options={[
                                 { value: '', label: 'Current case' },
                                 ...this.savedRuns.map((run) => ({
@@ -4629,7 +5037,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const selection = this.fieldSelection;
         const region = inventory?.regions.find((entry) => entry.id === selection?.region);
         const time = region?.times.find((entry) => entry.id === selection?.timeId);
-        const busy = this.fieldExportBusy;
+        const busy = this.fieldExportBusy || this.fieldComparisonBusy;
+        const reader = this.customProject ? customReadiness({ action: 'fields', probe: this.fieldProbe, inventory }) : undefined;
+        const fieldsBlocked = reader !== undefined && reader.state !== 'ready';
         const canSend =
             region?.id === 'default' &&
             Number(time?.id) > 0 &&
@@ -4640,8 +5050,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             (run.solver === 'chtMultiRegionFoam' ? region?.id === 'fluid' : region?.id === 'default') &&
             !!time &&
             ['U', 'p'].every((name) => time.fields.some((field) => field.name === name));
+        const restartReason = canContinue ? this.continuationReason(run) : undefined;
         return (
             <NukeSection title="Saved run fields" icon="layers" className="openfoam-section">
+                {reader && <OpenFOAMReadiness action="fields" readiness={reader} />}
                 {run.restart && (
                     <p className="openfoam-hint">
                         Continued from {run.restart.timeId} s in attempt {run.restart.runId}.
@@ -4705,6 +5117,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         >
                             Refresh fields
                         </button>
+                        {fieldsBlocked && (
+                            <button type="button" className="theia-button secondary" onClick={() => void this.editProjectRuntime()}>
+                                Project runtime
+                            </button>
+                        )}
                         {canSend && selection && run.status === 'succeeded' && (
                             <button
                                 type="button"
@@ -4719,7 +5136,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             <button
                                 type="button"
                                 className="theia-button secondary"
-                                disabled={busy || this.runBusy}
+                                disabled={busy || !!restartReason}
                                 onClick={() => void this.continueCustomRun(run.id, time.id)}
                             >
                                 Continue from this time
@@ -4729,25 +5146,37 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             <button
                                 type="button"
                                 className="theia-button primary"
-                                disabled={busy}
+                                disabled={busy || fieldsBlocked}
                                 onClick={() => void this.openSavedRunViewer(run)}
                             >
                                 Open run in Visualizer
+                            </button>
+                        )}
+                        {region && time && run.templateId !== 'external' && this.comparisonCandidates(run).length > 0 && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={busy || fieldsBlocked}
+                                aria-busy={this.fieldComparisonBusy}
+                                onClick={() => void this.compareSavedRun(run)}
+                            >
+                                Compare in Visualizer
                             </button>
                         )}
                         {region && time && (
                             <button
                                 type="button"
                                 className={`theia-button ${run.templateId === 'external' ? 'primary' : 'secondary'}`}
-                                disabled={busy}
+                                disabled={busy || fieldsBlocked}
                                 aria-busy={busy}
                                 onClick={() => void this.openSavedField(run)}
                             >
-                                {busy ? 'Preparing field…' : 'Open in viewer'}
+                                {this.fieldExportBusy ? 'Preparing field…' : 'Open in viewer'}
                             </button>
                         )}
                     </div>
                 )}
+                {restartReason && <p className="openfoam-hint">{restartReason}</p>}
                 {this.renderFindings(inventory?.findings ?? [], 'Field inventory findings')}
                 {this.renderFindings(this.fieldExportFindings, 'Field export findings')}
             </NukeSection>

@@ -894,7 +894,17 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     await dashboard.getByRole('button', { name: 'Use heated channel defaults' }).click();
     await expect(dashboard.getByRole('combobox', { name: 'Custom solver' })).toContainText('buoyantPimpleFoam');
     await expect(dashboard.getByText('Build and check mesh', { exact: true })).toBeVisible();
+    await expect(dashboard.locator('.openfoam-action-readiness')).toContainText('Build mesh · Ready');
     await expect(dashboard.getByText(/blockMesh (available|missing)/)).toBeVisible({ timeout: 60_000 });
+    // Keep the runtime labels while shortening machine-specific path prefixes.
+    await dashboard.locator('.openfoam-action-readiness code').evaluateAll((paths) => {
+        for (const element of paths) {
+            const text = element.textContent ?? '';
+            if (text.startsWith('/')) {
+                element.textContent = '…/' + text.split('/').slice(-3).join('/');
+            }
+        }
+    });
     await page.mouse.click(10, 10);
     await capture(page, 'openfoam-custom-draft', dashboard, { endAt: dashboard.locator('.openfoam-section').last() });
     expect(severeErrors(errors)).toEqual([]);

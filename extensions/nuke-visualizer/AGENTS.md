@@ -97,6 +97,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
   both. Share `TimeStepControls` with `NativeFieldSeriesWidget`, which loads region and quantity frames on demand
   through a provider and retains native display state. See `docs/dev/output-viewers.md`.
+- Native tagged surfaces use `NativeSurfaceSelectionWidget` with a caller-supplied cell-tag array and catalog.
+  Face picks and keyboard selection report a tag to the caller. See `docs/dev/output-viewers.md`.
 - XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):
   `XdmfError`, reader probes, hash caching; multi-grid XDMF falls back to manual XML + `h5py`; VTKHDF Lagrange ids
   normalize and subdomains merge; species names stay verbatim; the contribution colour-bys the first array and opens
@@ -127,6 +129,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `visualizer-comparison-contribution.ts`) groups already-open or browsed native/DAGMC viewers into split panes;
   four panes use a 2x2 grid, camera links apply direction only across files, and the shared range is the union of
   active-array data ranges. Never preload data or copy source camera distance.
+- Field-series panes require matching physical quantity and vector component before sharing a range. They retain individual
+  written times and compare cell-order identities when supplied by the source. See `docs/dev/output-viewers.md`.
 - Generic probe (`viewer-core/probe-model.ts`, `widgets/probe-dialog.tsx`, `base.probe`) maps raycast hits by
   triangle/segment/voxel indices; keep point sampling client-side and line profiles file-backed, and never
   map derived overlay geometry (edges, caps, glyphs, selection) onto dataset tuples. Point samples render as

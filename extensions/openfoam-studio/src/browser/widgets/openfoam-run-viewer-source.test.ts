@@ -28,6 +28,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FfnRunField, FfnRunFieldRegion } from '../../common/openfoam-studio-protocol';
 import { createRunViewerSource } from './openfoam-run-viewer-source';
+import { alignSeriesComparison, findSeriesTime } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
 
 const temperature: FfnRunField = {
     name: 'T',
@@ -39,6 +40,39 @@ const temperature: FfnRunField = {
 };
 
 describe('OpenFOAM run viewer source', () => {
+    it('aligns the latest common physical write while preserving both written time ids', () => {
+        const make = (unit: string, writes: [string, number][]) =>
+            createRunViewerSource(
+                '/workspace/project.nuke-openfoam',
+                unit,
+                unit,
+                unit,
+                [{ id: 'default', label: 'Mesh', times: writes.map(([id, value]) => ({ id, value, fields: [temperature] })) }],
+                vi.fn()
+            );
+        const left = make('h', [
+            ['1e-1', 0.1],
+            ['0.2', 0.2],
+            ['0.5', 0.5]
+        ]);
+        const right = make('s', [
+            ['360', 360],
+            ['7.20e2', 720],
+            ['1000', 1000]
+        ]);
+        expect(alignSeriesComparison(left, right)).toMatchObject([{ timeId: '0.2' }, { timeId: '7.20e2' }]);
+        expect(alignSeriesComparison(left, make('s', [['720.01', 720.01]]))).toBeUndefined();
+        expect(
+            findSeriesTime(
+                make('s', [
+                    ['720', 720],
+                    ['720.0', 720]
+                ]),
+                720
+            )
+        ).toBeUndefined();
+    });
+
     it('preserves exact folders, keeps unequal regional writes, and rejects incompatible references', async () => {
         const regions: FfnRunFieldRegion[] = [
             {

@@ -38,6 +38,7 @@ import time
 from uuid import uuid4
 
 import pytest
+from ffn_service import dispatch
 from openfoam_remote import _unpack, cancel, fetch, status, submit
 from test_openfoam_custom import channel_state
 
@@ -136,6 +137,72 @@ def wait_for(snapshot, profile, expected, *, written=False):
             return job
         time.sleep(0.05)
     pytest.fail(f"Remote attempt did not reach {expected}: {job}")
+
+
+def test_explicit_remote_check_does_not_stage_or_submit(remote, monkeypatch):
+    snapshot, directory = remote
+    monkeypatch.setenv("WM_PROJECT_VERSION", "v2606")
+    request = {
+        "operation": "remoteJob",
+        "action": "check",
+        "solver": "icoFoam",
+        "processes": 1,
+        "remoteProfile": {"host": "fixture-host", "mode": "slurm"},
+    }
+    before = snapshot.read_bytes()
+    result = dispatch(request)
+    assert result["success"], result
+    assert result["connection"]["openfoamVersion"] == "v2606"
+    assert {"icoFoam", "sbatch", "squeue", "sacct", "scancel"} <= set(result["connection"]["tools"])
+    assert not directory.parent.exists()
+    assert snapshot.read_bytes() == before
+    request["remoteProfile"]["bashrc"] = "/nonexistent/openfoam-test-script"
+    result = dispatch(request)
+    assert not result["success"]
+    assert result["findings"][0]["code"] == "openfoam.remote-setup"
+    assert not directory.parent.exists()
+
+
+def test_parallel_remote_check_names_missing_tools_and_hides_ssh_output(remote, monkeypatch):
+    _, directory = remote
+    import openfoam_remote
+
+    connect = openfoam_remote._connect
+
+    def missing(host, command, **kwargs):
+        result = connect(host, command, **kwargs)
+        result.stdout = result.stdout.replace(b"available srun\n", b"")
+        return result
+
+    monkeypatch.setattr(openfoam_remote, "_connect", missing)
+    profile = {"host": "fixture-host", "mode": "slurm"}
+    result = openfoam_remote.probe_connection(profile, "icoFoam", 2)
+    assert not result["success"]
+    assert "srun" in result["findings"][0]["message"]
+    assert not directory.parent.exists()
+
+    def no_accounting(host, command, **kwargs):
+        result = connect(host, command, **kwargs)
+        result.stdout = result.stdout.replace(b"available sacct\n", b"")
+        return result
+
+    monkeypatch.setattr(openfoam_remote, "_connect", no_accounting)
+    result = openfoam_remote.probe_connection(profile, "icoFoam", 1)
+    assert result["success"]
+    assert any(
+        finding["code"] == "openfoam.remote-optional-tools" and finding["severity"] == "warning"
+        for finding in result["findings"]
+    )
+
+    def denied(host, command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 255, b"", b"Permission denied with private config output"
+        )
+
+    monkeypatch.setattr(openfoam_remote, "_connect", denied)
+    result = openfoam_remote.probe_connection(profile, "icoFoam", 1)
+    assert result["findings"][0]["code"] == "openfoam.remote-auth"
+    assert "private config output" not in str(result)
 
 
 def test_ssh_launch_reconnect_and_download_exact_write(remote):

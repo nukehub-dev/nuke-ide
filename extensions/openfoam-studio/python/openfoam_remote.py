@@ -283,6 +283,30 @@ esac
 """
 
 
+_PROBE = r"""
+set -eu
+setup=$1
+shift
+tools=("$@")
+if [ -n "$setup" ]; then
+    set --
+    set +u
+    if ! source "$setup" >/dev/null 2>&1; then exit 21; fi
+    set -eu
+fi
+printf 'nuke-openfoam-runtime\n'
+printf 'version %s\n' "${WM_PROJECT_VERSION:-}"
+for tool in "${tools[@]}"; do
+    if [ "$tool" = /proc/self/stat ]; then
+        test -r "$tool" && printf 'available %s\n' "$tool"
+    elif command -v "$tool" >/dev/null; then
+        printf 'available %s\n' "$tool"
+    fi
+done
+exit 0
+"""
+
+
 def validate_profile(profile):
     if not isinstance(profile, dict):
         raise ValueError("Configure an SSH or Slurm runtime for the saved project.")
@@ -305,31 +329,35 @@ def validate_profile(profile):
     return host, mode, setup, minutes, partition
 
 
+def _connect(host, command, *, source=None, sink=subprocess.PIPE, timeout=120):
+    return subprocess.run(
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "--",
+            host,
+            command,
+        ],
+        stdin=source if source is not None else subprocess.DEVNULL,
+        stdout=sink,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        check=False,
+    )
+
+
 def _ssh(profile, attempt, action, *args, source=None, sink=subprocess.PIPE):
     host, _, _, _, _ = validate_profile(profile)
     if not isinstance(attempt, str) or not _RUN_ID.fullmatch(attempt):
         raise ValueError("Expected a saved remote attempt identifier.")
     command = shlex.join(("bash", "-c", _REMOTE, "nuke-openfoam", action, attempt, *args))
     try:
-        result = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "--",
-                host,
-                command,
-            ],
-            stdin=source if source is not None else subprocess.DEVNULL,
-            stdout=sink,
-            stderr=subprocess.PIPE,
-            timeout=120,
-            check=False,
-        )
+        result = _connect(host, command, source=source, sink=sink)
     except subprocess.TimeoutExpired as error:
         raise ValueError(
             "The remote request timed out. Refresh this attempt before submitting again."
@@ -340,6 +368,139 @@ def _ssh(profile, attempt, action, *args, source=None, sink=subprocess.PIPE):
             detail or f"The remote {action} request failed (exit {result.returncode})."
         )
     return result.stdout
+
+
+def _probe_finding(code, message, suggestion, *, severity="error"):
+    return {
+        "code": f"openfoam.{code}",
+        "severity": severity,
+        "message": message,
+        "suggestion": suggestion,
+    }
+
+
+def _probe_failed(result, host):
+    detail = result.stderr.decode(errors="replace").lower()
+    if result.returncode == 21:
+        return _probe_finding(
+            "remote-setup",
+            "The remote OpenFOAM setup script could not be sourced.",
+            "Check its path and readability on the selected host.",
+        )
+    if "host key" in detail or "host identification has changed" in detail:
+        return _probe_finding(
+            "remote-host-key",
+            f"The SSH host key for {host} could not be verified.",
+            "Verify the host key in your OpenSSH client.",
+        )
+    if "permission denied" in detail:
+        return _probe_finding(
+            "remote-auth",
+            f"SSH could not authenticate to {host}.",
+            "Check the SSH alias and key-based login on the IDE backend.",
+        )
+    return _probe_finding(
+        "remote-unreachable",
+        f"The connection check could not reach a usable shell on {host}.",
+        "Check the SSH alias, network access, and Bash on the remote host.",
+    )
+
+
+def probe_connection(profile, solver, ranks):
+    """Read a remote runtime's available commands without staging or starting a case."""
+    host, mode, setup, _, _ = validate_profile(profile)
+    if (
+        not isinstance(solver, str)
+        or solver not in _SOLVERS
+        or type(ranks) is not int
+        or not 1 <= ranks <= 64
+    ):
+        raise ValueError("Choose a supported solver and a process count from 1 to 64.")
+    tools = [solver, "tar", "awk"]
+    if mode == "slurm":
+        tools.extend(("sbatch", "squeue", "sacct", "scancel"))
+    else:
+        tools.extend(("nohup", "setsid", "/proc/self/stat"))
+    if ranks > 1:
+        tools.extend(("decomposePar", "reconstructPar", "srun" if mode == "slurm" else "mpirun"))
+    optional = {"sacct", "scancel"}
+    command = shlex.join(("bash", "-c", _PROBE, "nuke-openfoam-probe", setup, *tools))
+    try:
+        result = _connect(host, command, timeout=20)
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "findings": [
+                _probe_finding(
+                    "remote-timeout",
+                    f"The connection check to {host} timed out.",
+                    "Check network access and the remote setup script.",
+                )
+            ],
+        }
+    except FileNotFoundError:
+        return {
+            "success": False,
+            "findings": [
+                _probe_finding(
+                    "remote-ssh-missing",
+                    "The IDE backend could not start the OpenSSH client.",
+                    "Make ssh available on the backend PATH.",
+                )
+            ],
+        }
+    if result.returncode:
+        return {"success": False, "findings": [_probe_failed(result, host)]}
+    _, marker, output = result.stdout.decode(errors="replace").partition("nuke-openfoam-runtime\n")
+    if not marker:
+        return {
+            "success": False,
+            "findings": [
+                _probe_finding(
+                    "remote-probe-output",
+                    "The remote host returned no runtime report.",
+                    "Check the remote setup script and Bash login configuration.",
+                )
+            ],
+        }
+    rows = output.splitlines()
+    version = next((row[8:].strip() for row in rows if row.startswith("version ")), None)
+    version = version if version and re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", version) else None
+    available = [tool for tool in tools if f"available {tool}" in rows]
+    missing = [tool for tool in tools if tool not in available and tool not in optional]
+    missing_optional = [tool for tool in tools if tool in optional and tool not in available]
+    findings = []
+    if missing:
+        findings.append(
+            _probe_finding(
+                "remote-tools",
+                "Missing on the remote host: " + ", ".join(missing),
+                "Check the setup script, solver installation, and launcher commands.",
+            )
+        )
+    if missing_optional:
+        findings.append(
+            _probe_finding(
+                "remote-optional-tools",
+                "Optional Slurm commands are unavailable: " + ", ".join(missing_optional),
+                "These commands provide accounting fallback and cancellation from Studio.",
+                severity="warning",
+            )
+        )
+    if not version:
+        findings.append(
+            _probe_finding(
+                "remote-version",
+                "The remote shell did not report an OpenFOAM version.",
+                "Check WM_PROJECT_VERSION on the selected host.",
+                severity="warning",
+            )
+        )
+    return {
+        "success": not missing,
+        "connection": {"openfoamVersion": version, "tools": available},
+        "findings": findings,
+    }
 
 
 def submit(snapshot, profile):

@@ -706,10 +706,11 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await section(page, 'Mesh and patches').getByLabel('Patch name 1', { exact: true }).fill('feed');
             await section(page, 'Mesh and patches').getByLabel('Patch name 2', { exact: true }).fill('drain');
             const mesh = section(page, 'Build and check mesh');
-            await expect(mesh).toContainText('icoFoam available', { timeout: 60_000 });
+            await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
             await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
             await expect(mesh).toContainText('Mesh checked', { timeout: 60_000 });
             const run = await openTab(page, 'Run');
+            await expect(section(page, 'Run custom case')).toContainText('icoFoam available');
             await run.getByRole('button', { name: 'Run case', exact: true }).click();
             await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
             await openTab(page, 'Results');
@@ -794,7 +795,8 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
             await page.getByPlaceholder('Absolute path to etc/bashrc, or blank for workspace default').fill(bashrc);
             await page.getByRole('button', { name: 'OK', exact: true }).click();
         }
-        await expect(mesh).toContainText('buoyantPimpleFoam available', { timeout: 60_000 });
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await expect(mesh).not.toContainText('buoyantPimpleFoam available');
         const statepoint = process.env.NUKE_E2E_OPENFOAM_HEATING_STATEPOINT;
         if (statepoint) {
             const heating = section(page, 'OpenMC heating');
@@ -808,6 +810,7 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
             await expect.poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).state.heating?.tallyId).toBe(15);
         }
         const runTab = await openTab(page, 'Run');
+        await expect(section(page, 'Run custom case')).toContainText('buoyantPimpleFoam available');
         await runTab.getByRole('button', { name: 'Run case', exact: true }).click();
         await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
         await openTab(page, 'Results');
@@ -856,6 +859,98 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
     }
 });
 
+test('picks named Gmsh boundaries and reviews a changed mesh', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_CUSTOM !== '1', 'requires real Gmsh conversion and PyVista');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'named-boundary-'));
+    const name = path.basename(root);
+    const file = path.join(root, name + '.nuke-openfoam');
+    const meshFile = path.join(root, 'channel.msh');
+    fs.copyFileSync(path.resolve('tests/ui/fixtures/openfoam-boundary-channel.msh'), meshFile);
+    const choose = async (control: ReturnType<Page['locator']>, label: string) => {
+        await control.click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText(label, { exact: true }) })
+            .click({ timeout: 15_000 });
+    };
+    try {
+        await page.setViewportSize({ width: 1500, height: 1000 });
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+        await picker.getByLabel('Project name', { exact: true }).fill(name);
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        const setup = section(page, 'Custom case setup');
+        await setup.getByRole('button', { name: 'Use channel defaults' }).click();
+        const patches = section(page, 'Mesh and patches');
+        await choose(patches.getByRole('combobox', { name: 'Mesh source' }), 'Gmsh / CAD mesh');
+        await patches.getByRole('textbox', { name: 'Gmsh file', exact: true }).fill(meshFile);
+        const read = patches.getByRole('button', { name: 'Read patches' });
+        await saveOpenFOAMFixture(page, file, () => read.click());
+        await expect(patches.getByRole('combobox', { name: 'Patch role feed' })).toContainText('Unassigned');
+        const build = section(page, 'Build and check mesh').getByRole('button', { name: 'Build case' });
+        await expect(build).toBeDisabled();
+        await patches.getByRole('button', { name: 'Open boundary preview' }).click();
+        const viewer = page.locator('.nuke-native-surface-selection');
+        const viewPatch = viewer.getByRole('combobox', { name: 'Pick boundary' });
+        await expect(viewPatch).toBeEnabled({ timeout: 60_000 });
+        await viewer.getByRole('button', { name: 'R', exact: true }).click();
+        await viewer.locator('canvas').click();
+        await expect(viewPatch).toContainText('drain');
+        await expect(patches.locator('[data-boundary-key="default/drain"]')).toHaveClass(/is-selected/);
+        await choose(patches.getByRole('combobox', { name: 'Patch role drain' }), 'Outlet');
+        const studioPatch = patches.getByRole('combobox', { name: 'Boundary patch' });
+        await studioPatch.press('Enter');
+        await studioPatch.press('ArrowDown');
+        await studioPatch.press('Enter');
+        await expect(studioPatch).toContainText('feed');
+        await expect(viewPatch).toContainText('feed');
+        await choose(patches.getByRole('combobox', { name: 'Patch role feed' }), 'Inlet');
+        await choose(patches.getByRole('combobox', { name: 'Patch role sides' }), 'Wall');
+        await setup.getByRole('button', { name: 'Save draft' }).click();
+        await expect
+            .poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).state.patches.map((entry: { role: string }) => entry.role))
+            .toEqual(['outlet', 'inlet', 'wall']);
+        await build.click();
+        await expect(section(page, 'Build and check mesh')).toContainText('Mesh checked', { timeout: 60_000 });
+        await page.reload();
+        await waitForWorkbench(page);
+        await page.keyboard.press('Control+P');
+        const quickOpen = page.locator('.quick-input-widget input');
+        await quickOpen.fill(path.basename(file));
+        await expect(page.locator('.quick-input-widget .monaco-list-row.focused', { hasText: path.basename(file) })).toBeAttached({
+            timeout: 60_000
+        });
+        await quickOpen.press('Enter');
+        await expect(patches.getByRole('combobox', { name: 'Patch role feed' })).toContainText('Inlet');
+        const replacement = fs.readFileSync(meshFile, 'utf8').replace('"feed"', '"feedUpdated"').replace('\n1 0 0 0\n', '\n1 0 0 0.005\n');
+        fs.writeFileSync(meshFile, replacement);
+        await build.click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('Read its patches again before building');
+        await read.click();
+        await expect(patches.locator('[data-boundary-key="default/feed"]')).toContainText('Missing from the current mesh');
+        await expect(patches.getByRole('combobox', { name: 'Patch role feedUpdated' })).toContainText('Unassigned');
+        await expect(patches.getByRole('combobox', { name: 'Patch role drain' })).toContainText('Outlet');
+        const confirmWall = patches.getByRole('button', { name: 'Confirm role for sides' });
+        await expect(confirmWall).toBeVisible();
+        await expect(build).toBeDisabled();
+        await confirmWall.click();
+        await expect(confirmWall).toHaveCount(0);
+        await patches.getByRole('button', { name: 'Remove obsolete patch feed', exact: true }).click();
+        await choose(patches.getByRole('combobox', { name: 'Patch role feedUpdated' }), 'Inlet');
+        await expect(build).toBeEnabled();
+        expect(severeErrors(errors)).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test('authors a fluid–solid case and reads interface heat after a real solve', async ({ page }) => {
     test.skip(process.env.NUKE_E2E_OPENFOAM_CHT !== '1', 'requires chtMultiRegionFoam and splitMeshRegions');
     test.setTimeout(300_000);
@@ -880,22 +975,53 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await expect(section(page, 'Solid cover').getByLabel('Exterior solid temperature (K)')).toHaveValue('330');
         await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
         const mesh = section(page, 'Build and check mesh');
-        await expect(mesh).toContainText('splitMeshRegions available', { timeout: 60_000 });
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await expect(mesh).toContainText('splitMeshRegions available');
+        await expect(mesh).not.toContainText('chtMultiRegionFoam available');
         await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
         await expect(mesh.getByRole('button', { name: 'Open solid mesh check log' })).toBeVisible({ timeout: 60_000 });
+        const patchSetup = section(page, 'Mesh and patches');
+        await patchSetup.getByRole('button', { name: 'Open boundary preview' }).click();
+        const boundaryViewer = page.locator('.nuke-native-surface-selection');
+        const pickedBoundary = boundaryViewer.getByRole('combobox', { name: 'Pick boundary' });
+        await expect(pickedBoundary).toBeEnabled();
+        await pickedBoundary.click();
+        await page
+            .getByRole('option')
+            .filter({ hasText: /^fluid \/ fluid_to_solid/ })
+            .click({ timeout: 15_000 });
+        await expect(patchSetup).toContainText('paired with solid / solid_to_fluid · Read-only');
+        await boundaryViewer.getByRole('checkbox', { name: 'Isolate boundary' }).press('Space');
+        await expect(boundaryViewer.getByRole('checkbox', { name: 'Isolate boundary' })).toBeChecked();
+
         const run = await openTab(page, 'Run');
+        await expect(section(page, 'Run custom case')).toContainText('Run locally · Ready');
+        await expect(section(page, 'Run custom case')).toContainText('chtMultiRegionFoam available');
         const remote = section(page, 'Remote runs');
         await remote.getByRole('combobox', { name: 'Remote launcher' }).click();
         await page.getByRole('option', { name: 'Slurm over SSH' }).click();
         await remote.getByLabel('SSH host', { exact: true }).fill('openfoam-test-cluster');
         await remote.getByLabel('Slurm partition', { exact: true }).fill('compute');
         await remote.getByRole('button', { name: 'Save remote profile' }).click();
-        await expect(remote.getByRole('status')).toContainText('Remote runtime saved');
+        await expect(remote.getByText('Remote runtime saved for this project.', { exact: true })).toBeVisible();
+        await expect(remote).toContainText('Local preparation ready');
+        await expect(remote).toContainText('openfoam-test-cluster · Connection unchecked');
+        if (process.env.NUKE_E2E_OPENFOAM_SSH_FIXTURE === '1') {
+            await remote.getByRole('button', { name: 'Test connection' }).click();
+            await expect(remote).toContainText('openfoam-test-cluster · Connection ready');
+            await expect(remote).toContainText('Remote OpenFOAM v2606');
+            expect(fs.existsSync(path.join(root, name + '.runs'))).toBe(false);
+            await remote.getByLabel('SSH host', { exact: true }).fill('changed-host');
+            await expect(remote).toContainText('changed-host · Connection unchecked');
+            await remote.getByLabel('SSH host', { exact: true }).fill('openfoam-test-cluster');
+            await expect(remote).toContainText('openfoam-test-cluster · Connection unchecked');
+        }
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).state).not.toHaveProperty('remote');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
         await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
         await openTab(page, 'Results');
         const fields = section(page, 'Saved run fields');
+        await expect(fields).toContainText('View results · Ready');
         await fields.getByRole('combobox', { name: 'Field region' }).click();
         await page
             .getByRole('option')
@@ -937,6 +1063,164 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await viewer.getByRole('button', { name: 'Play', exact: true }).click();
         await expect(badge).toHaveText('0.2 s · U (m/s) · fluid');
         await viewer.getByRole('button', { name: 'Pause', exact: true }).click();
+
+        await runCommand(page, 'Open OpenFOAM Studio');
+        await openTab(page, 'Case');
+        await patchSetup.getByLabel('Block cell counts X', { exact: true }).fill('12');
+        await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.25');
+        await openTab(page, 'Run');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await openTab(page, 'Results');
+        await fields.getByRole('button', { name: 'Compare in Visualizer' }).click();
+        const otherAttempt = page.locator('.quick-input-widget input');
+        await expect(otherAttempt).toBeVisible();
+        await otherAttempt.press('Enter');
+
+        const pane = (label: string) =>
+            viewer.filter({ has: page.locator('.nuke-viewer-comparison-badge').getByText(label, { exact: true }) });
+        const left = pane('A');
+        const right = pane('B');
+        const settings = page.locator('.viewer-settings-panel');
+        await expect(left.locator('.nuke-view-badge-text')).toHaveText('0.2 s · T (K) · fluid, solid');
+        await expect(right.locator('.nuke-view-badge-text')).toHaveText('0.2 s · T (K) · fluid, solid');
+        await expect(left).toContainText('The exported meshes or cell order differ.');
+        await expect(settings.getByRole('switch', { name: 'Link comparison cameras' })).toBeChecked();
+        await expect(settings.locator('.viewer-settings-comparison-range-value')).toBeVisible();
+
+        await left.getByRole('button', { name: 'Next step' }).click();
+        await expect(left.locator('.nuke-view-badge-text')).toHaveText('0.25 s · T (K) · fluid, solid');
+        await expect(right).toContainText('The other pane’s time has no matching write in this run.');
+        await left.getByRole('button', { name: 'Match written time' }).click();
+        await expect(left.locator('.nuke-view-badge-text')).toHaveText('0.2 s · T (K) · fluid, solid');
+
+        await left.getByRole('combobox', { name: 'Run field' }).click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText('U (m/s)', { exact: true }) })
+            .click();
+        await expect(left.locator('.nuke-view-badge-text')).toHaveText('0.2 s · U (m/s) · fluid');
+        await expect(settings.locator('.viewer-settings-comparison-range-note')).toContainText('same field and component');
+        await expect(settings.locator('.viewer-settings-comparison-range-value')).toHaveCount(0);
+
+        await right.getByRole('combobox', { name: 'Run field' }).click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText('U (m/s)', { exact: true }) })
+            .click();
+        await expect(right.locator('.nuke-view-badge-text')).toHaveText('0.2 s · U (m/s) · fluid');
+        await expect(settings.locator('.viewer-settings-comparison-range-value')).toBeVisible();
+        await settings.getByRole('combobox', { name: 'Vector component' }).click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText('X', { exact: true }) })
+            .click();
+        await expect(settings.locator('.viewer-settings-comparison-range-value')).toHaveCount(0);
+        expect(severeErrors(errors)).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('hands a named CAD mesh to Studio and continues the solved fluid–solid case', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_CAD !== '1', 'requires a CAD Gmsh export and the conjugate OpenFOAM solver');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'cad-cht-'));
+    const name = path.basename(root);
+    const cad = name + '.nuke-cad';
+    const project = path.join(root, name + '.nuke-openfoam');
+    for (const suffix of ['nuke-cad', 'regions.json']) {
+        fs.copyFileSync(path.resolve('tests/ui/fixtures/cad-conjugate-channel.' + suffix), path.join(root, name + '.' + suffix));
+    }
+    const choose = async (control: ReturnType<Page['locator']>, label: string) => {
+        await control.click();
+        await page
+            .getByRole('option')
+            .filter({ has: page.getByText(label, { exact: true }) })
+            .click({ timeout: 15_000 });
+    };
+    const reopen = async (fileName: string) => {
+        await page.keyboard.press('Control+P');
+        const input = page.locator('.quick-input-widget input');
+        await input.fill(fileName);
+        await expect(page.locator('.quick-input-widget .monaco-list-row.focused', { hasText: fileName })).toBeAttached({ timeout: 60_000 });
+        await input.press('Enter');
+    };
+    try {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await reopen(cad);
+        await expect(page.locator('.cad-viewport').first()).toBeVisible({ timeout: 60_000 });
+        await expect(
+            page
+                .getByText(/^CAD rebuild: 2 solids/)
+                .filter({ visible: true })
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator('.nuke-loading-overlay')).toHaveCount(0, { timeout: 60_000 });
+        await runCommand(page, 'Open OpenFOAM Case Panel');
+        const panel = page.locator('#nuke-cad-foam-panel-widget');
+        const tab = page.locator('.lm-TabBar-tabLabel').filter({ hasText: /^OpenFOAM Case$/ });
+        const send = panel.getByRole('button', { name: 'Send fluid–solid mesh to OpenFOAM Studio' });
+        await expect(async () => {
+            await tab.click();
+            await expect(send).toBeEnabled({ timeout: 1000 });
+        }).toPass({ timeout: 15_000 });
+        await send.click({ timeout: 30_000 });
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        const mesh = section(page, 'Mesh and patches');
+        await expect(mesh.getByRole('combobox', { name: 'Mesh coordinate units' })).toContainText('Millimetres', { timeout: 90_000 });
+        await expect(mesh.getByRole('combobox', { name: 'Mesh coordinate units' })).toBeDisabled();
+        await expect(section(page, 'Solid material').getByLabel('Solid conductivity (W/m·K)')).toHaveValue('80');
+        await saveOpenFOAMFixture(page, project, () => mesh.getByRole('button', { name: 'Read named groups' }).click());
+        await choose(mesh.getByRole('combobox', { name: 'Fluid volume group' }), 'waterVolume');
+        await choose(mesh.getByRole('combobox', { name: 'Solid volume group' }), 'coverVolume');
+        await choose(mesh.getByRole('combobox', { name: 'Interface surface group' }), 'contact');
+        await mesh.getByRole('button', { name: 'Read patches' }).click();
+        await expect(mesh.getByRole('button', { name: 'Open boundary preview' })).toBeEnabled();
+        await mesh.getByRole('combobox', { name: 'Boundary patch' }).click();
+        await page
+            .getByRole('option')
+            .filter({ hasText: /^fluid \/ fluid_to_solid/ })
+            .click();
+        await expect(mesh).toContainText('paired with solid / solid_to_fluid · Read-only');
+        await choose(mesh.getByRole('combobox', { name: 'Patch role feed', exact: true }), 'Inlet');
+        await choose(mesh.getByRole('combobox', { name: 'Patch role exit', exact: true }), 'Outlet');
+        for (const name of ['baseWall', 'farWall', 'nearWall']) {
+            await choose(mesh.getByRole('combobox', { name: 'Patch role ' + name, exact: true }), 'Wall');
+        }
+        await dashboard.getByLabel('Time step (s)', { exact: true }).fill('0.001');
+        await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.1');
+        const run = await openTab(page, 'Run');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 90_000 });
+
+        // Editing the source export leaves the saved attempt and its checkpoint reproducible.
+        const state = JSON.parse(fs.readFileSync(project, 'utf8')).state;
+        expect(state.mesh.regional).toEqual({ fluid: 'waterVolume', solid: 'coverVolume', interface: 'contact' });
+        fs.appendFileSync(state.mesh.file, '\n');
+        await page.reload();
+        await waitForWorkbench(page);
+        await reopen(path.basename(project));
+        await expect(mesh.getByRole('combobox', { name: 'Fluid volume group' })).toContainText('waterVolume');
+        await openTab(page, 'Results');
+        const fields = section(page, 'Saved run fields');
+        await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.1 s');
+        await section(page, 'Fluid–solid interface heat').getByRole('button', { name: 'Read interface heat history' }).click();
+        await expect(section(page, 'Fluid–solid interface heat').getByRole('cell', { name: '0.1', exact: true })).toBeVisible();
+        await fields.getByRole('button', { name: 'Continue from this time' }).click();
+        await page.getByPlaceholder('New end time (s)').fill('0.15');
+        await page.getByRole('button', { name: 'Run continuation' }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 90_000 });
+
+        const runs = path.join(root, name + '.runs');
+        const attempts = fs.readdirSync(runs);
+        const continuation = attempts.find((id) => fs.existsSync(path.join(runs, id, 'case/0.15/fluid/T')));
+        expect(attempts).toHaveLength(2);
+        expect(continuation).toBeDefined();
+        expect(fs.existsSync(path.join(runs, continuation!, 'case/0.15/solid/T'))).toBe(true);
         expect(severeErrors(errors)).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

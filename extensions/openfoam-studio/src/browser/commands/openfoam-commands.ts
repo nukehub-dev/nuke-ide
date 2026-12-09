@@ -111,6 +111,8 @@ export namespace OpenFOAMProjectCommands {
         category: 'OpenFOAM/Materials',
         label: 'Import OpenMC Nuclear Data (handoff)'
     };
+
+    export const IMPORT_REGIONAL_MESH: Command = { id: 'nuke.openfoam.importRegionalMesh' };
 }
 
 /** Registers the OpenFOAM Studio workspace and project commands. */
@@ -183,6 +185,10 @@ export class OpenFOAMCommandsHandler implements CommandContribution {
                 const widget = await this.openDashboard();
                 widget.openOpenMcHandoff(payload);
             }
+        });
+        registry.registerCommand(OpenFOAMProjectCommands.IMPORT_REGIONAL_MESH, {
+            isVisible: () => false,
+            execute: async (payload: unknown) => (await this.openDashboard()).importRegionalMesh(payload)
         });
     }
 

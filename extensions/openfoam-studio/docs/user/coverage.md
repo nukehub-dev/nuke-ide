@@ -20,11 +20,12 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - First-run guidance: a session-dismissible **Quick start guide** above the Case environment checklist and active project form offers **Review environment**, **Save project**, and **Build and run**. The header **New project** action opens the template picker. The landing page offers **Use template** on each buildable card and **Create with AI** when NukeAI is available.
 - Run guidance: a single **Next step** card leads the Run tab with **Environment missing**, **Build first**, **Ready to run**, or **Running** and one contextual action; the readiness checklist stays below it.
 - Results guidance: the empty state names the exact next action, a **Report** card names the Markdown contents and the `<stem>-results.md` path beside the project, and **Compare runs** compares the latest two session runs after the second run exists.
+- **Compare in Visualizer** displays two saved attempts from one project with linked cameras, compatible color scales, and independent time and region selection. Remote attempts use locally downloaded writes.
 - NukeAI inspection and authoring: the header **Ask AI about this case** menu resolves six structured actions (summarize, validate, explain the last run, diagnose the last run, edit template parameters, create a project) against the visible dashboard. Read actions never write; template-parameter edits preview a before/after diff, apply only on explicit confirmation, and keep a one-shot session undo; project creation starts unsaved with no build or run. Nuke Tools mirrors Validate, Explain, and Diagnose. The controls are absent when NukeAI is not part of the build.
 - Project lifecycle: open, save, save as, new, recent paths, unsaved marker, validation, and `.nuke-openfoam` open handling.
 - Environment checklist for foamForNuclear, foamlib, ESI OpenFOAM, the active template's GeN-Foam or OFFBEAT executable, MPI, and OpenMC.
 - Blank custom projects save and reopen before choosing a solver. Structured authoring covers serial laminar incompressible `icoFoam`, rectangular blocks, and first-order Gmsh meshes with named patch assignments.
-- Custom builds check the mesh and can open it in the native viewer. The runtime probe reports the chosen mesher, `checkMesh`, and the selected solver. Built meshes expose per-cell quality fields. Custom runs support local MPI and field reconstruction.
+- Custom builds check the mesh and can open it in the native viewer. Named Gmsh patches can be picked and assigned before Build. The boundary preview also identifies both sides of generated fluid–solid interfaces. The runtime probe reports the chosen mesher, `checkMesh`, and the selected solver. Built meshes expose per-cell quality fields. Custom runs support local MPI and field reconstruction.
 - Existing case folders and `.foam` markers open as read-only references. Supported scalar/vector volume fields, patch history, and logs are available from Results. A compatible serial single-region snapshot can prefill the FESTIM import.
 - Buildable templates: guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr`, each with a fixed descriptor-driven parameter surface and a one-click **Use template** card on the landing page that creates an unsaved default-named project.
 - Reference-only templates: `3d-small-esfr`, `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark`.
@@ -53,7 +54,7 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - OFFBEAT and GeN-Foam runtime behavior is only covered where the selected environment provides the built executables.
 - No Docker image with FFN or ESI OpenFOAM; the supported path is a local source install.
 - Structured custom builds target `icoFoam`, `buoyantPimpleFoam`, and `chtMultiRegionFoam`. Heated cases use constant fluid properties, k–ω SST, zero gravity, and configurable wall heat or inlet-temperature ramps.
-- Conjugate authoring covers one rectangular fluid channel and one conformal, isotropic solid layer with a fixed external temperature. It supports uniform fluid heating, local MPI, regional results, and heat balance across the shared interface.
+- Conjugate authoring covers one fluid and one conformal isotropic solid with a fixed exterior temperature. Rectangular channels support local MPI. Named CAD and Gmsh tetrahedral meshes run in serial. Both support uniform fluid heating, regional results, and heat balance across the shared interface.
 - Remote runs cover newly generated custom cases and one configured SSH host or Slurm cluster per submission. Checkpoint downloads require a stopped job and a complete written time. Continue a downloaded checkpoint locally from Results.
 - Spatial heating accepts fixed-source OpenMC `heating` or `heating-local` on a regular 3D mesh matching the rectangular CFD block or overlapping a first-order tetrahedral CFD mesh. The tetrahedral preview reports unmapped watts. Results uses native solver reports when available.
 - Continuation uses a complete written time from a stopped custom attempt. Runtime selections for saved projects live in local IDE settings.
@@ -63,6 +64,8 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - The FFN Python API is beta. The bridge validates calls against the guided, FFTF, and generic PWR builders.
 
 ## Readiness rules
+
+- Custom cases report separate requirements for **Build mesh**, **Run locally**, **Run remotely**, and **View results**. **Test connection** is an explicit read-only check of the proposed remote runtime. Results reads local written fields through the project's Python environment.
 
 - **Environment ready** checks foamForNuclear, foamlib, ESI OpenFOAM `v2606`, `WM_PROJECT_DIR`, `blockMesh`, and the selected solver on `PATH`.
 - **Build case**: requires foamForNuclear and a workspace. It does not require OpenFOAM, GeN-Foam, or MPI because it only exports the case.

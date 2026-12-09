@@ -31,11 +31,36 @@ export type Vector3 = [number | null, number | null, number | null];
 export type PatchRole = 'inlet' | 'outlet' | 'wall' | 'symmetry';
 export interface CustomPatch {
     name: string;
-    role: PatchRole;
+    role?: PatchRole;
+    faces?: number;
+    signature?: string;
+    review?: 'changed' | 'missing';
     thermal?: { kind: 'temperature' | 'heatFlux'; value?: number };
 }
 
-export type CustomMesh = { kind: 'block'; size?: Vector3; cells?: Vector3 } | { kind: 'gmsh'; file?: string; units?: 'm' | 'mm' };
+export type GmshUnits = 'm' | 'cm' | 'mm';
+export interface RegionalGmshSelection {
+    fluid?: string;
+    solid?: string;
+    interface?: string;
+}
+export interface RegionalGmshGroups {
+    volumes: string[];
+    surfaces: string[];
+}
+
+export type CustomMesh =
+    | { kind: 'block'; size?: Vector3; cells?: Vector3 }
+    | {
+          kind: 'gmsh';
+          file?: string;
+          units?: GmshUnits;
+          revision?: string;
+          needsReview?: boolean;
+          origin?: { source: string; units: GmshUnits };
+          regional?: RegionalGmshSelection;
+          regionalGroups?: RegionalGmshGroups;
+      };
 
 export interface OpenFOAMRuntimeProfile {
     pythonPath?: string;
@@ -160,6 +185,11 @@ const vector = (value: unknown, complete: boolean): value is Vector3 =>
     Array.isArray(value) && value.length === 3 && value.every((n) => Number.isFinite(n) || (!complete && n === null));
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const gmshGroup = (value: unknown): boolean => typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,62}$/.test(value);
+
+export function isGmshUnits(value: unknown): value is GmshUnits {
+    return value === 'm' || value === 'cm' || value === 'mm';
+}
 
 function validHeating(map: OpenMCHeatingMap): boolean {
     return (
@@ -220,8 +250,33 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
             findings.push(finding('Enter three positive cell counts with at most two million cells in total.'));
         }
     } else if (mesh?.kind === 'gmsh') {
-        if (mesh.units !== undefined && mesh.units !== 'm' && mesh.units !== 'mm') {
-            findings.push(finding('Choose metres or millimetres for the Gmsh coordinates.'));
+        if (mesh.units !== undefined && !isGmshUnits(mesh.units)) {
+            findings.push(finding('Choose metres, centimetres, or millimetres for the Gmsh coordinates.'));
+        }
+        if (
+            mesh.origin !== undefined &&
+            (!nonempty(mesh.origin?.source) || !isGmshUnits(mesh.origin?.units) || mesh.origin.units !== mesh.units)
+        ) {
+            findings.push(finding('The mesh coordinates must use the units from the CAD handoff.'));
+        }
+        const groups = mesh.regionalGroups;
+        if (groups !== undefined && ![groups?.volumes, groups?.surfaces].every((list) => Array.isArray(list) && list.every(gmshGroup))) {
+            findings.push(finding('Read the named physical groups again.'));
+        }
+        const regional = mesh.regional;
+        if (
+            regional !== undefined &&
+            (!regional ||
+                typeof regional !== 'object' ||
+                Array.isArray(regional) ||
+                ![regional.fluid, regional.solid, regional.interface].every((group) => group === undefined || gmshGroup(group)))
+        ) {
+            findings.push(finding('Choose valid named fluid, solid, and interface groups.'));
+        }
+        if (mesh.revision !== undefined && !/^[0-9a-f]{64}:(m|cm|mm)$/.test(mesh.revision)) {
+            findings.push(finding('Read the Gmsh patches again to restore the verified mesh revision.'));
+        } else if (build && (mesh.needsReview || (mesh.revision && !mesh.revision.endsWith(':' + (mesh.units ?? 'm'))))) {
+            findings.push(finding('Read the Gmsh patches for the selected mesh and coordinate units.'));
         }
         if ((build || mesh.file !== undefined) && (!nonempty(mesh.file) || !mesh.file.toLowerCase().endsWith('.msh'))) {
             findings.push(finding('Choose a Gmsh .msh file.'));
@@ -237,16 +292,35 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
                 (patch) =>
                     !patch ||
                     typeof patch.name !== 'string' ||
-                    !/^[A-Za-z][A-Za-z0-9_]*$/.test(patch.name) ||
-                    !['inlet', 'outlet', 'wall', 'symmetry'].includes(patch.role)
+                    !(mesh?.kind === 'gmsh' ? /^[A-Za-z][A-Za-z0-9_.-]*$/ : /^[A-Za-z][A-Za-z0-9_]*$/).test(patch.name) ||
+                    ((patch.role !== undefined || mesh?.kind !== 'gmsh') &&
+                        !['inlet', 'outlet', 'wall', 'symmetry'].includes(patch.role ?? '')) ||
+                    (patch.review !== undefined && !['changed', 'missing'].includes(patch.review)) ||
+                    (patch.faces !== undefined && (!Number.isSafeInteger(patch.faces) || patch.faces < 1)) ||
+                    (patch.signature !== undefined && !/^[0-9a-f]{64}$/.test(patch.signature))
             ) ||
             new Set(patches?.map((patch) => patch.name)).size !== patches?.length ||
             (build &&
+                mesh?.kind !== 'gmsh' &&
                 (!patches.some((patch) => patch.role === 'inlet') ||
                     !patches.some((patch) => patch.role === 'outlet') ||
                     (mesh?.kind === 'block' && patches.length !== 3))))
     ) {
         findings.push(finding('Assign unique patch names with an inlet and an outlet. A block has three patch groups.'));
+    }
+    if (build && mesh?.kind === 'gmsh' && Array.isArray(patches) && patches.every(Boolean)) {
+        const missing = patches.find((patch) => patch.review === 'missing');
+        const changed = patches.find((patch) => patch.review === 'changed');
+        const unassigned = patches.find((patch) => patch.role === undefined);
+        if (missing) {
+            findings.push(finding(`The patch ${missing.name} is missing from the current mesh. Remove its obsolete assignment.`));
+        } else if (changed) {
+            findings.push(finding(`Review the assignment for the changed patch ${changed.name}.`));
+        } else if (unassigned) {
+            findings.push(finding(`Assign a role to ${unassigned.name}.`));
+        } else if (!patches.some((patch) => patch.role === 'inlet') || !patches.some((patch) => patch.role === 'outlet')) {
+            findings.push(finding('Assign at least one inlet and one outlet.'));
+        }
     }
     for (const [label, value] of Object.entries({
         Viscosity: state.viscosity,
@@ -322,15 +396,24 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
         const layer = state.solidLayer;
         if (
             build &&
-            (mesh?.kind !== 'block' ||
-                patches?.length !== 3 ||
+            mesh?.kind === 'block' &&
+            (patches?.length !== 3 ||
                 !['inlet', 'outlet', 'wall'].every((role, i) => patches?.[i]?.role === role) ||
                 patches?.some((patch) => ['fluid_to_solid', 'solid_to_fluid', 'solidExterior'].includes(patch.name)))
         ) {
             findings.push(finding('Use a rectangular channel with inlet, outlet and wall patch roles in that order.'));
         }
+        if (build && mesh?.kind === 'gmsh') {
+            const { fluid, solid, interface: surface } = mesh.regional ?? {};
+            if (!mesh.revision || !fluid || !solid || fluid === solid || !surface) {
+                findings.push(finding('Read the Gmsh patches for different fluid and solid volumes and a named shared interface.'));
+            }
+            if ((state.processes ?? 1) !== 1) {
+                findings.push(finding('Named fluid–solid meshes use one OpenFOAM process.'));
+            }
+        }
         for (const [label, value] of Object.entries({
-            'Solid thickness': layer?.thickness,
+            ...(mesh?.kind === 'block' ? { 'Solid thickness': layer?.thickness } : {}),
             'Solid density': layer?.density,
             'Solid heat capacity': layer?.heatCapacity,
             'Solid conductivity': layer?.conductivity,
@@ -341,7 +424,11 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
                 findings.push(finding(`${label} must be positive.`));
             }
         }
-        if ((build || layer?.cells !== undefined) && (!positive(layer?.cells) || !Number.isInteger(layer?.cells))) {
+        if (
+            mesh?.kind === 'block' &&
+            (build || layer?.cells !== undefined) &&
+            (!positive(layer?.cells) || !Number.isInteger(layer?.cells))
+        ) {
             findings.push(finding('Enter a positive integer number of cells through the solid.'));
         }
         if (

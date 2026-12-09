@@ -151,6 +151,24 @@ describe('OpenFOAMStateManager lifecycle', () => {
         expect(JSON.parse(fileService.files.get(PROJECT_PATH) as string).state).not.toHaveProperty('templateId');
     });
 
+    it('reopens a Gmsh draft with incomplete assignments and a verified mesh revision', async () => {
+        const { manager, fileService } = createManager();
+        const draft = {
+            ...newCustomCase('Flow study'),
+            mesh: { kind: 'gmsh' as const, file: 'channel.msh', revision: 'a'.repeat(64) + ':m' },
+            patches: [
+                { name: 'feed', faces: 2 },
+                { name: 'drain', role: 'outlet' as const, faces: 2, signature: 'b'.repeat(64), review: 'changed' as const }
+            ]
+        };
+        manager.startProject(draft);
+        expect(await manager.saveProject(PROJECT_PATH)).toMatchObject({ ok: true });
+
+        const reopened = createManager();
+        reopened.fileService.files.set(PROJECT_PATH, fileService.files.get(PROJECT_PATH)!);
+        expect(await reopened.manager.openProject(PROJECT_PATH)).toMatchObject({ ok: true, state: draft });
+    });
+
     it('saves as a new path without changing the state and records both paths', async () => {
         const { manager } = createManager();
         manager.startProject(stateWithMeshLength(1.75));

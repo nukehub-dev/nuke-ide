@@ -26,14 +26,21 @@
 import * as React from '@theia/core/shared/react';
 import { NukeFormRow, NukeSection, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { remoteProfileProblem } from '../../common/openfoam-custom-state';
-import type { OpenFOAMRemoteProfile } from '../../common/openfoam-custom-state';
-import type { OpenFOAMRemoteJob, OpenFOAMRemoteRequest, SavedFfnRun } from '../../common/openfoam-studio-protocol';
+import type { CustomSolver, OpenFOAMRemoteProfile } from '../../common/openfoam-custom-state';
+import type { OpenFOAMRemoteJob, OpenFOAMRemoteRequest, OpenFOAMRemoteResult, SavedFfnRun } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMStateManager } from '../openfoam-state-manager';
 import type { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 
+import { OpenFOAMReadiness } from './openfoam-readiness';
+import type { CustomReadiness } from './openfoam-readiness-model';
+
 interface RemoteProps {
     projectFile: string;
-    canSubmit: boolean;
+    readiness: CustomReadiness;
+    busy: boolean;
+    solver?: CustomSolver;
+    processes: number;
+    runtimeRevision: number;
     stateManager: OpenFOAMStateManager;
     service: OpenFOAMFrontendService;
     runs: SavedFfnRun[];
@@ -45,7 +52,11 @@ const DEFAULT_PROFILE: OpenFOAMRemoteProfile = { host: '', mode: 'ssh' };
 
 export function OpenFOAMRemoteJobs({
     projectFile,
-    canSubmit,
+    readiness,
+    busy: localBusy,
+    solver,
+    processes,
+    runtimeRevision,
     stateManager,
     service,
     runs,
@@ -61,8 +72,15 @@ export function OpenFOAMRemoteJobs({
     const [pending, setPending] = React.useState(false);
     const [message, setMessage] = React.useState('');
     const [error, setError] = React.useState('');
+    const [connection, setConnection] = React.useState<{ key: string; result?: OpenFOAMRemoteResult }>();
+    const connectionKey = JSON.stringify([profile.host, profile.mode, profile.bashrc ?? '', solver, processes, runtimeRevision]);
+    const currentConnectionKey = React.useRef(connectionKey);
+    currentConnectionKey.current = connectionKey;
+    const currentCheck = connection?.key === connectionKey ? connection : undefined;
+    const canSubmit = !localBusy && readiness.state === 'ready' && (!currentCheck || currentCheck.result?.success === true);
     const active = React.useRef(true);
     const busy = React.useRef(false);
+    const connectionRequest = React.useRef(0);
     const attempts = runs.filter((run) => run.remote);
     const attempt = attempts.find((run) => run.id === selected);
     const target = attempt?.remote;
@@ -94,14 +112,40 @@ export function OpenFOAMRemoteJobs({
         };
     }, [stateManager, projectFile]);
 
+    const updateProfile = (next: OpenFOAMRemoteProfile) => {
+        connectionRequest.current++;
+        setConnection(undefined);
+        setProfile(next);
+    };
+
+    const testConnection = async () => {
+        if (problem || !solver || (currentCheck && !currentCheck.result)) {
+            return;
+        }
+        const request = ++connectionRequest.current;
+        setConnection({ key: connectionKey });
+        let result: OpenFOAMRemoteResult;
+        try {
+            result = await service.remoteJob({ projectFile, action: 'check', remoteProfile: profile, solver, processes });
+        } catch {
+            result = {
+                success: false,
+                findings: [{ code: 'openfoam.remote-check-failed', severity: 'error', message: 'The connection check could not complete.' }]
+            };
+        }
+        if (active.current && request === connectionRequest.current && currentConnectionKey.current === connectionKey) {
+            setConnection({ key: connectionKey, result });
+        }
+    };
+
     const persist = async () => {
         const runtime = await stateManager.getProjectRuntime(projectFile);
         await stateManager.setProjectRuntime(projectFile, { ...runtime, remote: profile });
     };
     const invoke = React.useCallback(
-        async (action: OpenFOAMRemoteRequest['action'], automatic = false) => {
+        async (action: Exclude<OpenFOAMRemoteRequest['action'], 'check'>, automatic = false) => {
             const existing = host && mode ? { host, mode } : undefined;
-            if (busy.current || (action === 'submit' ? !!problem : !existing)) {
+            if (busy.current || (action === 'submit' ? !!problem || !canSubmit : !existing)) {
                 return;
             }
             busy.current = true;
@@ -164,7 +208,7 @@ export function OpenFOAMRemoteJobs({
                 }
             }
         },
-        [choice, host, mode, problem, profile, projectFile, refresh, save, selected, service, stateManager]
+        [canSubmit, choice, host, mode, problem, profile, projectFile, refresh, save, selected, service, stateManager]
     );
 
     React.useEffect(() => {
@@ -176,7 +220,7 @@ export function OpenFOAMRemoteJobs({
 
     return (
         <NukeSection title="Remote runs" icon="remote" className="openfoam-section">
-            <p className="openfoam-hint">Studio builds the mesh locally and sends the generated case to a configured SSH host.</p>
+            <OpenFOAMReadiness action="remote" readiness={readiness} />
             <div className="openfoam-form-grid">
                 <NukeFormRow label="Remote launcher">
                     <NukeSelect
@@ -187,7 +231,7 @@ export function OpenFOAMRemoteJobs({
                             { value: 'ssh', label: 'SSH' },
                             { value: 'slurm', label: 'Slurm over SSH' }
                         ]}
-                        onChange={(value) => setProfile({ ...profile, mode: value === 'slurm' ? 'slurm' : 'ssh' })}
+                        onChange={(value) => updateProfile({ ...profile, mode: value === 'slurm' ? 'slurm' : 'ssh' })}
                     />
                 </NukeFormRow>
                 <NukeFormRow label="SSH host">
@@ -197,7 +241,7 @@ export function OpenFOAMRemoteJobs({
                         value={profile.host}
                         placeholder="alias or user@host"
                         disabled={!ready || pending}
-                        onChange={(event) => setProfile({ ...profile, host: event.currentTarget.value.trim() })}
+                        onChange={(event) => updateProfile({ ...profile, host: event.currentTarget.value.trim() })}
                     />
                 </NukeFormRow>
                 <NukeFormRow label="Remote OpenFOAM setup script">
@@ -207,7 +251,7 @@ export function OpenFOAMRemoteJobs({
                         value={profile.bashrc ?? ''}
                         placeholder="Optional absolute path"
                         disabled={!ready || pending}
-                        onChange={(event) => setProfile({ ...profile, bashrc: event.currentTarget.value || undefined })}
+                        onChange={(event) => updateProfile({ ...profile, bashrc: event.currentTarget.value || undefined })}
                     />
                 </NukeFormRow>
                 {profile.mode === 'slurm' && (
@@ -219,7 +263,7 @@ export function OpenFOAMRemoteJobs({
                                 value={profile.partition ?? ''}
                                 placeholder="Cluster default"
                                 disabled={!ready || pending}
-                                onChange={(event) => setProfile({ ...profile, partition: event.currentTarget.value || undefined })}
+                                onChange={(event) => updateProfile({ ...profile, partition: event.currentTarget.value || undefined })}
                             />
                         </NukeFormRow>
                         <NukeFormRow label="Slurm time limit (minutes)">
@@ -244,6 +288,36 @@ export function OpenFOAMRemoteJobs({
                 )}
             </div>
             {ready && problem && <p className="openfoam-hint">{problem}</p>}
+            {ready && !problem && (
+                <div className="openfoam-action-readiness">
+                    <p className="openfoam-hint" role="status">
+                        {profile.mode === 'slurm' ? 'Slurm' : 'SSH'} · {profile.host} ·{' '}
+                        {!currentCheck
+                            ? 'Connection unchecked'
+                            : !currentCheck.result
+                              ? 'Testing connection…'
+                              : currentCheck.result.success
+                                ? 'Connection ready'
+                                : 'Connection check failed'}
+                    </p>
+                    {currentCheck?.result?.connection?.openfoamVersion && (
+                        <p className="openfoam-hint">
+                            Remote OpenFOAM {currentCheck.result.connection.openfoamVersion}
+                            {readiness.runtime?.openfoamVersion &&
+                                readiness.runtime.openfoamVersion !== currentCheck.result.connection.openfoamVersion &&
+                                ` · Local OpenFOAM is ${readiness.runtime.openfoamVersion}. Verify case compatibility before submitting.`}
+                        </p>
+                    )}
+                    {currentCheck?.result?.connection?.tools.length ? (
+                        <p className="openfoam-hint">Available on the host · {currentCheck.result.connection.tools.join(', ')}</p>
+                    ) : null}
+                    {currentCheck?.result?.findings.map(({ code, message, suggestion }) => (
+                        <p className="openfoam-hint" key={code}>
+                            {message} {suggestion}
+                        </p>
+                    ))}
+                </div>
+            )}
             <div className="openfoam-form-footer">
                 <button
                     type="button"
@@ -260,6 +334,14 @@ export function OpenFOAMRemoteJobs({
                     }
                 >
                     Save remote profile
+                </button>
+                <button
+                    type="button"
+                    className="theia-button secondary"
+                    disabled={!!problem || !ready || pending || !solver || Boolean(currentCheck && !currentCheck.result)}
+                    onClick={() => void testConnection()}
+                >
+                    Test connection
                 </button>
                 <button
                     type="button"

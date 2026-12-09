@@ -106,6 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: build fluid–solid heat transfer cases and inspect regional fields and interface heat balance
 - openfoam-studio: submit custom cases over SSH or Slurm, reconnect to jobs, and download individual checkpoints
 - openfoam-studio: play saved fields in Nuke Visualizer with region visibility, clipping, and a fixed color range
+- openfoam-studio: show readiness for build, local run, remote run, and saved fields, with an explicit SSH or Slurm connection test
+- openfoam-studio: pick named boundaries in 3D, assign roles in Case, and review changes after remeshing
+- openfoam-studio: compare two saved attempts in linked 3D panes with matched written times and compatible color scales
+- openfoam-studio: run conjugate heat transfer on named CAD and Gmsh fluid–solid meshes
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions

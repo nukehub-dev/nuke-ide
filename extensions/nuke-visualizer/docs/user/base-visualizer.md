@@ -315,11 +315,17 @@ dependency shows an error instead of a partial file.
 
 ---
 
+## OpenFOAM boundary preview
+
+Use **Open boundary preview** from the [OpenFOAM Case editor](../../../openfoam-studio/docs/user/getting-started.md#assign-a-boundary-from-the-3d-preview). Click a surface or use **Pick boundary** to highlight its patch. **Isolate boundary** shows a selected patch by itself. Patch roles are edited in OpenFOAM Studio.
+
 ## OpenFOAM run playback
 
 From an attempt in [OpenFOAM Studio Results](../../../openfoam-studio/docs/user/getting-started.md#play-saved-fields-in-nuke-visualizer), choose **Open run in Visualizer**. Use **Run field** and the region checkboxes to select the quantity and meshes. The timeline shows the exact written times and units. **Play** steps through those writes. The canvas badge identifies the displayed time and regions, including the previous frame while a new selection is loading or unavailable.
 
 Use **Fixed color range** to keep the current scale as you play. The native camera and clipping controls stay in place while the frames change. **Viewer Settings** lets you choose a vector component or edit the fixed scale.
+
+For two attempts, choose **Compare in Visualizer** in OpenFOAM Studio. The panes can show the same written time or independent times. **Match written time** jumps to the other pane's write when available. The color range is shared when both displayed fields have the same physical quantity and vector component. Use **Viewer Settings → Comparison** to control linking.
 
 ## Exodus Time Series
 
