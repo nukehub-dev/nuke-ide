@@ -10,7 +10,8 @@ All files under `extensions/nuke-docs/` except generated artifacts (`lib/`, `nod
 
 ## Local Contracts
 
-- Docs roots are `/product` (`docs/`) plus one `/<extension>` root per `extensions/<name>/docs`; reads resolve only through those roots.
+- Docs roots are `/product` (`docs/`) plus one `/<extension>` root per `extensions/<name>/docs`; reads resolve only through those roots. `src/node/docs-nav.ts` owns the curated sidebar labels/order; README headings stay page titles.
+- `src/browser/docs-widget.tsx` owns the full-width search, ancestor expansion, click-to-zoom image preview, and the optional **Ask AI** page action. The action uses the neutral `NUKE_AI_PROMPT_COMMAND` only when registered; the docs extension never imports nuke-ai.
 - `src/node/docs-server-contribution.ts` owns `/docs-api/nav|content|file|search`; keep those legacy routes unchanged. `/docs-api/ai/search` and `/docs-api/ai/read` are the AI-facing JSON routes and never return filesystem paths.
 - `src/node/docs-ai-service.ts` indexes build-visible roots at startup. Search is case-insensitive over whitespace tokens, ranks title above headings above body, returns at most 20 results with 240-char snippets. Read accepts `.md` routes only and caps content at 16 KiB and 400 lines.
 - Search and read use `filterDocsPaths` output, so excluded extensions are hidden. Legacy content routes still serve excluded pages for product cross-links.

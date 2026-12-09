@@ -38,24 +38,11 @@ Covers the service API, backend/frontend architecture, RPC protocols, menu contr
 
 ## Documentation Structure
 
-```
-docs/
-├── README.md              # You are here
-├── user/                  # End-user guides
-│   ├── index.md
-│   ├── getting-started.md
-│   ├── environment-management.md
-│   ├── package-installation.md
-│   ├── tools-sidebar.md
-│   └── troubleshooting.md
-└── dev/                   # Developer guides
-    ├── index.md
-    ├── architecture.md
-    ├── service-api.md
-    ├── status-bar-integration.md
-    ├── tools-sidebar.md
-    └── context-actions.md
-```
+| Guide           | Start here                             | What it covers                                                                                       |
+| --------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| User guide      | [User index](user/index.md)            | Environment discovery, workspace setup, package installation, the Tools sidebar, and troubleshooting |
+| Developer guide | [Developer index](dev/index.md)        | Architecture, service API, status-bar integration, the Tools sidebar contract, and context actions   |
+| Product docs    | [NukeIDE docs](../../../docs/index.md) | Workspace setup, installation, architecture, and the extension catalogue                             |
 
 ---
 

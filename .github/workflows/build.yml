@@ -158,6 +158,17 @@ jobs:
       - name: Download Electron binary
         run: node node_modules/electron/install.js
 
+      - name: Work around electron-rebuild shim resolution (Windows)
+        # Theia spawns `npx --no-install electron-rebuild` from applications/electron;
+        # on Windows that resolves to applications\@electron\rebuild\lib\cli.js,
+        # but yarn hoists the package to the repo-root node_modules. Junction the
+        # expected path to the hoisted package so the shim target exists.
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "applications\@electron\rebuild\lib\cli.js")) {
+            New-Item -ItemType Junction -Path "applications\@electron" -Target "$PWD\node_modules\@electron" | Out-Null
+          }
+
       - name: Build Electron app
         run: yarn build:electron:prod
 

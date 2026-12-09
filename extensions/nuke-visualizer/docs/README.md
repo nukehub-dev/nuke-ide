@@ -35,36 +35,10 @@ Covers architecture, shared services, RPC protocols, DI wiring, and how to add n
 
 ## Documentation Structure
 
-```
-docs/
-├── README.md              # You are here
-├── user/                  # End-user guides
-│   ├── index.md
-│   ├── getting-started.md
-│   ├── base-visualizer.md
-│   ├── ai-and-recipes.md
-│   ├── openmc/
-│   │   ├── index.md
-│   │   ├── statepoint-viewer.md
-│   │   ├── tally-visualization.md
-│   │   ├── output-viewers.md
-│   │   ├── nuclear-data.md
-│   │   ├── cross-sections.md
-│   │   ├── depletion.md
-│   │   ├── geometry.md
-│   │   └── materials.md
-│   └── troubleshooting.md
-└── dev/                   # Developer guides
-    ├── index.md
-    ├── architecture.md
-    ├── shared-services.md
-    ├── rpc-protocols.md
-    ├── di-wiring.md
-    ├── widget-patterns.md
-    ├── output-viewers.md
-    ├── adding-a-plugin.md
-    └── python-backends.md
-```
+| Guide           | Start here                      | What it covers                                                                           |
+| --------------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
+| User guide      | [User index](user/index.md)     | Native viewers, OpenMC statepoint/tally/depletion views, AI recipes, and troubleshooting |
+| Developer guide | [Developer index](dev/index.md) | Viewer architecture, shared services, plugin contracts, and the output-viewer API        |
 
 ---
 
