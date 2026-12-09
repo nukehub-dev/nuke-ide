@@ -134,6 +134,16 @@ async function auditTheme(page: Page, theme: 'dark' | 'light', projectFile: stri
     await scanEveryTab(page, dashboard);
     await keyboardJourney(page, dashboard);
 
+    await runCommand(page, 'Open OpenFOAM Run Monitor');
+    const monitor = page.locator('.openfoam-run-monitor-widget');
+    await expect(monitor).toBeVisible({ timeout: 30_000 });
+    await scan(page, '.openfoam-run-monitor-widget');
+
+    await runCommand(page, 'Open OpenFOAM Results Outline');
+    const outline = page.locator('.openfoam-results-outline-widget');
+    await expect(outline).toBeVisible({ timeout: 30_000 });
+    await scan(page, '.openfoam-results-outline-widget');
+
     // Explicit scans for the first-run guide, run next-step,
     // report card, and disabled run comparison controls.
     await page.getByRole('tab', { name: 'Case', exact: true }).click();

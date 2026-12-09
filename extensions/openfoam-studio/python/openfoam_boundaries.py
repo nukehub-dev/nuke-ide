@@ -128,3 +128,34 @@ def boundary_preview(case: Path, folder: Path, regions: tuple[str, ...], units: 
             f"Boundary inventory is available. The 3D preview could not be exported: {error}"
         )
     return result
+
+
+def export_run_patch_surface(case: Path, request: dict) -> dict:
+    from ffn_fields import _shards
+    from openfoam_analysis import _patch_surface, _written_time
+    from openfoam_custom import read_boundary
+
+    region, patch = request["region"], request["patch"]
+    if not any(item["name"] == patch for item in read_boundary(case, region)):
+        raise ValueError("The named patch is absent from the saved region.")
+    shards = _shards(case, request.get("processes"))
+    time_id = request["timeId"]
+    time = _written_time(shards, time_id)
+    surface = _patch_surface(case, shards, region, time, patch, ()).triangulate()
+    if not 0 < surface.n_cells <= MAX_TRIANGLES:
+        raise ValueError("The selected patch is empty or exceeds the surface budget.")
+    surface.clear_data()
+    surface.cell_data[TAG_ARRAY] = [1] * surface.n_cells
+    folder = Path(request["fieldOutputDirectory"])
+    folder.mkdir(exist_ok=True)
+    if not _owned_directory(folder) or folder.parent != case.parent:
+        raise ValueError("The surface export directory must belong to the saved attempt.")
+    key = hashlib.sha256(repr((region, patch, time_id)).encode()).hexdigest()[:20]
+    artifact = folder / f"patch-{key}.vtk"
+    with tempfile.TemporaryDirectory(prefix=".patch-", dir=folder) as staging:
+        candidate = Path(staging) / artifact.name
+        surface.save(candidate, binary=False)
+        if candidate.stat().st_size > MAX_BYTES:
+            raise ValueError("The patch surface exceeds the viewer file size budget.")
+        candidate.replace(artifact)
+    return {"artifact": str(artifact)}

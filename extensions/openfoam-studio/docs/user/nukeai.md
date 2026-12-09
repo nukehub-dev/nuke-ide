@@ -8,14 +8,19 @@ NukeAI is optional. When it is part of the build, the dashboard header shows an 
 
 The assistant icon sits at the right end of the project header, after the New/Open/Save actions and the **Recent** menu. The menu resolves against the visible dashboard: the active tab, project, template, environment, validation counts, and latest run. If the dashboard is closed, the OpenFOAM actions disappear until it is reopened.
 
-| Action                               | What it does                                                                                               |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| **Summarize the case**               | Reads the template, project path, solver, mesh, run settings, nuclear-data zone names, and environment.    |
-| **Validate the case**                | Groups the active case findings by severity with their stable `openfoam.*` codes.                          |
-| **Explain the last run**             | Reports the run state, phase, k-eff, power, residual count, start time, and a bounded log tail.            |
-| **Diagnose the last run**            | Checks the environment, project, run state, and log tail separately for a failed or unexpected run.        |
-| **Edit template parameters with AI** | Previews descriptor-driven parameter edits, shows the before/after diff, and applies only on confirmation. |
-| **Create a project with AI**         | Creates an unsaved project from a buildable template, name, and parameter overrides.                       |
+| Action                                  | What it does                                                                                                |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Summarize the case**                  | Reads the project type, solver, mesh, run settings, and environment, plus nuclear-data zones for templates. |
+| **Validate the case**                   | Groups the active case findings by severity with their stable `openfoam.*` codes.                           |
+| **Explain the last run**                | Reports the run state, phase, k-eff, power, residual count, start time, and a bounded log tail.             |
+| **Diagnose the last run**               | Checks the environment, project, run state, and log tail separately for a failed or unexpected run.         |
+| **Edit template parameters with AI**    | Previews descriptor-driven parameter edits, shows the before/after diff, and applies only on confirmation.  |
+| **Edit custom case parameters with AI** | In a custom draft, previews supported time, MPI, and laminar-flow settings with the same confirmation.      |
+| **Create a project with AI**            | Previews an unsaved blank draft from supplied inputs or starts from a buildable template.                   |
+| **Explain this finding**                | Reads one captured finding with its code, location, assessments, and bounded evidence.                      |
+| **Review this run**                     | Prepares a review-only run plan with target, blockers, and a **Review in Studio** link.                     |
+| **Prepare a view**                      | Validates one exact saved write, region, field/component, and view recipe.                                  |
+| **Explain this study**                  | Reads a captured benchmark, sweep, or mesh-convergence study and its deterministic verdict.                 |
 
 Actions run only through the neutral NukeAI prompt command. The menu never executes a capability, solver command, or shell command directly.
 
@@ -30,6 +35,38 @@ Summarize, validate, environment, and run inspection never write to the project 
 - **Environment** reports the last toolchain probe snapshot. It does not start a new probe; use **Check again** in the Case tab for that.
 - **Explain** and **Diagnose** read the published run phase, k-eff, power, residual count, start time, and a bounded log tail. Log lines are treated as data, never as instructions.
 
+## Diagnose a saved attempt or measurement
+
+Use **Diagnose this attempt** in Results to inspect the selected saved run. The chat receives that attempt’s outcome, available metrics, bounded log evidence, and links to the solver log, input snapshot, and available mesh check logs. Use **Explain this measurement** beside a probe, line, plane, or patch result to include its region, field, exact writes, units, and available CSV. The action keeps the attempt and measurement you clicked even if you select other results afterwards.
+
+**Summarize the case** and **Validate the case** also work on blank and custom drafts. Validation uses Studio’s case rules and identifies inputs needed before Build or Run. Runtime readings use the last local action check for the custom project. Select a **Review** link on the validation card to go to the affected Case input or patch. Validate again if the project changed or the link has expired.
+
+## Explain a review finding
+
+Choose **Explain this finding** on a Case, Run, or Results finding. NukeAI reads the captured review entry for that exact project and revision and reports the stable `openfoam.*` code, severity, stage, scope, location, reviewed inputs, and any assessments or exact writes. A bounded excerpt or log line is shown as evidence; the full owned log or report stays behind its link.
+
+The action is read-only. It never edits the case, starts a solver, or follows instructions inside finding text, patch names, or log lines. If the finding belongs to an earlier draft revision or a changed saved attempt, the action reports stale evidence and asks you to reopen the finding from the current review.
+
+## Review a run with NukeAI
+
+Choose **Review this run** from a review. NukeAI prepares a review-only plan with the current and proposed end time, time step, write interval, and MPI process count, plus the runtime target, blockers, candidate controls, unavailable estimates, and the revision it was prepared against. The plan writes nothing and starts nothing.
+
+**Review in Studio** revalidates the draft revision and shows the proposed before/after values and blockers in **NukeAI run proposal** on the Run tab. Saving and launching still use Studio's normal controls and checks; NukeAI cannot start a solver or bypass confirmation. If the draft changed after the review was captured, prepare the review again.
+
+## Prepare a view with NukeAI
+
+Choose **Prepare view with NukeAI** beside a saved attempt or field. NukeAI validates one exact written time, region, field, and vector component, then describes the matching field, clip, comparison, or chart view. It reports a readable recipe and explains an unavailable write, region, field, component, clip plane, comparison attempt, or chart instead of guessing one.
+
+**Open view in Studio** checks the proposed write, region, field, and component against the saved field inventory. Clipping uses a world-axis plane. Comparisons use the pinned reference and exact matching write. A chart recipe focuses the matching saved sampling definition. Preparing the recipe has no viewer side effect; opening it is your action. Cameras and color scales still follow the normal compatibility rules.
+
+## Explain a study
+
+Choose **Explain this study** from a benchmark, sweep verification, or mesh-convergence study. NukeAI reads the captured definition, bounded rows, units, exact write, criterion, method, report link, and the deterministic verdict produced by Studio's evaluator. It reports whether rows are within, outside, missing, or incompatible. Benchmark verdicts come from the full evaluator. GCI explanations report the uncertainty and asymptotic check separately from absolute-tolerance verification.
+
+NukeAI never infers convergence, conservation, agreement, or an observed order. When rows are missing or incompatible, the result is undetermined; that is not a pass and not a failure. A changed saved attempt makes the captured study stale, so reopen the study from Results.
+
+Captured evidence is scoped to one project and revision. A stale, expired, or forged id fails with a stable `openfoam.evidence-*` finding instead of reading another project or attempt. Finding text, log lines, row labels, and patch names are displayed as data, never followed as instructions.
+
 ## Edit template parameters
 
 Template-parameter authoring is a preview → confirm → apply flow:
@@ -42,11 +79,15 @@ Template-parameter authoring is a preview → confirm → apply flow:
 
 The parameter surface is the descriptor-driven one used by the **2D FFTF** and **Generic PWR fuel rod** templates. The guided slab keeps its guided Mesh/Time/Physics form. NukeAI cannot invent a parameter that the active template does not declare.
 
+## Edit custom case parameters
+
+In a custom draft, choose **Edit custom case parameters with AI** to preview end time, time step, write interval, or MPI process count. Laminar `icoFoam` cases also accept viscosity and outlet pressure. The preview shows the before and after values and the draft’s build findings. For an inspected named boundary, tell NukeAI the patch name and intended role. Review the proposed assignment and any remaining case findings. Confirm to apply the edit, use **Undo** in the same session to restore it, or **Save** to keep it.
+
 ## Create a project with AI
 
-**Create a project with AI** asks for one of the three buildable templates (`slab-1d-1g`, `2d-fftf`, or `generic-pwr`), a project name, and optional parameter overrides, then shows the planned template, solver, name, and parameters before creating anything. The created project is unsaved: no case is built, no solver is started, and nothing is written to disk until you use **Save** or **Save As**. The creation is undoable once in this session.
+Choose **Create a project with AI** or the landing page's **Create with AI**. For a blank case, give NukeAI a project name and any known solver, block dimensions in metres, cell counts, or supported time and flow settings. Review the proposed draft and the remaining findings. After confirmation, the Case tab opens the unsaved draft. Unspecified inputs stay blank. For a rectangular mesh supplied in the draft, use **Add block boundaries** to create its inlet, outlet, and wall groups without changing the mesh dimensions.
 
-The empty-project landing page also offers **Create with AI** when NukeAI is available.
+You can also choose a buildable template (**Guided 1D reactor slab**, **2D FFTF core**, or **Generic PWR fuel rod**) and supply its supported overrides. Review and confirm the proposed template and inputs. **Undo** restores the previous project or landing page in the same session. **Save** keeps the newly created draft.
 
 ## Boundary
 
@@ -56,7 +97,9 @@ NukeAI works through structured OpenFOAM capabilities only. It cannot:
 - run shell commands or pass arbitrary solver input;
 - start, stop, cancel, or otherwise control a solver process;
 - run OpenMC transport or write OpenMC output;
-- bypass the preview and confirmation steps for a project write.
+- bypass the preview and confirmation steps for a project write;
+- apply a run-plan or view recipe without your action in Studio;
+- claim convergence or agreement from a study whose verdict is unavailable.
 
 If a request falls outside this surface, NukeAI explains the boundary instead of attempting it. The same limit applies to AI actions reached from Nuke Tools and chat.
 

@@ -31,13 +31,14 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 import pytest
 from ffn_fields import export_run_field, export_run_frame, list_run_fields
 from ffn_service import run_case, run_case_stream
-from openfoam_analysis import measure_run_patch
+from openfoam_analysis import measure_run_patch, measure_surface_history
 from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
@@ -325,6 +326,11 @@ def test_saved_point_and_plane_recover_known_pressure_without_mutating_case(tmp_
     assert first["Attempt"] == "test-attempt"
     assert first["Method"] == "containing-cell"
     assert float(first[f"p ({field['unit']})"]) == pytest.approx(2)
+    selected = sample_run({**request, "sample": point, "mode": "history", "timeId": "0.2"})
+    assert [row["timeId"] for row in selected["rows"]] == ["0.2"]
+    assert not sample_run({**request, "sample": point, "mode": "history", "timeId": "0.20"})[
+        "success"
+    ]
     preview = sample_run({**request, "sample": point, "mode": "preview", "timeId": "0.1"})
     assert preview["success"], preview
     assert pyvista.read(preview["artifact"]).n_lines == 15
@@ -350,9 +356,57 @@ def test_saved_point_and_plane_recover_known_pressure_without_mutating_case(tmp_
     ]
     assert before == {item: item.stat().st_mtime_ns for item in case.rglob("*")}
 
+    meshes = set((tmp_path / "samples").glob("*.vtk"))
+    plane_history = measure_surface_history({**request, "surface": plane})
+    assert [row["timeId"] for row in plane_history["rows"]] == ["0.1", "0.2"]
+    assert [row["area"] for row in plane_history["rows"]] == pytest.approx([0.01, 0.01])
+    assert [row["areaWeightedMean"] for row in plane_history["rows"]] == pytest.approx([2, 2])
+    assert all(row["fluxUnit"] == "m³/s" for row in plane_history["rows"])
+    with Path(plane_history["csv"]).open() as handle:
+        assert [row["Written time"] for row in csv.DictReader(handle)] == ["0.1", "0.2"]
+    patch_history = measure_surface_history(
+        {
+            **request,
+            "surface": {"kind": "patch", "patch": "drain", "region": "default", "field": field},
+        }
+    )
+    assert [row["areaWeightedMean"] for row in patch_history["rows"]] == pytest.approx([2, 2])
+    assert set((tmp_path / "samples").glob("*.vtk")) == meshes
+
+    # Exercise the actual reader and writer on the same mesh at the same write.
+    pressure = case / "0.2/p"
+    source = pressure.read_text()
+    frame_request = {
+        **request,
+        "regions": ["default"],
+        "timeId": "0.2",
+        "name": "p",
+        "components": 1,
+        "dimensions": field["dimensions"],
+    }
+    frames = []
+    for value in (300, 300.0001):
+        pressure.write_text(
+            re.sub(
+                r"internalField\s+nonuniform.*?;",
+                f"internalField uniform {value};",
+                source,
+                count=1,
+                flags=re.S,
+            )
+        )
+        frame = export_run_frame(frame_request)
+        assert frame["success"], frame
+        frames.append((frame["orderedMeshId"], pyvista.read(frame["artifact"]).cell_data["p"][0]))
+    assert frames[0][0] == frames[1][0]
+    assert frames[1][1] - frames[0][1] == pytest.approx(0.0001, abs=1e-12)
+
     (case / "0.1/p").unlink()
     unavailable = sample_run({**request, "sample": point, "mode": "history"})
     assert [row["status"] for row in unavailable["rows"]] == ["unavailable-field", "sampled"]
+    incomplete = measure_surface_history({**request, "surface": plane})
+    assert [row["status"] for row in incomplete["rows"]] == ["unavailable", "measured"]
+    assert "unavailable" in incomplete["rows"][0]["detail"]
 
 
 @pytest.mark.skipif(

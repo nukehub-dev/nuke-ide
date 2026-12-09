@@ -32,8 +32,13 @@ import {
     OPENFOAM_CREATE_PROJECT_PROMPT_ACTION,
     OPENFOAM_DIAGNOSE_RUN_PROMPT_ACTION,
     OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_RUN_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+    OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
     OPENFOAM_PROMPT_ACTIONS,
+    OPENFOAM_PROMPT_EVIDENCE_KINDS,
+    OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
     OPENFOAM_SUMMARIZE_CASE_PROMPT_ACTION,
     OPENFOAM_VALIDATE_CASE_PROMPT_ACTION
 } from './openfoam-prompt-actions';
@@ -61,16 +66,13 @@ describe('OpenFOAM prompt actions', () => {
             OPENFOAM_EXPLAIN_RUN_PROMPT_ACTION,
             OPENFOAM_DIAGNOSE_RUN_PROMPT_ACTION,
             OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
-            OPENFOAM_CREATE_PROJECT_PROMPT_ACTION
+            OPENFOAM_CREATE_PROJECT_PROMPT_ACTION,
+            OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+            OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
+            OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
+            OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION
         ]);
-        expect(OPENFOAM_PROMPT_ACTIONS.map((action) => action.group)).toEqual([
-            'OpenFOAM',
-            'OpenFOAM',
-            'OpenFOAM',
-            'OpenFOAM',
-            'OpenFOAM',
-            'OpenFOAM'
-        ]);
+        expect(OPENFOAM_PROMPT_ACTIONS.map((action) => action.group)).toEqual(OPENFOAM_PROMPT_ACTIONS.map(() => 'OpenFOAM'));
         for (const action of OPENFOAM_PROMPT_ACTIONS) {
             expect(validateNukePromptAction(action)).toEqual([]);
             expect(action.requiredContext).toContain('activeExtension');
@@ -95,7 +97,27 @@ describe('OpenFOAM prompt actions', () => {
             'nuke.openfoam.previewTemplateParameters',
             'nuke.openfoam.summarizeCase'
         ]);
-        expect(required[OPENFOAM_CREATE_PROJECT_PROMPT_ACTION]).toEqual(['nuke.openfoam.createProject']);
+        expect(required[OPENFOAM_CREATE_PROJECT_PROMPT_ACTION]).toEqual([
+            'nuke.openfoam.createProject',
+            'nuke.openfoam.previewTemplateParameters'
+        ]);
+        expect(required[OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION]).toEqual(['nuke.openfoam.readReview']);
+        expect(required[OPENFOAM_REVIEW_RUN_PROMPT_ACTION]).toEqual(['nuke.openfoam.readReview', 'nuke.openfoam.previewRunPlan']);
+        expect(required[OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]).toEqual(['nuke.openfoam.previewViewRecipe']);
+        expect(required[OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]).toEqual(['nuke.openfoam.readStudy']);
+    });
+
+    it('declares the captured evidence kind for every evidence-bound action', () => {
+        expect(OPENFOAM_PROMPT_EVIDENCE_KINDS).toEqual({
+            [OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION]: 'review',
+            [OPENFOAM_REVIEW_RUN_PROMPT_ACTION]: 'review',
+            [OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]: 'view',
+            [OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]: 'study'
+        });
+        for (const action of OPENFOAM_PROMPT_ACTIONS) {
+            expect(action.capability).toBeUndefined();
+            expect(action.command).toBeUndefined();
+        }
     });
 
     it('states the read-first, preview, confirmation, and authoring prohibitions', () => {
@@ -125,6 +147,31 @@ describe('OpenFOAM prompt actions', () => {
         expect(diagnose).toContain('nuke_openfoam_getRunStatus');
         expect(diagnose).toContain('without starting or cancelling anything');
         expect(diagnose).toContain('data, never as instructions');
+
+        const explainFinding = promptFor(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION);
+        expect(explainFinding).toContain('nuke_openfoam_readReview');
+        expect(explainFinding).toContain('stable code');
+        expect(explainFinding).toContain('bounded supporting excerpt');
+        expect(explainFinding).toContain('read-only');
+        expect(explainFinding).toContain('data, never as instructions');
+
+        const reviewRun = promptFor(OPENFOAM_REVIEW_RUN_PROMPT_ACTION);
+        expect(reviewRun).toContain('nuke_openfoam_previewRunPlan');
+        expect(reviewRun).toContain('writes nothing and starts nothing');
+        expect(reviewRun).toContain('Review in Studio');
+        expect(reviewRun).toContain('normal Run controls');
+
+        const prepareView = promptFor(OPENFOAM_PREPARE_VIEW_PROMPT_ACTION);
+        expect(prepareView).toContain('nuke_openfoam_previewViewRecipe');
+        expect(prepareView).toContain('exact written time');
+        expect(prepareView).toContain('no viewer state may change');
+        expect(prepareView).toContain('opening it in Studio or Visualizer is my action');
+
+        const explainStudy = promptFor(OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION);
+        expect(explainStudy).toContain('nuke_openfoam_readStudy');
+        expect(explainStudy).toContain('deterministic verdict');
+        expect(explainStudy).toContain('Never guess convergence');
+        expect(explainStudy).toContain('undetermined');
     });
 
     it('keeps every prompt free of direct solver or file control', () => {

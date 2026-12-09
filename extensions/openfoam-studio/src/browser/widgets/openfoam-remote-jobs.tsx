@@ -226,17 +226,8 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
     const readLocalTimes = React.useCallback(
         async (runId: string): Promise<string[] | undefined> => {
             try {
-                const inventory = await service.listRunFields({ projectFile, runId });
-                if (!inventory.success) {
-                    return undefined;
-                }
-                const ids = new Set<string>();
-                for (const region of inventory.regions) {
-                    for (const written of region.times) {
-                        ids.add(written.id);
-                    }
-                }
-                return [...ids];
+                const inventory = await service.listRemoteCheckpoints({ projectFile, runId });
+                return inventory.success ? inventory.times : undefined;
             } catch {
                 return undefined;
             }
@@ -626,6 +617,15 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                               : currentCheck.result.success
                                 ? 'Connection ready'
                                 : 'Connection check failed'}
+                    </p>
+                    <p className="openfoam-hint">
+                        Remote source <code>{profile.bashrc || 'Host login environment'}</code>
+                        {profile.mode === 'slurm' && profile.partition && (
+                            <>
+                                {' '}
+                                · Partition <code>{profile.partition}</code>
+                            </>
+                        )}
                     </p>
                     {currentCheck?.result?.connection?.openfoamVersion && (
                         <p className="openfoam-hint">

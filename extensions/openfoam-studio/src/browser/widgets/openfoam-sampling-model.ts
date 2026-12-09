@@ -42,6 +42,25 @@ export interface SampleDraft {
     field?: SampleQuantity;
 }
 
+/** One request to reveal a saved sample in an already open Results surface. */
+export interface OpenFOAMSampleFocusRequest {
+    sampleId: string;
+    /** Bumped when the same sample is requested again. */
+    token: number;
+}
+
+/**
+ * Draft for the saved sample a focus request names, or undefined when the
+ * project no longer contains it. Drafts stay local until the user saves.
+ */
+export function focusedSampleDraft(
+    definitions: readonly OpenFOAMSample[],
+    request: OpenFOAMSampleFocusRequest | undefined
+): SampleDraft | undefined {
+    const definition = request === undefined ? undefined : definitions.find(({ id }) => id === request.sampleId);
+    return definition === undefined ? undefined : sampleDraft(definition);
+}
+
 export function sampleDraft(sample?: OpenFOAMSample): SampleDraft {
     return {
         id: sample?.id ?? generateUuid(),

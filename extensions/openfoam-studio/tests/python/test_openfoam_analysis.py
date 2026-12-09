@@ -109,7 +109,9 @@ def test_profile_run_labels_vector_components_and_native_values(tmp_path, monkey
     assert result["rows"][1]["values"] == pytest.approx([0.4, 0.5, 0.6])
     with Path(result["csv"]).open() as handle:
         rows = list(csv.DictReader(handle))
-    assert rows[0].keys() == {"distance_m", "x_m", "y_m", "z_m", "status", "X", "Y", "Z"}
+    assert {"distance_m", "x_m", "y_m", "z_m", "status", "X", "Y", "Z"} <= rows[0].keys()
+    assert rows[0]["field"] == "U"
+    assert rows[0]["field_unit"] == "m/s"
     assert [float(rows[0][axis]) for axis in "XYZ"] == pytest.approx([0.1, 0.2, 0.3])
 
 
@@ -163,7 +165,13 @@ def test_profile_run_writes_evenly_spaced_station_csv(tmp_path, monkeypatch):
     assert re.fullmatch(r"sample-[0-9a-f]{24}\.csv", csv_path.name)
     with csv_path.open() as handle:
         rows = list(csv.DictReader(handle))
-    assert rows[0].keys() == {"distance_m", "x_m", "y_m", "z_m", "status", "T"}
+    assert {"distance_m", "x_m", "y_m", "z_m", "status", "T"} <= rows[0].keys()
+    assert rows[0]["attempt"] == "attempt"
+    assert rows[0]["region"] == "default"
+    assert rows[0]["written_time"] == "0.1"
+    assert rows[0]["time_unit"] == "s"
+    assert rows[0]["field_unit"] == "K"
+    assert rows[0]["method"] == "containing-cell"
     assert [row["status"] for row in rows] == ["sampled"] * 3
     assert [float(row["distance_m"]) for row in rows] == pytest.approx([0, 0.5, 1])
     assert [float(row["T"]) for row in rows] == pytest.approx([300, 400, 400])

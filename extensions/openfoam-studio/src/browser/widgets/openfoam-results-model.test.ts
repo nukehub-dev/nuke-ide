@@ -57,6 +57,15 @@ function field(name: string): FfnRunField {
     return { name, label: name, unit: '', association: 'cell', dimensions: [0, 0, 0, 1, 0, 0, 0], components: 1 };
 }
 
+it('combines solver, outcome, and origin filters with the remote host search', () => {
+    const remote = attempt({ id: 'remote', solver: 'icoFoam', status: 'failed', remote: { host: 'compute-a', mode: 'ssh' } });
+    const local = attempt({ id: 'local', solver: 'icoFoam', status: 'failed', notes: 'compute-a' });
+    const other = attempt({ id: 'other', solver: 'chtMultiRegionFoam', remote: { host: 'compute-a', mode: 'slurm' } });
+    expect(filterSavedRuns([remote, local, other], 'compute-a', { origin: 'remote', status: 'failed', solver: 'icoFoam' })).toEqual([
+        remote
+    ]);
+});
+
 describe('Results views', () => {
     it('lists the three sub-views in workflow order with one icon each', () => {
         expect(OPENFOAM_RESULTS_VIEWS.map(({ id, label }) => [id, label])).toEqual([
@@ -106,6 +115,16 @@ describe('runOrigin', () => {
 });
 
 describe('runFieldCoverage', () => {
+    it('keeps OFFBEAT inventories in hours', () => {
+        expect(
+            runFieldCoverage({
+                success: true,
+                timeUnit: 'h',
+                findings: [],
+                regions: [{ id: 'default', label: 'Rod', times: [{ id: '1e0', value: 1, fields: [field('T')] }] }]
+            })
+        ).toMatchObject({ timeUnit: 'h', firstWrite: '1e0', lastWrite: '1e0' });
+    });
     it('returns zeros when the inventory is absent or failed', () => {
         expect(runFieldCoverage()).toEqual({ regions: 0, writes: 0, fields: 0, timeUnit: 's' });
         expect(runFieldCoverage({ success: false, regions: [], findings: [] })).toEqual({

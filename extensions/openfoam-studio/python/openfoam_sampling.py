@@ -59,6 +59,7 @@ _UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001}
 _IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,99}")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}")
 _MAX_SECTION_CELLS = 50_000
+_ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
 _MAX_BYTES = 64 * 1024 * 1024
 _MIN_LINE_STATIONS = 2
 _MAX_LINE_STATIONS = 500
@@ -201,12 +202,118 @@ def _quantity_columns(field):
     return [base] if field["components"] == 1 else [f"{axis} {base}" for axis in "XYZ"]
 
 
+def _attempt_id(request):
+    run_id = request.get("runId")
+    if not isinstance(run_id, str) or not _ATTEMPT_ID.fullmatch(run_id):
+        raise ValueError("Select a valid saved attempt.")
+    return run_id
+
+
 def sample_run(request: dict) -> dict:
     """Read point histories, cut planes and placement previews from saved data."""
     try:
         return _sample_run(request)
     except Exception as error:
         return _failure(error, "openfoam.sampling-failed")
+
+
+def _plane_normal(sample):
+    normal = _vector(sample.get("normal"))
+    norm = math.hypot(*normal)
+    if norm == 0:
+        raise ValueError("Enter a nonzero plane normal.")
+    return [item / norm for item in normal]
+
+
+def _read_sample_grid(case, shards, template, sample, time, time_id, include_velocity=False):
+    field, sources = _sampling_field(shards, template, sample, time_id)
+    if not sources:
+        raise FieldError(
+            "openfoam.plane-field-unavailable",
+            "The requested field is unavailable in this region at the written time.",
+        )
+    region = sample["region"]
+    velocity = None
+    if include_velocity:
+        velocity, velocity_sources = _velocity_field(shards, template, region, time_id)
+        if not velocity_sources:
+            velocity = None
+        elif velocity.name != field.name:
+            sources.extend(velocity_sources)
+    sources.extend(source for shard in shards for source in _mesh_sources(shard, region, time))
+    fingerprint = _fingerprint(case, sources)
+    fields = [field] if velocity is None or velocity.name == field.name else [field, velocity]
+    grid = _read_grid_fields(
+        case, shards, region, time, fields, read_only=True, double_precision=True
+    )
+    if _fingerprint(case, sources) != fingerprint:
+        raise ValueError(
+            "The written field or mesh changed during sampling. Refresh the fields and try again."
+        )
+    return grid, field, velocity, fingerprint
+
+
+def _cut_measurements(grid, field, velocity, position, normal):
+    from openfoam_analysis import plane_measurements, surface_on_mesh_points
+
+    findings = []
+    measurements = None
+    surface = grid.slice(normal=normal, origin=position, generate_triangles=True)
+    if surface.n_cells == 0:
+        raise FieldError(
+            "openfoam.plane-empty",
+            "The plane does not intersect the selected region at this time.",
+        )
+    if surface.n_cells > _MAX_SECTION_CELLS:
+        raise ValueError("The cut plane contains more than 50,000 output cells.")
+    values = cell_values(surface, field).reshape(surface.n_cells, field.components)
+    velocity_values = None
+    if velocity is not None:
+        velocity_values = cell_values(surface, velocity).reshape(surface.n_cells, 3)
+    if surface_on_mesh_points(grid, surface):
+        measured = None
+        findings.append(
+            {
+                "code": "openfoam.plane-ambiguous",
+                "severity": "error",
+                "message": (
+                    "The saved plane lies on mesh faces, so coincident triangles make the "
+                    "integral ambiguous. Move the origin off the face."
+                ),
+            }
+        )
+    else:
+        measured, plane_findings = plane_measurements(
+            surface.points, surface.faces, values, normal, velocity_values
+        )
+        findings.extend(plane_findings)
+    if measured is not None:
+        measurements = {
+            "area": measured["area"],
+            "fieldName": field.name,
+            "unit": field.unit,
+            "normal": [float(value) for value in normal],
+            "signConvention": "Positive volumetric flow follows the saved plane normal.",
+        }
+        if field.components == 1:
+            measurements["areaWeightedMean"] = measured["means"][0]
+        else:
+            measurements["componentMeans"] = measured["means"]
+        if velocity_values is not None:
+            measurements["volumetricFlow"] = measured["flow"]
+            measurements["flowMethod"] = "cell-velocity"
+        else:
+            findings.append(
+                {
+                    "code": "openfoam.flow-unavailable",
+                    "severity": "info",
+                    "message": (
+                        "Volumetric flow is unavailable because no compatible cell velocity "
+                        "U (m/s) exists at this write. Area and means are still reported."
+                    ),
+                }
+            )
+    return surface, values, measurements, findings
 
 
 def _sample_run(request):
@@ -223,22 +330,14 @@ def _sample_run(request):
         or (mode == "section" and sample["kind"] != "plane")
     ):
         raise ValueError("Choose a sampling action for this definition.")
-    normal = None
-    if sample["kind"] == "plane":
-        normal = _vector(sample.get("normal"))
-        norm = math.hypot(*normal)
-        if norm == 0:
-            raise ValueError("Enter a nonzero plane normal.")
-        normal = [item / norm for item in normal]
+    normal = _plane_normal(sample) if sample["kind"] == "plane" else None
 
     shards = _shards(case, request.get("processes"))
     writes, *peer_writes = [written_times(shard) for shard in shards]
     native_unit = "h" if template == "generic-pwr" else "s"
     folder = case.parent / "samples"
     method = "containing-cell" if sample["kind"] == "point" else "cut-cell"
-    run_id = request.get("runId")
-    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", run_id):
-        raise ValueError("Select a valid saved attempt.")
+    run_id = _attempt_id(request)
     provenance = (run_id, sample["label"], sample["region"], method, native_unit)
     prefix = ["Attempt", "Sample", "Region", "Method", "Time unit", "Written time", "Time"]
     fields = _quantity_columns(sample["field"])
@@ -253,7 +352,12 @@ def _sample_run(request):
 
     if mode == "history":
         rows = result["rows"]
-        for time, time_id in reversed(writes[:MAX_FIELD_TIMES]):
+        requested = request.get("timeId")
+        if requested is None:
+            selected_writes = writes[:MAX_FIELD_TIMES]
+        else:
+            selected_writes = [(time, time_id) for time, time_id in writes if time_id == requested]
+        for time, time_id in reversed(selected_writes):
             datum = {"timeId": time_id, "time": time}
             if not exact(time, time_id):
                 rows.append({**datum, "status": "unavailable-write"})
@@ -267,7 +371,7 @@ def _sample_run(request):
             )
             rows.append({**datum, **_point_value(grid, position, field)})
         if not rows:
-            raise ValueError("This attempt has no locally available written times.")
+            raise ValueError("This attempt has no requested written times available locally.")
         csv_rows = (
             (
                 *provenance,
@@ -291,27 +395,9 @@ def _sample_run(request):
     time = next((time for time, time_id in writes if time_id == requested_time), None)
     if time is None or not exact(time, requested_time):
         raise ValueError("Choose an exact written time available in every saved processor.")
-    field, sources = _sampling_field(shards, template, sample, requested_time)
-    if not sources:
-        raise ValueError("The requested field is unavailable in this region at the written time.")
-    region = sample["region"]
-    velocity = None
-    if normal is not None and field.name != "U":
-        velocity, velocity_sources = _velocity_field(shards, template, region, requested_time)
-        if velocity_sources:
-            sources.extend(velocity_sources)
-        else:
-            velocity = None
-    sources.extend(source for shard in shards for source in _mesh_sources(shard, region, time))
-    fingerprint = _fingerprint(case, sources)
-    fields = [field] if velocity is None or velocity.name == field.name else [field, velocity]
-    grid = _read_grid_fields(
-        case, shards, region, time, fields, read_only=True, double_precision=True
+    grid, field, velocity, fingerprint = _read_sample_grid(
+        case, shards, template, sample, time, requested_time, include_velocity=normal is not None
     )
-    if _fingerprint(case, sources) != fingerprint:
-        raise ValueError(
-            "The written field or mesh changed during sampling. Refresh the fields and try again."
-        )
     digest = _digest(sample, requested_time, fingerprint)
     if normal is None:
         result["rows"] = [
@@ -319,66 +405,12 @@ def _sample_run(request):
         ]
         surface = _point_preview(grid, position)
     else:
-        surface = grid.slice(normal=normal, origin=position, generate_triangles=True)
-        if surface.n_cells == 0:
-            raise FieldError(
-                "openfoam.plane-empty",
-                "The plane does not intersect the selected region at this time.",
-            )
-        if surface.n_cells > _MAX_SECTION_CELLS:
-            raise ValueError("The cut plane contains more than 50,000 output cells.")
-        values = cell_values(surface, field).reshape(surface.n_cells, field.components)
+        surface, values, measurements, findings = _cut_measurements(
+            grid, field, velocity, position, normal
+        )
         result["cellCount"] = surface.n_cells
-        from openfoam_analysis import plane_measurements, surface_on_mesh_points
-
-        velocity_values = None
-        if field.name == "U":
-            velocity_values = values
-        elif velocity is not None:
-            velocity_values = cell_values(surface, velocity).reshape(surface.n_cells, 3)
-        if surface_on_mesh_points(grid, surface):
-            measured = None
-            result["findings"].append(
-                {
-                    "code": "openfoam.plane-ambiguous",
-                    "severity": "error",
-                    "message": (
-                        "The saved plane lies on mesh faces, so coincident triangles make the "
-                        "integral ambiguous. Move the origin off the face."
-                    ),
-                }
-            )
-        else:
-            measured, plane_findings = plane_measurements(
-                surface.points, surface.faces, values, normal, velocity_values
-            )
-            result["findings"].extend(plane_findings)
-        if measured is not None:
-            measurements = {
-                "area": measured["area"],
-                "fieldName": field.name,
-                "unit": field.unit,
-                "normal": [float(value) for value in normal],
-                "signConvention": "Positive volumetric flow follows the saved plane normal.",
-            }
-            if field.components == 1:
-                measurements["areaWeightedMean"] = measured["means"][0]
-            else:
-                measurements["componentMeans"] = measured["means"]
-            if velocity_values is not None:
-                measurements["volumetricFlow"] = measured["flow"]
-                measurements["flowMethod"] = "cell-velocity"
-            else:
-                result["findings"].append(
-                    {
-                        "code": "openfoam.flow-unavailable",
-                        "severity": "info",
-                        "message": (
-                            "Volumetric flow is unavailable because no compatible cell velocity "
-                            "U (m/s) exists at this write. Area and means are still reported."
-                        ),
-                    }
-                )
+        result["findings"].extend(findings)
+        if measurements is not None:
             result["measurements"] = measurements
         if mode == "section":
             centers = surface.cell_centers().points
@@ -472,6 +504,7 @@ def _profile_run(request):
         raise FieldError(
             "openfoam.line-unavailable", "Select an owned saved attempt to profile a line."
         )
+    run_id = _attempt_id(request)
     region, name = request.get("region"), request.get("name")
     if (
         not isinstance(region, str)
@@ -529,12 +562,15 @@ def _profile_run(request):
                 }
             )
     columns = [] if field is None else _line_column_names(field)
+    unit = "" if field is None else field.unit
+    provenance = (run_id, region, time_id, native_unit, name, unit, "containing-cell")
     csv_rows = (
         (
             row["distance"],
             *row["position"],
             row["status"],
             *row.get("values", [None] * len(columns)),
+            *provenance,
         )
         for row in rows
     )
@@ -542,7 +578,7 @@ def _profile_run(request):
         case.parent / "samples",
         _digest(
             "line",
-            request.get("runId"),
+            run_id,
             region,
             name,
             time_id,
@@ -550,7 +586,21 @@ def _profile_run(request):
             request.get("end"),
             stations,
         ),
-        ["distance_m", "x_m", "y_m", "z_m", "status", *columns],
+        [
+            "distance_m",
+            "x_m",
+            "y_m",
+            "z_m",
+            "status",
+            *columns,
+            "attempt",
+            "region",
+            "written_time",
+            "time_unit",
+            "field",
+            "field_unit",
+            "method",
+        ],
         csv_rows,
     )
     return {
@@ -559,7 +609,7 @@ def _profile_run(request):
         "timeUnit": native_unit,
         "timeId": time_id,
         "time": time,
-        "unit": "" if field is None else field.unit,
+        "unit": unit,
         "rows": rows,
         "csv": csv_path,
     }

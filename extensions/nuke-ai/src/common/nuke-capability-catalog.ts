@@ -1114,7 +1114,7 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         toolName: 'nuke_openfoam_validateCase',
         title: 'OpenFOAM case validation',
         summary:
-            'Validates the active .nuke-openfoam state and its template parameter values and returns stable openfoam.* findings with severity and counts.',
+            'Validates the active .nuke-openfoam draft or template parameters and returns stable openfoam.* findings with severity and counts.',
         domain: 'openfoam',
         risk: 'read',
         chat: true
@@ -1143,8 +1143,7 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         id: 'nuke.openfoam.explainRun',
         toolName: 'nuke_openfoam_explainRun',
         title: 'OpenFOAM run explanation',
-        summary:
-            'Explains the current or latest run from the bounded status and log tail without inventing solver values or changing the case.',
+        summary: 'Explains the current run or an exact saved attempt or measurement using the evidenceId supplied by Results.',
         domain: 'openfoam',
         risk: 'read',
         chat: true
@@ -1154,7 +1153,47 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         toolName: 'nuke_openfoam_diagnoseRun',
         title: 'OpenFOAM run diagnosis',
         summary:
-            'Checks the environment, project validation, run state, and log tail into read-only checks and severity-coded findings; never runs a solver.',
+            'Checks the run and log with severity-coded findings. Pass the evidenceId supplied by Results to diagnose a saved attempt.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.readReview',
+        toolName: 'nuke_openfoam_readReview',
+        title: 'OpenFOAM review read',
+        summary:
+            'Returns one captured draft or saved-attempt review with stable finding ids, assessments, exact writes, and owned links; pass evidenceId and optional findingId.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.readStudy',
+        toolName: 'nuke_openfoam_readStudy',
+        title: 'OpenFOAM study read',
+        summary:
+            'Returns one captured benchmark, sweep, or mesh-convergence study with bounded rows, units, exact write, criterion, method, and deterministic verdict; missing evidence stays unavailable.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewRunPlan',
+        toolName: 'nuke_openfoam_previewRunPlan',
+        title: 'OpenFOAM run-plan preview',
+        summary:
+            'Returns an in-memory before/after run plan with target, blockers, candidate controls, scoped revision, and a Review in Studio link; writes nothing and never launches.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewViewRecipe',
+        toolName: 'nuke_openfoam_previewViewRecipe',
+        title: 'OpenFOAM view-recipe preview',
+        summary:
+            'Validates an exact saved write, region, field/component, and clip, comparison, or chart view; returns a readable recipe and unavailable reasons with no viewer side effects.',
         domain: 'openfoam',
         risk: 'read',
         chat: true
@@ -1162,9 +1201,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
     {
         id: 'nuke.openfoam.previewTemplateParameters',
         toolName: 'nuke_openfoam_previewTemplateParameters',
-        title: 'OpenFOAM template-parameter preview',
+        title: 'OpenFOAM parameter preview',
         summary:
-            'Validates descriptor-driven template parameter edits, returns a before/after changeSet, and stores a bounded proposal; it writes nothing and never authors raw dictionaries.',
+            'Previews template and custom inputs, confirmed named boundary roles, or an unsaved blank draft with a change set and remaining findings.',
         domain: 'openfoam',
         risk: 'read',
         chat: true
@@ -1172,9 +1211,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
     {
         id: 'nuke.openfoam.applyTemplateParameters',
         toolName: 'nuke_openfoam_applyTemplateParameters',
-        title: 'OpenFOAM template-parameter apply',
+        title: 'OpenFOAM parameter apply',
         summary:
-            'Applies a previewed template-parameter edit by proposal id, rejects a stale preview, marks the project dirty, and returns a one-shot undo token; requires explicit confirmation.',
+            'Applies a previewed OpenFOAM parameter edit by proposal id, rejects a stale preview, marks the project dirty, and returns a one-shot undo token; requires explicit confirmation.',
         domain: 'openfoam',
         risk: 'write',
         chat: true

@@ -1,0 +1,160 @@
+/* *****************************************************************************
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ ***************************************************************************** */
+
+.openfoam-derived-panel {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px 4px;
+}
+
+.openfoam-derived-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.openfoam-derived-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.openfoam-derived-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    align-items: end;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-derived-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.openfoam-derived-field > span {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.openfoam-derived-field .theia-input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.openfoam-derived-field small {
+    color: var(--theia-descriptionForeground);
+    max-width: none;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.openfoam-derived-form .openfoam-derived-actions {
+    grid-column: 1 / -1;
+}
+
+.openfoam-derived-form .openfoam-derived-actions .theia-button {
+    min-width: 96px;
+}
+
+@container (max-width: 420px) {
+    .openfoam-derived-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-derived-form .openfoam-derived-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .openfoam-derived-form .openfoam-derived-actions .theia-button {
+        width: 100%;
+    }
+}
+
+.openfoam-derived-hint {
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.openfoam-derived-notice {
+    margin: 0;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.openfoam-derived-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 260px;
+    font-size: var(--theia-ui-font-size1);
+}
+
+.openfoam-derived-legend-title {
+    color: var(--theia-foreground);
+}
+
+.openfoam-derived-legend-bar {
+    height: 10px;
+    border: 1px solid var(--theia-editorWidget-border);
+    border-radius: 2px;
+}
+
+.openfoam-derived-legend-range {
+    display: flex;
+    justify-content: space-between;
+    color: var(--theia-descriptionForeground);
+}
+
+.openfoam-derived-notice.openfoam-tone-error {
+    color: var(--theia-errorForeground);
+}
+
+.openfoam-derived-notice.openfoam-tone-success {
+    color: var(--theia-testing-iconPassed);
+}
+
+.openfoam-derived-notice.openfoam-tone-info {
+    color: var(--theia-descriptionForeground);
+}

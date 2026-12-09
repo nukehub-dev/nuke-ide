@@ -887,7 +887,7 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     await runCommand(page, 'Open OpenFOAM Studio');
     await page.setViewportSize({ width: 1440, height: 1850 });
     const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-    await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+    await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Heated-channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
@@ -895,7 +895,7 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     await expect(dashboard.getByRole('combobox', { name: 'Custom solver' })).toContainText('buoyantPimpleFoam');
     await expect(dashboard.getByText('Build and check mesh', { exact: true })).toBeVisible();
     await expect(dashboard.locator('.openfoam-action-readiness')).toContainText('Build mesh · Ready');
-    await expect(dashboard.getByText(/blockMesh (available|missing)/)).toBeVisible({ timeout: 60_000 });
+    await expect(dashboard.getByText('Runtime details', { exact: true })).toBeVisible({ timeout: 60_000 });
     // Keep the runtime labels while shortening machine-specific path prefixes.
     await dashboard.locator('.openfoam-action-readiness code').evaluateAll((paths) => {
         for (const element of paths) {
@@ -918,7 +918,7 @@ test('OpenFOAM Studio solid cover setup', async ({ page }) => {
     await runCommand(page, 'Open OpenFOAM Studio');
     await page.setViewportSize({ width: 920, height: 1500 });
     const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-    await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+    await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Fluid-Solid-Channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
@@ -982,6 +982,18 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
         .locator('.openfoam-env-row', { hasText: 'Python environment' })
         .locator('.openfoam-env-row-value')
         .evaluate((element) => (element.textContent = 'nuke (selected)'));
+    await dashboard
+        .locator('.openfoam-hint')
+        .filter({ hasText: 'OpenFOAM source' })
+        .locator('code')
+        .evaluateAll((paths) => {
+            for (const element of paths) {
+                const value = element.textContent ?? '';
+                if (value.startsWith('/')) {
+                    element.textContent = '…/' + value.split('/').slice(-3).join('/');
+                }
+            }
+        });
     await page.setViewportSize({ width: 1440, height: 1100 });
     const checklist = dashboard.locator('.openfoam-environment-checklist');
     if ((await checklist.getAttribute('open')) === null) {
@@ -1193,6 +1205,52 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test('OpenFOAM Studio run monitor from a committed attempt fixture', async ({ page }) => {
+    test.skip(!CAPTURE_ENABLED || !wantsCapture('openfoam-run-monitor'), 'capture the OpenFOAM run monitor');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    await openWorkbench(page);
+    await page.setViewportSize({ width: 1440, height: 1600 });
+    await openFileByQuickOpen(page, 'openfoam-monitor.nuke-openfoam');
+    const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+    await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('Channel run monitor', { timeout: 30_000 });
+
+    await runCommand(page, 'Open OpenFOAM Run Monitor');
+    const monitor = page.locator('.openfoam-run-monitor-widget');
+    await expect(monitor).toBeVisible({ timeout: 30_000 });
+    await expect(monitor.getByRole('heading', { name: 'Residuals', exact: true })).toBeVisible();
+    await expect(monitor.locator('.openfoam-run-monitor-svg').first()).toBeVisible({ timeout: 60_000 });
+    await expect(monitor.locator('.openfoam-run-monitor-svg')).toHaveCount(2, { timeout: 60_000 });
+    await expect(monitor).toContainText('Ux');
+    await expect(monitor).toContainText('Courant max');
+
+    // Widen the right dock so the attempt controls, legend, and both charts
+    // fit one readable capture without truncating a series label.
+    const dockStart = (await monitor.boundingBox())?.x;
+    const handles = page.locator('.lm-SplitPanel-handle');
+    const handleCount = await handles.count();
+    for (let index = 0; dockStart !== undefined && index < handleCount; index += 1) {
+        const handle = handles.nth(index);
+        const box = await handle.boundingBox();
+        if (box !== null && box.height > 400 && Math.abs(box.x + box.width - dockStart) < 8) {
+            await page.mouse.move(box.x + box.width / 2, box.y + 200);
+            await page.mouse.down();
+            await page.mouse.move(box.x - 260, box.y + 200, { steps: 8 });
+            await page.mouse.up();
+            break;
+        }
+    }
+    await monitor.locator('.openfoam-run-monitor-widget-body').evaluate((element) => (element.scrollTop = 0));
+    await page.mouse.move(10, 10);
+    await capture(page, 'openfoam-run-monitor', monitor);
+
+    await runCommand(page, 'Open OpenFOAM Results Outline');
+    const outline = page.locator('.openfoam-results-outline-widget');
+    await expect(outline).toBeVisible({ timeout: 30_000 });
+    await expect(outline).toContainText('Channel outlet');
+    expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
 });
 
 test('CAD Mesh for FESTIM options and quality', async ({ page }) => {

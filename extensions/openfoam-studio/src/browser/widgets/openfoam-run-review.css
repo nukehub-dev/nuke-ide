@@ -1,0 +1,276 @@
+/*******************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ ******************************************************************************/
+
+/*
+ * Run Review and saved-run outcomes.
+ *
+ * Colors come from Theia theme variables and spacing from the shared
+ * --nuke-* tokens. The section is its own container so a narrow dock can
+ * collapse the summary and outcome grids without a viewport query.
+ */
+
+.openfoam-dashboard .openfoam-run-review,
+.openfoam-dashboard .openfoam-run-outcomes {
+    container-type: inline-size;
+}
+
+.openfoam-dashboard .openfoam-review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-review-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-review-headline-block {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 220px;
+}
+
+.openfoam-dashboard .openfoam-review-headline {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-review-badges {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-run-review .openfoam-review-summary {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    margin-top: 0;
+}
+
+.openfoam-dashboard .openfoam-review.is-compact .openfoam-review-summary {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.openfoam-dashboard .openfoam-review-primary {
+    margin-top: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-review-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-review-group {
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-review-group-title {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin: var(--nuke-space-1) 0 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-review-source {
+    font-size: 10px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-review-evidence {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-review-evidence code {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: var(--nuke-space-1);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 8.5em;
+    overflow-y: auto;
+}
+
+.openfoam-dashboard .openfoam-review-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    padding: 2px 5px;
+    font-size: 10px;
+}
+
+.openfoam-dashboard .openfoam-review-copy:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-review-copied {
+    font-size: 10px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-review-location-row {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+
+.openfoam-dashboard .openfoam-review-location-row .theia-button {
+    padding: 2px 6px;
+    font-size: 11px;
+}
+
+.openfoam-dashboard .openfoam-review-sources {
+    display: flex;
+    align-items: baseline;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-review-sources ul {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.openfoam-dashboard .openfoam-review-sources li {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    padding: 1px 6px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    font-size: 10px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-review-sources code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+/* Saved-run outcomes ------------------------------------------------------ */
+
+.openfoam-dashboard .openfoam-outcome-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+}
+
+.openfoam-dashboard .openfoam-outcome-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--nuke-space-2);
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-outcome-row[data-assessment='completion'] {
+    border-left-color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-outcome-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-outcome-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-outcome-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: var(--nuke-space-1) var(--nuke-space-3);
+    margin: var(--nuke-space-1) 0 0;
+}
+
+.openfoam-dashboard .openfoam-outcome-meta dt {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-outcome-meta dd {
+    margin: 0;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-outcome-detail {
+    margin: 2px 0 0;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+@container (max-width: 520px) {
+    .openfoam-dashboard .openfoam-review .openfoam-review-summary,
+    .openfoam-dashboard .openfoam-outcome-meta {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-dashboard .openfoam-review-head {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .openfoam-dashboard .openfoam-review-evidence {
+        flex-direction: column;
+    }
+
+    .openfoam-dashboard .openfoam-review-evidence code {
+        max-height: none;
+    }
+
+    .openfoam-dashboard .openfoam-review-location-row .theia-button,
+    .openfoam-dashboard .openfoam-review-copy {
+        padding: 4px 8px;
+    }
+}

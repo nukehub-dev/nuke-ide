@@ -45,6 +45,8 @@ import type {
     CancelFfnRunResult,
     DiscoverFfnOpenMcDomainsRequest,
     DiscoverFfnOpenMcDomainsResult,
+    FfnDerivedViewRequest,
+    FfnDerivedViewResult,
     FfnEnvironmentStatus,
     FfnModelRunMetrics,
     FfnOpenMcApplyResult,
@@ -58,6 +60,8 @@ import type {
     FfnRunLineResult,
     FfnRunPatchMeasurementRequest,
     FfnRunPatchMeasurementResult,
+    FfnSurfaceHistoryRequest,
+    FfnSurfaceHistoryResult,
     FfnRunSampleRequest,
     FfnRunSampleResult,
     FfnRunFieldsResult,
@@ -87,8 +91,21 @@ import type {
     ListFfnSweepsResult,
     StartFfnSweepVariantRequest
 } from '../common/openfoam-sweep';
+import type {
+    OpenFOAMCaseCopyPreviewRequest,
+    OpenFOAMCaseCopyPreviewResult,
+    OpenFOAMCaseCopyRequest,
+    OpenFOAMCaseCopyResult,
+    OpenFOAMCaseEditApplyRequest,
+    OpenFOAMCaseEditApplyResult,
+    OpenFOAMCaseEditPreviewRequest,
+    OpenFOAMCaseEditPreviewResult,
+    OpenFOAMCaseEditRestoreRequest,
+    OpenFOAMCaseEditRestoreResult
+} from '../common/openfoam-case-copy';
 import { OPENFOAM_BASHRC_PREFERENCE } from './openfoam-studio-preferences';
 import { OpenFOAMStateManager } from './openfoam-state-manager';
+import { createHistoryParserContext } from '../common/openfoam-history';
 
 /** Finding returned when a newer backend capability is unavailable. */
 function unsupportedCapability(message: string): { severity: 'error'; code: string; message: string; suggestion: string } {
@@ -104,7 +121,8 @@ import type {
     OpenFOAMCaseOperation,
     OpenFOAMCaseOperationResult,
     OpenFOAMRemoteRequest,
-    OpenFOAMRemoteResult
+    OpenFOAMRemoteResult,
+    OpenFOAMCheckpointInventory
 } from '../common/openfoam-studio-protocol';
 
 @injectable()
@@ -131,6 +149,26 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         return { ...request, ...(bashrc ? { bashrc } : {}), ...(pythonCommand ? { pythonCommand } : {}) } as T;
     }
 
+    async listRunCheckpoints(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory> {
+        return (
+            (await this.proxy.listRunCheckpoints?.((await this.withRuntime(request))!)) ?? {
+                success: false,
+                times: [],
+                findings: [unsupportedCapability('Local checkpoint inventory requires an updated backend.')]
+            }
+        );
+    }
+
+    async listRemoteCheckpoints(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory> {
+        return (
+            (await this.proxy.listRemoteCheckpoints?.((await this.withRuntime(request))!)) ?? {
+                success: false,
+                times: [],
+                findings: [unsupportedCapability('Local checkpoint inventory requires an updated backend.')]
+            }
+        );
+    }
+
     async remoteJob(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult> {
         return (
             (await this.proxy.remoteJob?.((await this.withRuntime(request))!)) ?? {
@@ -145,6 +183,63 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
             (await this.proxy.customCase?.(request.operation === 'previewHeating' ? request : (await this.withRuntime(request))!)) ?? {
                 success: false,
                 findings: [unsupportedCapability('Custom OpenFOAM cases require an updated backend.')]
+            }
+        );
+    }
+
+    async previewCaseCopy(request: OpenFOAMCaseCopyPreviewRequest): Promise<OpenFOAMCaseCopyPreviewResult> {
+        const result = await this.proxy.previewCaseCopy?.(request);
+        if (result !== undefined) {
+            return result;
+        }
+        return {
+            success: false,
+            findings: [unsupportedCapability('Editable copies require an updated backend.')],
+            error: 'Editable copies require an updated backend.',
+            destination: '',
+            projectFile: '',
+            caseRoot: 'case',
+            sourceName: '',
+            inputs: [],
+            skipped: [],
+            copiedBytes: 0,
+            sourceDigest: '',
+            manifestDigest: ''
+        };
+    }
+
+    async createCaseCopy(request: OpenFOAMCaseCopyRequest): Promise<OpenFOAMCaseCopyResult> {
+        return (
+            (await this.proxy.createCaseCopy?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Editable copies require an updated backend.')]
+            }
+        );
+    }
+
+    async previewCaseEdit(request: OpenFOAMCaseEditPreviewRequest): Promise<OpenFOAMCaseEditPreviewResult> {
+        return (
+            (await this.proxy.previewCaseEdit?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Reversible dictionary edits require an updated backend.')]
+            }
+        );
+    }
+
+    async applyCaseEdit(request: OpenFOAMCaseEditApplyRequest): Promise<OpenFOAMCaseEditApplyResult> {
+        return (
+            (await this.proxy.applyCaseEdit?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Reversible dictionary edits require an updated backend.')]
+            }
+        );
+    }
+
+    async restoreCaseEdit(request: OpenFOAMCaseEditRestoreRequest): Promise<OpenFOAMCaseEditRestoreResult> {
+        return (
+            (await this.proxy.restoreCaseEdit?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Reversible dictionary edits require an updated backend.')]
             }
         );
     }
@@ -194,6 +289,29 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         return this.proxy.runCase((await this.withRuntime(request))!);
     }
 
+    async readRunEngineeringInputs(
+        request: FfnSavedRunRequest
+    ): Promise<import('../common/openfoam-studio-protocol').FfnRunEngineeringInputs> {
+        return (
+            (await this.proxy.readRunEngineeringInputs?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Saved engineering inputs require an updated backend.')]
+            }
+        );
+    }
+
+    async compareRunInputs(
+        request: FfnSavedRunRequest & { referenceId: string }
+    ): Promise<import('../common/openfoam-studio-protocol').FfnRunInputComparison> {
+        return (
+            (await this.proxy.compareRunInputs?.(request)) ?? {
+                success: false,
+                changes: [],
+                findings: [unsupportedCapability('Input comparison requires an updated backend.')]
+            }
+        );
+    }
+
     listSavedRuns(projectFile: string): Promise<ListSavedFfnRunsResult> {
         return this.proxy.listSavedRuns?.(projectFile) ?? Promise.resolve({ success: true, runs: [], findings: [] });
     }
@@ -226,10 +344,55 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         );
     }
 
+    async verifySweep(
+        request: import('../common/openfoam-sweep').SweepVerificationRequest
+    ): Promise<import('../common/openfoam-sweep').SweepVerificationResult> {
+        return (
+            (await this.proxy.verifySweep?.((await this.withRuntime(request))!)) ?? {
+                success: false,
+                findings: [unsupportedCapability('Verification studies require an updated backend.')]
+            }
+        );
+    }
+
     exportSweep(request: FfnSweepExportRequest): Promise<FfnSweepExportResult> {
         return (
             this.proxy.exportSweep?.(request) ??
             Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export sweep comparisons.')] })
+        );
+    }
+
+    writeEngineeringReport(
+        request: import('../common/openfoam-benchmark').OpenFOAMEngineeringReportWriteRequest
+    ): Promise<import('../common/openfoam-benchmark').OpenFOAMEngineeringReportWriteResult> {
+        return (
+            this.proxy.writeEngineeringReport?.(request) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Engineering reports require an updated backend.')] })
+        );
+    }
+
+    readRunHistory(
+        request: import('../common/openfoam-history').OpenFOAMHistoryReadRequest
+    ): Promise<import('../common/openfoam-history').OpenFOAMHistoryReadResult> {
+        return (
+            this.proxy.readRunHistory?.(request) ??
+            Promise.resolve({
+                success: false,
+                runId: request.runId,
+                timeUnit: request.timeUnit ?? 's',
+                series: [],
+                coverage: {
+                    state: 'incomplete',
+                    reason: 'log-unreadable',
+                    detail: 'The backend does not support run history.',
+                    bytesRead: 0
+                },
+                nextOffset: request.offset ?? 0,
+                size: 0,
+                done: true,
+                context: request.context ?? createHistoryParserContext(request.timeUnit ?? 's'),
+                findings: []
+            })
         );
     }
 
@@ -261,6 +424,13 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         );
     }
 
+    async exportRunDerivedView(request: FfnDerivedViewRequest): Promise<FfnDerivedViewResult> {
+        return (
+            this.proxy.exportRunDerivedView?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot generate derived OpenFOAM views.')] })
+        );
+    }
+
     async sampleRun(request: FfnRunSampleRequest): Promise<FfnRunSampleResult> {
         return (
             this.proxy.sampleRun?.((await this.withRuntime(request))!) ??
@@ -274,6 +444,10 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
 
     async measureRunPatch(request: FfnRunPatchMeasurementRequest): Promise<FfnRunPatchMeasurementResult> {
         return this.proxy.measureRunPatch((await this.withRuntime(request))!);
+    }
+
+    async measureSurfaceHistory(request: FfnSurfaceHistoryRequest): Promise<FfnSurfaceHistoryResult> {
+        return this.proxy.measureSurfaceHistory((await this.withRuntime(request))!);
     }
 
     async summarizeRunModel(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics> {

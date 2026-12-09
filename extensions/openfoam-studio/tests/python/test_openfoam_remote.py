@@ -28,10 +28,12 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import tarfile
 import time
@@ -218,6 +220,35 @@ def test_ssh_launch_reconnect_and_download_exact_write(remote):
     assert result["downloadedTime"] == "0.05"
     assert (snapshot.parent / "case/0.05/U").is_file()
     assert not (snapshot.parent / "case/0.1").exists()
+
+
+def test_inventory_distinguishes_empty_complete_and_partial_local_writes(remote):
+    snapshot, directory = remote
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    wait_for(snapshot, profile, "succeeded")
+    request = {"operation": "listRemoteCheckpoints", "projectFile": str(snapshot)}
+    assert dispatch(request) == {"success": True, "times": [], "findings": []}
+
+    shutil.copytree(directory / "case/0.1", directory / "case/0.15")
+    velocity = directory / "case/0.15/U"
+    velocity.with_suffix(".gz").write_bytes(gzip.compress(velocity.read_bytes()))
+    velocity.unlink()
+    fetch(snapshot, profile, "0.05")
+    local = snapshot.parent / "case"
+    (local / "0.1").mkdir()
+    shutil.copyfile(directory / "case/0.1/p", local / "0.1/p")
+    assert dispatch(request)["times"] == ["0.05"]
+    with pytest.raises(ValueError, match="conflicts with an incomplete local checkpoint"):
+        fetch(snapshot, profile, "0.1")
+    assert not (local / "0.1/U").exists()
+    shutil.move(local / "0.1", snapshot.parent / "partial")
+    for time_id in ("0.1", "0.15"):
+        assert fetch(snapshot, profile, time_id)["downloadedTime"] == time_id
+    assert set(dispatch(request)["times"]) == {"0.05", "0.1", "0.15"}
+    compressed = local / "0.15/U.gz"
+    compressed.write_bytes(compressed.read_bytes()[:-4])
+    assert set(dispatch(request)["times"]) == {"0.05", "0.1"}
 
 
 def test_ssh_cancel_and_recover_previous_write(remote, monkeypatch):

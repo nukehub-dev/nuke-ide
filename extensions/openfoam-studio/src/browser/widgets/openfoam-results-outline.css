@@ -1,0 +1,251 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * Results outline styles. The tree reflows in a narrow dock and keeps a
+ * visible focus ring on the roving tab stop.
+ */
+
+.openfoam-results-outline-widget-body {
+    height: 100%;
+    min-height: 0;
+    padding: 10px;
+    overflow: auto;
+    color: var(--theia-sideBar-foreground);
+    background: var(--theia-sideBar-background);
+}
+
+.openfoam-results-outline-widget-body > .nuke-empty-state {
+    margin: auto;
+    padding: var(--nuke-space-4) var(--nuke-space-2);
+}
+
+.openfoam-results-outline {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+    --openfoam-muted: color-mix(in srgb, var(--theia-foreground) 90%, transparent);
+}
+
+.openfoam-results-outline .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-results-outline-widget-body .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: color-mix(in srgb, var(--theia-foreground) 90%, transparent);
+}
+
+.openfoam-results-outline-widget-body > .openfoam-status {
+    margin: 0 0 var(--nuke-space-2);
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-results-outline-widget-body > .openfoam-status.is-info {
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.openfoam-results-outline-widget-body > .openfoam-status.is-error {
+    color: var(--theia-errorForeground);
+    background: var(--theia-inputValidation-errorBackground);
+    border-color: var(--theia-errorForeground);
+    border-left-color: var(--theia-errorForeground);
+}
+
+.openfoam-results-outline-widget-body > .openfoam-action-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.openfoam-results-outline-widget-body > .openfoam-action-row .theia-button {
+    width: 100%;
+    justify-content: center;
+}
+
+.openfoam-results-outline .openfoam-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+    align-items: center;
+}
+
+.openfoam-results-outline .theia-button {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.openfoam-results-outline-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+    align-items: center;
+}
+
+.openfoam-results-outline-filter .nuke-search-input {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+.openfoam-results-outline-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 62vh;
+    padding: var(--nuke-space-1);
+    overflow: auto;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 2%, transparent);
+}
+
+.openfoam-results-outline-row {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    cursor: pointer;
+}
+
+.openfoam-results-outline-row:hover {
+    background: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+}
+
+.openfoam-results-outline-row:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.openfoam-results-outline-row.is-selected {
+    background: color-mix(in srgb, var(--theia-focusBorder) 18%, transparent);
+    border-color: var(--theia-focusBorder);
+}
+
+.openfoam-results-outline-row.is-group {
+    color: var(--openfoam-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: default;
+}
+
+.openfoam-results-outline-caret {
+    flex: 0 0 auto;
+    width: 12px;
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    text-align: center;
+}
+
+.openfoam-results-outline-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.openfoam-results-outline-detail {
+    flex: 1 1 90px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.openfoam-results-outline-row .nuke-badge {
+    flex: 0 0 auto;
+}
+
+.openfoam-results-outline-action {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: var(--theia-foreground);
+    cursor: pointer;
+}
+
+.openfoam-results-outline-action:hover {
+    background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+}
+
+.openfoam-results-outline-action:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-results-outline-selection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+@container (max-width: 480px) {
+    .openfoam-results-outline-detail {
+        display: none;
+    }
+
+    .openfoam-results-outline-tree {
+        max-height: none;
+    }
+
+    .openfoam-results-outline-row {
+        flex-wrap: wrap;
+    }
+}

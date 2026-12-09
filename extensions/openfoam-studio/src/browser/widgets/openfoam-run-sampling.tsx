@@ -42,30 +42,40 @@ import {
     availableSampleFields,
     commonPointSamples,
     convertSampleVector,
+    focusedSampleDraft,
     sampleDefinition,
     sampleDraft,
     sampleFieldId,
     sampleTimes
 } from './openfoam-sampling-model';
-import type { SampleDraft } from './openfoam-sampling-model';
+import type { OpenFOAMSampleFocusRequest, SampleDraft } from './openfoam-sampling-model';
 import { savedRunLabel } from './openfoam-results-model';
+import { OpenFOAMSurfaceHistory } from './openfoam-run-measurements';
+import type { OpenFOAMMeasurementEvidence } from '../capabilities/openfoam-ui-context-service';
 
 interface Props {
     projectFile: string;
     runId: string;
     /** Display label for the current attempt. */
     runLabel: string;
+    explain?(measurement: OpenFOAMMeasurementEvidence): void;
     definitions: readonly OpenFOAMSample[];
     regions: FfnRunFieldRegion[];
     candidates: SavedFfnRun[];
-    service: Pick<OpenFOAMFrontendService, 'sampleRun' | 'profileRun' | 'listRunFields'>;
+    service: Pick<OpenFOAMFrontendService, 'sampleRun' | 'profileRun' | 'listRunFields' | 'measureSurfaceHistory'>;
     save(definitions: OpenFOAMSample[]): Promise<boolean>;
     open(file: string): Promise<void>;
     openPlane(sample: Extract<OpenFOAMSample, { kind: 'plane' }>, timeId: string): Promise<void>;
     /** A pick from the 3D viewer. The sample is unsaved until the user names and saves it. */
     placement?: OpenFOAMSample;
+    placementTimeId?: string;
     /** The pinned project reference, defaulted for point comparison when it is a candidate. */
     referenceId?: string;
+    /**
+     * Select one saved sample without saving. The surface scrolls the Saved
+     * sample control into view and focuses it.
+     */
+    focusRequest?: OpenFOAMSampleFocusRequest;
     /** Open the draft's field and region in the viewer with placement armed. */
     place(draft: SampleDraft): void;
     /** Leave placement mode without saving the draft. */
@@ -367,6 +377,7 @@ export function OpenFOAMRunSampling({
     projectFile,
     runId,
     runLabel,
+    explain,
     definitions,
     regions,
     candidates,
@@ -375,12 +386,14 @@ export function OpenFOAMRunSampling({
     open,
     openPlane,
     placement,
+    placementTimeId,
     referenceId: pinnedReferenceId,
+    focusRequest,
     place,
     clearPlacement
 }: Props): React.ReactElement {
     const [draft, setDraft] = React.useState(() => sampleDraft(placement ?? definitions[0]));
-    const [timeId, setTimeId] = React.useState('');
+    const [timeId, setTimeId] = React.useState(placement ? (placementTimeId ?? '') : '');
     const [referenceId, setReferenceId] = React.useState(() =>
         candidates.some(({ id }) => id === pinnedReferenceId) ? (pinnedReferenceId ?? '') : ''
     );
@@ -394,6 +407,8 @@ export function OpenFOAMRunSampling({
     const [line, setLine] = React.useState<FfnRunLineResult>();
     const [lineReference, setLineReference] = React.useState<FfnRunLineResult>();
     const [lineReferenceError, setLineReferenceError] = React.useState('');
+    const sampleAnchor = React.useRef<HTMLDivElement>(null);
+    const appliedFocus = React.useRef<number | undefined>(undefined);
     const region = regions.find(({ id }) => id === draft.region);
     const fields = availableSampleFields(region);
     const times = sampleTimes(region, draft.field);
@@ -413,11 +428,42 @@ export function OpenFOAMRunSampling({
         setError('');
     };
     React.useEffect(() => {
+        if (focusRequest === undefined || appliedFocus.current === focusRequest.token) {
+            return;
+        }
+        const focused = focusedSampleDraft(definitions, focusRequest);
+        if (focused === undefined) {
+            return;
+        }
+        appliedFocus.current = focusRequest.token;
+        setDraft(focused);
+        setTimeId('');
+        clearResult();
+        setMessage(`Showing saved sample ${focused.label}.`);
+        window.requestAnimationFrame(() => {
+            sampleAnchor.current?.scrollIntoView({ block: 'nearest' });
+            sampleAnchor.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        });
+    }, [focusRequest, definitions]);
+    React.useEffect(() => {
         if (placement) {
-            setDraft(sampleDraft(placement));
+            setDraft((previous) => {
+                const updated = sampleDraft(placement);
+                if (previous.id === placement.id) {
+                    const position = convertSampleVector(placement.position, placement.units, previous.units);
+                    return {
+                        ...updated,
+                        label: previous.label,
+                        units: previous.units,
+                        position: [String(position[0]), String(position[1]), String(position[2])]
+                    };
+                }
+                return updated;
+            });
+            setTimeId(placementTimeId ?? '');
             clearResult();
         }
-    }, [placement]);
+    }, [placement, placementTimeId]);
     React.useEffect(() => {
         setReferenceId((current) => {
             if (current && candidates.some(({ id }) => id === current)) {
@@ -548,18 +594,20 @@ export function OpenFOAMRunSampling({
                 </p>
             )}
             <div className="openfoam-form-grid">
-                <NukeFormRow label="Saved sample">
-                    <NukeSelect
-                        ariaLabel="Saved sample"
-                        value={stored?.id ?? ''}
-                        disabled={busy}
-                        options={[{ value: '', label: 'New sample' }, ...definitions.map(({ id, label }) => ({ value: id, label }))]}
-                        onChange={(id) => {
-                            setDraft(sampleDraft(definitions.find((item) => item.id === id)));
-                            clearResult();
-                        }}
-                    />
-                </NukeFormRow>
+                <div ref={sampleAnchor}>
+                    <NukeFormRow label="Saved sample">
+                        <NukeSelect
+                            ariaLabel="Saved sample"
+                            value={stored?.id ?? ''}
+                            disabled={busy}
+                            options={[{ value: '', label: 'New sample' }, ...definitions.map(({ id, label }) => ({ value: id, label }))]}
+                            onChange={(id) => {
+                                setDraft(sampleDraft(definitions.find((item) => item.id === id)));
+                                clearResult();
+                            }}
+                        />
+                    </NukeFormRow>
+                </div>
                 <NukeFormRow label="Sample type">
                     <NukeSelect
                         ariaLabel="Sample type"
@@ -714,6 +762,9 @@ export function OpenFOAMRunSampling({
                         onChange={(value) => {
                             setTimeId(value);
                             setSection(undefined);
+                            setLine(undefined);
+                            setLineReference(undefined);
+                            setLineReferenceError('');
                             setError('');
                             setMessage('');
                         }}
@@ -884,6 +935,11 @@ export function OpenFOAMRunSampling({
             )}
             {lineReferenceError && <p className="openfoam-hint">{lineReferenceError}</p>}
             {section && <SectionMeasurements result={section} timeLabel={selectedTime} />}
+            {section?.findings.map(({ code, severity, message: detail }) => (
+                <p key={code} className="openfoam-hint" role={severity === 'error' ? 'alert' : 'status'}>
+                    {detail}
+                </p>
+            ))}
             {section?.csv && (
                 <p className="openfoam-hint">
                     {section.cellCount} cut cells at {selectedTime} {section.timeUnit}.{' '}
@@ -891,6 +947,36 @@ export function OpenFOAMRunSampling({
                         Open plane CSV
                     </button>
                 </p>
+            )}
+            {explain && sample && (section?.success || line?.success || history?.success) && (
+                <button
+                    type="button"
+                    className="theia-button secondary"
+                    onClick={() =>
+                        explain({
+                            label: sample.label,
+                            region: sample.region,
+                            field: sample.field.name,
+                            unit: sample.field.unit,
+                            timeUnit: section?.timeUnit ?? line?.timeUnit ?? history?.timeUnit ?? 's',
+                            timeId: line?.timeId ?? (section ? selectedTime : undefined),
+                            rows: line?.rows ?? history?.rows,
+                            values: section?.measurements,
+                            artifact: section?.csv ?? line?.csv ?? history?.csv
+                        })
+                    }
+                >
+                    Explain this measurement
+                </button>
+            )}
+            {sample?.kind === 'plane' && (
+                <OpenFOAMSurfaceHistory
+                    key={JSON.stringify(sample)}
+                    request={{ projectFile, runId, surface: sample }}
+                    service={service}
+                    open={open}
+                    explain={explain}
+                />
             )}
         </NukeSection>
     );

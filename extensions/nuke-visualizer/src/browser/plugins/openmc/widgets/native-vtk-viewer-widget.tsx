@@ -364,6 +364,19 @@ export interface NativeVtkViewerProps {
     glyphScale?: number;
 }
 
+/** True for objects owned by a field-series derived overlay (never dataset tuples). */
+function isDerivedOverlayObject(object: THREE.Object3D): boolean {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+        const role = current.userData?.['role'];
+        if (role === 'derived-overlay' || role === 'derived-seeds') {
+            return true;
+        }
+        current = current.parent;
+    }
+    return false;
+}
+
 /**
  * Native VTK viewer widget: renders tracks `.vtp` polylines,
  * collision `.vtp` point clouds, weight-windows `.vtr` rectilinear grids, and
@@ -510,7 +523,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private renderer: THREE.WebGLRenderer | undefined;
     private scene: THREE.Scene | undefined;
     private camera: THREE.PerspectiveCamera | undefined;
-    private dataGroup: THREE.Group | undefined;
+    protected dataGroup: THREE.Group | undefined;
     /** Closed-cut cap meshes (rebuilt from the active clip state). */
     private clipCaps = true;
     private clipCapGroup: THREE.Group | undefined;
@@ -2970,7 +2983,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         raycaster.params.Points.threshold = this.measurePickTolerance();
         raycaster.params.Line.threshold = this.measurePickTolerance();
         raycaster.setFromCamera(ndc, camera);
-        return raycaster.intersectObjects(dataGroup.children, true);
+        // Derived host overlays are viewport-only decorations: probe and
+        // measure must never map their triangles or segments onto dataset
+        // tuples. Clip caps stay hit-testable (they mirror the solid).
+        return raycaster.intersectObjects(dataGroup.children, true).filter((hit) => !isDerivedOverlayObject(hit.object));
     }
 
     /** Classify a data-group hit for probing (undefined = overlay or non-data geometry). */
@@ -4360,6 +4376,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     protected clipBounds(): ReturnType<typeof boundingBoxFromPositions> {
         return boundingBoxFromPositions(this.scenePositions());
+    }
+
+    /**
+     * Re-apply clipping and repaint after a subclass adds scene objects under
+     * the data group. Keeps the derived-overlay path on the same clip planes
+     * and render funnel as the base dataset.
+     */
+    protected reapplyClip(): void {
+        this.applyClip();
+        this.renderScene();
     }
 
     private toThreePlanes(): THREE.Plane[] {

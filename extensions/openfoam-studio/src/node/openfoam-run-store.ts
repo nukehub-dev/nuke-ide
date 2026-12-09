@@ -32,6 +32,7 @@ import * as path from 'node:path';
 import type {
     FfnFinding,
     FfnRunDisplayResult,
+    FfnRunEngineeringInputs,
     ListSavedFfnRunsResult,
     OpenFOAMRemoteTarget,
     RunFfnCaseResult,
@@ -39,6 +40,7 @@ import type {
     UpdateFfnRunDisplayRequest
 } from '../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
+import type { OpenFOAMReportMesh } from '../common/openfoam-benchmark';
 import type { CustomSolver, OpenFOAMProjectState, OpenFOAMRestartPoint } from '../common/openfoam-custom-state';
 import { isCustomProject } from '../common/openfoam-custom-state';
 import { isOpenFOAMRunId, normalizeOpenFOAMRunName, normalizeOpenFOAMRunNotes } from '../common/openfoam-results';
@@ -421,6 +423,13 @@ export function readRemoteAttempt(projectFile: string, runId: string | undefined
     return { directory, snapshotFile, logName: customLogName(record.solver), record };
 }
 
+function meshCheckLogs(directory: string): string[] {
+    return ['log.checkMesh', 'log.checkMesh.fluid', 'log.checkMesh.solid'].flatMap((name) => {
+        const log = existingOwnedPath(directory, path.join('case', name));
+        return log && fs.lstatSync(log, { throwIfNoEntry: false })?.isFile() ? [log] : [];
+    });
+}
+
 export function finishSavedRun(
     run: PendingFfnRun,
     result: RunFfnCaseResult,
@@ -428,7 +437,9 @@ export function finishSavedRun(
     fieldsDownloaded?: boolean
 ): RunFfnCaseResult {
     const owned = (file: string) => existingOwnedPath(run.directory, file);
-    const artifactPaths = result.artifacts.map(owned).filter((file): file is string => file !== undefined);
+    const artifactPaths = [
+        ...new Set([...result.artifacts.map(owned).filter((file): file is string => file !== undefined), ...meshCheckLogs(run.directory)])
+    ];
     const logFile = (result.logFile && owned(result.logFile)) || owned(path.join('case', run.logName));
     if (logFile !== undefined && !artifactPaths.includes(logFile)) {
         artifactPaths.unshift(logFile);
@@ -523,9 +534,14 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                 if (result) {
                     result.logFile =
                         result.logFile && !path.isAbsolute(result.logFile) ? existingOwnedPath(directory, result.logFile) : undefined;
-                    result.artifacts = result.artifacts
-                        .map((file) => (path.isAbsolute(file) ? undefined : existingOwnedPath(directory, file)))
-                        .filter((file): file is string => file !== undefined);
+                    result.artifacts = [
+                        ...new Set([
+                            ...result.artifacts
+                                .map((file) => (path.isAbsolute(file) ? undefined : existingOwnedPath(directory, file)))
+                                .filter((file): file is string => file !== undefined),
+                            ...meshCheckLogs(directory)
+                        ])
+                    ];
                 }
                 const status =
                     record.status === 'running' && !record.remote && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
@@ -644,4 +660,147 @@ export function updateRunDisplay(request: UpdateFfnRunDisplayRequest): FfnRunDis
     } catch (error) {
         return failure(String(error));
     }
+}
+
+/** Read an input snapshot already resolved through the attempt store. */
+export function readSavedRunInput(run: SavedFfnRun): Record<string, unknown> {
+    const info = fs.lstatSync(run.snapshotFile);
+    if (!info.isFile() || info.size > 32 * 1024 * 1024) {
+        throw new Error('The saved input snapshot is unavailable or too large to compare.');
+    }
+    const document = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8'));
+    const state = document.state ?? document;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new Error('The saved input snapshot is invalid.');
+    }
+    return state;
+}
+
+/** Read bounded checkMesh evidence. Each reported count belongs to the checked regional or single-region mesh. */
+export function readSavedRunMesh(run: SavedFfnRun): OpenFOAMReportMesh {
+    const directory = path.dirname(run.snapshotFile);
+    const logs = meshCheckLogs(directory).flatMap((file) => {
+        const stat = fs.statSync(file, { throwIfNoEntry: false });
+        if (!stat || stat.size > 4 * 1024 * 1024) {
+            return [];
+        }
+        const content = fs.readFileSync(file, 'utf8');
+        const name = path.basename(file);
+        return [
+            {
+                label: name,
+                path: 'case/' + name,
+                ok: /^\s*Mesh OK\.\s*$/m.test(content),
+                failed: /^\s*Failed\s+\d+\s+mesh checks?\./m.test(content),
+                cells: numericLogValue(content, /^\s*cells:\s+(\d+)\s*$/m),
+                maxAspectRatio: numericLogValue(content, /Max aspect ratio\s*=\s*([\d.eE+\-]+)/i),
+                maxNonOrthogonality: numericLogValue(content, /non-orthogonality Max:\s*([\d.eE+\-]+)/i),
+                maxSkewness: numericLogValue(content, /Max skewness\s*=\s*([\d.eE+\-]+)/i)
+            }
+        ];
+    });
+    const regional = run.solver === 'chtMultiRegionFoam';
+    const checked = regional
+        ? logs.filter(({ label }) => /^log\.checkMesh\.(fluid|solid)$/.test(label))
+        : logs.filter(({ label }) => label === 'log.checkMesh');
+    const complete = checked.length === (regional ? 2 : 1) && checked.every(({ cells, ok }) => ok && cells !== undefined);
+    const maximum = (key: 'maxAspectRatio' | 'maxNonOrthogonality' | 'maxSkewness'): number | undefined => {
+        const values = checked.flatMap((log) => (log[key] === undefined ? [] : [log[key]]));
+        return values.length ? Math.max(...values) : undefined;
+    };
+    return {
+        checks: checked.map(({ label, ok, failed, path: logPath }) => ({
+            id: label,
+            label,
+            state: ok ? 'passed' : failed ? 'failed' : 'unavailable',
+            source: logPath
+        })),
+        ...(complete ? { cells: checked.reduce((total, log) => total + log.cells!, 0) } : {}),
+        source: checked.map(({ path: logPath }) => logPath).join(', ') || undefined,
+        maxAspectRatio: maximum('maxAspectRatio'),
+        maxNonOrthogonality: maximum('maxNonOrthogonality'),
+        maxSkewness: maximum('maxSkewness')
+    };
+}
+
+function numericLogValue(text: string, pattern: RegExp): number | undefined {
+    const match = pattern.exec(text);
+    const value = match === null ? Number.NaN : Number(match[1].replace(/\.$/, ''));
+    return Number.isFinite(value) ? value : undefined;
+}
+
+export function readSavedRunEngineeringInputs(run: SavedFfnRun): FfnRunEngineeringInputs {
+    const state = readSavedRunInput(run) as unknown as OpenFOAMProjectState;
+    const custom = isCustomProject(state) && state.kind === 'custom' ? state : undefined;
+    return {
+        success: true,
+        findings: [],
+        name: state.metadata?.name,
+        solver: custom?.solver ?? (!isCustomProject(state) ? state.solver : undefined),
+        description: state.metadata?.description,
+        processes: run.processes ?? (custom ? custom.processes : !isCustomProject(state) ? state.run?.processes : undefined),
+        mesh: readSavedRunMesh(run),
+        ...(custom
+            ? {
+                  custom: {
+                      solver: custom.solver,
+                      mesh: custom.mesh,
+                      viscosity: custom.viscosity,
+                      inletVelocity: custom.inletVelocity,
+                      patches: custom.patches
+                  }
+              }
+            : {})
+    };
+}
+
+export function compareRunInputs(
+    current: SavedFfnRun,
+    reference: SavedFfnRun
+): import('../common/openfoam-studio-protocol').FfnRunInputComparison {
+    const fields = [
+        'templateId',
+        'solver',
+        'mesh',
+        'run',
+        'boundaryConditions',
+        'patches',
+        'thermal',
+        'solidLayer',
+        'viscosity',
+        'initialVelocity',
+        'initialPressure',
+        'inletVelocity',
+        'outletPressure',
+        'processes',
+        'endTime',
+        'deltaT',
+        'writeInterval'
+    ];
+    const left = readSavedRunInput(reference);
+    const right = readSavedRunInput(current);
+    const changes: import('../common/openfoam-studio-protocol').FfnRunInputComparison['changes'] = [];
+    let truncated = false;
+    const format = (value: unknown): string => JSON.stringify(value)?.slice(0, 200) ?? '—';
+    const object = (value: unknown): value is Record<string, unknown> =>
+        value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value);
+    const compare = (key: string, a: unknown, b: unknown, depth: number) => {
+        if (changes.length >= 60) {
+            truncated = true;
+            return;
+        }
+        if (object(a) && object(b) && depth < 5) {
+            for (const name of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+                compare(`${key}.${name}`, a[name], b[name], depth + 1);
+            }
+        } else if (JSON.stringify(a) !== JSON.stringify(b)) {
+            changes.push({ path: key.slice(0, 160), reference: format(a), current: format(b) });
+        }
+    };
+    for (const name of fields) {
+        compare(name, left[name], right[name], 0);
+    }
+    const template = (state: Record<string, unknown>) => (object(state.metadata) ? state.metadata.templateParameters : undefined);
+    compare('templateParameters', template(left), template(right), 0);
+    return { success: true, findings: [], changes, truncated };
 }

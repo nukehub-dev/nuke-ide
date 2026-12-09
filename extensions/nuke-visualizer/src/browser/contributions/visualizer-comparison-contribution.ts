@@ -310,7 +310,10 @@ export class VisualizerComparisonContribution implements CommandContribution {
      * arrange the panes, and refresh Viewer Settings. Joined panes are
      * unlinked again if any later step fails.
      */
-    async startComparison(selected: readonly ComparisonPaneWidget[]): Promise<void> {
+    async startComparison(
+        selected: readonly ComparisonPaneWidget[],
+        options: { linkCameras?: boolean; sharedRange?: boolean; showLabels?: boolean; syncCamera?: boolean } = {}
+    ): Promise<void> {
         if (selected.length < MIN_COMPARISON_VIEWS || selected.length > MAX_COMPARISON_VIEWS) {
             throw new Error(`A comparison needs between ${MIN_COMPARISON_VIEWS} and ${MAX_COMPARISON_VIEWS} views.`);
         }
@@ -339,20 +342,22 @@ export class VisualizerComparisonContribution implements CommandContribution {
                 viewer.joinComparison({
                     sessionId,
                     label: pane.label,
-                    linkCameras: true,
-                    sharedRange: true,
-                    showLabels: true
+                    linkCameras: options.linkCameras ?? true,
+                    sharedRange: options.sharedRange ?? true,
+                    showLabels: options.showLabels ?? true
                 });
                 joined.push(viewer);
             }
 
             await this.arrangeComparisonPanes(panes);
-            panes[0].syncComparisonCamera();
+            if (options.syncCamera ?? true) {
+                panes[0].syncComparisonCamera();
+            }
             await this.commands.executeCommand(OpenViewerSettingsCommand.id);
             this.refreshSettingsPanel();
 
             const labels = session.panes.map((pane) => pane.label).join(', ');
-            void this.messageService.info(`Comparing ${session.panes.length} views with linked cameras. Panes: ${labels}.`);
+            void this.messageService.info(`Comparing ${session.panes.length} views. Panes: ${labels}.`);
         } catch (error) {
             for (const viewer of joined) {
                 if (!viewer.isDisposed) {

@@ -31,6 +31,7 @@ import {
     PLACEMENT_OFFSET_MIN_STEP,
     clampPlacementOffset,
     offsetPlacementPosition,
+    canPickSeriesFrame,
     placementOffsetRange,
     resolveSeriesVisibility,
     type NativeSeriesRegion,
@@ -47,6 +48,15 @@ const REGIONS: NativeSeriesRegion[] = [
     { id: 'fluid', label: 'Fluid' },
     { id: 'shell', label: 'Shell' }
 ];
+
+describe('canPickSeriesFrame', () => {
+    it('accepts only the displayed revision in the armed region', () => {
+        expect(canPickSeriesFrame({ revision: 3, regions: ['solid'] }, 3, 'solid')).toBe(true);
+        expect(canPickSeriesFrame({ revision: 2, regions: ['solid'] }, 3, 'solid')).toBe(false);
+        expect(canPickSeriesFrame({ revision: 3, regions: ['fluid'] }, 3, 'solid')).toBe(false);
+        expect(canPickSeriesFrame({ revision: 3, regions: ['fluid', 'solid'] }, 3, 'solid')).toBe(false);
+    });
+});
 
 function selection(regionIds: readonly string[], timeId = '0'): NativeSeriesSelection {
     return { timeId, regionIds };
@@ -293,6 +303,18 @@ describe('computeFieldDifference', () => {
 });
 
 describe('checkFieldDifferenceCompatibility', () => {
+    it('requires a matching explicit component and keeps its signed range', () => {
+        const current = differenceFrame({ components: 3, component: 0 });
+        expect(checkFieldDifferenceCompatibility(current, current)).toEqual({ compatible: true });
+        expect(compatibilityReason(current, { ...current, component: 1 })).toContain('explicit vector component');
+        expect(compatibilityReason(current, { ...current, component: -1 })).toContain('explicit vector component');
+        const result = computeFieldDifference(
+            { name: 'U', components: 3, values: [1, 100, 0] },
+            { name: 'U', components: 3, values: [2, 0, 0] },
+            0
+        );
+        expect(result).toMatchObject({ success: true, components: 1, values: new Float64Array([-1]), range: [-1, 1] });
+    });
     it('accepts matching frames regardless of region order', () => {
         const current = differenceFrame({ regions: ['fluid', 'solid'] });
         const reference = differenceFrame({ regions: ['solid', 'fluid'] });

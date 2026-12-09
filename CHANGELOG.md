@@ -119,6 +119,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: saved-run playback starts at the selected write, field, and region, and a mesh pick returns a point or plane to Sampling as an unsaved draft
 - openfoam-studio: a picked cut plane can be offset along its normal before the draft is saved
 - openfoam-studio: blocked readiness rows open the affected Python, OpenFOAM source, or remote profile and recheck only that action
+- openfoam-studio: chart area, field means, and signed flow across saved writes for cut planes and named patches, with CSV export
+- openfoam-studio: NukeAI validates custom drafts, reviews custom edits, and explains selected attempts and measurements
+- openfoam-studio: filter saved attempts by outcome, solver, and origin and compare inputs with the pinned reference
+- openfoam-studio: verification studies chart and export pressure drop, interface heat, or probe values across saved sweep variants
+- openfoam-studio: jump from a custom case requirements checklist to the affected setup controls
+- openfoam-studio: create blank drafts and review named boundary assignments with NukeAI
+- openfoam-studio: reconnect to live solvers after reload and review the latest complete checkpoint before continuing
+- openfoam-studio: save and reopen a Visualizer comparison with both attempts and their display settings
+- openfoam-studio: verify multiple sweep measurements with tolerances and inspect measured variants in Visualizer
+- openfoam-studio: Run Review groups setup, runtime, mesh, and solver findings and opens the exact field, log line, patch, or artifact before launch
+- openfoam-studio: saved Results reports completion, convergence, conservation, and field availability independently and keeps optional attempt evidence after reload
+- openfoam-studio: Results evaluates a saved laminar channel against the analytic plane Poiseuille reference with units, method, and limitations
+- openfoam-studio: mesh-refinement sweeps add a three-grid GCI study with realized sizes, observed order, uncertainty, and explicit unavailable reasons
+- openfoam-studio: Results and Sweeps export a self-contained engineering HTML report with matching machine-readable JSON evidence
+- openfoam-studio: a dockable run monitor charts residuals and Courant number against solver time or iteration, overlays a pinned attempt, and opens exact written fields
+- openfoam-studio: a dockable Results outline groups attempts, regions, patches, writes, samples, and the saved comparison with selection separate from visibility
+- openfoam-studio: NukeAI explains a captured finding or study, reviews a run, and prepares a view recipe through bounded project/revision-scoped evidence
+- openfoam-studio: NukeAI review and view proposals link back to the ordinary Run Review and Results selection without applying edits or launching
+- openfoam-studio: Use benchmark channel fills the 0.1 m laminar reference case, and Results confirms its profile, section flow, and pressure gradient on a real 24 s solve
+- openfoam-studio: saved outcomes derive Conservation from the signed CHT interface or heated mass/heat balance with the criterion, source, and evaluated window
+- openfoam-studio: the run monitor marks the displayed Visualizer write, and outline sample rows focus the exact saved sample
+- openfoam-studio: the run monitor guide ships a committed saved-attempt screenshot
+- openfoam-studio: Inspect mesh reads retained quality distributions and isolates the checked cells in the native viewer
+- openfoam-studio: Visualizer adds temperature isosurfaces and inlet-seeded streamlines at an exact saved write, with named views that reopen from the Results outline
+- openfoam-studio: a dedicated two-layer conduction fixture is compared against its analytic reference and reports a typed heat budget for heated and fluid–solid attempts
+- openfoam-studio: imported cases can be copied into a managed project and receive one reversible, token-precise `controlDict` end-time edit without changing the source
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
@@ -164,6 +190,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
 - openfoam-studio: the Case tab focuses on the active project with shortcuts to check the environment, save, and build
+- openfoam-studio: runtime checks show which interpreter, source script, or remote host supplies each requirement
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -214,6 +241,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
+- nuke-visualizer: saved-field differences preserve solver precision and compare the same selected vector component
+- nuke-visualizer: sample placement waits for the selected frame and offsets along the stored plane normal
+- openfoam-studio: benchmarks, engineering reports, and heated balances use the selected attempt’s frozen inputs
+- openfoam-studio: sweeps verify GCI against the measured variants and export their engineering evidence together
+- openfoam-studio: NukeAI reviews preserve draft scope, study outcomes, and exact proposals when opened in Studio
+- openfoam-studio: Results outline visibility updates the Visualizer and patch isolation opens the saved patch surface
+- openfoam-studio: Run Review opens the originating log and the monitor preserves incomplete history notices
 - openfoam-studio: the 2D FFTF case and one-hour PWR fuel rod solve and write fields on the supported toolchain
 - openfoam-studio: Run checks the selected solver and MPI, and OFFBEAT Results shows fission gas release
 - openfoam-studio: streamed runs retain pending progress after completion and report cancellation consistently
@@ -222,6 +256,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: the reference template library adds spacing around its disclosure, description, and cards
 - openfoam-studio: starter template actions use higher-contrast text in light and dark themes
 - openfoam-studio: saved OFFBEAT field times display in hours
+- openfoam-studio: start remote batches before any local download and detect incomplete checkpoints before marking them local
+- openfoam-studio: refresh patch measurements when a selection changes and show unusable cut-plane findings in Sampling
+- openfoam-studio: show OFFBEAT write coverage in hours and record the attempt, field, exact write, and units in line exports
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element

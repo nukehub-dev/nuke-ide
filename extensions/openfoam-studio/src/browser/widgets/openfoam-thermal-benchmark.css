@@ -1,0 +1,198 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ ***************************************************************************** */
+
+.openfoam-dashboard .openfoam-thermal-benchmark-card,
+.openfoam-dashboard .openfoam-thermal-budget-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-thermal-meta,
+.openfoam-dashboard .openfoam-thermal-verdict {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-thermal-definition,
+.openfoam-dashboard .openfoam-thermal-reference,
+.openfoam-dashboard .openfoam-thermal-budget-summary {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    margin: 0;
+}
+
+.openfoam-dashboard .openfoam-thermal-definition dd,
+.openfoam-dashboard .openfoam-thermal-reference dd,
+.openfoam-dashboard .openfoam-thermal-budget-summary dd {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-thermal-actions {
+    margin-top: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-thermal-evaluation {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-thermal-unit {
+    margin-left: var(--nuke-space-1);
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+    font-size: 11px;
+    font-weight: normal;
+}
+
+.openfoam-dashboard .openfoam-thermal-table td,
+.openfoam-dashboard .openfoam-thermal-table th,
+.openfoam-dashboard .openfoam-thermal-budget-table td,
+.openfoam-dashboard .openfoam-thermal-budget-table th {
+    vertical-align: top;
+}
+
+.openfoam-dashboard .openfoam-thermal-source {
+    max-width: 320px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-thermal-details {
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    padding: var(--nuke-space-1) var(--nuke-space-2);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-thermal-details > summary {
+    cursor: pointer;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-thermal-details > summary:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-thermal-details h4 {
+    margin: var(--nuke-space-2) 0 var(--nuke-space-1);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-thermal-details ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-thermal-checks {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-thermal-checks li,
+.openfoam-dashboard .openfoam-thermal-gaps li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-1);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-thermal-checks li > span,
+.openfoam-dashboard .openfoam-thermal-gaps li > span {
+    flex: 1 1 220px;
+}
+
+.openfoam-dashboard .openfoam-thermal-budget-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-thermal-budget-controls .nuke-select {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-thermal-term-link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--theia-textLink-foreground, var(--theia-foreground));
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-thermal-term-link:hover {
+    text-decoration: underline;
+}
+
+.openfoam-dashboard .openfoam-thermal-term-link:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-thermal-context-term {
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-thermal-gaps {
+    border-left: 2px solid var(--theia-inputValidation-warningBorder, var(--theia-panel-border));
+    padding-left: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-thermal-gaps ul {
+    list-style: none;
+    margin: var(--nuke-space-1) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+@media (max-width: 720px) {
+    .openfoam-dashboard .openfoam-thermal-definition,
+    .openfoam-dashboard .openfoam-thermal-reference,
+    .openfoam-dashboard .openfoam-thermal-budget-summary,
+    .openfoam-dashboard .openfoam-thermal-budget-controls {
+        grid-template-columns: 1fr;
+    }
+}

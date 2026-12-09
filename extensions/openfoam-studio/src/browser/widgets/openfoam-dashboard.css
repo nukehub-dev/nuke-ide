@@ -2466,3 +2466,24 @@
     outline-offset: 3px;
     border-radius: 4px;
 }
+
+.openfoam-dashboard .openfoam-setup-checklist {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+    padding-inline-start: 20px;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist details {
+    display: inline-block;
+    margin-inline-start: 8px;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist summary {
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist details ul {
+    margin: 4px 0 8px;
+    padding-inline-start: 16px;
+}

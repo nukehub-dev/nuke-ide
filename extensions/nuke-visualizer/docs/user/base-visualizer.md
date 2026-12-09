@@ -325,7 +325,9 @@ From an attempt in [OpenFOAM Studio Results](../../../openfoam-studio/docs/user/
 
 Use **Fixed color range** to keep the current scale as you play. The native camera and clipping controls stay in place while the frames change. **Viewer Settings** lets you choose a vector component or edit the fixed scale.
 
-For two attempts, choose **Compare in Visualizer** in OpenFOAM Studio. The panes can show the same written time or independent times. **Match written time** jumps to the other pane's write when available. The color range is shared when both displayed fields have the same physical quantity and vector component. Use **Viewer Settings → Comparison** to control linking.
+For two attempts, choose **Compare with saved attempt** in OpenFOAM Studio. The panes can show the same written time or independent times. **Match written time** jumps to the other pane's write when available. The color range is shared when both displayed fields have the same physical quantity and vector component. Use **Viewer Settings → Comparison** to control linking. In OpenFOAM Results, **Save comparison view** keeps both selections and their camera, clip, and color settings. Use **Reopen saved comparison** there to restore the panes.
+
+**Show difference** renders current minus reference when both panes share the same unambiguous write, visible regions, field, and verified cell order. For vectors, change **Magnitude** to the same **X**, **Y**, or **Z** in each pane's header. The zero-centered scale uses the saved cell values at solver precision. **Hide difference** restores the original field view.
 
 ## Exodus Time Series
 

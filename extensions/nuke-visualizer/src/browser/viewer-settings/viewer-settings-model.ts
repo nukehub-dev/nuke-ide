@@ -432,6 +432,7 @@ export interface ViewerSettingsHost {
 export const VIEWER_SETTINGS_WIDGET_IDS: readonly string[] = [
     'native-vtk-viewer-widget',
     'native-field-series-widget',
+    'openfoam-derived-view-widget',
     'openmc-tracks-viewer-widget',
     'openmc-collision-track-viewer-widget',
     'openmc-weight-windows-viewer-widget',

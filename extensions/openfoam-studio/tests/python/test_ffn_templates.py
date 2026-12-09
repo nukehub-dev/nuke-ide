@@ -459,7 +459,11 @@ def test_run_reactor_and_fuel_templates(
                 }
             )
             assert frame["success"], frame["findings"]
-            assert pyvista.read(frame["artifact"]).cell_data[name] == pytest.approx(values)
+            assert frame["orderedMeshId"]
+            frame_values = pyvista.read(frame["artifact"]).cell_data[name]
+            assert frame_values.dtype.itemsize == 8
+            # The single-field legacy export rounds to six significant digits.
+            assert frame_values == pytest.approx(values, rel=6e-6)
             sampled = ffn_service.dispatch(
                 {
                     **field_request,

@@ -56,8 +56,12 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   adapter-owned scopes, `createProjectFromCad` is one confirmed write with two internal steps, and `previewRunPlan`/`applyRunPlan`
   preview and enqueue through Results; all five are chat-only and never MCP. See `nuke-core/docs/dev/context-actions.md`.
 - OpenFOAM joins the read-only inspection and structured authoring scopes with `nuke_openfoam_*` tools: case, environment,
-  and run reads plus confirmed template-parameter and unsaved-project creation previews. No raw dictionary, shell command,
-  arbitrary solver input, direct run control, or OpenMC transport path exists. See `../openfoam-studio/AGENTS.md`.
+  and run reads; bounded review and study evidence reads; in-memory run-plan and view-recipe previews; and confirmed
+  template, blank draft, parameter, and named boundary previews. Evidence ids bind one captured review, study, or saved
+  field selection to its project and revision; expired or foreign ids fail cleanly, and returned links open the ordinary
+  review or field selection rather than applying it. Validation links open Case fields. Saved Results evidence is
+  attempt-scoped. No raw dictionary, shell command, arbitrary solver input, direct run control, or OpenMC transport path
+  exists. The new tools are chat-only and not MCP/diagnostics allowlisted. See `../openfoam-studio/AGENTS.md`.
 - `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
   `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
   with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a

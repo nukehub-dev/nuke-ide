@@ -83,6 +83,7 @@ import type {
     FfnFinding,
     FfnOpenMcApplyResult,
     FfnRunEvent,
+    FfnRunField,
     FfnRunFieldsResult,
     FfnRunFieldRequest,
     FfnTemplateParameter,
@@ -99,7 +100,23 @@ import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { environmentForSolver, OpenFOAMToolchainStatusService } from '../openfoam-toolchain-status';
 import { OpenFOAMProjectOpenResult, OpenFOAMStateManager } from '../openfoam-state-manager';
 import { OpenFOAMAiAskService } from '../capabilities/openfoam-ask-ai-service';
-import { OPENFOAM_CREATE_PROJECT_PROMPT_ACTION } from '../capabilities/openfoam-prompt-actions';
+import {
+    OPENFOAM_CREATE_PROJECT_PROMPT_ACTION,
+    OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+    OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
+    OPENFOAM_REVIEW_RUN_PROMPT_ACTION
+} from '../capabilities/openfoam-prompt-actions';
+import {
+    openFOAMAttemptRevision,
+    openFOAMProjectKey,
+    openFOAMProjectRevision,
+    openFOAMStudyRevision
+} from '../capabilities/openfoam-evidence-context';
+import { OpenFOAMCapabilities } from '../capabilities/openfoam-capabilities';
+import type { OpenFOAMViewSelection } from '../capabilities/openfoam-evidence-context';
+import type { OpenFOAMReviewFinding } from '../../common/openfoam-evidence';
 import { OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL, OpenFOAMUiContextService } from '../capabilities/openfoam-ui-context-service';
 import {
     artifactDisplay,
@@ -193,10 +210,14 @@ import { OpenFOAMReadiness } from './openfoam-readiness';
 import { boundaryGeometryKey, boundaryKey, boundaryLabel, reconcileGmshBoundaries } from './openfoam-boundary-model';
 import { customReadiness, customReadinessReason, type ProbeState } from './openfoam-readiness-model';
 import { conjugateDefaults, OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
+import { thermalBenchmarkPreset } from '../../common/openfoam-thermal-benchmark-preset';
+import { openOpenFOAMCaseEditWidget } from './openfoam-case-edit-widget';
+import { meshInspectionFromBuild, openOpenFOAMMeshInspection, OpenFOAMMeshInspectionWidget } from './openfoam-mesh-inspection-widget';
 import { createRunViewerSource, runViewerQuantityId, runViewerSelection } from './openfoam-run-viewer-source';
 import {
     OPENFOAM_RESULTS_VIEWS,
     filterSavedRuns,
+    type AttemptFilters,
     normalizeRunName,
     pinnedRun,
     preferredRun,
@@ -206,9 +227,19 @@ import {
     savedRunLabel
 } from './openfoam-results-model';
 import type { OpenFOAMResultsView } from './openfoam-results-model';
-import type { OpenFOAMResultsPreferences } from '../../common/openfoam-results';
+import {
+    isOpenFOAMResultsPreferences,
+    openFOAMDerivedViews,
+    withOpenFOAMDerivedViews,
+    type OpenFOAMResultsPreferences,
+    type OpenFOAMSavedComparison
+} from '../../common/openfoam-results';
+import { upsertOpenFOAMDerivedView, type OpenFOAMDerivedViewDescriptor } from '../../common/openfoam-derived-view';
+import { OpenFOAMDerivedViewWidget } from './openfoam-derived-view-widget';
+import { normalizeViewerState } from 'nuke-visualizer/lib/browser/viewer-core/viewer-state';
 import { generateUuid } from '@theia/core/lib/common/uuid';
 import { OpenFOAMPatchHistory } from './openfoam-patch-history';
+import { OpenFOAMSweepVerification } from './openfoam-sweep-verification';
 import { OpenFOAMRunSampling } from './openfoam-run-sampling';
 import { OpenFOAMRunPatchMeasurement } from './openfoam-run-measurements';
 import { convertSampleVector, dominantAxisNormal, sampleTimes } from './openfoam-sampling-model';
@@ -217,6 +248,46 @@ import { OpenFOAMInterfaceHistory } from './openfoam-interface-history';
 import { OpenFOAMRemoteJobs } from './openfoam-remote-jobs';
 import type { OpenFOAMRemoteJobsHandle } from './openfoam-remote-jobs';
 import { OpenFOAMModelMetricsSection } from './openfoam-model-metrics-section';
+import { OpenFOAMRunReview } from './openfoam-run-review';
+import { OpenFOAMRunOutcomes } from './openfoam-run-outcomes';
+import { assembleRunReview, deriveRunAssessments } from './openfoam-run-review-model';
+import {
+    conservationEvidenceForAssessment,
+    createOpenFOAMRunConservationLoader,
+    type OpenFOAMRunConservationLoader
+} from './openfoam-run-conservation';
+import type { OpenFOAMReviewNextAction, OpenFOAMRunReview as OpenFOAMRunReviewValue } from '../../common/openfoam-review';
+import { OpenFOAMBenchmarkCard } from './openfoam-benchmark';
+import { OpenFOAMThermalBenchmarkCard, OpenFOAMThermalBudgetCard } from './openfoam-thermal-benchmark';
+import { OpenFOAMEngineeringReportCard } from './openfoam-engineering-report-card';
+import type { OpenFOAMEngineeringReportArtifacts } from './openfoam-engineering-report-card';
+import { benchmarkReportEvidence, evaluateChannelBenchmark } from './openfoam-benchmark-model';
+import { downsampleHistorySamples, historySeriesLabel, summarizeHistoryCoverage } from './openfoam-run-history-model';
+import { buildEngineeringReport } from './openfoam-engineering-report';
+import {
+    OPENFOAM_CHANNEL_BENCHMARK,
+    OPENFOAM_ENGINEERING_REPORT_VERSION,
+    type OpenFOAMBenchmarkChannelMeasurement,
+    type OpenFOAMBenchmarkEvaluation,
+    type OpenFOAMEngineeringReportPayload,
+    type OpenFOAMReportGap
+} from '../../common/openfoam-benchmark';
+import {
+    OPENFOAM_THERMAL_BENCHMARK,
+    evaluateThermalBenchmark,
+    thermalBenchmarkReportEvidence,
+    type OpenFOAMThermalBenchmarkEvaluation
+} from '../../common/openfoam-thermal-benchmark';
+import {
+    thermalBudgetFromMeasurements,
+    thermalBudgetReportEvidence,
+    thermalBudgetRequestFromMeasurement,
+    type OpenFOAMThermalBudget,
+    type OpenFOAMThermalBudgetEvaluation,
+    type OpenFOAMThermalBudgetMeasurement,
+    type OpenFOAMThermalBudgetScope
+} from '../../common/openfoam-thermal-budget';
+import type { OpenFOAMExactWrite } from '../../common/openfoam-evidence';
 import { OpenFOAMOpenMcHandoffDialog } from './openfoam-openmc-handoff-dialog';
 import { openMcHandoffGate } from './openfoam-openmc-handoff-model';
 import { parseOpenFoamHandoffPayload } from './openfoam-openmc-handoff-payload';
@@ -253,6 +324,11 @@ interface EnvironmentPickItem extends QuickPickItem {
 }
 
 /** First defined, finite number in a fallback chain. */
+/** Join an owned directory and a validated relative artifact path. */
+function joinOwnedPath(base: string, relative: string): string {
+    return base.replace(/[\\/]+$/, '') + '/' + relative.replace(/^[\\/]+/, '');
+}
+
 function firstFinite(...values: readonly (number | undefined)[]): number | undefined {
     return values.find((value): value is number => typeof value === 'number' && Number.isFinite(value));
 }
@@ -415,6 +491,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Streamed run job state. */
     protected streamJobId?: string;
+    private recovery?: { runId: string; busy?: boolean; timeId?: string; detail?: string };
     protected streamActive = false;
     protected streamCancelling = false;
     protected streamPollTimer?: number;
@@ -443,15 +520,24 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected resultsView: OpenFOAMResultsView = 'overview';
     /** Unsaved sample placed on the mesh from Visualizer. */
     protected placementDraft?: OpenFOAMSample;
+    /** Saved sample the outline asked Results to focus. */
+    protected sampleFocus?: import('./openfoam-sampling-model').OpenFOAMSampleFocusRequest;
+    private sampleFocusToken = 0;
+    /** Lazily created conservation-evidence cache for saved attempts. */
+    private runConservationLoader?: OpenFOAMRunConservationLoader;
     /** Viewer currently armed for placement. */
     private placementWidget?: NativeFieldSeriesWidget;
     /** Project, attempt, mode and field revision a placement callback may edit. */
-    private placementScope?: { projectFile: string; runId: string; request: number; mode: 'point' | 'plane' };
+    private placementScope?: { projectFile: string; runId: string; request: number; mode: 'point' | 'plane'; target?: SampleDraft };
+    private placementRequest = 0;
     /** Per-attempt notes editor; reset when the selected attempt changes. */
     protected runNotesDraft?: { runId: string; value: string };
     protected runDisplayBusy = false;
     /** Attempt-list filter by display name, status, or solver. */
     protected attemptFilter = '';
+    protected attemptFilters: AttemptFilters = {};
+    private comparisonView?: { projectFile: string; runIds: [string, string]; widgets: [NativeFieldSeriesWidget, NativeFieldSeriesWidget] };
+    private inputComparison?: { key: string; result?: import('../../common/openfoam-studio-protocol').FfnRunInputComparison };
 
     protected sweepParameter?: OpenFOAMSweepParameter;
     protected sweepValues = '';
@@ -462,6 +548,55 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected sweepStorageFindings: FfnFinding[] = [];
     protected sweepError?: string;
     protected sweepBusy = false;
+    private aiLinkRequest = 0;
+    private aiRunPlan?: {
+        project: string;
+        revision: string;
+        runId?: string;
+        target: { label: string };
+        changes: { label: string; before?: number; after: number; unit?: string }[];
+        blockers: { message: string }[];
+    };
+
+    @inject(OpenFOAMCapabilities)
+    protected readonly openfoamCapabilities!: OpenFOAMCapabilities;
+
+    private benchmark?: { owner: string; busy: boolean; evaluation?: OpenFOAMBenchmarkEvaluation; error?: string };
+    private derivedViewSubscriptions = new Set<string>();
+    private thermal?: {
+        owner: string;
+        busy: boolean;
+        error?: string;
+        evaluation?: OpenFOAMThermalBenchmarkEvaluation;
+        budget?: OpenFOAMThermalBudget;
+        budgetMeasurement?: OpenFOAMThermalBudgetMeasurement;
+        regions: string[];
+        writes: OpenFOAMExactWrite[];
+        scope: OpenFOAMThermalBudgetScope;
+        mode: 'instant' | 'window';
+        writeId?: string;
+        fromWriteId?: string;
+        toWriteId?: string;
+    };
+    protected get activeBenchmark() {
+        const saved = this.selectedSavedRun();
+        return saved !== undefined && this.benchmark?.owner === this.attemptEvidenceKey(saved) ? this.benchmark : undefined;
+    }
+    protected get activeThermal() {
+        const saved = this.selectedSavedRun();
+        return saved !== undefined && this.thermal?.owner === this.attemptEvidenceKey(saved) ? this.thermal : undefined;
+    }
+
+    private attemptEvidenceKey(saved: SavedFfnRun): string {
+        return JSON.stringify([this.projectFile(), openFOAMAttemptRevision(saved)]);
+    }
+    /** Latest mesh-convergence study offered to NukeAI. */
+    protected meshStudyForAi?: import('./openfoam-mesh-convergence').MeshConvergenceStudyResult;
+    protected engineeringReportArtifacts?: OpenFOAMEngineeringReportArtifacts;
+    protected engineeringReportBusy = false;
+    protected engineeringReportError?: string;
+    /** Project and attempt revision the current report artifacts belong to. */
+    protected engineeringReportOwner?: string;
     protected sweepStopRequested = false;
     protected sweepSaving = false;
     protected sweepExporting = false;
@@ -504,11 +639,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     this.syncFormFromState();
                 }
                 this.updateTitle();
+                this.syncDerivedViewWidgets();
                 this.refresh();
             })
         );
         this.toDispose.push(
             this.stateManager.onProjectPathChange(() => {
+                this.runConservationLoader?.clear();
                 this.invalidateCustomRuntime();
                 this.clearBoundaryPreview();
                 queueMicrotask(() => {
@@ -519,13 +656,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 this.resetRunArtifacts();
                 this.clearPlacement();
                 this.attemptFilter = '';
+                this.attemptFilters = {};
+                this.inputComparison = undefined;
+                this.comparisonView = undefined;
+                this.caseFocus = undefined;
                 this.runNotesDraft = undefined;
                 this.resultsView = 'overview';
                 this.savedRunsRequest++;
                 this.savedRuns = [];
                 this.savedRunFindings = [];
                 this.selectedSavedRunId = undefined;
-                if (this.activeTab === 'results') {
+                if (this.stateManager.projectPath) {
                     void this.loadSavedRuns();
                 }
                 if (this.activeTab === 'sweeps') {
@@ -559,7 +700,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             })
         );
         this.toDispose.push(this.stateManager.onRecentProjectsChange(() => this.refresh()));
-        this.toDispose.push(this.uiContext.onSessionReset(() => this.resetProjectScopedState()));
+        this.toDispose.push(
+            this.uiContext.onSessionReset((openCase) => {
+                this.resetProjectScopedState();
+                if (openCase) {
+                    this.showTab('case');
+                }
+            })
+        );
         this.toDispose.push(this.askAi.onDidChangeAskAiActions(() => void this.resolveAskAiActions()));
         this.toDispose.push(
             this.workspaceService.onWorkspaceChanged(() => {
@@ -592,6 +740,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         if (!this.templatesRequested) {
             void this.loadTemplates();
         }
+        if (this.stateManager.projectPath && !this.runBusy) {
+            void this.loadSavedRuns();
+        }
         if (this.activeTab === 'sweeps' && !this.sweepBusy) {
             void this.refreshSweeps();
         }
@@ -616,6 +767,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     public dispose(): void {
+        this.clearPlacement();
         this.clearBoundaryPreview();
         this.dashboardActive = false;
         this.uiContext.publish({ dashboardVisible: false });
@@ -625,9 +777,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.stopRunTimer();
         this.stopStreamPolling();
         this.resetSweeps();
-        if (this.streamJobId !== undefined) {
-            void this.frontendService.cancelRun({ jobId: this.streamJobId }).catch(() => undefined);
-        }
         super.dispose();
     }
 
@@ -666,6 +815,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     private customProbeTask?: Promise<void>;
 
     protected customBuild?: OpenFOAMCaseOperationResult;
+    /** checkMesh output retained for the current custom build. */
+    protected customCheckMeshLog?: string;
     private boundaryPreview?: OpenFOAMCaseOperationResult;
     private boundarySelection?: string;
     private boundaryViewer?: NativeSurfaceSelectionWidget;
@@ -898,10 +1049,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Clear run, log, results, and sweep state after a project switch or rebuild. */
     protected resetRunArtifacts(): void {
-        const activeJobId = this.streamJobId;
-        if (activeJobId !== undefined) {
-            void this.frontendService.cancelRun({ jobId: activeJobId }).catch(() => undefined);
-        }
+        this.recovery = undefined;
         this.stopRunTimer();
         this.stopStreamPolling();
         this.runResult = undefined;
@@ -931,11 +1079,22 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.builtTemplateId = undefined;
         this.caseFileCount = undefined;
         this.customBuild = undefined;
+        this.customCheckMeshLog = undefined;
         this.externalInspection = undefined;
         this.handoffOpen = false;
         this.handoffPrefill = undefined;
         this.statusMessage = undefined;
         this.quickStartNotice = undefined;
+        this.sampleFocus = undefined;
+        this.runConservationLoader?.clear();
+        this.benchmark = undefined;
+        this.thermal = undefined;
+        this.aiRunPlan = undefined;
+        this.aiLinkRequest++;
+        this.meshStudyForAi = undefined;
+        this.engineeringReportArtifacts = undefined;
+        this.engineeringReportOwner = undefined;
+        this.engineeringReportError = undefined;
         this.resetRunArtifacts();
         this.refresh();
     }
@@ -966,7 +1125,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.uiContext.publish({ dashboardVisible: false });
             return;
         }
-        if (!this.stateManager.hasProject || this.customProject) {
+        if (!this.stateManager.hasProject) {
             // The landing page has no case: keep the environment status for the
             // Create-project action, but omit the tab/case fields so read-only
             // NukeAI actions stay hidden until a project exists.
@@ -989,6 +1148,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const residualCount = residuals.length > 0 ? residuals.length : this.summaryResult?.residuals?.length;
         const startedAt = selected?.startedAt ?? (this.runStartedAt === undefined ? undefined : new Date(this.runStartedAt).toISOString());
         const runState = this.runLifecycle();
+        const customCheck =
+            this.customProject?.kind === 'custom' && this.customProbe.state === 'checked'
+                ? customReadiness({ action: 'local', probe: this.customProbe, draft: this.customProject })
+                : undefined;
         this.uiContext.publish({
             dashboardVisible: true,
             activeTab: { id: tab.id, label: tab.label },
@@ -998,11 +1161,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 warnings: validation.filter((finding) => finding.severity === 'warning').length,
                 valid: !validation.some((finding) => finding.severity === 'error')
             },
-            templateId: this.activeTemplateId,
+            templateId: this.customProject?.kind ?? this.activeTemplateId,
             ...(this.projectFile() === undefined ? {} : { projectFile: this.projectFile() }),
             dirty: this.stateManager.dirty,
-            environmentReady: this.activeEnvironment?.ready === true,
-            environmentMissing: this.activeEnvironment?.missing ?? [],
+            environmentChecked: this.customProject ? !!customCheck : this.activeEnvironment !== undefined,
+            environmentReady: this.customProject ? customCheck?.state === 'ready' : this.activeEnvironment?.ready === true,
+            environmentMissing: this.customProject
+                ? customCheck?.requirements.filter(({ available }) => !available).map(({ name }) => name)
+                : (this.activeEnvironment?.missing ?? []),
             run: {
                 status: runState,
                 ...(this.streamSnapshot.phase === undefined ? {} : { phase: this.streamSnapshot.phase }),
@@ -1047,6 +1213,318 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
     }
 
+    /** Capture the visible review and ask NukeAI about the review or one finding. */
+    protected async askAboutReview(review: OpenFOAMRunReviewValue, finding?: OpenFOAMReviewFinding): Promise<void> {
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        if (project === undefined) {
+            await this.messageService.warn('Save the OpenFOAM project before asking NukeAI about its review.', { timeout: 6000 });
+            return;
+        }
+        const revision = openFOAMProjectRevision(this.stateManager.getState());
+        const findings = review.groups.flatMap((group) => group.findings);
+        const evidenceId = this.uiContext.captureReviewEvidence(project, revision, {
+            scope: 'draft',
+            summary: review.summary.headline + (review.summary.detail === undefined ? '' : ` ${review.summary.detail}`),
+            findings,
+            plan: {
+                solver: review.summary.solver,
+                target: { kind: review.summary.target.kind, label: review.summary.target.label },
+                processes: review.summary.ranks,
+                ...(review.summary.time.endTime === undefined ? {} : { endTime: review.summary.time.endTime }),
+                ...(review.summary.time.deltaT === undefined ? {} : { deltaT: review.summary.time.deltaT }),
+                ...(review.summary.time.writeInterval === undefined ? {} : { writeInterval: review.summary.time.writeInterval }),
+                timeUnit: review.summary.time.unit,
+                ...(review.estimates.cells.state === 'available' ? { meshCells: review.estimates.cells.value } : {}),
+                blockers: review.blockers.map((blocker) => blocker.message),
+                controls: [
+                    {
+                        id: 'endTime',
+                        label: 'End time',
+                        ...(review.summary.time.endTime === undefined ? {} : { value: String(review.summary.time.endTime) }),
+                        unit: review.summary.time.unit,
+                        available: review.summary.time.endTime !== undefined
+                    },
+                    {
+                        id: 'deltaT',
+                        label: 'Time step',
+                        ...(review.summary.time.deltaT === undefined ? {} : { value: String(review.summary.time.deltaT) }),
+                        unit: review.summary.time.unit,
+                        available: review.summary.time.deltaT !== undefined
+                    },
+                    {
+                        id: 'writeInterval',
+                        label: 'Write interval',
+                        ...(review.summary.time.writeInterval === undefined ? {} : { value: String(review.summary.time.writeInterval) }),
+                        unit: review.summary.time.unit,
+                        available: review.summary.time.writeInterval !== undefined
+                    },
+                    {
+                        id: 'processes',
+                        label: 'MPI ranks',
+                        value: String(review.summary.ranks),
+                        available: review.summary.ranks > 1
+                    }
+                ]
+            }
+        });
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The review could not be captured for NukeAI.', { timeout: 6000 });
+            return;
+        }
+        if (finding === undefined) {
+            const result = await this.askAi.executeAskAiAction(OPENFOAM_REVIEW_RUN_PROMPT_ACTION, { id: evidenceId, kind: 'review' });
+            if (!result.ok) {
+                await this.messageService.warn(result.message ?? 'NukeAI could not open the review.', { timeout: 6000 });
+            }
+            return;
+        }
+        const index = findings.indexOf(finding);
+        const captured = this.uiContext.evidence.readReview(evidenceId, project);
+        const findingId = index >= 0 ? captured?.findings[index]?.id : undefined;
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION, {
+            id: evidenceId,
+            kind: 'review',
+            ...(findingId === undefined ? {} : { findingId })
+        });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not explain the finding.', { timeout: 6000 });
+        }
+    }
+
+    /** Capture the current saved field selection and ask NukeAI for a view recipe. */
+    protected async askAboutView(saved: SavedFfnRun | undefined): Promise<void> {
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const selection = this.fieldSelection;
+        const inventory = this.fieldInventory;
+        if (
+            saved === undefined ||
+            project === undefined ||
+            selection === undefined ||
+            inventory === undefined ||
+            this.fieldRunId !== saved.id
+        ) {
+            await this.messageService.warn('Open a saved field selection before asking NukeAI to prepare a view.', { timeout: 6000 });
+            return;
+        }
+        const unit = inventory.timeUnit ?? (saved.templateId === 'generic-pwr' ? 'h' : 's');
+        const field = inventory.regions
+            .find(({ id }) => id === selection.region)
+            ?.times.find(({ id }) => id === selection.timeId)
+            ?.fields.find(({ name }) => name === selection.name);
+        const pinned = this.pinnedReferenceRun();
+        const comparisons =
+            pinned && this.comparisonCandidates(saved).some(({ id }) => id === pinned.id)
+                ? await this.frontendService
+                      .listRunFields({ projectFile: this.projectFile()!, runId: pinned.id })
+                      .then((reference) => {
+                          const times = reference.regions.find(({ id }) => id === selection.region)?.times ?? [];
+                          return reference.success && (reference.timeUnit ?? unit) === unit
+                              ? [
+                                    {
+                                        runId: pinned.id,
+                                        label: savedRunLabel(pinned),
+                                        writes: times.map(({ id, value }) => ({ id, value, unit }))
+                                    }
+                                ]
+                              : [];
+                      })
+                      .catch(() => [])
+                : [];
+        if (
+            project !== openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState()) ||
+            this.selectedSavedRun()?.id !== saved.id
+        ) {
+            return;
+        }
+        const supportsChart =
+            this.customProject?.kind === 'custom' &&
+            this.customProject.sampling?.some(
+                ({ region, field: quantity }) => region === selection.region && quantity.name === selection.name
+            );
+        const writes = new Map<string, number>();
+        for (const region of inventory.regions) {
+            for (const time of region.times) {
+                if (!writes.has(time.id)) {
+                    writes.set(time.id, time.value);
+                }
+            }
+        }
+        const evidenceId = this.uiContext.captureViewRecipeEvidence(project, openFOAMAttemptRevision(saved), {
+            runId: saved.id,
+            attemptName: savedRunLabel(saved),
+            attemptStatus: saved.status,
+            inventory: {
+                writes: [...writes.entries()].map(([id, value]) => ({ id, value, unit })),
+                regions: inventory.regions.map((region) => ({
+                    id: region.id,
+                    label: region.label,
+                    fields: region.times.flatMap((time) =>
+                        time.fields.map((field) => ({
+                            name: field.name,
+                            label: field.label,
+                            unit: field.unit,
+                            components: field.components
+                        }))
+                    )
+                })),
+                comparisons,
+                supports: { clip: true, chart: supportsChart === true }
+            },
+            selection: {
+                write: selection.timeId,
+                region: selection.region,
+                field: selection.name,
+                viewKind: 'field',
+                ...(field?.components === 3 ? { component: 0 } : {})
+            }
+        });
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The current field selection could not be captured for NukeAI.', { timeout: 6000 });
+            return;
+        }
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_PREPARE_VIEW_PROMPT_ACTION, { id: evidenceId, kind: 'view' });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not prepare the view.', { timeout: 6000 });
+        }
+    }
+
+    /** Capture one benchmark evaluation and ask NukeAI to explain the study. */
+    protected async askAboutBenchmark(): Promise<void> {
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const saved = this.selectedSavedRun();
+        const evaluation = this.activeBenchmark?.evaluation;
+        if (project === undefined || saved === undefined || evaluation === undefined) {
+            await this.messageService.warn('Evaluate the channel benchmark before asking NukeAI to explain it.', { timeout: 6000 });
+            return;
+        }
+        const runs = [{ runId: saved.id, revision: openFOAMAttemptRevision(saved) }];
+        const detail = {
+            benchmarkId: evaluation.benchmarkId,
+            evidenceClass: evaluation.evidenceClass,
+            referenceMethod: evaluation.reference.method,
+            referenceEquation: evaluation.reference.equation,
+            assumptions: evaluation.reference.assumptions,
+            limitations: evaluation.reference.limitations,
+            write: evaluation.write,
+            window: evaluation.window,
+            checks: evaluation.checks.map(({ label, state, detail: reason }) => ({ label, state, reason }))
+        };
+        const evidenceId = this.uiContext.captureStudyEvidence(project, openFOAMStudyRevision('benchmark', detail, runs), {
+            studyKind: 'benchmark',
+            title: evaluation.benchmarkTitle,
+            definition: detail,
+            rows: evaluation.rows.map((row) => ({
+                id: row.quantity,
+                label: row.label,
+                measured: row.measured,
+                reference: row.reference,
+                difference: row.absoluteError,
+                unit: row.unit,
+                verdict: row.verdict === 'passed' ? 'within' : 'outside'
+            })),
+            ...(evaluation.write === undefined ? {} : { write: evaluation.write }),
+            verdict: evaluation.verdict,
+            verdictDetail: evaluation.checks
+                .filter(({ state }) => state !== 'passed')
+                .map(({ detail: reason }) => reason)
+                .join(' '),
+            criterion: `${evaluation.benchmarkTitle} documented profile, flow, and pressure-gradient tolerances`,
+            method: evaluation.reference.method,
+            runs
+        });
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The benchmark evidence could not be captured for NukeAI.', { timeout: 6000 });
+            return;
+        }
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION, { id: evidenceId, kind: 'study' });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not explain the study.', { timeout: 6000 });
+        }
+    }
+
+    /** Capture the latest GCI study and ask NukeAI to explain its deterministic verdict. */
+    protected async askAboutMeshStudy(): Promise<void> {
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const study = this.meshStudyForAi;
+        const sweep = this.selectedSweep();
+        if (project === undefined || study === undefined || sweep === undefined || study.sweepId !== sweep.id) {
+            await this.messageService.warn('Analyze a mesh-convergence study before asking NukeAI to explain it.', { timeout: 6000 });
+            return;
+        }
+        const latest = sweep.variants.flatMap((variant) => variant.attempts.at(-1)?.runId ?? []);
+        if (study.runIds.some((id) => !latest.includes(id))) {
+            await this.messageService.warn('A measured variant changed. Analyze this study again.', { timeout: 6000 });
+            return;
+        }
+        const runs = study.runIds.flatMap((runId) => {
+            const saved = this.savedRuns.find(({ id }) => id === runId);
+            return saved === undefined ? [] : [{ runId, revision: openFOAMAttemptRevision(saved) }];
+        });
+        const result = study.result;
+        const detail = {
+            parameter: study.parameter,
+            quantity: study.quantity,
+            classification: result?.classification ?? 'unavailable',
+            reasons: study.reasons.map(({ message }) => message),
+            observedOrder: result?.observedOrder,
+            extrapolatedValue: result?.extrapolatedValue,
+            gciFine: result?.gciFine,
+            asymptoticRatio: result?.asymptoticRatio,
+            asymptoticInRange: result?.asymptoticInRange,
+            safetyFactor: result?.safetyFactor ?? 1.25
+        };
+        const evidenceId = this.uiContext.captureStudyEvidence(project, openFOAMStudyRevision('mesh-convergence', detail, runs), {
+            studyKind: 'mesh-convergence',
+            title: `${study.quantity} mesh convergence`,
+            definition: detail,
+            rows: study.levels.map((level, index) => ({
+                id: `level-${index + 1}`,
+                label: `${level.cells} cells`,
+                measured: level.value,
+                unit: level.unit,
+                verdict: 'reference'
+            })),
+            ...(study.unit === undefined ? {} : { unit: study.unit }),
+            write: { id: study.writeId, value: Number(study.writeId), unit: 's' },
+            verdict: 'unavailable',
+            verdictDetail:
+                result?.asymptoticInRange === true
+                    ? 'The paired mesh uncertainty estimates are in the asymptotic range.'
+                    : result?.asymptoticInRange === false
+                      ? 'The paired mesh uncertainty estimates are outside the asymptotic range.'
+                      : (result?.reason ?? 'The asymptotic range could not be established.'),
+            criterion: 'GCI estimates grid uncertainty. The paired-GCI check assesses the asymptotic range.',
+            method: 'Three-grid GCI with a 1.25 safety factor',
+            runs
+        });
+        if (evidenceId === undefined) {
+            await this.messageService.warn('The mesh-convergence evidence could not be captured for NukeAI.', { timeout: 6000 });
+            return;
+        }
+        const response = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION, { id: evidenceId, kind: 'study' });
+        if (!response.ok) {
+            await this.messageService.warn(response.message ?? 'NukeAI could not explain the study.', { timeout: 6000 });
+        }
+    }
+
+    private async askAboutResults(
+        runId: string,
+        measurement?: import('../capabilities/openfoam-ui-context-service').OpenFOAMMeasurementEvidence
+    ): Promise<void> {
+        const project = this.projectFile();
+        if (!project || this.selectedSavedRun()?.id !== runId) {
+            return;
+        }
+        const id = this.uiContext.captureEvidence(project, runId, measurement);
+        const result = await this.askAi.executeAskAiAction(measurement ? 'nuke.openfoam.explainRun' : 'nuke.openfoam.diagnoseRun', {
+            id,
+            measurement: !!measurement
+        });
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the action.', { timeout: 6000 });
+        }
+    }
+
     /** Re-render unless a late response lands after the widget was closed. */
     protected refresh(): void {
         if (!this.isDisposed) {
@@ -1085,25 +1563,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                       (tab.id === 'run' && custom.kind === 'custom') ||
                       (tab.id === 'sweeps' &&
                           custom.kind === 'custom' &&
-                          custom.solver === 'buoyantPimpleFoam' &&
+                          (custom.solver === 'buoyantPimpleFoam' || custom.solver === 'chtMultiRegionFoam') &&
                           custom.mesh?.kind === 'block')
               )
             : OPENFOAM_DASHBOARD_TABS;
     }
 
-    public showTab(tabId: OpenFOAMDashboardTabId): void {
+    public showTab(tabId: OpenFOAMDashboardTabId, scrollToTop = true): void {
         if (!this.availableTabs().some((tab) => tab.id === tabId)) {
             return;
         }
         this.activeTab = tabId;
-        if (tabId === 'results') {
+        if (tabId !== 'case') {
+            this.caseFocus = undefined;
+        }
+        if (tabId === 'results' || tabId === 'run') {
             void this.loadSavedRuns();
         }
         if (tabId === 'sweeps' && !this.sweepBusy) {
             void this.refreshSweeps();
         }
         this.refresh();
-        window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        if (scrollToTop) {
+            window.requestAnimationFrame(() => this.tabContentRef.current?.scrollTo({ top: 0 }));
+        }
     }
 
     /** Move focus onto a tab without activating it through the panel. */
@@ -1480,7 +1963,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         try {
             start = await this.frontendService.runCaseStream(request);
         } catch {
+            // A disconnected start request may already have reached the backend.
             start = undefined;
+        }
+        if (this.isDisposed || this.projectFile() !== projectFile || this.streamEntryId !== entryId) {
+            return;
         }
         if (start?.success === true && start.jobId !== undefined) {
             this.streamJobId = start.jobId;
@@ -1494,23 +1981,69 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.refresh();
             return;
         }
-        const reason = start?.error ?? 'Streamed solver progress is unavailable.';
+        const reason = start?.error ?? 'OpenFOAM Studio lost the connection while starting the solver.';
+        if (!start || start.findings.some(({ code }) => code === 'openfoam.active-stream')) {
+            this.stopRunTimer();
+            this.runBusy = false;
+            this.runHistory = this.runHistory.filter(({ id }) => id !== entryId);
+            this.selectedRunId = undefined;
+            this.streamEntryId = undefined;
+            this.statusMessage = { tone: 'error', text: reason };
+            await this.loadSavedRuns();
+            this.refresh();
+            return;
+        }
         await this.runBlockingFallback(request, entryId, reason);
     }
 
     protected async continueCustomRun(runId: string, timeId: string): Promise<void> {
+        const projectFile = this.projectFile();
         const start = Number(timeId);
         const end = await new SingleTextInputDialog({
             title: `Continue the run from ${timeId} s`,
             placeholder: 'New end time (s)',
-            confirmButtonLabel: 'Run continuation',
+            confirmButtonLabel: 'Review continuation',
             validate: (value) =>
                 Number.isFinite(Number(value)) && Number(value) > start ? true : 'Enter a time later than the selected time.'
         }).open();
-        if (end !== undefined) {
-            this.showTab('run');
-            await this.runGuidedCase({ runId, timeId, endTime: Number(end) });
+        if (
+            end !== undefined &&
+            (await new ConfirmDialog({
+                title: 'Review OpenFOAM continuation',
+                ok: 'Run continuation',
+                msg: `Create a separate attempt from checkpoint ${timeId} s and run until ${Number(end)} s? The saved case supplies the solver, mesh, and boundary conditions. Time step and write interval are limited to the new run duration.`
+            }).open())
+        ) {
+            if (this.projectFile() === projectFile && this.savedRuns.some(({ id }) => id === runId)) {
+                this.showTab('run');
+                await this.runGuidedCase({ runId, timeId, endTime: Number(end) });
+            }
         }
+    }
+
+    private async findLatestCheckpoint(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        if (!projectFile) {
+            return;
+        }
+        const request = { runId: run.id, busy: true };
+        this.recovery = request;
+        this.refresh();
+        try {
+            const result = await this.frontendService.listRunCheckpoints({ projectFile, runId: run.id });
+            if (this.recovery === request) {
+                this.recovery = {
+                    runId: run.id,
+                    timeId: result.times.at(-1),
+                    detail: result.findings[0]?.message ?? (result.times.length ? undefined : 'No complete local checkpoint was found.')
+                };
+            }
+        } catch (error) {
+            if (this.recovery === request) {
+                this.recovery = { runId: run.id, detail: this.errorMessage(error) };
+            }
+        }
+        this.refresh();
     }
 
     /** Fold one batch of stream events into the live snapshot and history row. */
@@ -1546,7 +2079,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         if (!this.streamActive) {
             return;
         }
-        this.streamPollTimer = window.setTimeout(() => void this.pollRunStream(), 600);
+        this.streamPollTimer = window.setTimeout(() => void this.pollRunStream(), this.streamPollFailures > 2 ? 3000 : 600);
     }
 
     /** Poll once and either reschedule or finish the run. */
@@ -1582,47 +2115,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.finishRunStream(result, jobId);
     }
 
-    /**
-     * Retry transient poll failures, then stop and cancel the job.
-     *
-     * After the retry budget is exhausted the UI stops claiming live progress,
-     * records the failure, and signals the backend so the solver does not keep
-     * running unattended.
-     */
+    /** Keep the solver running while the dashboard reconnects. */
     protected handleStreamPollFailure(error: unknown): void {
-        this.streamPollFailures += 1;
-        if (this.streamPollFailures < 3 && this.streamActive) {
-            this.statusMessage = {
-                tone: 'info',
-                text: `Live progress is temporarily unavailable (${this.errorMessage(error)}); retrying…`
-            };
-            this.scheduleStreamPoll();
-            this.refresh();
-            return;
-        }
-        const jobId = this.streamJobId;
-        const message = `Live progress is unavailable; the streamed run was stopped. ${this.errorMessage(error)}`;
-        this.streamActive = false;
-        this.streamCancelling = false;
-        this.streamJobId = undefined;
-        this.stopStreamPolling();
-        this.stopRunTimer();
-        this.runBusy = false;
-        const failed: RunFfnCaseResult = {
-            success: false,
-            ...(this.streamSnapshot.keff === undefined ? {} : { keff: this.streamSnapshot.keff }),
-            ...(this.streamSnapshot.power === undefined ? {} : { power: this.streamSnapshot.power }),
-            logTail: streamLogText(this.streamSnapshot),
-            artifacts: [],
-            findings: [],
-            error: message
+        this.streamPollFailures++;
+        this.statusMessage = {
+            tone: 'info',
+            text: `Live progress is unavailable (${this.errorMessage(error)}). Reconnecting to the solver…`
         };
-        this.runResult = failed;
-        this.finishRunHistory('failed', failed, message);
-        if (jobId !== undefined) {
-            void this.frontendService.cancelRun({ jobId }).catch(() => undefined);
-        }
-        this.statusMessage = { tone: 'error', text: message };
+        this.scheduleStreamPoll();
         this.refresh();
     }
 
@@ -1929,6 +2429,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
         event.preventDefault();
         this.resultsView = enabled[next].id;
+        if (this.resultsView === 'overview') {
+            void this.loadSelectedRunConservation();
+        }
         this.refresh();
         window.requestAnimationFrame(() => document.getElementById(this.resultsViewTabDomId(enabled[next].id))?.focus());
     }
@@ -2044,6 +2547,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected clearPlacement(): void {
+        this.placementRequest++;
         this.placementWidget?.setPlacement(undefined);
         this.placementWidget = undefined;
         this.placementScope = undefined;
@@ -2106,19 +2610,34 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         this.fieldSelection = { region: region.id, timeId: time.id, name: field.name };
+        this.clearPlacement();
+        const placementRequest = this.placementRequest;
         const request = this.fieldRequest;
+        const current = () =>
+            !this.isDisposed &&
+            placementRequest === this.placementRequest &&
+            request === this.fieldRequest &&
+            this.projectFile() === projectFile &&
+            this.selectedSavedRun()?.id === run.id;
         try {
-            const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
-                id: `${NativeFieldSeriesWidget.ID}:${projectFile}:${run.id}`
+            const widget = await this.widgetManager.getOrCreateWidget<OpenFOAMDerivedViewWidget>(OpenFOAMDerivedViewWidget.ID, {
+                id: OpenFOAMDerivedViewWidget.widgetId(projectFile, run.id)
             });
-            if (this.isDisposed || request !== this.fieldRequest || this.projectFile() !== projectFile) {
+            if (!current()) {
                 return;
             }
             widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), runViewerSelection(field, time.id, region.id));
+            this.configureDerivedViewWidget(widget, projectFile, run, inventory);
             if (!widget.isAttached) {
                 await this.shell.addWidget(widget, { area: 'main' });
             }
+            if (!current()) {
+                return;
+            }
             await this.shell.activateWidget(widget.id);
+            if (!current()) {
+                return;
+            }
             if (widget.getProps().warpEnabled) {
                 widget.applyProps({ warpEnabled: false });
                 this.statusMessage = {
@@ -2127,15 +2646,24 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 };
             }
             this.placementWidget = widget;
-            this.placementScope = { projectFile, runId: run.id, request, mode };
+            this.placementScope = { projectFile, runId: run.id, request, mode, target };
             widget.setPlacement({
                 mode,
                 regionId: region.id,
-                onPick: (hit) => this.applyPlacement(hit)
+                planeNormal: dominantAxisNormal,
+                onPick: (hit) => {
+                    if (current()) {
+                        this.applyPlacement(hit);
+                    }
+                }
             });
         } catch (error) {
-            this.fieldExportFindings = [{ code: 'openfoam.placement-open-failed', severity: 'error', message: this.errorMessage(error) }];
-            this.refresh();
+            if (current()) {
+                this.fieldExportFindings = [
+                    { code: 'openfoam.placement-open-failed', severity: 'error', message: this.errorMessage(error) }
+                ];
+                this.refresh();
+            }
         }
     }
 
@@ -2157,9 +2685,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
         const region = inventory.regions.find(({ id }) => id === hit.regionId);
         const time = region?.times.find(({ id }) => id === hit.timeId);
-        const field =
-            time?.fields.find((candidate) => runViewerQuantityId(candidate) === hit.quantityId) ??
-            time?.fields.find(({ name }) => name === this.fieldSelection?.name);
+        const field = time?.fields.find((candidate) => runViewerQuantityId(candidate) === hit.quantityId);
         if (!region || !time || !field) {
             this.fieldExportFindings = [
                 {
@@ -2171,13 +2697,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.refresh();
             return;
         }
-        const existing = this.placementDraft;
+        const existing = this.placementDraft ?? scope.target;
         const reusable =
             existing !== undefined &&
             existing.kind === scope.mode &&
             existing.region === region.id &&
-            sameSampleQuantity(existing.field, field) &&
-            (scope.mode !== 'plane' || hit.reason === 'offset' || existing.kind === 'plane');
+            existing.field !== undefined &&
+            sameSampleQuantity(existing.field, field);
         const units = reusable ? existing.units : 'm';
         const position: [number, number, number] =
             units === 'm'
@@ -2196,13 +2722,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 ? {
                       ...location,
                       kind: 'plane',
-                      normal:
-                          reusable && hit.reason === 'offset'
-                              ? (existing as Extract<OpenFOAMSample, { kind: 'plane' }>).normal
-                              : dominantAxisNormal(hit.normal ?? [1, 0, 0])
+                      normal: hit.normal ?? [1, 0, 0]
                   }
                 : { ...location, kind: 'point' };
         this.placementDraft = sample;
+        this.fieldSelection = { region: region.id, timeId: time.id, name: field.name };
         this.resultsView = 'sampling';
         this.statusMessage = {
             tone: 'info',
@@ -2228,12 +2752,34 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         try {
-            const { runs, findings } = await this.frontendService.listSavedRuns(projectFile);
+            const { runs, findings, activeStream } = await this.frontendService.listSavedRuns(projectFile);
             if (request !== this.savedRunsRequest || this.isDisposed) {
                 return;
             }
             this.savedRuns = runs;
             this.savedRunFindings = findings;
+            if (activeStream && !this.runBusy && !this.streamActive && this.projectFile() === projectFile) {
+                this.runBusy = true;
+                this.runResult = undefined;
+                this.streamJobId = activeStream.jobId;
+                this.streamEntryId = activeStream.runId;
+                this.streamSnapshot = createRunStreamSnapshot();
+                this.streamNextSequence = 0;
+                this.streamPollFailures = 0;
+                this.streamActive = true;
+                this.runStartedAt = Date.parse(activeStream.startedAt);
+                this.startRunTimer();
+                this.runHistory = appendRunHistory(this.runHistory, {
+                    id: activeStream.runId,
+                    startedAt: activeStream.startedAt,
+                    status: 'running',
+                    logTail: '',
+                    artifacts: []
+                });
+                this.selectedRunId = activeStream.runId;
+                this.statusMessage = { tone: 'info', text: 'Reconnected to the running OpenFOAM solver.' };
+                this.scheduleStreamPoll();
+            }
             if (
                 !this.runBusy &&
                 this.selectedSavedRunId !== '' &&
@@ -2284,12 +2830,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected async loadSavedFields(force = false): Promise<void> {
         const run = this.selectedSavedRun();
         const projectFile = this.projectFile();
+        if (run !== undefined && projectFile !== undefined) {
+            void this.loadSelectedRunConservation();
+        }
         if (!this.hasSavedFields(run) || projectFile === undefined) {
             this.resetSavedFields();
             return;
         }
         const sameRun = this.fieldRunId === run.id;
-        if (sameRun && !force) {
+        if (sameRun && this.fieldInventory && !force) {
             return;
         }
         const previous = sameRun ? this.fieldSelection : undefined;
@@ -2350,7 +2899,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.refresh();
     }
 
-    protected async openSavedRunViewer(run: SavedFfnRun): Promise<void> {
+    protected async openSavedRunViewer(run: SavedFfnRun, recipe?: OpenFOAMViewSelection): Promise<void> {
         const projectFile = this.projectFile();
         const inventory = this.fieldInventory;
         const selection = this.fieldSelection;
@@ -2371,14 +2920,25 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
         const request = this.fieldRequest;
         try {
-            const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
-                id: `${NativeFieldSeriesWidget.ID}:${projectFile}:${run.id}`
+            const widget = await this.widgetManager.getOrCreateWidget<OpenFOAMDerivedViewWidget>(OpenFOAMDerivedViewWidget.ID, {
+                id: OpenFOAMDerivedViewWidget.widgetId(projectFile, run.id)
             });
             if (this.isDisposed || request !== this.fieldRequest) {
                 return;
             }
             widget.setPlacement(undefined);
-            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), runViewerSelection(field, time.id, region.id));
+            const clip = recipe?.clip;
+            const axis = clip?.normal.findIndex((value) => Math.abs(value) > 1e-12);
+            const clipSelection =
+                clip && axis !== undefined && axis >= 0
+                    ? { axis: (['X', 'Y', 'Z'] as const)[axis], coordinate: clip.origin[axis], invert: clip.normal[axis] < 0 }
+                    : undefined;
+            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), {
+                ...runViewerSelection(field, time.id, region.id),
+                component: recipe?.component,
+                clip: clipSelection
+            });
+            this.configureDerivedViewWidget(widget, projectFile, run, inventory);
             if (!widget.isAttached) {
                 await this.shell.addWidget(widget, { area: 'main' });
             }
@@ -2389,6 +2949,104 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 this.refresh();
             }
         }
+    }
+
+    private async inspectVerificationWrite(
+        metric: import('../../common/openfoam-sweep').SweepVerificationMetric,
+        row: import('../../common/openfoam-sweep').SweepVerificationRow
+    ): Promise<void> {
+        const projectFile = this.projectFile();
+        const runId = row.runId;
+        if (!projectFile || !runId) {
+            return;
+        }
+        const stillCurrent = () => !this.isDisposed && this.projectFile() === projectFile;
+        try {
+            const [attempts, inventory] = await Promise.all([
+                this.frontendService.listSavedRuns(projectFile),
+                this.frontendService.listRunFields({ projectFile, runId })
+            ]);
+            const run = attempts.runs.find(({ id }) => id === runId);
+            const regionId = metric.point?.region ?? (run?.solver === 'chtMultiRegionFoam' ? 'fluid' : 'default');
+            const field = inventory.regions
+                .find(({ id }) => id === regionId)
+                ?.times.find(({ id }) => id === row.timeId)
+                ?.fields.find(({ name }) => name === (metric.point?.field.name ?? (metric.quantity === 'interfaceHeat' ? 'T' : 'p')));
+            if (!stillCurrent()) {
+                return;
+            }
+            if (!run || !field) {
+                throw new Error('The verification field is no longer available at this written time.');
+            }
+            const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
+                id: `${NativeFieldSeriesWidget.ID}:${projectFile}:${runId}`
+            });
+            if (!stillCurrent()) {
+                return;
+            }
+            widget.setPlacement(undefined);
+            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), runViewerSelection(field, row.timeId, regionId));
+            if (!widget.isAttached) {
+                await this.shell.addWidget(widget, { area: 'main' });
+            }
+            if (stillCurrent()) {
+                await this.shell.activateWidget(widget.id);
+            }
+        } catch (error) {
+            if (stillCurrent()) {
+                this.sweepError = this.errorMessage(error);
+                this.refresh();
+            }
+        }
+    }
+
+    /** Bind one viewer to the attempt and project-level saved derived views. */
+    protected configureDerivedViewWidget(
+        widget: OpenFOAMDerivedViewWidget,
+        projectFile: string,
+        run: SavedFfnRun,
+        inventory: FfnRunFieldsResult
+    ): void {
+        widget.configureDerivedViews({ projectFile, runId: run.id, inventory });
+        widget.setSavedDerivedViews(openFOAMDerivedViews(this.resultsPreferences()));
+        if (!this.derivedViewSubscriptions.has(widget.id)) {
+            this.derivedViewSubscriptions.add(widget.id);
+            this.toDispose.push(widget.onDidSaveDerivedView((view) => this.persistDerivedView(view)));
+        }
+    }
+
+    /** Refresh every open OpenFOAM viewer with the project's named derived views. */
+    protected syncDerivedViewWidgets(): void {
+        const views = openFOAMDerivedViews(this.resultsPreferences());
+        for (const widget of this.shell.widgets) {
+            if (widget instanceof OpenFOAMDerivedViewWidget) {
+                widget.setSavedDerivedViews(views);
+            }
+        }
+    }
+
+    /** Persist a generated named view in Results preferences. */
+    protected persistDerivedView(view: OpenFOAMDerivedViewDescriptor): void {
+        const current = this.customProject;
+        if (current?.kind !== 'custom') {
+            this.statusMessage = { tone: 'error', text: 'Open a saved custom project before storing a derived view.' };
+            this.refresh();
+            return;
+        }
+        const preferences = current.results;
+        const next = upsertOpenFOAMDerivedView(openFOAMDerivedViews(preferences), view);
+        if (next === undefined) {
+            this.statusMessage = {
+                tone: 'error',
+                text: 'Derived view names must be unique, and a project stores up to 50 named views.'
+            };
+            this.refresh();
+            return;
+        }
+        this.stateManager.setState({ ...current, results: withOpenFOAMDerivedViews(preferences, next) });
+        this.syncDerivedViewWidgets();
+        this.statusMessage = { tone: 'info', text: `Saved derived view ${view.label}.` };
+        this.refresh();
     }
 
     private savedRunViewerSource(
@@ -2467,6 +3125,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return null;
         }
         const selection = this.fieldSelection;
+        const measurementField = inventory.regions
+            .find(({ id }) => id === selection?.region)
+            ?.times.find(({ id }) => id === selection?.timeId)
+            ?.fields.find(({ name }) => name === selection?.name);
         return (
             <>
                 <OpenFOAMRunSampling
@@ -2474,6 +3136,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     projectFile={projectFile}
                     runId={run.id}
                     runLabel={savedRunLabel(run)}
+                    explain={
+                        this.askAiActions.some(({ id }) => id === 'nuke.openfoam.explainRun')
+                            ? (measurement) => void this.askAboutResults(run.id, measurement)
+                            : undefined
+                    }
                     definitions={state.sampling ?? []}
                     regions={inventory.regions}
                     candidates={this.comparisonCandidates(run)}
@@ -2498,6 +3165,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     open={(file) => this.openArtifact(file)}
                     openPlane={(sample, time) => this.openSavedPlane(projectFile, run, inventory, sample, time)}
                     placement={this.placementDraft}
+                    focusRequest={this.sampleFocus}
+                    placementTimeId={selection?.timeId}
                     referenceId={this.pinnedReferenceId() === run.id ? undefined : this.pinnedReferenceId()}
                     place={(draft) => {
                         if (draft.kind === 'point' || draft.kind === 'plane') {
@@ -2509,25 +3178,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         this.refresh();
                     }}
                 />
-                {selection !== undefined && (
+                {selection !== undefined && measurementField && (
                     <OpenFOAMRunPatchMeasurement
-                        key={projectFile + ':' + run.id + ':patch'}
+                        key={JSON.stringify([projectFile, run.id, selection.region, selection.timeId, selection.name])}
                         projectFile={projectFile}
                         runId={run.id}
                         region={selection.region}
                         timeId={selection.timeId}
-                        fieldName={selection.name}
+                        field={measurementField}
+                        explain={
+                            this.askAiActions.some(({ id }) => id === 'nuke.openfoam.explainRun')
+                                ? (measurement) => void this.askAboutResults(run.id, measurement)
+                                : undefined
+                        }
                         service={this.frontendService}
+                        open={(file) => this.openArtifact(file)}
                     />
                 )}
             </>
         );
     }
 
-    private async compareSavedRun(run: SavedFfnRun): Promise<void> {
+    private async compareSavedRun(run: SavedFfnRun, saved?: OpenFOAMSavedComparison, recipe?: OpenFOAMViewSelection): Promise<void> {
         const projectFile = this.projectFile();
-        const inventory = this.fieldInventory;
-        if (!projectFile || !inventory?.success || !inventory.regions.some(({ times }) => times.length) || this.fieldComparisonBusy) {
+        if (!projectFile || this.fieldComparisonBusy) {
             return;
         }
         const request = this.fieldRequest;
@@ -2536,22 +3210,39 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.fieldExportFindings = [];
         this.refresh();
         try {
+            const inventory =
+                run.id === this.fieldRunId && this.fieldInventory
+                    ? this.fieldInventory
+                    : await this.frontendService.listRunFields({ projectFile, runId: run.id });
+            if (!inventory?.success || !inventory.regions.some(({ times }) => times.length)) {
+                throw new Error(inventory?.findings[0]?.message ?? 'The first attempt has no locally available written fields.');
+            }
+            if (!current()) {
+                return;
+            }
             const pinned = this.pinnedReferenceRun();
             const candidates = this.comparisonCandidates(run);
             const ordered =
                 pinned && pinned.id !== run.id && candidates.some(({ id }) => id === pinned.id)
                     ? [pinned, ...candidates.filter(({ id }) => id !== pinned.id)]
                     : candidates;
-            const picked = await this.quickPick.show(
-                ordered.map((candidate) => ({
-                    label: savedRunLabel(candidate),
-                    description: candidate.id,
-                    detail: candidate.id === pinned?.id ? 'Pinned reference' : candidate.status,
-                    run: candidate
-                })),
-                { title: 'Compare in Visualizer', placeholder: 'Choose the second saved attempt' }
-            );
-            const other = picked?.run;
+            const picked =
+                saved || recipe
+                    ? undefined
+                    : await this.quickPick.show(
+                          ordered.map((candidate) => ({
+                              label: savedRunLabel(candidate),
+                              description: candidate.id,
+                              detail: candidate.id === pinned?.id ? 'Pinned reference' : candidate.status,
+                              run: candidate
+                          })),
+                          { title: 'Compare in Visualizer', placeholder: 'Choose the second saved attempt' }
+                      );
+            const referenceId = saved?.panes[1].runId ?? recipe?.comparison?.runId;
+            const other = referenceId === undefined ? picked?.run : ordered.find(({ id }) => id === referenceId);
+            if ((saved || recipe) && !other) {
+                throw new Error('The saved comparison reference is no longer available.');
+            }
             if (!other || !current()) {
                 return;
             }
@@ -2566,7 +3257,44 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 this.savedRunViewerSource(projectFile, run, inventory),
                 this.savedRunViewerSource(projectFile, other, otherInventory)
             ] as const;
-            const initial = alignSeriesComparison(...sources);
+            const comparison = recipe?.comparison;
+            const exact =
+                recipe && comparison
+                    ? [recipe.write.id, comparison.write.id].map((timeId, index) => {
+                          const source = sources[index];
+                          const steps = source.steps.find(({ id }) => id === timeId);
+                          const field = [inventory, otherInventory][index].regions
+                              .find(({ id }) => id === recipe.region)
+                              ?.times.find(({ id }) => id === timeId)
+                              ?.fields.find(
+                                  ({ name, unit, components }) =>
+                                      name === recipe.field && unit === recipe.unit && (recipe.component === undefined || components === 3)
+                              );
+                          if (!field || !steps) {
+                              throw new Error('The proposed comparison field is unavailable at one of its exact writes.');
+                          }
+                          return { ...runViewerSelection(field, timeId, recipe.region), component: recipe.component };
+                      })
+                    : undefined;
+            if (exact && exact[0].quantityId !== exact[1].quantityId) {
+                throw new Error('The two saved fields have different quantities or dimensions.');
+            }
+            const initial = exact ?? saved?.panes.map(({ selection }) => selection) ?? alignSeriesComparison(...sources);
+            const restored = saved?.panes.map(({ view }) => normalizeViewerState(view));
+            if (
+                saved &&
+                sources.some((source, index) => {
+                    const selection = saved.panes[index].selection;
+                    return (
+                        !restored?.[index] ||
+                        !source.steps.some(({ id }) => id === selection.timeId) ||
+                        !source.quantities.some(({ id }) => id === selection.quantityId) ||
+                        !selection.regionIds?.every((id) => source.regions.some((region) => region.id === id))
+                    );
+                })
+            ) {
+                throw new Error('The saved comparison contains a view, write, field, or region that is no longer available.');
+            }
             const pair = `${projectFile}:${run.id}:${other.id}`;
             const [left, right] = await Promise.all(
                 ['left', 'right'].map((side) =>
@@ -2583,15 +3311,29 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 const source = sources[index];
                 widget.setSource(
                     source,
-                    initial?.[index] ?? { timeId: source.steps[source.steps.length - 1].id, quantityId: source.initialQuantityId }
+                    initial?.[index] ?? { timeId: source.steps[source.steps.length - 1].id, quantityId: source.initialQuantityId },
+                    restored?.[index]
                 );
             }
             if (!left.isAttached) {
                 await this.shell.addWidget(left, { area: 'main' });
             }
             if (current()) {
-                await this.visualizerComparison.startComparison([left, right]);
+                await this.visualizerComparison.startComparison(
+                    [left, right],
+                    saved
+                        ? {
+                              linkCameras: saved.linkCameras,
+                              sharedRange: saved.sharedRange,
+                              showLabels: saved.showLabels,
+                              syncCamera: false
+                          }
+                        : undefined
+                );
                 left.pairWith(right);
+                if (current()) {
+                    this.comparisonView = { projectFile, runIds: [run.id, other.id], widgets: [left, right] };
+                }
             }
         } catch (error) {
             if (current()) {
@@ -2604,6 +3346,70 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 this.fieldComparisonBusy = false;
                 this.refresh();
             }
+        }
+    }
+
+    private async saveComparisonView(): Promise<void> {
+        const pair = this.comparisonView;
+        const projectFile = this.projectFile();
+        const current = this.stateManager.state;
+        if (!pair || pair.projectFile !== projectFile || this.runDisplayBusy || (isCustomProject(current) && current.kind === 'external')) {
+            return;
+        }
+        const [left, right] = pair.widgets.map((widget) => (widget.isDisposed ? undefined : widget.getSeriesView()));
+        const settings = pair.widgets[0].getViewerSettingsSnapshot()?.comparison;
+        if (!left || !right || !settings || !pair.widgets[1].getViewerSettingsSnapshot()?.comparison) {
+            this.statusMessage = { tone: 'error', text: 'Wait for both comparison panes to load. Hide the difference view before saving.' };
+            this.refresh();
+            return;
+        }
+        const results: OpenFOAMResultsPreferences = {
+            ...current.results,
+            comparison: {
+                panes: [
+                    { runId: pair.runIds[0], ...left },
+                    { runId: pair.runIds[1], ...right }
+                ],
+                linkCameras: settings.linkCameras,
+                sharedRange: settings.sharedRange,
+                showLabels: settings.showLabels
+            }
+        };
+        if (!isOpenFOAMResultsPreferences(results)) {
+            this.statusMessage = { tone: 'error', text: 'This comparison exceeds the saved view limits.' };
+            this.refresh();
+            return;
+        }
+        const dirty = this.stateManager.dirty;
+        this.runDisplayBusy = true;
+        try {
+            this.stateManager.setState({ ...current, results }, true);
+            const saved = await this.saveProject({ preserveContext: true });
+            if (this.projectFile() === projectFile) {
+                if (!saved) {
+                    this.stateManager.setState(current, dirty);
+                    if (!dirty) {
+                        this.stateManager.markClean();
+                    }
+                }
+                this.statusMessage = saved
+                    ? { tone: 'info', text: 'Comparison view saved with the project.' }
+                    : { tone: 'error', text: 'Could not save the comparison view.' };
+            }
+        } finally {
+            this.runDisplayBusy = false;
+            this.refresh();
+        }
+    }
+
+    private async reopenComparisonView(): Promise<void> {
+        const comparison = this.resultsPreferences()?.comparison;
+        const run = this.savedRuns.find(({ id }) => id === comparison?.panes[0].runId);
+        if (comparison && run) {
+            await this.compareSavedRun(run, comparison);
+        } else {
+            this.statusMessage = { tone: 'error', text: 'The first attempt of the saved comparison is unavailable.' };
+            this.refresh();
         }
     }
 
@@ -2957,8 +3763,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.newProjectOpen = false;
         this.landingShowEnvironment = false;
         this.showTab('case');
-        this.statusMessage = { tone: 'info', text: `Created ${request.name} from ${card.name}.` };
+        this.statusMessage = undefined;
         this.refresh();
+        await this.messageService.info(`Created ${request.name} from ${card.name}.`, { timeout: 4000 });
     }
 
     protected adoptCustomProject(state: OpenFOAMCustomState): void {
@@ -3031,6 +3838,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.customProbeTask = undefined;
         this.customProbe = { state: 'unchecked' };
         this.customBuild = undefined;
+        this.customCheckMeshLog = undefined;
     }
 
     private refreshCustomRuntime(): void {
@@ -3110,6 +3918,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const state = this.customProject;
         if (state?.kind === 'custom') {
             this.customBuild = undefined;
+            this.customCheckMeshLog = undefined;
             const draft = { ...state, ...changes };
             if (boundaryGeometryKey(state) !== boundaryGeometryKey(draft)) {
                 this.clearBoundaryPreview();
@@ -3207,8 +4016,33 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 }
             } else if (operation === 'buildCustomCase') {
                 this.customBuild = result;
+                this.customCheckMeshLog = undefined;
+                const inspector = this.shell.widgets.find((widget) => widget.id === OpenFOAMMeshInspectionWidget.ID);
+                if (inspector instanceof OpenFOAMMeshInspectionWidget) {
+                    inspector.showInspection({
+                        projectFile: this.projectFile(),
+                        meshArtifact: result.meshArtifact,
+                        evidence: meshInspectionFromBuild(result),
+                        logFile: result.log,
+                        failure: result.meshInspection?.failure ?? result.failure
+                    });
+                }
                 if (result.success && !this.boundaryPreview?.boundaryArtifact) {
                     this.boundaryPreview = result;
+                }
+                if (result.log !== undefined) {
+                    const logFile = result.log;
+                    void this.fileService
+                        .read(FileUri.create(logFile))
+                        .then((document) => {
+                            if (this.customBuild === result) {
+                                this.customCheckMeshLog = document.value;
+                                this.refresh();
+                            }
+                        })
+                        .catch(() => {
+                            // The review falls back to the build findings when the checkMesh log is unavailable.
+                        });
                 }
             }
             this.statusMessage = result.success ? undefined : { tone: 'error', text: result.findings[0]?.message ?? 'Case setup failed.' };
@@ -3293,6 +4127,260 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
     }
 
+    private caseFocus?: { path: string };
+
+    /** Reveal one saved attempt in Results at an optional view. */
+    public async openSavedAttempt(runId: string, view?: string): Promise<void> {
+        if (!this.savedRuns.some((entry) => entry.id === runId)) {
+            await this.loadSavedRuns();
+        }
+        const run = this.savedRuns.find((entry) => entry.id === runId);
+        if (run === undefined) {
+            this.statusMessage = { tone: 'error', text: 'That saved attempt is not part of the active project.' };
+            this.refresh();
+            return;
+        }
+        this.selectedSavedRunId = runId;
+        this.summaryResult = undefined;
+        this.resultsView = OPENFOAM_RESULTS_VIEWS.some(({ id }) => id === view) ? (view as OpenFOAMResultsView) : 'overview';
+        this.showTab('results');
+        void this.loadSavedFields();
+    }
+
+    /** Reopen the saved Visualizer comparison from a monitor or outline action. */
+    public reopenComparison(): void {
+        void this.reopenComparisonView();
+    }
+
+    /** Reveal one saved attempt and optionally focus a saved sample. */
+    public async showResults(runId: string, view?: string, sampleId?: string): Promise<void> {
+        await this.openSavedAttempt(runId, sampleId === undefined ? view : 'sampling');
+        if (sampleId !== undefined) {
+            this.sampleFocus = { sampleId, token: ++this.sampleFocusToken };
+            this.resultsView = 'sampling';
+            this.refresh();
+        }
+    }
+
+    /** Reveal one Results view for the current attempt. */
+    public showResultsView(view: string): void {
+        this.resultsView = OPENFOAM_RESULTS_VIEWS.some(({ id }) => id === view) ? (view as OpenFOAMResultsView) : 'overview';
+        this.showTab('results');
+        void this.loadSavedFields();
+    }
+
+    /** Revalidate and show a read-only run plan from its Studio link. */
+    public async revealAiReview(token: string, query = ''): Promise<void> {
+        const request = ++this.aiLinkRequest;
+        this.aiRunPlan = undefined;
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const changes = Object.fromEntries(
+            [...new URLSearchParams(query)].map(([name, value]) => [name, value.trim() ? Number(value) : NaN])
+        );
+        const response = await this.openfoamCapabilities.previewRunPlan({ evidenceId: token, changes });
+        if (request !== this.aiLinkRequest || this.isDisposed) {
+            return;
+        }
+        const data = response.data as Omit<NonNullable<OpenFOAMDashboardWidget['aiRunPlan']>, 'project'> | undefined;
+        if (
+            !response.ok ||
+            !project ||
+            !data ||
+            this.aiPlanRevision(data.runId) !== data.revision ||
+            openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState()) !== project
+        ) {
+            this.statusMessage = {
+                tone: 'error',
+                text: response.ok
+                    ? 'The active draft changed. Prepare a new run plan.'
+                    : (response.message ?? 'The run plan is unavailable.')
+            };
+            this.refresh();
+            return;
+        }
+        this.aiRunPlan = { project, ...data };
+        this.statusMessage = undefined;
+        this.showTab('run');
+    }
+
+    private aiPlanRevision(runId?: string): string | undefined {
+        if (!runId) {
+            return openFOAMProjectRevision(this.stateManager.getState());
+        }
+        const owner = this.savedRuns.find(({ id }) => id === runId);
+        return owner ? openFOAMAttemptRevision(owner) : undefined;
+    }
+
+    private renderAiRunPlan(): React.ReactNode {
+        const plan = this.aiRunPlan;
+        if (
+            !plan ||
+            plan.project !== openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState()) ||
+            plan.revision !== this.aiPlanRevision(plan.runId)
+        ) {
+            return null;
+        }
+        return (
+            <NukeSection title="NukeAI run proposal" icon="hubot" className="openfoam-section">
+                <p className="openfoam-hint">
+                    {plan.target.label}
+                    {plan.runId ? ' · Saved attempt ' + plan.runId : ''}
+                </p>
+                {plan.changes.length ? (
+                    <ul>
+                        {plan.changes.map(({ label, before, after, unit }) => (
+                            <li key={label}>
+                                {label} · {before ?? 'unset'} → {after}
+                                {unit ? ` ${unit}` : ''}
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="openfoam-hint">The proposal keeps the current run settings.</p>
+                )}
+                {plan.blockers.length > 0 && (
+                    <ul>
+                        {plan.blockers.map(({ message }, index) => (
+                            <li key={index}>{message}</li>
+                        ))}
+                    </ul>
+                )}
+                <p className="openfoam-hint">Review these values and make any desired edits in Case before running.</p>
+            </NukeSection>
+        );
+    }
+
+    /** Resolve a proposed view against the current attempt and its exact written inventory. */
+    public async revealAiView(token: string, query = ''): Promise<void> {
+        const request = ++this.aiLinkRequest;
+        const projectFile = this.projectFile();
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const entry = project === undefined ? undefined : this.uiContext.evidence.readViewRecipe(token, project);
+        try {
+            if (!projectFile || !entry) {
+                throw new Error('This NukeAI view belongs to another project or has expired. Prepare it again.');
+            }
+            const params = new URLSearchParams(query);
+            const input = Object.fromEntries(
+                ['write', 'region', 'field', 'view'].flatMap((name) => (params.has(name) ? [[name, params.get(name)]] : []))
+            );
+            const clip = params.get('clip');
+            const chart = params.get('chart');
+            const component = params.get('component');
+            const [response, inventory] = await Promise.all([
+                this.openfoamCapabilities.previewViewRecipe({
+                    evidenceId: token,
+                    ...input,
+                    ...(component === null ? {} : { component: /^([012])$/.test(component) ? Number(component) : NaN }),
+                    ...(params.has('compare') ? { comparisonRunId: params.get('compare') } : {}),
+                    ...(clip === null ? {} : { clip: JSON.parse(clip) }),
+                    ...(chart === null ? {} : { chart: { kind: chart, label: params.get('sample') ?? undefined } })
+                }),
+                this.frontendService.listRunFields({ projectFile, runId: entry.runId })
+            ]);
+            if (request !== this.aiLinkRequest || this.projectFile() !== projectFile || this.isDisposed) {
+                return;
+            }
+            const selection = (response.data as { selection?: OpenFOAMViewSelection } | undefined)?.selection;
+            if (!response.ok || !selection) {
+                throw new Error(response.message);
+            }
+            const run = this.savedRuns.find(({ id }) => id === entry.runId);
+            const field = inventory.regions
+                .find(({ id }) => id === selection.region)
+                ?.times.find(({ id }) => id === selection.write.id)
+                ?.fields.find(({ name, unit }) => name === selection.field && unit === selection.unit);
+            if (!run || !inventory.success || !field || (selection.component !== undefined && field.components !== 3)) {
+                throw new Error('The exact written region, field, or component is no longer available.');
+            }
+            if (params.has('compareWrite') && params.get('compareWrite') !== selection.comparison?.write.id) {
+                throw new Error('The exact reference write in the proposal is no longer available.');
+            }
+            if (selection.clip && selection.clip.normal.filter((value) => Math.abs(value) > 1e-12).length !== 1) {
+                throw new Error('The native field viewer supports clipping along one world axis.');
+            }
+            this.resetSavedFields();
+            this.selectedSavedRunId = run.id;
+            this.fieldRunId = run.id;
+            this.fieldInventory = inventory;
+            this.fieldSelection = { region: selection.region, timeId: selection.write.id, name: selection.field };
+            this.resultsView = selection.chart ? 'sampling' : 'fields';
+            this.showTab('results', false);
+            this.statusMessage = {
+                tone: 'info',
+                text: `NukeAI view · ${selection.regionLabel} · ${selection.fieldLabel}${selection.component === undefined ? '' : ` ${['X', 'Y', 'Z'][selection.component]}`} · ${selection.write.id} ${selection.write.unit}`
+            };
+            this.refresh();
+            if (selection.comparison) {
+                await this.compareSavedRun(run, undefined, selection);
+            } else if (selection.chart) {
+                const sample =
+                    this.customProject?.kind === 'custom'
+                        ? this.customProject.sampling?.find(
+                              ({ label, region, field: quantity, kind }) =>
+                                  label === selection.chart?.label &&
+                                  region === selection.region &&
+                                  quantity.name === selection.field &&
+                                  (kind === 'point' ? 'probe' : kind === 'line' ? 'profile' : 'surface') === selection.chart.kind
+                          )
+                        : undefined;
+                if (!sample) {
+                    throw new Error('The saved sampling definition for this chart is unavailable.');
+                }
+                this.sampleFocus = { sampleId: sample.id, token: ++this.sampleFocusToken };
+                this.refresh();
+            } else {
+                await this.openSavedRunViewer(run, selection);
+            }
+        } catch (error) {
+            if (this.projectFile() === projectFile && !this.isDisposed) {
+                this.statusMessage = { tone: 'error', text: this.errorMessage(error) };
+                this.refresh();
+            }
+        }
+    }
+
+    /** Reveal a captured study at its owning attempt or sweep. */
+    public async revealAiStudy(token: string): Promise<void> {
+        const project = openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+        const entry = project === undefined ? undefined : this.uiContext.evidence.readStudy(token, project);
+        const response = await this.openfoamCapabilities.readStudy({ evidenceId: token });
+        if (!entry || !response.ok || project !== openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState())) {
+            this.statusMessage = { tone: 'error', text: 'This NukeAI study is stale or unavailable. Open the study again from Studio.' };
+            this.refresh();
+            return;
+        }
+        if (entry.studyKind === 'benchmark' && entry.runs[0]) {
+            await this.openSavedAttempt(entry.runs[0].runId, 'overview');
+        } else {
+            const sweepId = this.savedRuns.find(({ id }) => id === entry.runs[0]?.runId)?.sweep?.sweepId;
+            if (sweepId) {
+                this.selectedSweepId = sweepId;
+            }
+            this.showTab('sweeps');
+        }
+        this.statusMessage = { tone: 'info', text: `${entry.title} · ${entry.verdictDetail}` };
+        this.refresh();
+    }
+
+    revealCustomFinding(token: string): void {
+        const state = this.customProject;
+        const path =
+            state?.kind === 'custom' && this.stateManager.hasProject
+                ? this.uiContext.readFieldLink(token, state.metadata.created, this.stateManager.projectPath)
+                : undefined;
+        if (!path) {
+            this.statusMessage = {
+                tone: 'error',
+                text: 'This setup link belongs to an earlier case review. Validate the active case again.'
+            };
+            this.refresh();
+            return;
+        }
+        this.caseFocus = { path };
+        this.showTab('case', false);
+    }
+
     protected renderCustomCaseTab(state: OpenFOAMCustomState): React.ReactNode {
         if (state.kind === 'external') {
             return (
@@ -3305,6 +4393,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </button>
                         <button type="button" className="theia-button secondary" onClick={() => void this.editProjectRuntime()}>
                             Project runtime
+                        </button>
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            onClick={() => void openOpenFOAMCaseEditWidget(this.widgetManager, this.shell)}
+                        >
+                            {state.editableCopy === undefined ? 'Make editable copy' : 'Open editable copy'}
                         </button>
                         <button
                             type="button"
@@ -3322,46 +4417,401 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             );
         }
         return (
-            <OpenFOAMCustomCaseEditor
-                key={state.metadata.created}
-                state={state}
-                apply={(changes) => this.editCustomCase(changes)}
-                busy={this.customBusy || this.runBusy}
-                readiness={customReadiness({ action: 'build', probe: this.customProbe, draft: state })}
-                readinessActions={{
-                    onChoosePython: () => this.chooseProjectPython(),
-                    onReviewSource: () => this.reviewOpenFoamSource(),
-                    onCheckAgain: () => this.recheckCustomRuntime()
-                }}
-                checking={this.customProbe.state === 'checking'}
-                build={this.customBuild}
-                boundaryPreview={this.boundaryPreview}
-                selectedBoundary={this.boundarySelection}
-                selectBoundary={(key) => this.selectBoundary(key, true)}
-                openBoundaryPreview={() => void this.openBoundaryViewer()}
-                projectFile={this.projectFile()}
-                browse={() => void this.browseCustomMesh()}
-                inspect={() => void this.customBuildAction('inspectGmsh')}
-                check={() => void this.checkCustomTools()}
-                chooseEnvironment={() => void this.editProjectRuntime()}
-                browseHeating={async () =>
-                    (
-                        await this.fileDialogService.showOpenDialog({
-                            title: 'Choose an OpenMC heating statepoint',
-                            canSelectFiles: true,
-                            canSelectFolders: false,
-                            canSelectMany: false,
-                            filters: { 'OpenMC statepoint': ['h5'] }
+            <div className="openfoam-tab-stack">
+                <NukeSection title="Independent verification" icon="beaker" className="openfoam-section">
+                    <p className="openfoam-hint">
+                        The two-layer conduction fixture runs as a dedicated serial chtMultiRegionFoam case and is evaluated against a
+                        closed-form series-resistance reference. It is separate from the flow benchmark below.
+                    </p>
+                    <div className="openfoam-action-row">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            onClick={() => this.editCustomCase(thermalBenchmarkPreset())}
+                        >
+                            Use thermal conduction benchmark
+                        </button>
+                        {state.thermalBenchmark !== undefined && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() => this.editCustomCase({ thermalBenchmark: undefined })}
+                            >
+                                Clear thermal benchmark
+                            </button>
+                        )}
+                    </div>
+                    {state.thermalBenchmark !== undefined && (
+                        <p role="status">
+                            Thermal benchmark selected · {state.thermalBenchmark.hotTemperature ?? 'hot'} K /{' '}
+                            {state.thermalBenchmark.coldTemperature ?? 'cold'} K · build and run it, then evaluate it in Results.
+                        </p>
+                    )}
+                </NukeSection>
+                <OpenFOAMCustomCaseEditor
+                    key={state.metadata.created}
+                    state={state}
+                    focusRequest={this.caseFocus}
+                    apply={(changes) => this.editCustomCase(changes)}
+                    busy={this.customBusy || this.runBusy}
+                    readiness={customReadiness({ action: 'build', probe: this.customProbe, draft: state })}
+                    readinessActions={{
+                        onChoosePython: () => this.chooseProjectPython(),
+                        onReviewSource: () => this.reviewOpenFoamSource(),
+                        onCheckAgain: () => this.recheckCustomRuntime()
+                    }}
+                    checking={this.customProbe.state === 'checking'}
+                    build={this.customBuild}
+                    inspection={meshInspectionFromBuild(this.customBuild)}
+                    inspectMesh={(origin) =>
+                        void openOpenFOAMMeshInspection(this.widgetManager, this.shell, {
+                            projectFile: this.projectFile(),
+                            meshArtifact: this.customBuild?.meshArtifact,
+                            evidence: meshInspectionFromBuild(this.customBuild),
+                            logFile: this.customBuild?.log,
+                            failure: this.customBuild?.meshInspection?.failure ?? this.customBuild?.failure,
+                            origin
                         })
-                    )?.path.toString()
-                }
-                pickHeatingPython={(current) => this.pickProjectPython('Select a Python environment with OpenMC', current)}
-                previewHeating={(request) => this.frontendService.customCase({ ...request, operation: 'previewHeating' })}
-                save={() => void this.saveProject()}
-                buildCase={() => void this.customBuildAction('buildCustomCase')}
-                open={(file) => void this.openArtifact(file)}
-            />
+                    }
+                    boundaryPreview={this.boundaryPreview}
+                    selectedBoundary={this.boundarySelection}
+                    selectBoundary={(key) => this.selectBoundary(key, true)}
+                    openBoundaryPreview={() => void this.openBoundaryViewer()}
+                    projectFile={this.projectFile()}
+                    browse={() => void this.browseCustomMesh()}
+                    inspect={() => void this.customBuildAction('inspectGmsh')}
+                    check={() => void this.checkCustomTools()}
+                    chooseEnvironment={() => void this.editProjectRuntime()}
+                    browseHeating={async () =>
+                        (
+                            await this.fileDialogService.showOpenDialog({
+                                title: 'Choose an OpenMC heating statepoint',
+                                canSelectFiles: true,
+                                canSelectFolders: false,
+                                canSelectMany: false,
+                                filters: { 'OpenMC statepoint': ['h5'] }
+                            })
+                        )?.path.toString()
+                    }
+                    pickHeatingPython={(current) => this.pickProjectPython('Select a Python environment with OpenMC', current)}
+                    previewHeating={(request) => this.frontendService.customCase({ ...request, operation: 'previewHeating' })}
+                    save={() => void this.saveProject()}
+                    buildCase={() => void this.customBuildAction('buildCustomCase')}
+                    open={(file) => void this.openArtifact(file)}
+                />
+            </div>
         );
+    }
+
+    /** Lazy conservation-evidence cache shared by Results loads. */
+    protected get runConservation(): OpenFOAMRunConservationLoader {
+        return (this.runConservationLoader ??= createOpenFOAMRunConservationLoader(this.frontendService));
+    }
+
+    /** Read the signed conservation balance for the selected attempt, when supported. */
+    protected async loadSelectedRunConservation(): Promise<void> {
+        if (this.activeTab !== 'results' || this.resultsView !== 'overview') {
+            return;
+        }
+        const projectFile = this.projectFile();
+        const saved = this.selectedSavedRun();
+        if (projectFile === undefined || saved === undefined) {
+            return;
+        }
+        const owner = this.attemptEvidenceKey(saved);
+        const isCurrent = () => {
+            const selected = this.selectedSavedRun();
+            return selected !== undefined && this.attemptEvidenceKey(selected) === owner;
+        };
+        const cached = this.runConservation.cached(projectFile, saved.id);
+        if (cached !== undefined) {
+            return;
+        }
+        const inputs =
+            saved.solver === 'buoyantPimpleFoam'
+                ? await this.frontendService.readRunEngineeringInputs({ projectFile, runId: saved.id }).catch(() => undefined)
+                : undefined;
+        if (!isCurrent()) {
+            return;
+        }
+        const patches = inputs?.custom?.patches;
+        const inlet = patches?.find((patch) => patch.role === 'inlet')?.name;
+        const outlet = patches?.find((patch) => patch.role === 'outlet')?.name;
+        await this.runConservation.load({ projectFile, saved, inlet, outlet, isCurrent });
+        if (this.selectedSavedRun()?.id === saved.id && this.projectFile() === projectFile) {
+            this.refresh();
+        }
+    }
+
+    /** Derive the four saved-run assessments from the selected attempt and its local inventory. */
+    protected savedRunAssessments(saved: SavedFfnRun, inventory = this.fieldRunId === saved.id ? this.fieldInventory : undefined) {
+        const projectFile = this.projectFile();
+        const coverage = inventory === undefined ? undefined : runFieldCoverage(inventory);
+        const conservation =
+            projectFile === undefined ? undefined : conservationEvidenceForAssessment(this.runConservation.cached(projectFile, saved.id));
+        return deriveRunAssessments(saved, {
+            ...(saved.evidence === undefined ? {} : { record: saved.evidence }),
+            ...(coverage === undefined
+                ? {}
+                : {
+                      fields: {
+                          available: coverage.writes > 0,
+                          writes: coverage.writes,
+                          regions: coverage.regions,
+                          ...(coverage.lastWrite === undefined ? {} : { lastWrite: coverage.lastWrite }),
+                          source: 'saved field inventory'
+                      }
+                  }),
+            ...(conservation === undefined ? {} : { conservation })
+        });
+    }
+
+    /** Assemble the read-only review shown above the custom Run action. */
+    protected customRunReview(): OpenFOAMRunReviewValue | undefined {
+        const draft = this.customProject?.kind === 'custom' ? this.customProject : undefined;
+        if (!draft) {
+            return undefined;
+        }
+        const readiness = customReadiness({ action: 'local', probe: this.customProbe, draft });
+        const projectFile = this.projectFile();
+        const build = this.customBuild;
+        return assembleRunReview(
+            {
+                project: { kind: projectFile === undefined ? 'draft' : 'custom', name: draft.metadata.name, solver: draft.solver },
+                validation: this.activeValidation(),
+                readiness: {
+                    action: 'local',
+                    state: readiness.state,
+                    findings: readiness.findings,
+                    ...(readiness.runtime === undefined ? {} : { runtime: readiness.runtime }),
+                    tools: readiness.tools
+                },
+                ...(build === undefined
+                    ? {}
+                    : {
+                          build: {
+                              success: build.success,
+                              current: true,
+                              ...(build.cells === undefined ? {} : { cells: build.cells }),
+                              ...(build.quality === undefined ? {} : { quality: build.quality }),
+                              ...(this.customCheckMeshLog === undefined ? {} : { checkMeshLog: this.customCheckMeshLog }),
+                              checkMeshLogName: build.log === undefined ? undefined : build.log.split(/[\\/]/).at(-1),
+                              findings: [...(build.buildFindings ?? []), ...build.findings]
+                          }
+                      }),
+                runtime: {
+                    ...(readiness.runtime?.pythonCommand === undefined ? {} : { pythonCommand: readiness.runtime.pythonCommand }),
+                    ...(readiness.runtime?.bashrc === undefined ? {} : { bashrc: readiness.runtime.bashrc }),
+                    ...(readiness.runtime?.openfoamVersion === undefined ? {} : { openfoamVersion: readiness.runtime.openfoamVersion }),
+                    ...(draft.processes === undefined ? {} : { processes: draft.processes }),
+                    target: 'local'
+                },
+                settings: {
+                    endTime: draft.endTime,
+                    deltaT: draft.deltaT,
+                    writeInterval: draft.writeInterval,
+                    writeControl: 'runTime',
+                    adjustTimeStep: false,
+                    ...(draft.processes === undefined ? {} : { processes: draft.processes })
+                },
+                saved: {
+                    ...(projectFile === undefined ? {} : { projectFile }),
+                    dirty: this.stateManager.dirty,
+                    revision: draft.metadata.modified
+                },
+                ...(this.streamActive
+                    ? {
+                          stream: {
+                              running: true,
+                              ...(this.streamJobId === undefined ? {} : { jobId: this.streamJobId }),
+                              logText: streamLogText(this.streamSnapshot)
+                          }
+                      }
+                    : {})
+            },
+            { inputRevision: draft.metadata.modified, runtimeRevision: String(this.customProbeRequest), action: 'local' }
+        );
+    }
+
+    /** Assemble the read-only review shown above the guided Run action. */
+    protected guidedRunReview(): OpenFOAMRunReviewValue | undefined {
+        const state = this.stateManager.templateState;
+        if (state === undefined) {
+            return undefined;
+        }
+        const environment = this.activeEnvironment;
+        const built = this.activeTemplateBuilt();
+        return assembleRunReview(
+            {
+                project: { kind: 'template', name: state.metadata.name, templateId: state.templateId, solver: state.solver },
+                validation: this.activeValidation(),
+                readiness: {
+                    action: 'local',
+                    state: environment === undefined ? 'unchecked' : environment.ready ? 'ready' : 'blocked',
+                    findings: environment?.findings ?? [],
+                    runtime: {
+                        ...(environment?.pythonCommand === undefined ? {} : { pythonCommand: environment.pythonCommand }),
+                        ...(environment?.bashrc === undefined ? {} : { bashrc: environment.bashrc }),
+                        ...(environment?.openfoamVersion === undefined ? {} : { openfoamVersion: environment.openfoamVersion })
+                    },
+                    tools: [
+                        { name: 'foamForNuclear', available: environment?.ffnAvailable === true },
+                        { name: 'OpenFOAM', available: environment?.openfoamAvailable === true },
+                        { name: 'GeN-Foam', available: environment?.solverAvailable === true },
+                        { name: 'foamlib', available: environment?.foamlibAvailable === true },
+                        { name: 'MPI', available: environment?.mpiAvailable === true }
+                    ]
+                },
+                ...(built && this.buildResult !== undefined
+                    ? {
+                          build: {
+                              success: this.buildResult.success,
+                              current: true,
+                              findings: this.buildResult.findings
+                          }
+                      }
+                    : {}),
+                runtime: {
+                    ...(environment?.pythonCommand === undefined ? {} : { pythonCommand: environment.pythonCommand }),
+                    ...(environment?.bashrc === undefined ? {} : { bashrc: environment.bashrc }),
+                    ...(environment?.openfoamVersion === undefined ? {} : { openfoamVersion: environment.openfoamVersion }),
+                    ...(state.run.processes === undefined ? {} : { processes: state.run.processes }),
+                    target: 'local'
+                },
+                settings: {
+                    endTime: state.run.endTime,
+                    deltaT: state.run.deltaT,
+                    writeInterval: state.run.writeInterval,
+                    writeControl: state.run.writeControl,
+                    adjustTimeStep: state.run.adjustTimeStep,
+                    ...(state.run.processes === undefined ? {} : { processes: state.run.processes })
+                },
+                saved: {
+                    ...(this.projectFile() === undefined ? {} : { projectFile: this.projectFile() }),
+                    dirty: this.stateManager.dirty,
+                    revision: state.metadata.modified
+                },
+                ...(this.streamActive
+                    ? {
+                          stream: {
+                              running: true,
+                              ...(this.streamJobId === undefined ? {} : { jobId: this.streamJobId }),
+                              logText: streamLogText(this.streamSnapshot)
+                          }
+                      }
+                    : {})
+            },
+            { inputRevision: state.metadata.modified, runtimeRevision: String(this.customProbeRequest), action: 'local' }
+        );
+    }
+
+    /** Map one review action onto an existing Studio control. */
+    protected handleRunReviewAction(action: OpenFOAMReviewNextAction): void {
+        switch (action.kind) {
+            case 'run':
+                void this.runGuidedCase();
+                return;
+            case 'focus-case-field':
+                this.caseFocus = { path: action.path };
+                this.showTab('case', false);
+                if (this.customProject === undefined) {
+                    window.requestAnimationFrame(() => {
+                        const target =
+                            this.node.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+                            this.node.querySelector<HTMLElement>('#openfoam-form-findings');
+                        target?.focus({ preventScroll: false });
+                    });
+                }
+                return;
+            case 'choose-python':
+                void this.chooseProjectPython();
+                return;
+            case 'review-source':
+                void this.reviewOpenFoamSource();
+                return;
+            case 'edit-remote-profile':
+                this.remoteJobsRef.current?.focusProfile();
+                return;
+            case 'test-connection':
+                this.remoteJobsRef.current?.testConnection();
+                return;
+            case 'check-again':
+                if (this.customProject !== undefined) {
+                    void this.recheckCustomRuntime();
+                } else {
+                    void this.checkEnvironment();
+                }
+                return;
+            case 'open-log':
+                void this.openReviewLog(action.log, action.line);
+                return;
+            case 'open-live-log':
+                this.node.querySelector<HTMLElement>('[data-openfoam-live-log]')?.focus();
+                return;
+            case 'open-artifact':
+                if (action.role === 'mesh') {
+                    void this.openReviewMeshArtifact(action.path);
+                } else {
+                    void this.openReviewArtifact(action.path);
+                }
+                return;
+            case 'none':
+                return;
+        }
+    }
+
+    /** Open the retained build or attempt log at the reviewed line. */
+    private async openReviewLog(log: string, line: number): Promise<void> {
+        const buildLog = this.customBuild?.log;
+        const saved = this.selectedSavedRun();
+        const candidate =
+            log.startsWith('case/') && saved !== undefined
+                ? joinOwnedPath(saved.snapshotFile.replace(/[/\\][^/\\]+$/, ''), log)
+                : buildLog?.split(/[\\/]/).at(-1) === log
+                  ? buildLog
+                  : saved?.caseDirectory
+                    ? joinOwnedPath(saved.caseDirectory, log)
+                    : undefined;
+        if (candidate === undefined) {
+            this.statusMessage = { tone: 'error', text: 'The reviewed log is no longer available. Check again from the Run tab.' };
+            this.refresh();
+            return;
+        }
+        try {
+            const uri = FileUri.create(candidate);
+            const opener = await this.openerService.getOpener(uri);
+            await opener.open(uri, { selection: { start: { line: Math.max(0, line - 1), character: 0 } } });
+        } catch (error) {
+            this.statusMessage = { tone: 'error', text: this.errorMessage(error) };
+            this.refresh();
+        }
+    }
+
+    /** Open an attempt- or build-relative artifact named by a finding. */
+    private async openReviewArtifact(path: string): Promise<void> {
+        const base = this.selectedSavedRun()?.caseDirectory ?? this.customBuild?.caseDirectory;
+        if (base === undefined) {
+            this.statusMessage = { tone: 'error', text: 'This artifact belongs to an attempt that is no longer available.' };
+            this.refresh();
+            return;
+        }
+        await this.openArtifact(joinOwnedPath(base, path));
+    }
+
+    /** Keep a reviewed mesh-quality finding inside the docked inspector. */
+    private async openReviewMeshArtifact(path: string): Promise<void> {
+        const artifact = this.customBuild?.meshArtifact;
+        if (artifact !== undefined && path.endsWith('mesh.vtk')) {
+            await openOpenFOAMMeshInspection(this.widgetManager, this.shell, {
+                projectFile: this.projectFile(),
+                meshArtifact: artifact,
+                evidence: meshInspectionFromBuild(this.customBuild),
+                logFile: this.customBuild?.log,
+                failure: this.customBuild?.meshInspection?.failure ?? this.customBuild?.failure
+            });
+            return;
+        }
+        await this.openReviewArtifact(path);
     }
 
     protected renderCustomRun(reason?: string): React.ReactNode {
@@ -3369,8 +4819,18 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const draft = this.customProject?.kind === 'custom' ? this.customProject : undefined;
         const local = customReadiness({ action: 'local', probe: this.customProbe, draft });
         const remote = customReadiness({ action: 'remote', probe: this.customProbe, draft });
+        const review = this.customRunReview();
         return (
             <div className="openfoam-tab-stack">
+                {this.renderAiRunPlan()}
+                {review !== undefined && (
+                    <OpenFOAMRunReview
+                        review={review}
+                        onAction={(action) => this.handleRunReviewAction(action)}
+                        {...(this.askAi.canAskNukeAi() ? { onAskFinding: (finding) => void this.askAboutReview(review, finding) } : {})}
+                        {...(this.askAi.canAskNukeAi() ? { onAskReview: () => void this.askAboutReview(review) } : {})}
+                    />
+                )}
                 <NukeSection title="Run custom case" icon="play" className="openfoam-section">
                     <OpenFOAMReadiness
                         action="local"
@@ -3391,6 +4851,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         >
                             Check custom tools
                         </button>
+                        {this.commands.getCommand('nuke.openfoam.openRunMonitor') !== undefined && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() =>
+                                    void this.commands.executeCommand('nuke.openfoam.openRunMonitor', this.selectedSavedRun()?.id)
+                                }
+                            >
+                                Open run monitor
+                            </button>
+                        )}
                         {this.streamActive ? (
                             <button
                                 type="button"
@@ -3431,18 +4902,23 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         save={() => this.saveProject()}
                         refresh={async (runId) => {
                             if (runId && this.projectFile() === projectFile) {
+                                this.runConservationLoader?.invalidate(projectFile, runId);
+                                if (this.selectedSavedRun()?.id === runId) {
+                                    this.benchmark = undefined;
+                                    this.thermal = undefined;
+                                }
                                 this.selectedSavedRunId = runId;
                                 // A downloaded write invalidates the local field inventory even while Run is
                                 // active; the next Results visit must re-read the attempt.
-                                this.fieldRequest++;
-                                this.fieldRunId = undefined;
-                                this.fieldInventory = undefined;
-                                this.fieldSelection = undefined;
+                                if (this.fieldRunId === runId) {
+                                    this.clearPlacement();
+                                    this.fieldRequest++;
+                                    this.fieldInventory = undefined;
+                                } else {
+                                    this.resetSavedFields();
+                                }
                             }
                             await this.loadSavedRuns();
-                            if (runId && this.activeTab === 'results' && this.projectFile() === projectFile) {
-                                await this.loadSavedFields(true);
-                            }
                         }}
                     />
                 ) : (
@@ -3457,7 +4933,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             {this.streamSnapshot.peakCourant > 1 && ' · Above 1. Review the time step and mesh.'}
                         </p>
                     )}
-                    <pre className="openfoam-log">
+                    <pre className="openfoam-log" tabIndex={0} data-openfoam-live-log>
                         {streamLogText(this.streamSnapshot) || this.runResult?.logTail || 'Solver output appears here after a run starts.'}
                     </pre>
                 </NukeSection>
@@ -3507,6 +4983,69 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         >
                             {activeView === 'overview' && (
                                 <>
+                                    {saved !== undefined && saved.id !== 'external' && (
+                                        <OpenFOAMRunOutcomes assessments={this.savedRunAssessments(saved)} />
+                                    )}
+                                    {this.renderEngineeringReportCard(saved)}
+                                    {this.customProject?.kind === 'custom' && saved !== undefined && (
+                                        <>
+                                            <OpenFOAMBenchmarkCard
+                                                definitions={[OPENFOAM_CHANNEL_BENCHMARK]}
+                                                evaluation={this.activeBenchmark?.evaluation}
+                                                busy={this.activeBenchmark?.busy ?? false}
+                                                error={this.activeBenchmark?.error}
+                                                disabledReason={this.benchmarkDisabledReason()}
+                                                onEvaluate={() => void this.evaluateChannelBenchmarkNow()}
+                                            />
+                                            {this.activeBenchmark?.evaluation !== undefined && this.askAi.canAskNukeAi() && (
+                                                <div className="openfoam-action-row">
+                                                    <button
+                                                        type="button"
+                                                        className="theia-button secondary"
+                                                        onClick={() => void this.askAboutBenchmark()}
+                                                    >
+                                                        Explain this benchmark with NukeAI
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                    {saved?.solver === 'chtMultiRegionFoam' && (
+                                        <OpenFOAMThermalBenchmarkCard
+                                            definitions={[OPENFOAM_THERMAL_BENCHMARK]}
+                                            evaluation={this.activeThermal?.evaluation}
+                                            busy={this.activeThermal?.busy ?? false}
+                                            error={this.activeThermal?.error}
+                                            disabledReason={this.thermalDisabledReason('benchmark')}
+                                            onEvaluate={() => void this.evaluateThermalNow('benchmark')}
+                                        />
+                                    )}
+                                    {(saved?.solver === 'buoyantPimpleFoam' || saved?.solver === 'chtMultiRegionFoam') && (
+                                        <OpenFOAMThermalBudgetCard
+                                            budget={this.activeThermal?.budget}
+                                            regions={this.activeThermal?.regions ?? []}
+                                            scope={this.activeThermal?.scope ?? { kind: 'whole-case', regions: [] }}
+                                            mode={this.activeThermal?.mode ?? 'instant'}
+                                            writes={this.activeThermal?.writes ?? []}
+                                            writeId={this.activeThermal?.writeId}
+                                            fromWriteId={this.activeThermal?.fromWriteId}
+                                            toWriteId={this.activeThermal?.toWriteId}
+                                            busy={this.activeThermal?.busy ?? false}
+                                            error={this.activeThermal?.error}
+                                            disabledReason={this.thermalDisabledReason('budget')}
+                                            onSelectScope={(scope) =>
+                                                this.updateThermalBudget({
+                                                    scope: { ...scope, regions: this.activeThermal?.regions ?? [] }
+                                                })
+                                            }
+                                            onSelectMode={(mode) => this.updateThermalBudget({ mode })}
+                                            onSelectWrite={(writeId) => this.updateThermalBudget({ writeId, toWriteId: writeId })}
+                                            onSelectWindow={(fromWriteId, toWriteId) =>
+                                                this.updateThermalBudget({ fromWriteId, toWriteId })
+                                            }
+                                            onEvaluate={() => void this.evaluateThermalNow('budget')}
+                                        />
+                                    )}
                                     {saved !== undefined && this.renderAttemptNotes(saved)}
                                     {saved?.solver === 'chtMultiRegionFoam' && saved.status === 'succeeded' && projectFile && (
                                         <OpenFOAMInterfaceHistory
@@ -3774,14 +5313,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             }
             const draft = this.customProject;
             if (draft?.kind !== 'custom') {
-                return 'Open the authored heated case.';
+                return 'Open the authored heated or fluid–solid case.';
             }
             return customReadinessReason(
                 customReadiness({
                     action: 'local',
                     probe: this.customProbe,
                     mesh: { kind: 'block' },
-                    solver: 'buoyantPimpleFoam',
+                    solver: sweep.customSolver ?? 'buoyantPimpleFoam',
                     processes: sweep.processes
                 })
             );
@@ -4304,11 +5843,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 <i className="codicon codicon-new-file" aria-hidden="true" />
                             </button>
                         </Tooltip>
-                        <Tooltip content="Open a .nuke-openfoam project" position="bottom">
+                        <Tooltip content="Open a .nuke-openfoam project, .foam marker, or case folder" position="bottom">
                             <button
                                 type="button"
                                 className="theia-button secondary icon-only openfoam-header-action"
-                                aria-label="Open project"
+                                aria-label="Open project or case"
                                 onClick={() => void this.openProject()}
                             >
                                 <i className="codicon codicon-folder-opened" aria-hidden="true" />
@@ -4359,7 +5898,16 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         )}
                     </details>
                     <NukeAskAiMenu
-                        actions={this.askAiActions}
+                        actions={this.askAiActions.flatMap((action) => {
+                            if (action.id !== OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION) {
+                                return [action];
+                            }
+                            return this.customProject?.kind === 'external'
+                                ? []
+                                : this.customProject?.kind === 'custom'
+                                  ? [{ ...action, title: 'Edit custom case parameters with AI' }]
+                                  : [action];
+                        })}
                         label="Ask AI about this case"
                         showLabel={false}
                         showChevron
@@ -4555,6 +6103,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </Tooltip>
                     </div>
                 </div>
+                {status && (
+                    <p className="openfoam-hint">
+                        Project Python <code>{status.pythonCommand ?? 'No interpreter selected'}</code>
+                        {' · '}OpenFOAM source <code>{status.bashrc ?? 'Inherited backend environment'}</code>
+                        {status.openfoamVersion && <> · OpenFOAM {status.openfoamVersion}</>}
+                    </p>
+                )}
                 {this.environmentBusy && (
                     <p className="openfoam-hint" role="status">
                         Probing the selected Python environment…
@@ -4718,27 +6273,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 <NukeEmptyState
                     iconNode={<span className="nuke-domain-icon-openfoam openfoam-empty-logo" aria-hidden="true" />}
                     title="No OpenFOAM project"
-                    message="Start a blank project, choose a template, or open an existing case."
-                    hint="Templates open pre-filled with mesh, nuclear data, boundary conditions, and run settings. Review the toolchain from the header Environment status before the first build."
+                    message="Create a blank or templated project, or open an existing project or case."
+                    hint="The New project picker includes a blank draft and the buildable templates. Templates open pre-filled with mesh, nuclear data, boundary conditions, and run settings. Review the toolchain from the header Environment status before the first build."
                 >
                     <button type="button" className="theia-button primary" onClick={() => this.openNewProjectDialog('blank')}>
-                        Blank project
+                        <i className="codicon codicon-add" aria-hidden="true" />
+                        New project
                     </button>
-                    <Tooltip content="Choose a buildable template and name the project." position="bottom">
-                        <button type="button" className="theia-button secondary" onClick={() => this.openNewProjectDialog()}>
-                            <i className="codicon codicon-library" aria-hidden="true" />
-                            Browse templates
-                        </button>
-                    </Tooltip>
-                    <Tooltip content="Open an existing .nuke-openfoam project." position="bottom">
+                    <Tooltip content="Open a .nuke-openfoam project, a .foam marker, or an OpenFOAM case folder." position="bottom">
                         <button type="button" className="theia-button secondary" onClick={() => void this.openProject()}>
                             <i className="codicon codicon-folder-opened" aria-hidden="true" />
-                            Open project
+                            Open project or case
                         </button>
                     </Tooltip>
-                    <button type="button" className="theia-button secondary" onClick={() => void this.openExternalCase()}>
-                        Open case folder
-                    </button>
                     <NukeAskAiButton
                         action={this.createWithAiAction()}
                         label="Create with AI"
@@ -4787,7 +6334,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     {this.renderOutputFields(showGuidedForm ? guidInvalid : templateInvalid)}
                     {this.renderTemplateAdvanced(descriptorTemplate)}
                     {validation.length > 0 && (
-                        <div id="openfoam-form-findings">{this.renderFindings(validation, 'Parameter findings')}</div>
+                        <div id="openfoam-form-findings" tabIndex={-1}>
+                            {this.renderFindings(validation, 'Parameter findings')}
+                        </div>
                     )}
                     <div className="openfoam-form-footer">
                         {buildReason !== undefined && (
@@ -5350,11 +6899,21 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             run: this.runResult
         });
         const selected = this.selectedRunEntry();
+        const review = this.guidedRunReview();
         return (
             <div className="openfoam-tab-stack">
                 <NukeSection title="Next step" icon="debug-start" className="openfoam-section">
                     {this.renderRunNextStep(step)}
                 </NukeSection>
+                {this.renderAiRunPlan()}
+                {review !== undefined && (
+                    <OpenFOAMRunReview
+                        review={review}
+                        onAction={(action) => this.handleRunReviewAction(action)}
+                        {...(this.askAi.canAskNukeAi() ? { onAskFinding: (finding) => void this.askAboutReview(review, finding) } : {})}
+                        {...(this.askAi.canAskNukeAi() ? { onAskReview: () => void this.askAboutReview(review) } : {})}
+                    />
+                )}
                 <NukeSection title="Run readiness" icon="checklist" className="openfoam-section">
                     <ul className="openfoam-readiness-list is-stacked">
                         {items.map((item) => (
@@ -5417,6 +6976,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 <span className="openfoam-action-label">Run case</span>
                             </button>
                         </Tooltip>
+                        {this.commands.getCommand('nuke.openfoam.openRunMonitor') !== undefined && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() =>
+                                    void this.commands.executeCommand('nuke.openfoam.openRunMonitor', this.selectedSavedRun()?.id)
+                                }
+                            >
+                                Open run monitor
+                            </button>
+                        )}
                     </div>
                 </NukeSection>
 
@@ -5496,7 +7066,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                     Live progress is temporarily unavailable; retrying.
                                 </p>
                             )}
-                            <pre className="openfoam-log" tabIndex={0} aria-label="Live solver log">
+                            <pre className="openfoam-log" tabIndex={0} aria-label="Live solver log" data-openfoam-live-log>
                                 {streamLogText(this.streamSnapshot) || 'Waiting for solver output…'}
                             </pre>
                             {streamResiduals(this.streamSnapshot).length > 0 && (
@@ -5600,6 +7170,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
     }
 
+    private async compareReferenceInputs(projectFile: string, runId: string, referenceId: string): Promise<void> {
+        const key = JSON.stringify([projectFile, runId, referenceId]);
+        this.inputComparison = { key };
+        this.refresh();
+        try {
+            const result = await this.frontendService.compareRunInputs({ projectFile, runId, referenceId });
+            if (this.inputComparison?.key === key) {
+                this.inputComparison = { key, result };
+            }
+        } catch (error) {
+            if (this.inputComparison?.key === key) {
+                this.inputComparison = {
+                    key,
+                    result: {
+                        success: false,
+                        changes: [],
+                        findings: [{ code: 'openfoam.input-comparison', severity: 'error', message: this.errorMessage(error) }]
+                    }
+                };
+            }
+        }
+        this.refresh();
+    }
+
     protected renderResultsAttemptHeader(saved: SavedFfnRun | undefined, running: boolean): React.ReactNode {
         if (this.savedRuns.length === 0 && this.savedRunFindings.length === 0) {
             return null;
@@ -5611,23 +7205,108 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const coverageKnown = saved !== undefined && saved.id === this.fieldRunId && this.fieldInventory !== undefined;
         const origin = saved === undefined ? undefined : runOrigin(saved);
         const busy = running || this.summarizeBusy || this.fieldExportBusy || this.fieldComparisonBusy || this.runDisplayBusy;
-        const matches = filterSavedRuns(this.savedRuns, this.attemptFilter);
+        const matches = filterSavedRuns(this.savedRuns, this.attemptFilter, this.attemptFilters);
+        const solvers = [
+            ...new Set(this.savedRuns.flatMap(({ solver, templateId }) => (solver || templateId ? [solver ?? templateId!] : [])))
+        ].sort();
+        const project = this.projectFile();
+        const comparisonKey = JSON.stringify([project, saved?.id, pinned?.id]);
+        const inputComparison = this.inputComparison?.key === comparisonKey ? this.inputComparison : undefined;
         const optionRuns = saved !== undefined && !matches.some(({ id }) => id === saved.id) ? [saved, ...matches] : matches;
         return (
             <NukeSection title="Saved attempt" icon="history" className="openfoam-section openfoam-results-attempt">
-                {this.savedRuns.length > 4 && (
-                    <NukeFormRow label="Find attempt">
-                        <NukeSearchInput
-                            value={this.attemptFilter}
-                            onChange={(value) => {
-                                this.attemptFilter = value;
-                                this.refresh();
-                            }}
-                            placeholder="Name, status, or solver"
-                            ariaLabel="Search saved attempts"
-                            disabled={busy}
-                        />
-                    </NukeFormRow>
+                {(this.comparisonView || this.resultsPreferences()?.comparison) && (
+                    <div className="openfoam-action-row">
+                        {this.comparisonView && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={this.runDisplayBusy || this.fieldComparisonBusy}
+                                onClick={() => void this.saveComparisonView()}
+                            >
+                                Save comparison view
+                            </button>
+                        )}
+                        {this.resultsPreferences()?.comparison && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={this.runDisplayBusy || this.fieldComparisonBusy}
+                                onClick={() => void this.reopenComparisonView()}
+                            >
+                                Reopen saved comparison
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {this.savedRuns.length > 1 && (
+                    <details className="openfoam-details">
+                        <summary>Find saved attempts</summary>
+                        <div className="openfoam-form-grid">
+                            <NukeFormRow label="Search">
+                                <NukeSearchInput
+                                    value={this.attemptFilter}
+                                    onChange={(value) => {
+                                        this.attemptFilter = value;
+                                        this.refresh();
+                                    }}
+                                    placeholder="Name, note, or host"
+                                    ariaLabel="Search saved attempts"
+                                    disabled={busy}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Outcome">
+                                <NukeSelect
+                                    ariaLabel="Attempt outcome"
+                                    value={this.attemptFilters.status ?? ''}
+                                    options={[
+                                        { value: '', label: 'Any outcome' },
+                                        ...['succeeded', 'failed', 'cancelled', 'interrupted', 'running'].map((value) => ({
+                                            value,
+                                            label: value
+                                        }))
+                                    ]}
+                                    disabled={busy}
+                                    onChange={(value) => {
+                                        this.attemptFilters.status = (value || undefined) as AttemptFilters['status'];
+                                        this.refresh();
+                                    }}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Solver">
+                                <NukeSelect
+                                    ariaLabel="Attempt solver"
+                                    value={this.attemptFilters.solver ?? ''}
+                                    options={[{ value: '', label: 'Any solver' }, ...solvers.map((value) => ({ value, label: value }))]}
+                                    disabled={busy}
+                                    onChange={(value) => {
+                                        this.attemptFilters.solver = value || undefined;
+                                        this.refresh();
+                                    }}
+                                />
+                            </NukeFormRow>
+                            <NukeFormRow label="Origin">
+                                <NukeSelect
+                                    ariaLabel="Attempt origin"
+                                    value={this.attemptFilters.origin ?? ''}
+                                    options={[
+                                        { value: '', label: 'Any origin' },
+                                        { value: 'local', label: 'Local' },
+                                        { value: 'remote', label: 'Remote' }
+                                    ]}
+                                    disabled={busy}
+                                    onChange={(value) => {
+                                        this.attemptFilters.origin = value === 'local' || value === 'remote' ? value : undefined;
+                                        this.refresh();
+                                    }}
+                                />
+                            </NukeFormRow>
+                        </div>
+                        <p className="openfoam-hint" role="status">
+                            {matches.length} of {this.savedRuns.length} saved attempts match.
+                        </p>
+                    </details>
                 )}
                 {this.savedRuns.length > 0 && (
                     <NukeFormRow label="Attempt">
@@ -5656,9 +7335,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         />
                     </NukeFormRow>
                 )}
-                {this.attemptFilter.trim().length > 0 && matches.length === 0 && (
+                {this.savedRuns.length > 0 && matches.length === 0 && (
                     <p className="openfoam-hint" role="status">
-                        No attempts match “{this.attemptFilter.trim()}”.
+                        No other choices match the current filters.
                     </p>
                 )}
                 {saved !== undefined && (
@@ -5731,9 +7410,42 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             Reveal run case
                         </button>
                     )}
+                    {project && saved && pinned && !pinnedHere && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            disabled={!!inputComparison && !inputComparison.result}
+                            onClick={() => void this.compareReferenceInputs(project, saved.id, pinned.id)}
+                        >
+                            Compare inputs with reference
+                        </button>
+                    )}
+                    {saved && saved.id !== 'external' && this.askAiActions.some(({ id }) => id === 'nuke.openfoam.diagnoseRun') && (
+                        <button className="theia-button secondary" type="button" onClick={() => void this.askAboutResults(saved.id)}>
+                            Diagnose this attempt
+                        </button>
+                    )}
                     {logFile !== undefined && (
                         <button className="theia-button secondary" type="button" onClick={() => void this.openArtifact(logFile)}>
                             Open solver log
+                        </button>
+                    )}
+                    {this.commands.getCommand('nuke.openfoam.openRunMonitor') !== undefined && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            onClick={() => void this.commands.executeCommand('nuke.openfoam.openRunMonitor', saved?.id)}
+                        >
+                            Open run monitor
+                        </button>
+                    )}
+                    {this.commands.getCommand('nuke.openfoam.openResultsOutline') !== undefined && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            onClick={() => void this.commands.executeCommand('nuke.openfoam.openResultsOutline', saved?.id)}
+                        >
+                            Results outline
                         </button>
                     )}
                 </div>
@@ -5746,6 +7458,43 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         The pinned reference {this.pinnedReferenceId()} is not in this project's saved attempts. Choose another attempt or
                         pin this one.
                     </p>
+                )}
+                {inputComparison && !inputComparison.result && (
+                    <p className="openfoam-hint" role="status">
+                        Reading input snapshots…
+                    </p>
+                )}
+                {inputComparison?.result && (
+                    <div role="region" aria-label="Changes from pinned reference" className="openfoam-note-card">
+                        {this.renderFindings(inputComparison.result.findings, 'Input snapshot findings')}
+                        {inputComparison.result.success &&
+                            (inputComparison.result.changes.length === 0 ? (
+                                <p className="openfoam-hint">The tracked settings match the pinned reference.</p>
+                            ) : (
+                                <div className="openfoam-table-scroll">
+                                    <table className="openfoam-table">
+                                        <caption>Changes from pinned reference</caption>
+                                        <thead>
+                                            <tr>
+                                                <th>Setting</th>
+                                                <th>Reference</th>
+                                                <th>Selected attempt</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {inputComparison.result.changes.map(({ path, reference, current }, index) => (
+                                                <tr key={index}>
+                                                    <th scope="row">{path}</th>
+                                                    <td>{reference}</td>
+                                                    <td>{current}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ))}
+                        {inputComparison.result.truncated && <p className="openfoam-hint">Showing the first 60 changes.</p>}
+                    </div>
                 )}
                 {this.renderFindings(this.savedRunFindings, 'Saved run findings')}
             </NukeSection>
@@ -5777,6 +7526,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             disabled={disabled}
                             onClick={() => {
                                 this.resultsView = view.id;
+                                if (view.id === 'overview') {
+                                    void this.loadSelectedRunConservation();
+                                }
                                 this.refresh();
                             }}
                         >
@@ -6045,6 +7797,16 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 Open run in Visualizer
                             </button>
                         )}
+                        {region && time && run.templateId !== 'external' && this.askAi.canAskNukeAi() && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={busy || fieldsBlocked}
+                                onClick={() => void this.askAboutView(run)}
+                            >
+                                Prepare view with NukeAI
+                            </button>
+                        )}
                         {region && time && run.templateId !== 'external' && this.comparisonCandidates(run).length > 0 && (
                             <button
                                 type="button"
@@ -6067,6 +7829,29 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 {this.fieldExportBusy ? 'Preparing field…' : 'Open in viewer'}
                             </button>
                         )}
+                    </div>
+                )}
+                {hasStoppedCustomCase(run) && (
+                    <div className="openfoam-action-row">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={this.recovery?.busy && this.recovery.runId === run.id}
+                            onClick={() => void this.findLatestCheckpoint(run)}
+                        >
+                            Find latest complete checkpoint
+                        </button>
+                        {this.recovery?.runId === run.id && this.recovery.timeId && (
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={!!this.continuationReason(run)}
+                                onClick={() => void this.continueCustomRun(run.id, this.recovery!.timeId!)}
+                            >
+                                Review continuation from {this.recovery.timeId} s
+                            </button>
+                        )}
+                        {this.recovery?.runId === run.id && this.recovery.detail && <p role="status">{this.recovery.detail}</p>}
                     </div>
                 )}
                 {restartReason && <p className="openfoam-hint">{restartReason}</p>}
@@ -6119,6 +7904,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 >
                     {activeView === 'overview' && (
                         <>
+                            {saved !== undefined && <OpenFOAMRunOutcomes assessments={this.savedRunAssessments(saved)} />}
                             {saved !== undefined && this.renderAttemptNotes(saved)}
                             {projectFile !== undefined && this.hasSavedFields(saved) && (
                                 <OpenFOAMModelMetricsSection
@@ -6344,6 +8130,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             )}
                             {this.renderResultsHistory(compareGate, comparison, comparisonId)}
                             {this.renderResultsReportCard(reportTarget, reportDisabledReason)}
+                            {this.renderEngineeringReportCard(saved)}
                         </>
                     )}
                     {activeView === 'fields' && (
@@ -6683,6 +8470,553 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
     }
 
+    /** Why the channel benchmark cannot evaluate the current selection. */
+    protected benchmarkDisabledReason(): string | undefined {
+        const saved = this.selectedSavedRun();
+        if (saved?.templateId !== 'custom' || saved.solver !== 'icoFoam') {
+            return 'The laminar channel benchmark applies to a saved custom icoFoam case.';
+        }
+        if (saved.caseDirectory === undefined || saved.status === 'running') {
+            return 'Run or download the selected attempt locally before evaluating it.';
+        }
+        return undefined;
+    }
+
+    /** Why a thermal benchmark or heat-budget read is unavailable. */
+    protected thermalDisabledReason(kind: 'benchmark' | 'budget'): string | undefined {
+        const saved = this.selectedSavedRun();
+        if (saved?.templateId !== 'custom') {
+            return kind === 'benchmark'
+                ? 'The thermal benchmark applies to a saved two-layer conduction attempt.'
+                : 'The heat budget applies to a saved custom heated or fluid–solid attempt.';
+        }
+        if (kind === 'benchmark' && saved.solver !== 'chtMultiRegionFoam') {
+            return 'The two-layer conduction benchmark requires a saved chtMultiRegionFoam attempt.';
+        }
+        if (kind === 'budget' && saved.solver !== 'buoyantPimpleFoam' && saved.solver !== 'chtMultiRegionFoam') {
+            return 'The heat budget requires a saved buoyantPimpleFoam or chtMultiRegionFoam attempt.';
+        }
+        if (saved.caseDirectory === undefined || saved.status === 'running') {
+            return 'Run or download the selected attempt locally before evaluating it.';
+        }
+        return undefined;
+    }
+
+    /** Exact writes shared by the attempt inventory, ordered by physical time. */
+    protected thermalWrites(regions: FfnRunFieldsResult['regions']): OpenFOAMExactWrite[] {
+        const writes = new Map<string, OpenFOAMExactWrite>();
+        for (const region of regions) {
+            for (const time of region.times) {
+                if (Number.isFinite(time.value) && time.fields.length > 0) {
+                    writes.set(time.id, {
+                        id: time.id,
+                        value: time.value,
+                        unit: (this.fieldInventory?.timeUnit ?? 's') as OpenFOAMExactWrite['unit']
+                    });
+                }
+            }
+        }
+        return [...writes.values()].sort((left, right) => left.value - right.value || left.id.localeCompare(right.id));
+    }
+
+    protected thermalRegion(regions: FfnRunFieldsResult['regions'], preferred?: string): FfnRunFieldsResult['regions'][number] | undefined {
+        return (
+            regions.find(({ id }) => id === preferred) ??
+            regions.find(({ id }) => id === 'layerA') ??
+            regions.find(({ id }) => id === this.fieldSelection?.region) ??
+            regions.find(({ times }) => times.length > 0) ??
+            regions[0]
+        );
+    }
+
+    /** Rebuild the typed budget from the last raw measurement and the current controls. */
+    protected rebuildThermalBudget(thermal: NonNullable<OpenFOAMDashboardWidget['thermal']>): void {
+        const measurement = thermal.budgetMeasurement;
+        if (measurement === undefined) {
+            return;
+        }
+        const from = thermal.writes.find(({ id }) => id === thermal.fromWriteId);
+        const to = thermal.writes.find(({ id }) => id === thermal.toWriteId) ?? thermal.writes.find(({ id }) => id === thermal.writeId);
+        const write = thermal.writes.find(({ id }) => id === thermal.writeId) ?? to;
+        const evaluation: OpenFOAMThermalBudgetEvaluation | undefined =
+            thermal.mode === 'window' && from !== undefined && to !== undefined && from.value < to.value
+                ? { mode: 'window', from, to }
+                : write === undefined
+                  ? undefined
+                  : { mode: 'instant', write };
+        if (evaluation === undefined) {
+            thermal.budget = undefined;
+            return;
+        }
+        const regions = thermal.regions;
+        const scope: OpenFOAMThermalBudgetScope =
+            thermal.scope.kind === 'region' && thermal.scope.region !== undefined && regions.includes(thermal.scope.region)
+                ? { kind: 'region', region: thermal.scope.region, regions }
+                : { kind: 'whole-case', regions };
+        thermal.scope = scope;
+        thermal.budget = thermalBudgetFromMeasurements(
+            thermalBudgetRequestFromMeasurement(
+                measurement,
+                scope,
+                evaluation,
+                { absoluteWatts: 1e-6 },
+                'wallHeatFlux and inventory measurements'
+            )
+        );
+    }
+
+    /** Read one saved attempt and evaluate the thermal benchmark and heat budget. */
+    protected async evaluateThermalNow(kind: 'benchmark' | 'budget'): Promise<void> {
+        const projectFile = this.projectFile();
+        const saved = this.selectedSavedRun();
+        if (projectFile === undefined || saved === undefined || this.thermalDisabledReason(kind) !== undefined) {
+            return;
+        }
+        const owner = this.attemptEvidenceKey(saved);
+        const state: NonNullable<typeof this.thermal> = {
+            owner,
+            busy: true,
+            regions: [],
+            writes: [],
+            scope: { kind: 'whole-case', regions: [] },
+            mode: 'instant'
+        };
+        this.thermal = state;
+        this.refresh();
+        try {
+            const request = { projectFile, runId: saved.id };
+            const inventory = await this.frontendService.listRunFields(request);
+            if (!inventory.success) {
+                throw new Error(inventory.findings[0]?.message ?? 'The saved field inventory is unavailable.');
+            }
+            const region = this.thermalRegion(inventory.regions, kind === 'benchmark' ? 'layerA' : undefined);
+            if (region === undefined) {
+                throw new Error('The selected attempt has no readable region.');
+            }
+            const writes = this.thermalWrites(inventory.regions);
+            if (writes.length === 0) {
+                throw new Error('The selected attempt has no exact written fields.');
+            }
+            const selectedWrite = this.fieldRunId === saved.id ? this.fieldSelection?.timeId : undefined;
+            const upper = kind === 'benchmark' ? OPENFOAM_THERMAL_BENCHMARK.evaluation.window.to : undefined;
+            const lower = kind === 'benchmark' ? OPENFOAM_THERMAL_BENCHMARK.evaluation.window.from : undefined;
+            const inWindow = writes.filter(
+                (write) => (lower === undefined || write.value >= lower) && (upper === undefined || write.value <= upper)
+            );
+            const ordered = inWindow.length > 0 ? inWindow : writes;
+            const to = ordered.find(({ id }) => id === selectedWrite) ?? ordered[ordered.length - 1];
+            const from = [...ordered].reverse().find(({ value }) => value < to.value);
+            const regions = [...new Set(inventory.regions.map(({ id }) => id))];
+            state.regions = regions;
+            state.writes = writes;
+            state.writeId = to.id;
+            state.toWriteId = to.id;
+            state.fromWriteId = from?.id;
+            state.mode = from === undefined ? 'instant' : 'window';
+            state.scope = { kind: 'whole-case', regions };
+            const result = await this.frontendService.customCase({
+                operation: kind === 'benchmark' ? 'measureThermalBenchmark' : 'measureHeatBudget',
+                projectFile,
+                runId: saved.id,
+                timeId: to.id,
+                ...(from === undefined ? {} : { fromTimeId: from.id })
+            });
+            if (!this.activeThermal || this.activeThermal !== state) {
+                return;
+            }
+            if (!result.success) {
+                throw new Error(result.findings[0]?.message ?? 'The thermal measurement failed.');
+            }
+            if (kind === 'benchmark') {
+                if (result.thermalBenchmark === undefined) {
+                    throw new Error('The saved attempt did not return a two-layer conduction measurement.');
+                }
+                state.evaluation = evaluateThermalBenchmark(OPENFOAM_THERMAL_BENCHMARK, result.thermalBenchmark);
+                state.budgetMeasurement = result.thermalBudget;
+            } else {
+                if (result.thermalBudget === undefined) {
+                    throw new Error('The saved attempt did not return a heat-budget measurement.');
+                }
+                state.budgetMeasurement = result.thermalBudget;
+                if (!state.regions.includes(region.id)) {
+                    state.regions = [...state.regions, region.id];
+                }
+            }
+            this.rebuildThermalBudget(state);
+        } catch (error) {
+            state.error = this.errorMessage(error);
+        } finally {
+            state.busy = false;
+            if (this.activeThermal === state) {
+                this.refresh();
+            }
+        }
+    }
+
+    /** Recompute the budget after a scope, mode, or write selection. */
+    protected updateThermalBudget(changes: Partial<NonNullable<OpenFOAMDashboardWidget['thermal']>>): void {
+        const current = this.activeThermal;
+        if (current === undefined) {
+            return;
+        }
+        Object.assign(current, changes);
+        this.rebuildThermalBudget(current);
+        this.refresh();
+    }
+
+    /** Measure one saved channel attempt and compare it with the analytic reference. */
+    protected async evaluateChannelBenchmarkNow(): Promise<void> {
+        const projectFile = this.projectFile();
+        const saved = this.selectedSavedRun();
+        if (projectFile === undefined || saved === undefined || this.benchmarkDisabledReason() !== undefined) {
+            return;
+        }
+        const state: NonNullable<typeof this.benchmark> = { owner: this.attemptEvidenceKey(saved), busy: true };
+        this.benchmark = state;
+        this.refresh();
+        try {
+            const request = { projectFile, runId: saved.id };
+            const [inputs, inventory] = await Promise.all([
+                this.frontendService.readRunEngineeringInputs(request),
+                this.frontendService.listRunFields(request)
+            ]);
+            if (!inputs.success) {
+                throw new Error(inputs.findings[0]?.message ?? 'The saved inputs are unavailable.');
+            }
+            const draft = inputs.custom;
+            const mesh = draft?.mesh;
+            if (draft?.solver !== 'icoFoam' || mesh?.kind !== 'block') {
+                throw new Error('The saved attempt must be a rectangular block channel solved with icoFoam.');
+            }
+            const [length, height, width] = mesh.size ?? [];
+            const inlet = draft.patches?.find(({ role }) => role === 'inlet')?.name;
+            const outlet = draft.patches?.find(({ role }) => role === 'outlet')?.name;
+            const viscosity = draft.viscosity;
+            const inletVelocity = draft.inletVelocity?.[0];
+            if (length == null || height == null || width == null || !inlet || !outlet || viscosity == null || inletVelocity == null) {
+                throw new Error('The saved inputs lack channel dimensions, patch roles, viscosity, or inlet velocity.');
+            }
+            const region = inventory.regions.find((entry) => entry.id === 'default') ?? inventory.regions[0];
+            const { from, to, unit } = OPENFOAM_CHANNEL_BENCHMARK.evaluation.window;
+            const velocity = (field: FfnRunField) => field.name === 'U' && field.components === 3 && field.unit === 'm/s';
+            const pressure = (field: FfnRunField) => field.name === 'p' && field.components === 1 && field.unit === 'm²/s²';
+            const writes = region?.times
+                .filter(({ value, fields }) => value >= from && value <= to && fields.some(velocity))
+                .sort((left, right) => right.value - left.value);
+            const selectedWrite = this.fieldRunId === saved.id ? this.fieldSelection?.timeId : undefined;
+            const time =
+                writes?.find(({ id }) => id === selectedWrite) ?? writes?.find(({ fields }) => fields.some(pressure)) ?? writes?.[0];
+            const velocityField = time?.fields.find(velocity);
+            const pressureField = time?.fields.find(pressure);
+            if (inventory.timeUnit !== unit || region === undefined || time === undefined || velocityField === undefined) {
+                throw new Error('The saved attempt has no compatible velocity write inside the benchmark evaluation window.');
+            }
+            const x = length / 2;
+            const z = width / 2;
+            const [profile, flow, inletPressure, outletPressure] = await Promise.all([
+                this.frontendService.profileRun({
+                    projectFile,
+                    runId: saved.id,
+                    region: region.id,
+                    timeId: time.id,
+                    name: velocityField.name,
+                    components: velocityField.components,
+                    dimensions: velocityField.dimensions,
+                    start: [x, 0, z],
+                    end: [x, height, z],
+                    stations: 9
+                }),
+                this.frontendService.measureRunPatch({
+                    projectFile,
+                    runId: saved.id,
+                    region: region.id,
+                    patch: outlet,
+                    timeId: time.id,
+                    name: velocityField.name
+                }),
+                pressureField === undefined
+                    ? Promise.resolve(undefined)
+                    : this.frontendService.measureRunPatch({
+                          projectFile,
+                          runId: saved.id,
+                          region: region.id,
+                          patch: inlet,
+                          timeId: time.id,
+                          name: pressureField.name
+                      }),
+                pressureField === undefined
+                    ? Promise.resolve(undefined)
+                    : this.frontendService.measureRunPatch({
+                          projectFile,
+                          runId: saved.id,
+                          region: region.id,
+                          patch: outlet,
+                          timeId: time.id,
+                          name: pressureField.name
+                      })
+            ]);
+            const profileRows = profile.rows.filter((row) => row.status === 'sampled' && row.values !== undefined);
+            if (profileRows.length < 3) {
+                throw new Error(profile.findings[0]?.message ?? 'The velocity profile had too few sampled stations.');
+            }
+            const gradient =
+                inletPressure?.unit === 'm²/s²' &&
+                outletPressure?.unit === 'm²/s²' &&
+                inletPressure.areaWeightedMean !== undefined &&
+                outletPressure.areaWeightedMean !== undefined
+                    ? (inletPressure.areaWeightedMean - outletPressure.areaWeightedMean) / length
+                    : undefined;
+            const measurement: OpenFOAMBenchmarkChannelMeasurement = {
+                write: { id: time.id, value: time.value, unit: 's' },
+                geometry: { length, height, width, unit: 'm' },
+                ...(mesh.cells?.every((count) => typeof count === 'number') ? { cells: mesh.cells as [number, number, number] } : {}),
+                viscosity: { value: viscosity, unit: 'm2/s' },
+                inletVelocity: { value: inletVelocity, unit: 'm/s' },
+                sampling: 'sample-position',
+                profile: {
+                    positions: profileRows.map((row) => row.distance),
+                    values: profileRows.map((row) => row.values?.[0] ?? Number.NaN),
+                    unit: 'm/s',
+                    section: { value: x, unit: 'm' },
+                    field: velocityField.name
+                },
+                ...(flow.flux === undefined || flow.fluxUnit !== 'm³/s'
+                    ? {}
+                    : { sectionFlow: { value: flow.flux, unit: 'm3/s', method: flow.fluxMethod } }),
+                ...(gradient === undefined
+                    ? {}
+                    : {
+                          pressureGradient: {
+                              value: gradient,
+                              unit: 'm/s2',
+                              method: 'kinematic inlet-to-outlet patch pressure over channel length'
+                          }
+                      }),
+                provenance: {
+                    kind: 'saved-attempt',
+                    runId: saved.id,
+                    projectName: inputs.name,
+                    fields: [velocityField.name, ...(pressureField === undefined ? [] : [pressureField.name])],
+                    method: 'line profile + patch flux + kinematic pressure gradient'
+                }
+            };
+            state.evaluation = evaluateChannelBenchmark(OPENFOAM_CHANNEL_BENCHMARK, measurement);
+        } catch (error) {
+            state.error = this.errorMessage(error);
+        } finally {
+            state.busy = false;
+            if (this.activeBenchmark === state) {
+                this.refresh();
+            }
+        }
+    }
+
+    /** Export the reviewed selected attempt as a self-contained engineering report. */
+    protected async exportEngineeringReportNow(): Promise<void> {
+        const projectFile = this.projectFile();
+        const saved = this.selectedSavedRun();
+        if (projectFile === undefined || saved === undefined) {
+            this.engineeringReportError = 'Select a saved attempt before exporting a report.';
+            this.refresh();
+            return;
+        }
+        const owner = this.attemptEvidenceKey(saved);
+        const current = () => {
+            const attempt = this.selectedSavedRun();
+            return attempt !== undefined && this.attemptEvidenceKey(attempt) === owner;
+        };
+        const benchmark = this.activeBenchmark?.evaluation;
+        const thermal = this.activeThermal;
+        this.engineeringReportBusy = true;
+        this.engineeringReportError = undefined;
+        this.refresh();
+        try {
+            const request = { projectFile, runId: saved.id };
+            const [inputs, inventory, history] = await Promise.all([
+                this.frontendService.readRunEngineeringInputs(request),
+                this.frontendService.listRunFields(request),
+                this.frontendService.readRunHistory(request).catch(() => undefined)
+            ]);
+            if (!current()) {
+                return;
+            }
+            const assessments = this.savedRunAssessments(saved, inventory);
+            const coverage = runFieldCoverage(inventory);
+            const name = inputs.name ?? 'OpenFOAM case';
+            const description = inputs.description;
+            const solver = saved.solver ?? inputs.solver;
+            const processes = inputs.processes;
+            const { openfoamVersion, ffnVersion } = saved.result?.toolchain ?? {};
+            const mesh = inputs.mesh ?? { checks: [] };
+            const gaps: OpenFOAMReportGap[] = [];
+            if (!inputs.success) {
+                gaps.push({ id: 'input', label: 'Input snapshot', detail: 'Saved engineering inputs could not be read.' });
+            }
+            if (mesh.checks.length === 0) {
+                gaps.push({ id: 'mesh', label: 'Mesh checks', detail: 'No retained checkMesh log was available for this attempt.' });
+            }
+            if (benchmark === undefined && saved.solver === 'icoFoam') {
+                gaps.push({
+                    id: 'benchmark',
+                    label: 'Benchmark',
+                    detail: 'No channel benchmark evaluation was recorded for this attempt.'
+                });
+            }
+            if (thermal?.evaluation === undefined && saved.solver === 'chtMultiRegionFoam') {
+                gaps.push({
+                    id: 'thermal-benchmark',
+                    label: 'Thermal benchmark',
+                    detail: 'No two-layer conduction evaluation was recorded for this attempt.'
+                });
+            }
+            if (thermal?.budget === undefined && (saved.solver === 'buoyantPimpleFoam' || saved.solver === 'chtMultiRegionFoam')) {
+                gaps.push({
+                    id: 'thermal-budget',
+                    label: 'Heat budget',
+                    detail: 'No supported heat-budget measurement was recorded for this attempt.'
+                });
+            }
+            if (coverage.writes === 0) {
+                gaps.push({ id: 'fields', label: 'Fields', detail: 'No local written fields were inspected for this attempt.' });
+            }
+            const historySeries =
+                history?.series
+                    .filter(
+                        ({ series, samples }) =>
+                            series.kind === 'residual' &&
+                            series.basis === 'first-per-step' &&
+                            samples.some(({ timeValue }) => timeValue !== undefined)
+                    )
+                    .slice(0, 8)
+                    .map(({ series, samples }) => ({
+                        name: historySeriesLabel(series),
+                        points: downsampleHistorySamples(samples, 120).flatMap(({ timeValue, value }) =>
+                            timeValue === undefined ? [] : [{ x: timeValue, y: value }]
+                        )
+                    })) ?? [];
+            if (!history?.success || history.coverage.state !== 'complete' || historySeries.length === 0) {
+                gaps.push({
+                    id: 'history',
+                    label: 'Residual history',
+                    detail: history?.success ? summarizeHistoryCoverage(history.coverage) : 'The owned solver log was unavailable.'
+                });
+            }
+            const writes = new Map<string, number>();
+            for (const region of inventory.regions) {
+                for (const { id, value } of region.times) {
+                    writes.set(id, value);
+                }
+            }
+            const payload: OpenFOAMEngineeringReportPayload = {
+                version: OPENFOAM_ENGINEERING_REPORT_VERSION,
+                exportedAt: new Date().toISOString(),
+                title: `${name} engineering report`,
+                case: {
+                    name,
+                    ...(description === undefined ? {} : { description }),
+                    kind: saved.templateId,
+                    ...(solver === undefined ? {} : { solver }),
+                    regions: coverage.regions || undefined
+                },
+                runtime: {
+                    openfoamVersion,
+                    ffnVersion,
+                    processes
+                },
+                mesh,
+                assessments,
+                writes: [...writes]
+                    .sort((left, right) => left[1] - right[1])
+                    .map(([id, value]) => ({ id, value, unit: coverage.timeUnit })),
+                ...(historySeries.length
+                    ? {
+                          chart: {
+                              title: 'Saved initial residuals',
+                              xLabel: `Solver time (${history?.timeUnit ?? coverage.timeUnit})`,
+                              yLabel: 'Initial residual',
+                              series: historySeries,
+                              caption:
+                                  history?.coverage.state === 'complete'
+                                      ? 'Solver log samples.'
+                                      : 'Available samples from the first bounded log page.'
+                          }
+                      }
+                    : {}),
+                methods: [
+                    { id: 'solver', label: 'Solver', detail: `${solver ?? 'OpenFOAM'} on the saved attempt` },
+                    { id: 'fields', label: 'Field extraction', detail: 'Saved-run native field reader' }
+                ],
+                ...(benchmark === undefined ? {} : { benchmark: benchmarkReportEvidence(benchmark) }),
+                ...(thermal?.evaluation === undefined ? {} : { thermalBenchmark: thermalBenchmarkReportEvidence(thermal.evaluation) }),
+                ...(thermal?.budget === undefined ? {} : { thermalBudget: thermalBudgetReportEvidence(thermal.budget) }),
+                evidence: [
+                    { path: 'input.json', role: 'input' },
+                    ...(saved.evidence?.references ?? []).filter(({ path }) => path !== 'input.json'),
+                    ...mesh.checks.flatMap(({ source }) => (source ? [{ path: source, role: 'log' as const }] : []))
+                ],
+                gaps
+            };
+            const { html, json } = buildEngineeringReport(payload);
+            const result = await this.frontendService.writeEngineeringReport({ projectFile, runId: saved.id, html, json });
+            if (!result.success || result.htmlPath === undefined || result.jsonPath === undefined) {
+                throw new Error(result.findings[0]?.message ?? 'The report could not be written.');
+            }
+            if (!current()) {
+                return;
+            }
+            this.engineeringReportArtifacts = { html: result.htmlPath, json: result.jsonPath };
+            this.engineeringReportOwner = owner;
+        } catch (error) {
+            if (current()) {
+                this.engineeringReportError = this.errorMessage(error);
+            }
+        } finally {
+            this.engineeringReportBusy = false;
+            this.refresh();
+        }
+    }
+
+    /** Portable HTML/JSON engineering report for the selected attempt. */
+    protected renderEngineeringReportCard(saved: SavedFfnRun | undefined): React.ReactNode {
+        if (saved === undefined || saved.id === 'external') {
+            return null;
+        }
+        const coverage = runFieldCoverage(this.fieldRunId === saved.id ? this.fieldInventory : undefined);
+        const gaps: OpenFOAMReportGap[] = [];
+        if (saved.solver === 'icoFoam' && this.activeBenchmark?.evaluation === undefined) {
+            gaps.push({ id: 'benchmark', label: 'Benchmark', detail: 'No channel benchmark evaluation is recorded for this attempt.' });
+        }
+        if (saved.solver === 'chtMultiRegionFoam' && this.activeThermal?.evaluation === undefined) {
+            gaps.push({
+                id: 'thermal-benchmark',
+                label: 'Thermal benchmark',
+                detail: 'Evaluate the two-layer conduction benchmark before exporting it.'
+            });
+        }
+        if ((saved.solver === 'buoyantPimpleFoam' || saved.solver === 'chtMultiRegionFoam') && this.activeThermal?.budget === undefined) {
+            gaps.push({
+                id: 'thermal-budget',
+                label: 'Heat budget',
+                detail: 'Evaluate the heat budget before exporting it.'
+            });
+        }
+        if (coverage.writes === 0) {
+            gaps.push({ id: 'fields', label: 'Fields', detail: 'No local written fields were inspected for this attempt.' });
+        }
+        const artifacts = this.engineeringReportOwner === this.attemptEvidenceKey(saved) ? this.engineeringReportArtifacts : undefined;
+        return (
+            <OpenFOAMEngineeringReportCard
+                summary={`Freeze the reviewed attempt, outcomes, mesh checks, and available benchmark evidence for ${savedRunLabel(saved)}.`}
+                gaps={gaps}
+                {...(artifacts === undefined ? {} : { artifacts })}
+                busy={this.engineeringReportBusy}
+                error={this.engineeringReportError}
+                onExport={() => void this.exportEngineeringReportNow()}
+                open={(file) => void this.openArtifact(file)}
+            />
+        );
+    }
+
     protected renderSweepsTab(): React.ReactNode {
         const sweep = this.selectedSweep();
         const parameter = sweep?.parameter ?? this.sweepDraft?.parameter;
@@ -6709,6 +9043,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 disabled={this.sweepBusy || this.sweepSaving || this.sweepExporting}
                                 onChange={(id) => {
                                     this.selectedSweepId = id;
+                                    this.meshStudyForAi = undefined;
                                     this.sweepError = undefined;
                                     this.refresh();
                                     void this.refreshSweeps();
@@ -6725,6 +9060,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     )}
                 </NukeSection>
                 {parameter && rows.length > 0 && this.renderSweepComparison(parameter, rows, sweep)}
+                {sweep?.customSolver && this.projectFile() && this.customProject?.kind === 'custom' && (
+                    <OpenFOAMSweepVerification
+                        key={`${this.projectFile()}:${sweep.id}`}
+                        projectFile={this.projectFile()!}
+                        sweep={sweep}
+                        samples={this.customProject.sampling ?? []}
+                        service={this.frontendService}
+                        running={this.sweepBusy}
+                        refresh={() => this.refreshSweeps()}
+                        inspect={(metric, row) => this.inspectVerificationWrite(metric, row)}
+                        open={(file) => this.openArtifact(file)}
+                        onStudy={(study) => {
+                            this.meshStudyForAi = study;
+                            this.refresh();
+                        }}
+                    />
+                )}
+                {this.meshStudyForAi !== undefined && this.meshStudyForAi.sweepId === sweep?.id && this.askAi.canAskNukeAi() && (
+                    <div className="openfoam-action-row">
+                        <button type="button" className="theia-button secondary" onClick={() => void this.askAboutMeshStudy()}>
+                            Explain this mesh study with NukeAI
+                        </button>
+                    </div>
+                )}
             </div>
         );
     }

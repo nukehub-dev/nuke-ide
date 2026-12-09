@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import os
 import re
@@ -35,9 +36,17 @@ import shlex
 import subprocess
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 
-from ffn_fields import _time, discover_field
+from ffn_fields import (
+    _field_path,
+    _owned_directory,
+    _region_path,
+    _time,
+    discover_field,
+    written_times,
+)
 
 _SOLVERS = {"icoFoam", "buoyantPimpleFoam", "chtMultiRegionFoam"}
 _RUN_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -604,20 +613,76 @@ def _unpack(archive, staging, time_id):
 
 
 def _complete_field(case, region, time_id, name):
-    if discover_field(case, region, time_id, name) is None:
+    try:
+        if discover_field(case, region, time_id, name) is None:
+            return False
+        path = _field_path(_region_path(case / time_id, region), name)
+        if path is None:
+            return False
+        if path.suffix == ".gz":
+            tail = b""
+            with gzip.open(path, "rb") as field:
+                for chunk in iter(lambda: field.read(1024 * 1024), b""):
+                    tail = (tail + chunk)[-512:]
+        else:
+            with path.open("rb") as field:
+                field.seek(max(0, os.fstat(field.fileno()).st_size - 512))
+                tail = field.read(512)
+    except (OSError, EOFError, zlib.error):
         return False
-    folder = case / time_id
-    if region != "default":
-        folder /= region
-    with (folder / name).open("rb") as field:
-        field.seek(max(0, os.fstat(field.fileno()).st_size - 512))
-        return (
-            field.read()
-            .rstrip()
-            .endswith(
-                b"// ************************************************************************* //"
+    return tail.rstrip().endswith(
+        b"// ************************************************************************* //"
+    )
+
+
+def _required_checkpoint_fields(solver):
+    from openfoam_thermal import THERMAL_FIELDS
+
+    if solver == "chtMultiRegionFoam":
+        return {"fluid": THERMAL_FIELDS, "solid": ("p", "T")}
+    if solver == "buoyantPimpleFoam":
+        return {"default": THERMAL_FIELDS}
+    if solver == "icoFoam":
+        return {"default": ("U", "p")}
+    raise ValueError("The saved solver is unsupported.")
+
+
+def _complete_checkpoint(case, time_id, required):
+    return all(
+        _complete_field(case, region, time_id, name)
+        for region, fields in required.items()
+        for name in fields
+    )
+
+
+def local_checkpoints(snapshot, include_decomposed=False):
+    """Inventory fully received writes, including a successful empty inventory."""
+    from ffn_service import _load_project
+
+    state = _load_project(snapshot)
+    required = _required_checkpoint_fields(state.get("solver"))
+    case = snapshot.parent / "case"
+    if not _owned_directory(case):
+        if case.exists() or case.is_symlink():
+            raise ValueError("The local case must be an owned directory.")
+        return []
+    complete = [
+        (time, time_id)
+        for time, time_id in written_times(case)
+        if time > 0 and _complete_checkpoint(case, time_id, required)
+    ]
+    processes = state.get("processes", 1)
+    if include_decomposed and isinstance(processes, int) and 1 < processes <= 64:
+        folders = [case / f"processor{rank}" for rank in range(processes)]
+        if all(_owned_directory(folder) for folder in folders):
+            complete.extend(
+                (time, time_id)
+                for time, time_id in written_times(folders[0])
+                if time > 0
+                and not (case / time_id).exists()
+                and all(_complete_checkpoint(folder, time_id, required) for folder in folders)
             )
-        )
+    return [time_id for _, time_id in sorted(set(complete))]
 
 
 def fetch(snapshot, profile, time_id):
@@ -626,18 +691,38 @@ def fetch(snapshot, profile, time_id):
     time = _time(time_id)
     if time is None or time <= 0:
         raise ValueError("Choose an exact written solver time to download.")
-    from openfoam_thermal import THERMAL_FIELDS
-
     _, mode, _, _, _ = validate_profile(profile)
     job = status(snapshot, profile)
     if job["state"] not in ("succeeded", "failed", "cancelled") or time_id not in job["times"]:
         raise ValueError("Choose a written time from a stopped remote job.")
     solver = _load_project(snapshot).get("solver")
-    if solver not in _SOLVERS:
-        raise ValueError("The saved solver is unsupported.")
+    required = _required_checkpoint_fields(solver)
     case = snapshot.parent / "case"
     if not case.is_dir() or case.is_symlink():
         raise ValueError("The original locally built case is unavailable.")
+
+    def check_destination():
+        destination = case / time_id
+        if destination.is_symlink() or (
+            destination.exists() and not _complete_checkpoint(case, time_id, required)
+        ):
+            raise ValueError(
+                "The selected time conflicts with an incomplete local checkpoint. Move it aside and retry."
+            )
+        return destination
+
+    def result():
+        log = case / f"log.{solver}"
+        return {
+            "logFile": str(log),
+            "logTail": _log_tail(log),
+            "artifacts": [str(log)] if log.is_file() else [],
+            "downloadedTime": time_id,
+            "job": job,
+        }
+
+    if check_destination().exists():
+        return result()
     with (
         tempfile.TemporaryDirectory(prefix=".remote-", dir=snapshot.parent) as folder,
         tempfile.TemporaryFile() as archive,
@@ -649,23 +734,17 @@ def fetch(snapshot, profile, time_id):
         archive.seek(0)
         _unpack(archive, staging, time_id)
         field = staging / "case" / time_id
-        if solver == "chtMultiRegionFoam":
-            required = {"fluid": THERMAL_FIELDS, "solid": ("p", "T")}
-        else:
-            required = {"default": THERMAL_FIELDS if solver == "buoyantPimpleFoam" else ("U", "p")}
-        if any(
-            not _complete_field(staging / "case", region, time_id, name)
-            for region, fields in required.items()
-            for name in fields
-        ):
+        if not _complete_checkpoint(staging / "case", time_id, required):
             raise ValueError(
                 "The downloaded time is missing required restart fields. Choose an earlier complete write."
             )
-        destination = case / time_id
-        if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
-            raise ValueError("The selected time conflicts with a local artifact.")
+        destination = check_destination()
         if not destination.exists():
-            os.rename(field, destination)
+            try:
+                os.rename(field, destination)
+            except OSError:
+                if not check_destination().exists():
+                    raise
         reports = staging / "case/postProcessing"
         if reports.is_dir() and not (case / "postProcessing").exists():
             os.rename(reports, case / "postProcessing")
@@ -673,11 +752,4 @@ def fetch(snapshot, profile, time_id):
             file = staging / name
             if file.is_file():
                 os.replace(file, case / f"log.{solver if name == 'solver.log' else file.stem}")
-    log = case / f"log.{solver}"
-    return {
-        "logFile": str(log),
-        "logTail": _log_tail(log),
-        "artifacts": [str(log)] if log.is_file() else [],
-        "downloadedTime": time_id,
-        "job": job,
-    }
+    return result()

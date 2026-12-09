@@ -32,6 +32,10 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `-std`/`-rel-err` companion and blends surfaces/voxel blocks toward the mask color; smooth volume/slice stays mean-only.
   DAGMC adds categorical `Material|Volume|Group` (`dagmc-color-by.ts` + shared `material-colors`): no scalar mapping or
   legend, and Viewer Settings hides the colormap/Invert/Log/range/threshold/legend rows (`colormap.disabled`).
+- `NativeFieldSeriesWidget` keeps an optional host-scoped derived overlay (`native-field-series-derived.ts`) rendered in
+  the same scene as ordinary playback. Hosts own geometry generation and saved definitions; the shared overlay API only
+  validates/publishes bounded VTP refs, preserves camera/clip/region state, and excludes overlay/seed objects from probe
+  and measurement picking. See `docs/dev/output-viewers.md`.
 - Grid volumes use `viewer-core/volume-transfer.ts` + `volume-raycast.ts` (editable opacity stops, MIP/composite, gradient
   shade); Viewer Settings `ViewerVolumeSettings` keeps the ramp and defaults to the legacy MIP look.
 - Orthoslices use `viewer-core/slice-view.ts`; `ViewerSettingsHost.getSlicePreview` returns RGBA for the Slice section,
@@ -97,12 +101,15 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
   both. Share `TimeStepControls` with `NativeFieldSeriesWidget`, which loads region and quantity frames on demand
   through a provider and retains native display state. See `docs/dev/output-viewers.md`.
-- Field placement (`NativeFieldSeriesWidget.setPlacement`) restricts visibility to one region, reports the current
-  step, quantity, region, rendered position and plane normal, and keeps its marker outside `dataGroup`. A committed
-  plane offset re-emits the same hit with `reason: 'offset'`. Disable warp before treating picks as mesh coordinates.
+- Field-series hosts can change visible regions without changing the current time or quantity, and set the initial vector component
+  and axis-aligned clip when opening a frame. See `docs/dev/architecture.md`.
+- Field placement (`NativeFieldSeriesWidget.setPlacement`) accepts picks only on the displayed selection in one region with warp
+  disabled. A plane uses the host-adjusted normal for both the marker and committed offsets. See `docs/dev/output-viewers.md`.
+- The series widget captures the displayed selection and versioned view together, and restores view settings after the requested
+  frame loads. OpenFOAM Studio owns saved comparison storage. See `docs/user/base-visualizer.md`.
 - Field differences (`native-field-series-difference.ts`) are viewport-only current-minus-reference arrays over paired
-  frames with equal unambiguous time, regions, quantity and ordered mesh id. The zero-centered scale withdraws the
-  shared comparison range, and any time/region/quantity/peer change restores the original frame.
+  frames with equal unambiguous time, regions, quantity, explicit vector component, and ordered mesh id. The zero-centered scale
+  withdraws the shared comparison range. A change to the displayed selection or peer restores the original frame.
 - Native tagged surfaces use `NativeSurfaceSelectionWidget` with a caller-supplied cell-tag array and catalog.
   Face picks and keyboard selection report a tag to the caller. See `docs/dev/output-viewers.md`.
 - XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):

@@ -39,7 +39,9 @@ import {
     FfnStreamCollector,
     MAX_CAPTURED_OUTPUT_CHARS,
     MAX_STREAM_EVENTS,
+    OPENFOAM_MESH_ARTIFACT_MAX_BYTES,
     OpenFOAMBackendServiceImpl,
+    ownsOpenFOAMMeshArtifact,
     parseFfnStreamLine,
     toFfnBuildResult,
     toFfnCancelRunResult,
@@ -59,7 +61,7 @@ import {
     validateBashrcPath
 } from './openfoam-backend-service';
 import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, readRemoteAttempt } from './openfoam-run-store';
-import { prepareSweepAttempt } from './openfoam-sweep-store';
+import { compareSweepVerification, prepareSweepAttempt } from './openfoam-sweep-store';
 
 const SCRIPT_PATH = '/tmp/ffn_service.py';
 const REQUEST_PATH = '/tmp/.nuke-openfoam-build-request-1700000000000-0.json';
@@ -99,6 +101,49 @@ function resolvedScriptService(): OpenFOAMBackendServiceImpl {
     };
     return service;
 }
+
+describe('ownsOpenFOAMMeshArtifact', () => {
+    it('accepts one mesh.vtk directly inside a case owned by the project builds root', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-mesh-'));
+        const project = path.join(directory, 'channel.nuke-openfoam');
+        const caseDirectory = path.join(directory, 'channel.builds', 'case-owned');
+        const artifact = path.join(caseDirectory, 'mesh.vtk');
+        fs.mkdirSync(caseDirectory, { recursive: true });
+        fs.writeFileSync(artifact, 'vtk');
+        try {
+            expect(ownsOpenFOAMMeshArtifact(project, artifact)).toBe(true);
+            expect(ownsOpenFOAMMeshArtifact(project, artifact, 1)).toBe(false);
+            expect(ownsOpenFOAMMeshArtifact(project, path.join(caseDirectory, 'other.vtk'))).toBe(false);
+            expect(ownsOpenFOAMMeshArtifact(project, path.join(directory, 'mesh.vtk'))).toBe(false);
+            expect(ownsOpenFOAMMeshArtifact(path.join(directory, 'other.nuke-openfoam'), artifact)).toBe(false);
+            expect(ownsOpenFOAMMeshArtifact(project, path.join(directory, 'channel.builds', 'case-owned', 'nested', 'mesh.vtk'))).toBe(
+                false
+            );
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects a symbolic-link case directory or oversized artifact', () => {
+        if (process.platform === 'win32') {
+            return;
+        }
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-mesh-'));
+        const project = path.join(directory, 'channel.nuke-openfoam');
+        const root = path.join(directory, 'channel.builds');
+        const realCase = path.join(directory, 'real-case');
+        fs.mkdirSync(root, { recursive: true });
+        fs.mkdirSync(realCase, { recursive: true });
+        fs.writeFileSync(path.join(realCase, 'mesh.vtk'), 'vtk');
+        fs.symlinkSync(realCase, path.join(root, 'case-link'), 'dir');
+        try {
+            expect(ownsOpenFOAMMeshArtifact(project, path.join(root, 'case-link', 'mesh.vtk'))).toBe(false);
+            expect(OPENFOAM_MESH_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+});
 
 describe('buildFfnArgs', () => {
     it('routes through the FFN service with a --request file', () => {
@@ -849,6 +894,34 @@ describe('streaming jobs', () => {
         }
     });
 
+    it('finds the already running saved stream by project and prevents a duplicate', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-cancel-'));
+        scriptedDirs.push(directory);
+        const project = path.join(directory, 'channel.nuke-openfoam');
+        const other = path.join(directory, 'other.nuke-openfoam');
+        const contents = JSON.stringify({ state: createDefaultOpenFOAMState() });
+        fs.writeFileSync(project, contents);
+        fs.writeFileSync(other, contents);
+        const service = scriptedStreamService();
+        try {
+            const started = await service.runCaseStream({ projectFile: project, saveRun: true });
+            await pollStream(service, started.jobId!, (status, events) => status === 'running' && events.length > 0);
+            const { activeStream, runs } = await service.listSavedRuns(project);
+            expect(activeStream).toMatchObject({ jobId: started.jobId, runId: runs[0].id });
+            expect((await service.listSavedRuns(other)).activeStream).toBeUndefined();
+            const duplicate = await service.runCaseStream({ projectFile: project, saveRun: true });
+            expect(duplicate.findings[0]?.code).toBe('openfoam.active-stream');
+            expect((await service.listSavedRuns(project)).runs).toHaveLength(1);
+            const replay = await service.runCaseStreamEvents({ jobId: activeStream!.jobId });
+            expect(replay.events[0]?.type).toBe('start');
+            await service.cancelRun(started.jobId!);
+            await pollStream(service, started.jobId!, (status) => status === 'cancelled');
+            expect((await service.listSavedRuns(project)).activeStream).toBeUndefined();
+        } finally {
+            service.onStop();
+        }
+    });
+
     it('retains later pages when the solver finishes with an event backlog', async () => {
         const service = scriptedStreamService();
         try {
@@ -877,6 +950,34 @@ describe('streaming jobs', () => {
 });
 
 describe('saved solver runs', () => {
+    it('inventories a fresh remote attempt before any fields have been downloaded', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-checkpoints-'));
+        scriptedDirs.push(root);
+        const projectFile = path.join(root, 'remote.nuke-openfoam');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: { kind: 'custom', solver: 'icoFoam' } }));
+        const attempt = prepareSavedRun(projectFile, undefined, { host: 'cluster-a', mode: 'ssh' });
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const [run] = listSavedRuns(projectFile, toFfnRunResult).runs;
+        expect(run.caseDirectory).toBeUndefined();
+        const script = path.join(root, 'checkpoint.cjs');
+        fs.writeFileSync(
+            script,
+            `const fs = require('node:fs');
+const path = require('node:path');
+const request = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--request') + 1], 'utf8'));
+if (request.operation !== 'listRemoteCheckpoints' || path.dirname(request.projectFile) !== process.cwd()) {
+    process.exit(1);
+}
+console.log(JSON.stringify({ success: true, times: [], findings: [] }));`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        expect(await service.listRemoteCheckpoints({ projectFile, runId: run.id })).toEqual({
+            success: true,
+            times: [],
+            findings: []
+        });
+    });
+
     it('reconnects a remote attempt only on its original target and exposes downloaded checkpoints', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
         scriptedDirs.push(root);
@@ -1061,6 +1162,138 @@ describe('saved fields', () => {
         fs.writeFileSync(target, 'owned');
         expect(await service.exportRunFrame(frameRequest)).toMatchObject({ success: true, artifact: target });
     });
+    it('normalizes one derived artifact inside the attempt-owned cache', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-derived-'));
+        scriptedDirs.push(root);
+        const projectFile = path.join(root, 'channel.nuke-openfoam');
+        const script = path.join(root, 'derived.js');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState('2d-fftf') }));
+        const service = new ScriptedStreamService(script, process.execPath);
+        const attempt = prepareSavedRun(projectFile);
+        fs.mkdirSync(path.join(attempt.directory, 'case'));
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const derived = path.join(attempt.directory, 'derived');
+        fs.mkdirSync(derived);
+        const target = path.join(derived, 'derived-0123456789abcdef01234567-0123456789ab.vtp');
+        fs.writeFileSync(target, '<?xml version="1.0"?>\n<VTKFile type="PolyData" version="0.1"></VTKFile>\n');
+        const request = {
+            projectFile,
+            runId: path.basename(attempt.directory),
+            kind: 'velocity-streamlines' as const,
+            region: 'fluidRegion',
+            timeId: '1',
+            source: {
+                name: 'U',
+                association: 'cell' as const,
+                components: 3 as const,
+                dimensions: [0, 1, -1, 0, 0, 0, 0],
+                unit: 'm/s'
+            },
+            seedPatch: 'inlet',
+            seedCount: 4
+        };
+        const payload = {
+            success: true,
+            kind: 'velocity-streamlines',
+            algorithmVersion: '1',
+            artifact: target,
+            arrays: ['speed'],
+            units: { field: 'm/s', derived: 'm/s' },
+            sourceFingerprint: '0123456789abcdef01234567',
+            cacheKey: '0123456789abcdef01234567-0123456789ab',
+            pointCount: 10,
+            cellCount: 2,
+            bounds: [0, 1, 0, 1, 0, 1],
+            maxSpeed: 1.2,
+            speedRange: [0.2, 1.2],
+            seeds: {
+                requested: 4,
+                accepted: 4,
+                completed: 4,
+                skipped: 0,
+                patch: 'inlet',
+                density: 10,
+                positions: [[0, 0, 0]]
+            },
+            integration: {
+                method: 'rk2-midpoint',
+                sampling: 'containing-cell',
+                stepLength: 0.1,
+                maxSteps: 10,
+                maxLength: 1,
+                pointBudget: 50
+            },
+            terminations: { 'mesh-exit': 4 },
+            truncated: false,
+            findings: []
+        };
+        fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify(payload))});`);
+        const result = await service.exportRunDerivedView(request);
+        expect(result).toMatchObject({
+            success: true,
+            kind: 'velocity-streamlines',
+            artifact: target,
+            artifactBytes: fs.statSync(target).size,
+            seeds: { requested: 4, accepted: 4, completed: 4, patch: 'inlet' },
+            integration: { method: 'rk2-midpoint', maxSteps: 10 }
+        });
+        expect(await service.exportRunDerivedView({ ...request, seedCount: 65 })).toMatchObject({ success: false });
+        const outside = path.join(root, 'outside.vtp');
+        fs.writeFileSync(outside, '<?xml version="1.0"?>\n<VTKFile type="PolyData"></VTKFile>\n');
+        fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify({ ...payload, artifact: outside }))});`);
+        expect(await service.exportRunDerivedView(request)).toMatchObject({ success: false });
+        fs.writeFileSync(target, 'not a vtp');
+        fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify(payload))});`);
+        expect(await service.exportRunDerivedView(request)).toMatchObject({ success: false });
+        fs.writeFileSync(target, '<?xml version="1.0"?>\n<VTKFile type="PolyData" version="0.1"></VTKFile>\n');
+        fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify({ ...payload, pointCount: 250_001 }))});`);
+        expect(await service.exportRunDerivedView(request)).toMatchObject({ success: false });
+    });
+
+    it('returns a field range probe without an artifact', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-derived-range-'));
+        scriptedDirs.push(root);
+        const projectFile = path.join(root, 'channel.nuke-openfoam');
+        const script = path.join(root, 'range.js');
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState('2d-fftf') }));
+        const service = new ScriptedStreamService(script, process.execPath);
+        const attempt = prepareSavedRun(projectFile);
+        fs.mkdirSync(path.join(attempt.directory, 'case'));
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        fs.writeFileSync(
+            script,
+            `console.log(${JSON.stringify(
+                JSON.stringify({
+                    success: true,
+                    kind: 'temperature-isosurface',
+                    algorithmVersion: '1',
+                    arrays: ['T'],
+                    units: { field: 'K', derived: 'K' },
+                    sourceFingerprint: '0123456789abcdef01234567',
+                    cacheKey: '0123456789abcdef01234567-0123456789ab',
+                    fieldRange: [300, 302],
+                    bounds: [0, 1, 0, 1, 0, 1],
+                    findings: []
+                })
+            )});`
+        );
+        const result = await service.exportRunDerivedView({
+            projectFile,
+            runId: path.basename(attempt.directory),
+            kind: 'temperature-isosurface',
+            region: 'fluidRegion',
+            timeId: '1',
+            source: {
+                name: 'T',
+                association: 'cell',
+                components: 1,
+                dimensions: [0, 0, 0, 1, 0, 0, 0],
+                unit: 'K'
+            }
+        });
+        expect(result).toMatchObject({ success: true, fieldRange: [300, 302], format: 'vtp' });
+        expect(result.artifact).toBeUndefined();
+    });
 });
 
 describe('saved line and patch measurements', () => {
@@ -1234,6 +1467,18 @@ console.log(JSON.stringify({ success: true, findings: [{ code: 'openfoam.patch-f
 });
 
 describe('saved sweeps', () => {
+    it('checks every component against the tolerance and distinguishes missing or incompatible variants', () => {
+        const rows: import('../common/openfoam-sweep').SweepVerificationRow[] = [
+            { index: 1, value: 0.4, timeId: '1', values: [2.01, 1.5, 1], unit: 'm/s' },
+            { index: 2, value: 0.3, timeId: '1', values: [2, 1.04, 1], unit: 'm/s' },
+            { index: 3, value: 0.2, timeId: '1', values: [2, 1, 1], unit: 'cm/s' },
+            { index: 4, value: 0.1, timeId: '1' },
+            { index: 5, value: 0.15, timeId: '1', values: [2, 1, 1], unit: 'm/s' }
+        ];
+        expect(compareSweepVerification('timeStep', rows, 0.05)).toBe(5);
+        expect(rows.map(({ verdict }) => verdict)).toEqual(['outside', 'within', 'incompatible', 'missing', 'reference']);
+    });
+
     it('resumes and retries isolated variants while retaining portable attempts and a stable baseline', async () => {
         const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-sweep-'));
         scriptedDirs.push(parent);

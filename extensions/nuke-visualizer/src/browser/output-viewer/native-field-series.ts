@@ -59,8 +59,83 @@ export interface NativeFieldSeriesSource {
 export interface NativeSeriesSelection {
     timeId: string;
     quantityId?: string;
+    /** Optional display component and world-coordinate clip for the first loaded frame. */
+    component?: number;
+    clip?: { axis: import('../viewer-core/clip-plane').ClipAxis; coordinate: number; invert: boolean };
     /** Initial visibility; unknown ids are ignored and an empty intersection falls back to the first region. */
     regionIds?: readonly string[];
+}
+
+/** How a derived overlay is drawn: a translucent surface or colored polylines. */
+export type NativeSeriesDerivedOverlayMode = 'surface' | 'lines';
+
+/** Exact frame a derived overlay belongs to; a mismatch hides it as stale. */
+export interface NativeSeriesDerivedOverlayFrame {
+    timeId: string;
+    quantityId?: string;
+    regionId?: string;
+}
+
+/**
+ * Host-supplied derived geometry rendered beside ordinary playback.
+ *
+ * The widget owns loading, clipping, visibility, and stale-result rejection;
+ * the host owns generation, naming, and persistence. The artifact is a
+ * PolyData VTP with a point scalar array named `arrayName`.
+ */
+export interface NativeSeriesDerivedOverlay {
+    /** Stable request identity; completing a different id is discarded. */
+    id: string;
+    label: string;
+    uri: URI;
+    mode: NativeSeriesDerivedOverlayMode;
+    /** Point array used for per-vertex color. */
+    arrayName: string;
+    /** Unit of the color array, shown by the derived legend. */
+    unit: string;
+    /** Legend heading; the host adds units. */
+    legendTitle?: string;
+    colormap?: string;
+    range?: readonly [number, number];
+    frame?: NativeSeriesDerivedOverlayFrame;
+    /** Optional seed markers in metres, drawn before the trajectories. */
+    seeds?: readonly (readonly [number, number, number])[];
+}
+
+/** Snapshot of the active derived overlay for host UI. */
+export interface NativeSeriesDerivedOverlayState {
+    status: 'idle' | 'loading' | 'ready' | 'error' | 'stale';
+    overlay?: {
+        id: string;
+        label: string;
+        mode: NativeSeriesDerivedOverlayMode;
+        arrayName: string;
+        unit: string;
+        legendTitle?: string;
+        range?: readonly [number, number];
+    };
+    notice?: string;
+}
+
+/**
+ * True when an overlay belongs to the displayed step, quantity, and a visible
+ * region. Overlays without a frame stay visible (host-managed lifetime).
+ */
+export function seriesDerivedOverlayMatches(
+    overlay: Pick<NativeSeriesDerivedOverlay, 'frame'>,
+    timeId: string,
+    quantityId: string,
+    visible: ReadonlySet<string>
+): boolean {
+    const frame = overlay.frame;
+    if (!frame) {
+        return true;
+    }
+    return (
+        frame.timeId === timeId &&
+        (frame.quantityId === undefined || frame.quantityId === quantityId) &&
+        (frame.regionId === undefined || visible.has(frame.regionId))
+    );
 }
 
 /** One successful canvas pick while placement is armed. Positions are in rendered scene space (metres). */
@@ -69,7 +144,7 @@ export interface NativeSeriesPlacementHit {
     quantityId: string;
     regionId: string;
     position: [number, number, number];
-    /** Normalized outward face normal, supplied for plane placement only. */
+    /** Unit plane normal used for the pick and subsequent offsets. */
     normal?: [number, number, number];
     /** Whether this is a new canvas pick or a committed plane-offset adjustment. */
     reason?: 'pick' | 'offset';
@@ -79,7 +154,17 @@ export interface NativeSeriesPlacementHit {
 export interface NativeSeriesPlacement {
     mode: 'point' | 'plane';
     regionId: string;
+    /** Optional host adjustment of the picked normal, before placement and offsets. */
+    planeNormal?(normal: [number, number, number]): [number, number, number];
     onPick(hit: NativeSeriesPlacementHit): void;
+}
+
+export function canPickSeriesFrame(
+    frame: { revision: number; regions: readonly string[] } | undefined,
+    revision: number,
+    regionId: string
+): boolean {
+    return frame?.revision === revision && frame.regions.length === 1 && frame.regions[0] === regionId;
 }
 
 /** Prior visibility carried across `setSource` calls. */

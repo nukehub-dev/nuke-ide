@@ -33,6 +33,7 @@ import {
     commonPointSamples,
     convertSampleVector,
     dominantAxisNormal,
+    focusedSampleDraft,
     sampleDefinition,
     sampleDraft,
     sampleTimes
@@ -89,6 +90,15 @@ describe('OpenFOAM sample definitions', () => {
         expect(isOpenFOAMSample({ ...line, end: [11, 5, 0], kind: 'plane' })).toBe(false);
         expect(sampleDefinition({ ...sampleDraft(line), end: ['10', '', '0'] })).toBeUndefined();
         expect(sampleDefinition({ ...sampleDraft(line), end: ['0', '5', '0'] })).toBeUndefined();
+    });
+
+    it('selects a focused saved sample without changing the project definitions', () => {
+        const definitions = [plane, line];
+        const focused = focusedSampleDraft(definitions, { sampleId: line.id, token: 1 });
+        expect(focused).toMatchObject({ id: line.id, label: line.label, kind: 'line', end: ['10', '5', '0'] });
+        expect(focusedSampleDraft(definitions, { sampleId: 'missing', token: 2 })).toBeUndefined();
+        expect(focusedSampleDraft([], undefined)).toBeUndefined();
+        expect(definitions.map(({ id }) => id)).toEqual([plane.id, line.id]);
     });
 
     it('offers only exact written times with a physically compatible field', () => {

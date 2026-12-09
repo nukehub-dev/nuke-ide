@@ -30,7 +30,14 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { RunFfnCaseResult } from '../common/openfoam-studio-protocol';
-import { finishSavedRun, listSavedRuns, prepareSavedRun, updateRunDisplay } from './openfoam-run-store';
+import {
+    compareRunInputs,
+    finishSavedRun,
+    listSavedRuns,
+    prepareSavedRun,
+    readSavedRunEngineeringInputs,
+    updateRunDisplay
+} from './openfoam-run-store';
 
 const temporaryDirectories: string[] = [];
 
@@ -68,6 +75,54 @@ function normalizeResult(value: unknown): RunFfnCaseResult {
 function displayPath(attempt: string): string {
     return path.join(attempt, 'display.json');
 }
+
+it('compares frozen template inputs and excludes display metadata', () => {
+    const project = projectFile(temporaryDirectory());
+    const before = savedAttempt(project);
+    const payload = JSON.parse(fs.readFileSync(project, 'utf8'));
+    payload.state.run.processes = 2;
+    payload.state.metadata = { description: 'A project note', templateParameters: { inletTemperature: 650 } };
+    fs.writeFileSync(project, JSON.stringify(payload));
+    const after = savedAttempt(project);
+    const { runs } = listSavedRuns(project, normalizeResult);
+    const result = compareRunInputs(
+        runs.find(({ id }) => id === path.basename(after))!,
+        runs.find(({ id }) => id === path.basename(before))!
+    );
+    expect(result.changes).toEqual([
+        { path: 'run.processes', reference: '1', current: '2' },
+        { path: 'templateParameters', reference: '—', current: '{"inletTemperature":650}' }
+    ]);
+});
+
+it('reads checked mesh measurements and ranks from the frozen attempt', () => {
+    const project = projectFile(temporaryDirectory());
+    const directory = savedAttempt(project);
+    fs.writeFileSync(
+        path.join(directory, 'case', 'log.checkMesh'),
+        [
+            '    cells:          1600',
+            '    Max aspect ratio = 5 OK.',
+            '    Mesh non-orthogonality Max: 12 average: 1',
+            '    Max skewness = 0.25 OK.',
+            'Mesh OK.'
+        ].join('\n')
+    );
+    const state = JSON.parse(fs.readFileSync(project, 'utf8'));
+    state.state.run.processes = 4;
+    fs.writeFileSync(project, JSON.stringify(state));
+    const run = listSavedRuns(project, normalizeResult).runs[0];
+    expect(readSavedRunEngineeringInputs(run)).toMatchObject({
+        processes: 1,
+        mesh: {
+            cells: 1600,
+            maxAspectRatio: 5,
+            maxNonOrthogonality: 12,
+            maxSkewness: 0.25,
+            checks: [{ state: 'passed', source: 'case/log.checkMesh' }]
+        }
+    });
+});
 
 describe('saved-run display metadata', () => {
     it('writes attempt-owned names and notes without changing the input snapshot', () => {

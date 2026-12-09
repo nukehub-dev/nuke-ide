@@ -39,7 +39,15 @@
  * @module openfoam-studio/browser/capabilities
  */
 
-import { isCustomProject } from '../../common/openfoam-custom-state';
+import {
+    customProjectFindings,
+    isCustomProject,
+    newCustomCase,
+    type OpenFOAMCustomCase,
+    type OpenFOAMProjectState,
+    type PatchRole,
+    type Vector3
+} from '../../common/openfoam-custom-state';
 import { injectable, inject } from '@theia/core/shared/inversify';
 import type {
     NukeCapabilityContext,
@@ -58,7 +66,7 @@ import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { OpenFOAMToolchainStatusService } from '../openfoam-toolchain-status';
 import { createDefaultOpenFOAMState, validateOpenFOAMState } from '../../common/openfoam-state-schema';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from '../../common/openfoam-state-schema';
-import type { FfnEnvironmentStatus, FfnTemplateParameter } from '../../common/openfoam-studio-protocol';
+import type { FfnEnvironmentStatus, FfnTemplateParameter, SavedFfnRun } from '../../common/openfoam-studio-protocol';
 import { partitionTemplates } from '../widgets/openfoam-dashboard-model';
 import type { OpenFOAMTemplateCard } from '../widgets/openfoam-dashboard-model';
 import { fallbackGuidedTemplateCard } from '../widgets/openfoam-dashboard-tabs';
@@ -69,7 +77,18 @@ import {
     validateTemplateParameters
 } from '../widgets/openfoam-template-parameters';
 import type { OpenFOAMTemplateParameterValue, OpenFOAMTemplateParameterValues } from '../widgets/openfoam-template-parameters';
+import { savedRunLabel } from '../widgets/openfoam-results-model';
 import { OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL, OpenFOAMUiContextService } from './openfoam-ui-context-service';
+import {
+    OPENFOAM_EVIDENCE_MAX_FINDINGS,
+    OPENFOAM_EVIDENCE_MAX_STUDY_ROWS,
+    openFOAMAttemptRevision,
+    openFOAMProjectKey,
+    openFOAMProjectRevision,
+    planOpenFOAMViewRecipe,
+    type OpenFOAMViewSelection,
+    type OpenFOAMViewSelectionOverrides
+} from './openfoam-evidence-context';
 
 /** Stable capability ids. */
 export const OPENFOAM_SUMMARIZE_CASE_CAPABILITY = 'nuke.openfoam.summarizeCase';
@@ -81,6 +100,38 @@ export const OPENFOAM_DIAGNOSE_RUN_CAPABILITY = 'nuke.openfoam.diagnoseRun';
 export const OPENFOAM_PREVIEW_TEMPLATE_PARAMETERS_CAPABILITY = 'nuke.openfoam.previewTemplateParameters';
 export const OPENFOAM_APPLY_TEMPLATE_PARAMETERS_CAPABILITY = 'nuke.openfoam.applyTemplateParameters';
 export const OPENFOAM_CREATE_PROJECT_CAPABILITY = 'nuke.openfoam.createProject';
+export const OPENFOAM_READ_REVIEW_CAPABILITY = 'nuke.openfoam.readReview';
+export const OPENFOAM_READ_STUDY_CAPABILITY = 'nuke.openfoam.readStudy';
+export const OPENFOAM_PREVIEW_RUN_PLAN_CAPABILITY = 'nuke.openfoam.previewRunPlan';
+export const OPENFOAM_PREVIEW_VIEW_RECIPE_CAPABILITY = 'nuke.openfoam.previewViewRecipe';
+
+/** Stable finding codes for captured evidence and proposal failures. */
+const EVIDENCE_UNAVAILABLE = 'openfoam.evidence-unavailable';
+const EVIDENCE_STALE = 'openfoam.evidence-stale';
+const UNKNOWN_REVIEW_FINDING = 'openfoam.unknown-review-finding';
+const RUN_PLAN_SCOPE = 'openfoam.run-plan-scope';
+const INVALID_RUN_PLAN_CHANGE = 'openfoam.invalid-run-plan-change';
+const UNAVAILABLE_VIEW_TARGET = 'openfoam.unavailable-view-target';
+
+/** Run-plan fields the assistant may propose, with their display labels and units. */
+const RUN_PLAN_FIELDS = [
+    { id: 'endTime', label: 'End time', unit: 's' },
+    { id: 'deltaT', label: 'Time step', unit: 's' },
+    { id: 'writeInterval', label: 'Write interval', unit: 's' },
+    { id: 'processes', label: 'MPI processes', unit: '' }
+] as const;
+
+type OpenFOAMRunPlanField = (typeof RUN_PLAN_FIELDS)[number]['id'];
+
+/** Bounded run values shown in a before/after plan. */
+interface OpenFOAMRunPlanValues {
+    processes?: number;
+    endTime?: number;
+    deltaT?: number;
+    writeInterval?: number;
+    timeUnit: 's' | 'h';
+    meshCells?: number;
+}
 
 /** Maximum number of stored template-parameter proposals. */
 export const OPENFOAM_TEMPLATE_PROPOSAL_LIMIT = 20;
@@ -140,6 +191,18 @@ interface OpenFOAMTemplateParameterProposal {
     readonly createdAt: number;
 }
 
+const CUSTOM_EDIT_FIELDS = ['endTime', 'deltaT', 'writeInterval', 'processes', 'viscosity', 'outletPressure'] as const;
+
+interface CustomProposal {
+    before: OpenFOAMProjectState;
+    create: boolean;
+    hadProject: boolean;
+    next: OpenFOAMCustomCase;
+    path?: string;
+    createdAt: number;
+    changes: NukeChange[];
+}
+
 /** Bounded finding counts used by validation and preview payloads. */
 export interface OpenFOAMFindingCounts {
     readonly errors: number;
@@ -184,6 +247,11 @@ function readRecord(value: unknown): Record<string, unknown> {
 function readString(record: Record<string, unknown>, key: string): string | undefined {
     const value = record[key];
     return typeof value === 'string' ? value : undefined;
+}
+
+/** Read a finite number. */
+function finiteNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 /** Find the first input key that a capability does not accept. */
@@ -408,6 +476,7 @@ function templateChangeSummary(card: OpenFOAMTemplateCard, changes: readonly Nuk
  */
 @injectable()
 export class OpenFOAMCapabilities implements NukeCapabilityContribution {
+    private readonly customProposals = new Map<string, CustomProposal>();
     protected readonly proposals = new Map<string, OpenFOAMTemplateParameterProposal>();
 
     constructor(
@@ -421,6 +490,11 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
     registerCapabilities(registry: NukeCapabilityRegistry): void {
         const whenDashboard = (context: NukeCapabilityContext): boolean => context.activeExtension === 'openfoam-studio';
         const emptyInput: NukeJsonSchema = { type: 'object', properties: {}, additionalProperties: false };
+        const scopedRunInput: NukeJsonSchema = {
+            type: 'object',
+            properties: { evidenceId: { type: 'string', description: 'Optional evidence ID supplied by a Results action.' } },
+            additionalProperties: false
+        };
         const parametersSchema: NukeJsonSchemaProperty = {
             type: 'object',
             description: 'Descriptor-driven template parameter values keyed by parameter id.',
@@ -486,11 +560,11 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
             description:
                 'Explain the current or latest OpenFOAM run from the bounded run context and log tail. Read-only and never invents solver values.',
             category: ['OpenFOAM', 'Run'],
-            inputSchema: emptyInput,
+            inputSchema: scopedRunInput,
             risk: 'read',
             annotations: deriveAnnotations('read'),
             when: whenDashboard,
-            invoke: () => this.guard(() => this.explainRun())
+            invoke: (input) => this.guard(() => this.scopedRun(input, () => this.explainRun()))
         });
 
         registry.register({
@@ -499,18 +573,130 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
             description:
                 'Check the OpenFOAM environment, project validation, run state, and log tail into read-only checks and severity-coded findings. Never runs a solver.',
             category: ['OpenFOAM', 'Run'],
-            inputSchema: emptyInput,
+            inputSchema: scopedRunInput,
             risk: 'read',
             annotations: deriveAnnotations('read'),
             when: whenDashboard,
-            invoke: () => this.guard(() => this.diagnoseRun())
+            invoke: (input) => this.guard(() => this.scopedRun(input, () => this.diagnoseRun()))
+        });
+
+        registry.register({
+            id: OPENFOAM_READ_REVIEW_CAPABILITY,
+            title: 'Read an OpenFOAM review',
+            description:
+                'Read one captured draft or saved-attempt review: scope, revision, summary, findings with stable ids, assessments, exact writes, and owned links. Pass the evidenceId captured by Studio, optionally with one findingId. Read-only.',
+            category: ['OpenFOAM', 'Review'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    evidenceId: { type: 'string', description: 'Captured review evidence id from OpenFOAM Studio.' },
+                    findingId: { type: 'string', description: 'Optional stable finding id from the captured review.' }
+                },
+                required: ['evidenceId'],
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.readReview(input))
+        });
+
+        registry.register({
+            id: OPENFOAM_READ_STUDY_CAPABILITY,
+            title: 'Read an OpenFOAM study',
+            description:
+                'Read one captured benchmark, sweep, or mesh-convergence study: definition, bounded rows, units, exact write, criterion, method, and deterministic verdict. Missing evidence stays unavailable; no convergence is inferred.',
+            category: ['OpenFOAM', 'Study'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    evidenceId: { type: 'string', description: 'Captured study evidence id from OpenFOAM Studio.' }
+                },
+                required: ['evidenceId'],
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.readStudy(input))
+        });
+
+        registry.register({
+            id: OPENFOAM_PREVIEW_RUN_PLAN_CAPABILITY,
+            title: 'Preview OpenFOAM run plan',
+            description:
+                'Prepare an in-memory before/after run plan for a captured draft review. Returns the target, blockers, candidate controls, scoped revision, and a Review in Studio link. Writes nothing and never launches.',
+            category: ['OpenFOAM', 'Run'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    evidenceId: { type: 'string', description: 'Captured draft review evidence id.' },
+                    changes: {
+                        type: 'object',
+                        description: 'Optional typed case fields: endTime, deltaT, writeInterval, processes.',
+                        maxProperties: 4,
+                        additionalProperties: { type: 'number' }
+                    }
+                },
+                required: ['evidenceId'],
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.previewRunPlan(input))
+        });
+
+        registry.register({
+            id: OPENFOAM_PREVIEW_VIEW_RECIPE_CAPABILITY,
+            title: 'Preview OpenFOAM view recipe',
+            description:
+                'Validate and describe one exact write, region, field/component, and clip, comparison, or chart view for a captured saved attempt. Returns a readable recipe and reasons for unavailable targets; no viewer side effects.',
+            category: ['OpenFOAM', 'Results'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    evidenceId: { type: 'string', description: 'Captured saved-view evidence id from Results.' },
+                    write: { type: 'string', description: 'Optional exact written-time label.' },
+                    region: { type: 'string', description: 'Optional exact region id.' },
+                    field: { type: 'string', description: 'Optional written field name.' },
+                    component: { type: 'integer', enum: [0, 1, 2], description: 'Optional vector component.' },
+                    view: {
+                        type: 'string',
+                        enum: ['field', 'clip', 'comparison', 'chart'],
+                        description: 'Optional view kind.'
+                    },
+                    comparisonRunId: { type: 'string', description: 'Optional saved attempt id for a comparison view.' },
+                    clip: {
+                        type: 'object',
+                        description: 'World-coordinate origin and axis-aligned normal for a clip view.',
+                        properties: {
+                            origin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+                            normal: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }
+                        },
+                        required: ['origin', 'normal'],
+                        additionalProperties: false
+                    },
+                    chart: {
+                        type: 'object',
+                        properties: { kind: { type: 'string', enum: ['probe', 'profile', 'surface'] }, label: { type: 'string' } },
+                        required: ['kind', 'label'],
+                        additionalProperties: false
+                    }
+                },
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.previewViewRecipe(input))
         });
 
         registry.register({
             id: OPENFOAM_PREVIEW_TEMPLATE_PARAMETERS_CAPABILITY,
-            title: 'Preview OpenFOAM template parameters',
+            title: 'Preview OpenFOAM case parameters',
             description:
-                'Validate descriptor-driven template parameter edits, return a before/after changeSet, and store a bounded proposal. Writes nothing and never authors raw dictionaries.',
+                'Validate supported custom case or descriptor-driven template parameter edits, return a before/after changeSet, and store a bounded proposal. Writes nothing and never authors raw dictionaries.',
             category: ['OpenFOAM', 'Case'],
             inputSchema: {
                 type: 'object',
@@ -519,9 +705,25 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                         type: 'string',
                         description: 'Buildable template id. Defaults to the active project template.'
                     },
-                    parameters: parametersSchema
+                    parameters: parametersSchema,
+                    draftName: { type: 'string', description: 'Preview a new unsaved blank draft with this name.' },
+                    solver: {
+                        type: 'string',
+                        enum: ['icoFoam', 'buoyantPimpleFoam', 'chtMultiRegionFoam'],
+                        description: 'Optional solver for a new draft.'
+                    },
+                    blockSize: {
+                        type: 'array',
+                        items: { type: 'number' },
+                        description: 'Three block dimensions in metres. New draft only.'
+                    },
+                    blockCells: { type: 'array', items: { type: 'number' }, description: 'Three block cell counts. New draft only.' },
+                    boundaryRoles: {
+                        type: 'object',
+                        additionalProperties: { type: 'string', enum: ['inlet', 'outlet', 'wall', 'symmetry'] },
+                        description: 'Explicitly agreed role by existing named patch in the active custom draft.'
+                    }
                 },
-                required: ['parameters'],
                 additionalProperties: false
             },
             risk: 'read',
@@ -532,7 +734,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
         registry.register({
             id: OPENFOAM_APPLY_TEMPLATE_PARAMETERS_CAPABILITY,
-            title: 'Apply OpenFOAM template parameters',
+            title: 'Apply OpenFOAM case parameters',
             description:
                 'Apply a previewed template-parameter edit by proposal id, reject a stale preview, mark the project dirty, and register a one-shot undo. Requires explicit confirmation.',
             category: ['OpenFOAM', 'Case'],
@@ -606,6 +808,16 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         readonly missing: readonly string[];
         readonly findings: readonly OpenFOAMFinding[];
     } {
+        if (this.stateManager.hasProject && isCustomProject(this.stateManager.getState())) {
+            const context = this.uiContext.getSnapshot();
+            return {
+                checked: context.environmentChecked === true,
+                ready: context.environmentReady === true,
+                success: context.environmentChecked === true,
+                missing: context.environmentMissing ?? [],
+                findings: []
+            };
+        }
         const status: FfnEnvironmentStatus | undefined = this.toolchainStatus.status;
         const missing = (status?.missing ?? [])
             .map((entry) => entry.trim())
@@ -782,11 +994,43 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
     /** Summarize the active case with bounded counts and no cross-section vectors. */
     summarizeCase(): NukeCapabilityResult {
-        const state = this.activeState();
-        if (state === undefined) {
+        const state = this.stateManager.getState();
+        if (!this.stateManager.hasProject) {
             return { ok: false, message: NO_PROJECT_MESSAGE };
         }
         const snapshot = this.uiContext.getSnapshot();
+        if (isCustomProject(state)) {
+            return {
+                ok: true,
+                data: {
+                    kind: state.kind,
+                    name: boundText(state.metadata.name, MAX_PROJECT_NAME),
+                    projectPath: boundText(this.stateManager.projectPath, 512),
+                    dirty: this.stateManager.dirty,
+                    currentTab: snapshot.activeTab,
+                    environment: this.environmentSummary(),
+                    ...(state.kind === 'custom'
+                        ? {
+                              solver: state.solver,
+                              mesh: state.mesh && {
+                                  kind: state.mesh.kind,
+                                  units: 'units' in state.mesh ? state.mesh.units : 'm',
+                                  cells: state.mesh.kind === 'block' ? state.mesh.cells : undefined
+                              },
+                              patches: state.patches?.slice(0, 20).map(({ name, role }) => ({ name: boundText(name, 100), role })),
+                              run: {
+                                  processes: state.processes,
+                                  endTime: state.endTime,
+                                  deltaT: state.deltaT,
+                                  writeInterval: state.writeInterval
+                              },
+                              thermal: !!state.thermal,
+                              solid: !!state.solidLayer
+                          }
+                        : { source: boundText(state.source, 512) })
+                }
+            };
+        }
         const environment = this.environmentSummary();
         const zones = state.nuclearData.zones.slice(0, OPENFOAM_MAX_ZONE_ROWS);
         const crossSection = Array.isArray(state.mesh.crossSection)
@@ -844,17 +1088,18 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
     /** Validate the state and the recorded template parameter values. */
     async validateCase(): Promise<NukeCapabilityResult> {
-        const state = this.activeState();
-        if (state === undefined) {
+        const state = this.stateManager.getState();
+        if (!this.stateManager.hasProject) {
             return { ok: false, message: NO_PROJECT_MESSAGE };
         }
-        const findings = [...validateOpenFOAMState(state)];
-        const resolution = await this.resolveTemplateCard(state.templateId);
-        if (resolution.ok) {
-            const values = templateParameterValuesFromState(state, resolution.card);
-            findings.push(...validateTemplateParameters(resolution.card, values));
-        } else if (resolution.finding.code === REFERENCE_ONLY_TEMPLATE) {
-            findings.push(resolution.finding);
+        const findings = isCustomProject(state) ? customProjectFindings(state, state.kind === 'custom') : [...validateOpenFOAMState(state)];
+        if (!isCustomProject(state)) {
+            const resolution = await this.resolveTemplateCard(state.templateId);
+            if (resolution.ok) {
+                findings.push(...validateTemplateParameters(resolution.card, templateParameterValuesFromState(state, resolution.card)));
+            } else if (resolution.finding.code === REFERENCE_ONLY_TEMPLATE) {
+                findings.push(resolution.finding);
+            }
         }
         const counts = summarizeOpenFOAMFindings(findings);
         const bounded = boundFindings(findings);
@@ -864,8 +1109,19 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                 ? `The OpenFOAM case is valid${counts.warnings > 0 ? ` with ${counts.warnings} warning${counts.warnings === 1 ? '' : 's'}` : ''}.`
                 : `The OpenFOAM case has ${counts.errors} error${counts.errors === 1 ? '' : 's'}.`,
             ...(findings.length > bounded.length ? { warnings: [`Findings truncated to ${bounded.length}.`] } : {}),
+            artifacts:
+                isCustomProject(state) && state.kind === 'custom'
+                    ? bounded
+                          .filter(({ path }) => path)
+                          .slice(0, 6)
+                          .map(({ path, message }) => ({
+                              kind: 'json' as const,
+                              label: 'Review: ' + message,
+                              uri: this.uiContext.captureFieldLink(state.metadata.created, this.stateManager.projectPath, path!)
+                          }))
+                    : undefined,
             data: {
-                templateId: state.templateId,
+                ...(isCustomProject(state) ? { kind: state.kind } : { templateId: state.templateId }),
                 valid: counts.valid,
                 findings: bounded,
                 counts
@@ -903,6 +1159,687 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         };
     }
 
+    private async scopedRun(input: unknown, current: () => Promise<NukeCapabilityResult>): Promise<NukeCapabilityResult> {
+        const evidenceId = readString(readRecord(input), 'evidenceId');
+        if (evidenceId === undefined) {
+            return current();
+        }
+        const project = this.stateManager.projectPath;
+        const evidence = this.uiContext.readEvidence(evidenceId, project);
+        if (evidence !== undefined && project !== undefined) {
+            const inventory = await this.frontendService.listSavedRuns(project);
+            const attempt = inventory.runs.find(({ id }) => id === evidence.runId);
+            if (!inventory.success || !attempt || this.stateManager.projectPath !== project) {
+                return this.evidenceFailure(EVIDENCE_STALE, 'The selected attempt is no longer available in this project.');
+            }
+            return this.describeSavedEvidence(attempt, evidence.measurement);
+        }
+        const review = await this.reviewEvidenceResult(evidenceId);
+        if (review !== undefined) {
+            return review;
+        }
+        const study = await this.studyEvidenceResult(evidenceId);
+        if (study !== undefined) {
+            return study;
+        }
+        return this.evidenceFailure(
+            EVIDENCE_UNAVAILABLE,
+            'This evidence expired, belongs to another project, or was not captured by Studio. Reopen the action from the project.'
+        );
+    }
+
+    /** Capture-aware project identity, including unsaved drafts. */
+    private projectKey(): string | undefined {
+        if (!this.stateManager.hasProject) {
+            return undefined;
+        }
+        return openFOAMProjectKey(this.stateManager.projectPath, this.stateManager.getState());
+    }
+
+    /** Current revision of the active draft. */
+    private draftRevision(): string {
+        return openFOAMProjectRevision(this.stateManager.getState());
+    }
+
+    /** Re-read one saved attempt through the read-only inventory. */
+    private async findSavedRun(project: string, runId: string): Promise<SavedFfnRun | undefined> {
+        try {
+            const inventory = await this.frontendService.listSavedRuns(project);
+            return inventory.success === true ? inventory.runs.find(({ id }) => id === runId) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Stable failure with one bounded finding. */
+    private evidenceFailure(code: string, message: string, extra: Record<string, unknown> = {}): NukeCapabilityResult {
+        return {
+            ok: false,
+            message,
+            data: {
+                code,
+                findings: [finding('error', code, message)],
+                ...extra
+            }
+        };
+    }
+
+    /** Resolve a captured review for the active project and revision. */
+    private async reviewEvidenceResult(evidenceId: string, findingId?: string): Promise<NukeCapabilityResult | undefined> {
+        const project = this.projectKey();
+        if (project === undefined) {
+            return undefined;
+        }
+        const entry = this.uiContext.evidence.readReview(evidenceId, project);
+        if (entry === undefined) {
+            return undefined;
+        }
+        if (entry.scope === 'draft' && entry.revision !== this.draftRevision()) {
+            return this.evidenceFailure(
+                EVIDENCE_STALE,
+                'The reviewed draft changed after this evidence was captured. Open the finding again from the current review.'
+            );
+        }
+        if (entry.scope === 'attempt') {
+            if (entry.runId === undefined) {
+                return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'The captured attempt evidence has no saved attempt id.');
+            }
+            const attempt = await this.findSavedRun(project, entry.runId);
+            if (this.projectKey() !== project || attempt === undefined || openFOAMAttemptRevision(attempt) !== entry.revision) {
+                return this.evidenceFailure(
+                    EVIDENCE_STALE,
+                    'The reviewed attempt changed or is no longer available. Reopen the evidence from Results.'
+                );
+            }
+        }
+        const findings = findingId === undefined ? entry.findings : entry.findings.filter((candidate) => candidate.id === findingId);
+        if (findingId !== undefined && findings.length === 0) {
+            return {
+                ok: false,
+                message: `The captured review has no finding with id ${findingId.slice(0, 64)}.`,
+                data: {
+                    code: UNKNOWN_REVIEW_FINDING,
+                    findingId: findingId.slice(0, 64),
+                    findings: entry.findings.map(({ id, code }) => ({ id, code })).slice(0, OPENFOAM_EVIDENCE_MAX_FINDINGS)
+                }
+            };
+        }
+        const bounded = findings.slice(0, OPENFOAM_EVIDENCE_MAX_FINDINGS);
+        return {
+            ok: true,
+            message:
+                findingId === undefined
+                    ? `Read ${bounded.length} review finding${bounded.length === 1 ? '' : 's'} from the captured ${entry.scope} review.`
+                    : `Read review finding ${findingId}.`,
+            data: {
+                scope: entry.scope,
+                revision: entry.revision,
+                ...(entry.runId !== undefined
+                    ? {
+                          attempt: {
+                              id: entry.runId,
+                              ...(entry.attemptName !== undefined ? { name: entry.attemptName } : {}),
+                              ...(entry.attemptStatus !== undefined ? { status: entry.attemptStatus } : {})
+                          }
+                      }
+                    : {}),
+                summary: entry.summary,
+                findings: bounded,
+                findingCount: entry.findings.length,
+                assessments: entry.assessments,
+                writes: entry.writes,
+                links: entry.links,
+                provenance: {
+                    capturedAt: new Date(entry.createdAt).toISOString(),
+                    scope: entry.scope,
+                    ...(entry.runId !== undefined ? { runId: entry.runId } : {}),
+                    ...(entry.attemptStatus !== undefined ? { attemptStatus: entry.attemptStatus } : {}),
+                    writeCount: entry.writes.length,
+                    linkCount: entry.links.length
+                },
+                ...(entry.plan !== undefined ? { plan: entry.plan } : {}),
+                truncated: entry.truncated,
+                ...(findingId !== undefined ? { findingId } : {})
+            }
+        };
+    }
+
+    /** Resolve a captured study for the active project and its owned attempts. */
+    private async studyEvidenceResult(evidenceId: string): Promise<NukeCapabilityResult | undefined> {
+        const project = this.projectKey();
+        if (project === undefined) {
+            return undefined;
+        }
+        const entry = this.uiContext.evidence.readStudy(evidenceId, project);
+        if (entry === undefined) {
+            return undefined;
+        }
+        for (const captured of entry.runs) {
+            const attempt = await this.findSavedRun(project, captured.runId);
+            if (attempt === undefined || openFOAMAttemptRevision(attempt) !== captured.revision) {
+                return this.evidenceFailure(
+                    EVIDENCE_STALE,
+                    'A saved attempt in this study changed or is no longer available. Reopen the study from Results.'
+                );
+            }
+        }
+        if (this.projectKey() !== project) {
+            return this.evidenceFailure(EVIDENCE_STALE, 'The active project changed while reading the study.');
+        }
+        const { verdict } = entry;
+        return {
+            ok: true,
+            message:
+                verdict === 'passed'
+                    ? `The captured ${entry.studyKind} study met its recorded criterion.`
+                    : verdict === 'failed'
+                      ? `The captured ${entry.studyKind} study did not meet its recorded criterion.`
+                      : entry.verdictDetail,
+            data: {
+                studyKind: entry.studyKind,
+                title: entry.title,
+                revision: entry.revision,
+                definition: entry.definition,
+                rows: entry.rows.slice(0, OPENFOAM_EVIDENCE_MAX_STUDY_ROWS),
+                ...(entry.unit !== undefined ? { unit: entry.unit } : {}),
+                ...(entry.write !== undefined ? { write: entry.write } : {}),
+                ...(entry.criterion !== undefined ? { criterion: entry.criterion } : {}),
+                method: entry.method,
+                verdict,
+                verdictDetail: entry.verdictDetail,
+                ...(entry.report !== undefined ? { report: entry.report } : {}),
+                runs: entry.runs,
+                truncated: entry.truncated
+            },
+            artifacts: [
+                {
+                    kind: 'json' as const,
+                    label: entry.report?.label ?? 'Study details',
+                    uri: `nuke-openfoam-study:/${entry.id}`
+                }
+            ]
+        };
+    }
+
+    /** Read one captured review, optionally narrowed to one finding. */
+    async readReview(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, ['evidenceId', 'findingId']);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, `Unknown input field "${unknown.slice(0, 64)}". Provide evidenceId.`);
+        }
+        const evidenceId = readString(record, 'evidenceId')?.trim();
+        if (evidenceId === undefined || evidenceId.length === 0) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'A review evidenceId captured by OpenFOAM Studio is required.');
+        }
+        const findingId = readString(record, 'findingId')?.trim();
+        const review = await this.reviewEvidenceResult(evidenceId, findingId);
+        return (
+            review ??
+            this.evidenceFailure(
+                EVIDENCE_UNAVAILABLE,
+                'This review evidence expired or belongs to another project. Open the finding again from Studio.'
+            )
+        );
+    }
+
+    /** Read one captured study and its deterministic verdict. */
+    async readStudy(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, ['evidenceId']);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, `Unknown input field "${unknown.slice(0, 64)}". Provide evidenceId.`);
+        }
+        const evidenceId = readString(record, 'evidenceId')?.trim();
+        if (evidenceId === undefined || evidenceId.length === 0) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'A study evidenceId captured by OpenFOAM Studio is required.');
+        }
+        const study = await this.studyEvidenceResult(evidenceId);
+        return (
+            study ??
+            this.evidenceFailure(
+                EVIDENCE_UNAVAILABLE,
+                'This study evidence expired or belongs to another project. Open the study again from Studio.'
+            )
+        );
+    }
+
+    /** Prepare a write-free, launch-free run plan against a captured draft review. */
+    async previewRunPlan(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, ['evidenceId', 'changes']);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(INVALID_RUN_PLAN_CHANGE, `Unknown input field "${unknown.slice(0, 64)}".`);
+        }
+        const evidenceId = readString(record, 'evidenceId')?.trim();
+        if (evidenceId === undefined || evidenceId.length === 0) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'A draft review evidenceId captured by OpenFOAM Studio is required.');
+        }
+        const project = this.projectKey();
+        if (project === undefined) {
+            return { ok: false, message: NO_PROJECT_MESSAGE };
+        }
+        const entry = this.uiContext.evidence.readReview(evidenceId, project);
+        if (entry === undefined) {
+            return this.evidenceFailure(
+                EVIDENCE_UNAVAILABLE,
+                'This review evidence expired or belongs to another project. Open the review again from Studio.'
+            );
+        }
+        const isDraft = entry.scope === 'draft';
+        let revision: string;
+        let before: OpenFOAMRunPlanValues;
+        let capturedBlockers: readonly string[];
+        if (isDraft) {
+            revision = this.draftRevision();
+            if (entry.revision !== revision) {
+                return this.evidenceFailure(
+                    EVIDENCE_STALE,
+                    'The draft changed after this review was captured. Reopen the review before preparing a run.'
+                );
+            }
+            const current = this.runPlanValuesFromState(entry.plan?.timeUnit ?? 's');
+            if (current === undefined) {
+                return this.evidenceFailure(RUN_PLAN_SCOPE, 'Run planning requires a guided template or a custom draft.');
+            }
+            before = current;
+            capturedBlockers = entry.plan?.blockers ?? [];
+        } else {
+            if (entry.runId === undefined || entry.plan === undefined) {
+                return this.evidenceFailure(
+                    RUN_PLAN_SCOPE,
+                    'This saved-attempt review has no captured run plan. Open a draft review to prepare a run.'
+                );
+            }
+            const attempt = await this.findSavedRun(project, entry.runId);
+            if (this.projectKey() !== project || attempt === undefined || openFOAMAttemptRevision(attempt) !== entry.revision) {
+                return this.evidenceFailure(
+                    EVIDENCE_STALE,
+                    'The reviewed attempt changed or is no longer available. Reopen the review before preparing a run.'
+                );
+            }
+            revision = entry.revision;
+            before = {
+                ...(entry.plan.processes !== undefined ? { processes: entry.plan.processes } : {}),
+                ...(entry.plan.endTime !== undefined ? { endTime: entry.plan.endTime } : {}),
+                ...(entry.plan.deltaT !== undefined ? { deltaT: entry.plan.deltaT } : {}),
+                ...(entry.plan.writeInterval !== undefined ? { writeInterval: entry.plan.writeInterval } : {}),
+                timeUnit: entry.plan.timeUnit,
+                ...(entry.plan.meshCells !== undefined ? { meshCells: entry.plan.meshCells } : {})
+            };
+            capturedBlockers = entry.plan.blockers;
+        }
+        const parsed = this.parseRunPlanChanges(record.changes);
+        if (!parsed.ok) {
+            return this.evidenceFailure(INVALID_RUN_PLAN_CHANGE, parsed.message, { findings: [parsed.finding] });
+        }
+        const after = { ...before, ...parsed.changes };
+        const blockers: OpenFOAMFinding[] = [];
+        for (const blocker of capturedBlockers) {
+            blockers.push(finding('warning', 'openfoam.run-plan-blocker', blocker));
+        }
+        if (isDraft) {
+            blockers.push(...this.runPlanCandidateFindings(parsed.changes).filter(({ severity }) => severity === 'error'));
+            const environment = this.environmentSummary();
+            if (environment.checked !== true) {
+                blockers.push(
+                    finding('warning', 'openfoam.environment-not-checked', 'Check the OpenFOAM environment before starting a run.')
+                );
+            } else if (environment.ready !== true) {
+                const missing = environment.missing.length > 0 ? environment.missing.join(', ') : 'required components';
+                blockers.push(finding('error', 'openfoam.environment-not-ready', `The OpenFOAM toolchain is missing: ${missing}.`));
+            }
+        }
+        const timeUnit = entry.plan?.timeUnit ?? 's';
+        const controls = RUN_PLAN_FIELDS.map(({ id, label, unit }) => {
+            const value = after[id];
+            return {
+                id,
+                label,
+                available: value !== undefined,
+                ...(unit.length > 0 ? { unit: id === 'processes' ? unit : timeUnit } : {}),
+                ...(value !== undefined ? { value: String(value) } : {})
+            };
+        });
+        const unavailable: string[] = [];
+        if (after.meshCells === undefined) {
+            unavailable.push(isDraft ? 'Mesh cell count is not known for the active draft.' : 'Mesh cell count was not captured.');
+        }
+        if (entry.plan?.target === undefined) {
+            unavailable.push('The runtime target was not captured; the local runtime is assumed.');
+        }
+        if (!isDraft) {
+            unavailable.push(
+                'Saved-attempt values are not revalidated against the active draft; review the target and values before launch.'
+            );
+        }
+        const changes = RUN_PLAN_FIELDS.flatMap(({ id, label, unit }) => {
+            const previous = before[id];
+            const next = after[id];
+            return previous === next || next === undefined
+                ? []
+                : [
+                      {
+                          field: id,
+                          label,
+                          ...(unit.length > 0 ? { unit: id === 'processes' ? unit : timeUnit } : {}),
+                          before: previous,
+                          after: next
+                      }
+                  ];
+        });
+        const boundedBlockers = boundFindings(blockers, 10);
+        return {
+            ok: true,
+            message:
+                'Prepared a review-only run plan. Nothing was written or started; open Review in Studio to inspect it, then use the normal Run controls.',
+            data: {
+                evidenceId,
+                scope: entry.scope,
+                ...(entry.runId ? { runId: entry.runId } : {}),
+                revision,
+                target: entry.plan?.target ?? { kind: 'local', label: 'Local OpenFOAM runtime' },
+                before,
+                after,
+                changes,
+                blockers: boundedBlockers,
+                candidateControls: controls,
+                unavailable,
+                writes: false,
+                launches: false
+            },
+            artifacts: [
+                {
+                    kind: 'json' as const,
+                    label: 'Review in Studio',
+                    uri: this.reviewOpenLink(evidenceId, parsed.changes)
+                }
+            ]
+        };
+    }
+
+    /** Read the active draft's run settings without mutating it. */
+    private runPlanValuesFromState(timeUnit: 's' | 'h'): OpenFOAMRunPlanValues | undefined {
+        if (!this.stateManager.hasProject) {
+            return undefined;
+        }
+        const state = this.stateManager.getState();
+        if (isCustomProject(state)) {
+            if (state.kind !== 'custom') {
+                return undefined;
+            }
+            const cells = state.mesh?.kind === 'block' ? state.mesh.cells : undefined;
+            const meshCells =
+                cells !== undefined &&
+                cells.length === 3 &&
+                cells.every((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
+                    ? Math.floor((cells[0] as number) * (cells[1] as number) * (cells[2] as number))
+                    : undefined;
+            return {
+                ...(Number.isFinite(state.processes) ? { processes: state.processes } : {}),
+                ...(Number.isFinite(state.endTime) ? { endTime: state.endTime } : {}),
+                ...(Number.isFinite(state.deltaT) ? { deltaT: state.deltaT } : {}),
+                ...(Number.isFinite(state.writeInterval) ? { writeInterval: state.writeInterval } : {}),
+                timeUnit,
+                ...(meshCells !== undefined ? { meshCells } : {})
+            };
+        }
+        return {
+            processes: state.run.processes,
+            endTime: state.run.endTime,
+            deltaT: state.run.deltaT,
+            writeInterval: state.run.writeInterval,
+            timeUnit,
+            meshCells: state.mesh.cells
+        };
+    }
+
+    /** Parse and validate typed run-plan changes. */
+    private parseRunPlanChanges(
+        value: unknown
+    ):
+        | { readonly ok: true; readonly changes: Partial<Record<OpenFOAMRunPlanField, number>> }
+        | { readonly ok: false; readonly message: string; readonly finding: OpenFOAMFinding } {
+        if (value === undefined) {
+            return { ok: true, changes: {} };
+        }
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+            const message = 'Run-plan changes must be an object with typed numeric fields.';
+            return { ok: false, message, finding: finding('error', INVALID_RUN_PLAN_CHANGE, message, 'changes') };
+        }
+        const entries = Object.entries(value as Record<string, unknown>);
+        if (entries.length > RUN_PLAN_FIELDS.length) {
+            const message = `Change at most ${RUN_PLAN_FIELDS.length} run-plan fields at once.`;
+            return { ok: false, message, finding: finding('error', INVALID_RUN_PLAN_CHANGE, message, 'changes') };
+        }
+        const changes: Partial<Record<OpenFOAMRunPlanField, number>> = {};
+        for (const [key, raw] of entries) {
+            const field = RUN_PLAN_FIELDS.find((candidate) => candidate.id === key);
+            const numeric = finiteNumber(raw);
+            const valid =
+                field !== undefined &&
+                numeric !== undefined &&
+                (field.id === 'writeInterval' ? numeric >= 0 : numeric > 0) &&
+                (field.id !== 'processes' || (Number.isInteger(numeric) && numeric >= 1 && numeric <= 1024));
+            if (field === undefined || !valid || numeric === undefined) {
+                const message = `"${key}" is not a supported run-plan value. Use positive endTime and deltaT, a non-negative writeInterval, and an integer processes count.`;
+                return { ok: false, message, finding: finding('error', INVALID_RUN_PLAN_CHANGE, message, key.slice(0, 64)) };
+            }
+            changes[field.id] = numeric;
+        }
+        return { ok: true, changes };
+    }
+
+    /** Validate proposed run settings against a clone; the active state is never mutated. */
+    private runPlanCandidateFindings(changes: Partial<Record<OpenFOAMRunPlanField, number>>): OpenFOAMFinding[] {
+        if (!this.stateManager.hasProject) {
+            return [];
+        }
+        const state = this.stateManager.getState();
+        if (isCustomProject(state)) {
+            if (state.kind !== 'custom') {
+                return [];
+            }
+            const candidate = cloneOpenFOAMState(state) as OpenFOAMCustomCase;
+            for (const [key, value] of Object.entries(changes)) {
+                if (key === 'endTime' || key === 'deltaT' || key === 'writeInterval' || key === 'processes') {
+                    candidate[key] = value;
+                }
+            }
+            return customProjectFindings(candidate, true);
+        }
+        const candidate = cloneOpenFOAMState(state) as OpenFOAMCaseState;
+        for (const [key, value] of Object.entries(changes)) {
+            if (key === 'endTime' || key === 'deltaT' || key === 'writeInterval' || key === 'processes') {
+                candidate.run[key] = value;
+            }
+        }
+        return validateOpenFOAMState(candidate);
+    }
+
+    /** Build the opaque review link, carrying only typed changes. */
+    private reviewOpenLink(evidenceId: string, changes: Partial<Record<OpenFOAMRunPlanField, number>>): string {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(changes)) {
+            if (value !== undefined) {
+                params.set(key, String(value));
+            }
+        }
+        const query = params.toString();
+        return `nuke-openfoam-review:/${encodeURIComponent(evidenceId)}${query.length > 0 ? `?${query}` : ''}`;
+    }
+
+    /** Validate one captured view recipe and describe the requested selection. */
+    async previewViewRecipe(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, [
+            'evidenceId',
+            'write',
+            'region',
+            'field',
+            'component',
+            'view',
+            'comparisonRunId',
+            'clip',
+            'chart'
+        ]);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(UNAVAILABLE_VIEW_TARGET, `Unknown input field "${unknown.slice(0, 64)}".`);
+        }
+        const evidenceId = readString(record, 'evidenceId')?.trim();
+        if (evidenceId === undefined || evidenceId.length === 0) {
+            return this.evidenceFailure(EVIDENCE_UNAVAILABLE, 'A saved-view evidenceId captured by Studio is required.');
+        }
+        const project = this.projectKey();
+        if (project === undefined) {
+            return { ok: false, message: NO_PROJECT_MESSAGE };
+        }
+        const entry = this.uiContext.evidence.readViewRecipe(evidenceId, project);
+        if (entry === undefined) {
+            return this.evidenceFailure(
+                EVIDENCE_UNAVAILABLE,
+                'This saved-view evidence expired or belongs to another project. Capture the view again from Results.'
+            );
+        }
+        const attempt = await this.findSavedRun(project, entry.runId);
+        if (this.projectKey() !== project || attempt === undefined || openFOAMAttemptRevision(attempt) !== entry.revision) {
+            return this.evidenceFailure(
+                EVIDENCE_STALE,
+                'The saved attempt changed or is no longer available. Capture the view again from Results.'
+            );
+        }
+        const overrides: OpenFOAMViewSelectionOverrides = {
+            ...(record.write !== undefined ? { write: record.write } : {}),
+            ...(record.region !== undefined ? { region: record.region } : {}),
+            ...(record.field !== undefined ? { field: record.field } : {}),
+            ...(record.component !== undefined ? { component: record.component } : {}),
+            ...(record.view !== undefined ? { view: record.view } : {}),
+            ...(record.comparisonRunId !== undefined ? { comparisonRunId: record.comparisonRunId } : {}),
+            ...(record.clip !== undefined ? { clip: record.clip } : {}),
+            ...(record.chart !== undefined ? { chart: record.chart } : {})
+        };
+        const plan = planOpenFOAMViewRecipe(entry.inventory, entry.selection, overrides);
+        if (!plan.ok) {
+            const first = plan.unavailable[0];
+            return {
+                ok: false,
+                message: first?.reason ?? 'The requested view target is unavailable for this saved attempt.',
+                data: {
+                    code: UNAVAILABLE_VIEW_TARGET,
+                    unavailable: plan.unavailable,
+                    available: {
+                        writes: entry.inventory.writes.map(({ id }) => id),
+                        regions: entry.inventory.regions.map(({ id }) => id),
+                        comparisons: entry.inventory.comparisons.map(({ runId }) => runId)
+                    },
+                    findings: plan.unavailable
+                        .slice(0, 8)
+                        .map(({ target, reason }) => finding('warning', UNAVAILABLE_VIEW_TARGET, reason, target))
+                }
+            };
+        }
+        return {
+            ok: true,
+            message: `Prepared a reviewable view recipe: ${plan.recipe}`,
+            data: {
+                attempt: {
+                    id: entry.runId,
+                    ...(entry.attemptName !== undefined ? { name: entry.attemptName } : {}),
+                    ...(entry.attemptStatus !== undefined ? { status: entry.attemptStatus } : {})
+                },
+                revision: entry.revision,
+                selection: plan.selection,
+                recipe: plan.recipe,
+                supports: entry.inventory.supports,
+                writes: entry.inventory.writes,
+                available: {
+                    writes: entry.inventory.writes.map(({ id }) => id),
+                    regions: entry.inventory.regions.map(({ id }) => id),
+                    comparisons: entry.inventory.comparisons.map(({ runId }) => runId)
+                },
+                writesToViewer: false
+            },
+            artifacts: [
+                {
+                    kind: 'json' as const,
+                    label: 'Open view in Studio',
+                    uri: this.viewOpenLink(entry.id, plan.selection)
+                }
+            ]
+        };
+    }
+
+    /** Build the opaque saved-view link for the validated selection. */
+    private viewOpenLink(evidenceId: string, selection: OpenFOAMViewSelection): string {
+        const params = new URLSearchParams();
+        params.set('write', selection.write.id);
+        params.set('region', selection.region);
+        params.set('field', selection.field);
+        if (selection.component !== undefined) {
+            params.set('component', String(selection.component));
+        }
+        params.set('view', selection.viewKind);
+        if (selection.comparison !== undefined) {
+            params.set('compare', selection.comparison.runId);
+            params.set('compareWrite', selection.comparison.write.id);
+        }
+        if (selection.clip !== undefined) {
+            params.set('clip', JSON.stringify(selection.clip));
+        }
+        if (selection.chart !== undefined) {
+            params.set('chart', selection.chart.kind);
+            if (selection.chart.label !== undefined) {
+                params.set('sample', selection.chart.label);
+            }
+        }
+        return `nuke-openfoam-view:/${encodeURIComponent(evidenceId)}?${params.toString()}`;
+    }
+
+    private describeSavedEvidence(
+        attempt: SavedFfnRun,
+        measurement?: import('./openfoam-ui-context-service').OpenFOAMMeasurementEvidence
+    ): NukeCapabilityResult {
+        const result = attempt.result;
+        const lifecycle = attempt.status === 'interrupted' ? 'failed' : attempt.status;
+        const tail = result?.logTail?.slice(-OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL);
+        const findings = boundFindings([...(result?.findings ?? []), ...this.analyzeRunLog(tail, lifecycle)], 20);
+        const log = result?.logFile;
+        return {
+            ok: true,
+            message: measurement ? 'Read the measurement produced by Studio.' : 'Read the selected OpenFOAM attempt.',
+            data: {
+                attempt: {
+                    id: attempt.id,
+                    name: savedRunLabel(attempt),
+                    status: attempt.status,
+                    solver: attempt.solver ?? attempt.templateId,
+                    startedAt: attempt.startedAt,
+                    residuals: result?.residuals?.slice(0, 16),
+                    cfd: result?.cfdMetrics,
+                    keff: result?.keff,
+                    power: result?.power,
+                    runtime: result?.toolchain
+                },
+                logTail: measurement ? undefined : tail,
+                findings,
+                measurement: measurement && { ...measurement, artifact: undefined }
+            },
+            artifacts: [
+                ...(log ? [{ kind: 'file' as const, label: 'Solver log', path: log }] : []),
+                ...(!measurement && attempt.snapshotFile
+                    ? [{ kind: 'file' as const, label: 'Saved input snapshot', path: attempt.snapshotFile }]
+                    : []),
+                ...(!measurement
+                    ? (result?.artifacts ?? [])
+                          .filter((path) => /(?:^|[\\/])log\.checkMesh(?:\.|$)/.test(path))
+                          .slice(0, 4)
+                          .map((path) => ({ kind: 'file' as const, label: 'Mesh check log', path }))
+                    : []),
+                ...(measurement?.artifact ? [{ kind: 'file' as const, label: 'Measurement CSV', path: measurement.artifact }] : [])
+            ]
+        };
+    }
+
     /** Explain the run with read-only log observations. */
     async explainRun(): Promise<NukeCapabilityResult> {
         const data = this.runStatusData();
@@ -921,7 +1858,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
     /** Diagnose environment, project, run, and log state without running anything. */
     async diagnoseRun(): Promise<NukeCapabilityResult> {
-        const state = this.activeState();
+        const state = this.stateManager.hasProject ? this.stateManager.getState() : undefined;
         const environment = this.environmentSummary();
         const run = this.runStatusData();
         const checks: OpenFOAMDiagnosisCheck[] = [];
@@ -931,7 +1868,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
             checks.push({ id: 'environment', status: 'unknown', detail: 'The environment has not been checked in this session.' });
             findings.push(finding('warning', 'openfoam.environment-not-checked', 'Check the OpenFOAM environment before starting a run.'));
         } else if (environment.ready) {
-            checks.push({ id: 'environment', status: 'ok', detail: 'The foamForNuclear toolchain is ready.' });
+            checks.push({ id: 'environment', status: 'ok', detail: 'The selected OpenFOAM runtime is ready.' });
         } else {
             const missing = environment.missing.length > 0 ? environment.missing.join(', ') : 'unknown components';
             checks.push({ id: 'environment', status: 'error', detail: `The toolchain is incomplete: ${missing}.` });
@@ -941,7 +1878,9 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         if (state === undefined) {
             checks.push({ id: 'project', status: 'unknown', detail: NO_PROJECT_MESSAGE });
         } else {
-            const projectFindings = validateOpenFOAMState(state);
+            const projectFindings = isCustomProject(state)
+                ? customProjectFindings(state, state.kind === 'custom')
+                : validateOpenFOAMState(state);
             const errors = projectFindings.filter((entry) => entry.severity === 'error').length;
             checks.push({
                 id: 'project',
@@ -1001,7 +1940,15 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
     /** Validate one template-parameter edit, diff it, and store a proposal. */
     async previewTemplateParameters(input: unknown): Promise<NukeCapabilityResult> {
         const record = readRecord(input);
-        const unknown = unknownInputField(record, ['templateId', 'parameters']);
+        const unknown = unknownInputField(record, [
+            'templateId',
+            'parameters',
+            'draftName',
+            'solver',
+            'blockSize',
+            'blockCells',
+            'boundaryRoles'
+        ]);
         if (unknown !== undefined) {
             return {
                 ok: false,
@@ -1012,8 +1959,24 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         if (!parameters.ok) {
             return { ok: false, message: parameters.finding.message, data: { findings: [parameters.finding] } };
         }
-        if (Object.keys(parameters.values).length === 0) {
-            return { ok: false, message: 'Provide at least one template parameter to preview.' };
+        const project = this.stateManager.getState();
+        if (record.draftName !== undefined) {
+            return this.previewBlankDraft(record, parameters.values);
+        }
+        if (record.solver !== undefined || record.blockSize !== undefined || record.blockCells !== undefined) {
+            return { ok: false, message: 'Provide a draft name to set a solver or rectangular mesh on a new draft.' };
+        }
+        if (Object.keys(parameters.values).length === 0 && record.boundaryRoles === undefined) {
+            return { ok: false, message: 'Provide at least one parameter or named boundary assignment to preview.' };
+        }
+        if (this.stateManager.hasProject && isCustomProject(project) && project.kind === 'custom') {
+            if (record.templateId !== undefined && record.templateId !== 'custom') {
+                return { ok: false, message: 'Use the active custom case for these edits.' };
+            }
+            return this.previewCustomParameters(project, parameters.values, record.boundaryRoles);
+        }
+        if (record.boundaryRoles !== undefined) {
+            return { ok: false, message: 'Boundary assignments require an active custom draft with known patch names.' };
         }
         const state = this.activeState();
         if (state === undefined) {
@@ -1084,6 +2047,204 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         };
     }
 
+    private previewBlankDraft(record: Record<string, unknown>, values: Record<string, TemplateParameterInputValue>): NukeCapabilityResult {
+        const name = readString(record, 'draftName')?.trim();
+        if (!name || name.length > MAX_PROJECT_NAME || record.templateId !== undefined || record.boundaryRoles !== undefined) {
+            return {
+                ok: false,
+                message: 'Provide a new draft name of at most 200 characters. Assign roles after inspecting the draft mesh.'
+            };
+        }
+        if (this.stateManager.hasProject && this.stateManager.dirty) {
+            return { ok: false, message: 'Save the active project before creating another draft.' };
+        }
+        const draft = newCustomCase(name);
+        const changes: NukeChange[] = [{ path: 'metadata.name', label: 'Project name', kind: 'add', after: name }];
+        if (record.solver !== undefined) {
+            const solver = (['icoFoam', 'buoyantPimpleFoam', 'chtMultiRegionFoam'] as const).find(
+                (candidate) => candidate === record.solver
+            );
+            if (!solver) {
+                return { ok: false, message: 'Choose a supported custom solver or leave it unspecified.' };
+            }
+            draft.solver = solver;
+            changes.push({ path: 'solver', label: 'Solver', kind: 'add', after: solver });
+        }
+        for (const [field, key, label] of [
+            ['blockSize', 'size', 'Block size (m)'],
+            ['blockCells', 'cells', 'Block cells']
+        ] as const) {
+            const vector = record[field];
+            if (vector === undefined) {
+                continue;
+            }
+            if (!Array.isArray(vector) || vector.length !== 3 || !vector.every(Number.isFinite)) {
+                return { ok: false, message: 'Provide three finite values for ' + label + '.' };
+            }
+            draft.mesh = { ...draft.mesh, kind: 'block', [key]: vector.slice() as Vector3 };
+            changes.push({ path: 'mesh.' + key, label, kind: 'add', after: vector.slice() });
+        }
+        return this.previewCustomParameters(draft, values, undefined, changes);
+    }
+
+    private previewCustomParameters(
+        before: OpenFOAMCustomCase,
+        values: Record<string, TemplateParameterInputValue>,
+        roles?: unknown,
+        draftChanges?: NukeChange[]
+    ): NukeCapabilityResult {
+        const next = cloneOpenFOAMState(before);
+        const changes = draftChanges ?? [];
+        if (roles !== undefined) {
+            const entries = Object.entries(readRecord(roles));
+            if (
+                !entries.length ||
+                entries.length > OPENFOAM_MAX_PARAMETER_EDITS ||
+                (before.mesh?.kind === 'gmsh' && (!before.mesh.revision || before.mesh.needsReview))
+            ) {
+                return { ok: false, message: 'Read the current mesh and provide up to 20 explicit patch roles.' };
+            }
+            for (const [name, value] of entries) {
+                const patch = next.patches?.find((item) => item.name === name);
+                const role: PatchRole | undefined = (['inlet', 'outlet', 'wall', 'symmetry'] as const).find((item) => item === value);
+                if (
+                    !patch ||
+                    !role ||
+                    patch.review ||
+                    (patch.thermal && role !== 'wall') ||
+                    (before.solver === 'chtMultiRegionFoam' && before.mesh?.kind === 'block' && patch.role !== role)
+                ) {
+                    return {
+                        ok: false,
+                        message: 'Choose an editable, reviewed patch and an allowed role. Review coupled or thermal boundaries in Case.'
+                    };
+                }
+                if (patch.role !== role) {
+                    changes.push({
+                        path: 'patches.' + name + '.role',
+                        label: name + ' boundary role',
+                        kind: patch.role ? 'update' : 'add',
+                        before: patch.role,
+                        after: role
+                    });
+                    patch.role = role;
+                }
+            }
+        }
+        for (const [key, value] of Object.entries(values)) {
+            const field = CUSTOM_EDIT_FIELDS.find((candidate) => candidate === key);
+            if (
+                !field ||
+                typeof value !== 'number' ||
+                !Number.isFinite(value) ||
+                ((field === 'viscosity' || field === 'outletPressure') && before.solver !== 'icoFoam')
+            ) {
+                return { ok: false, message: 'Choose a supported numeric custom-case parameter for the active solver.' };
+            }
+            if (next[field] !== value) {
+                changes.push({
+                    path: field,
+                    label: field,
+                    kind: next[field] === undefined ? 'add' : 'update',
+                    before: next[field],
+                    after: value
+                });
+                next[field] = value;
+            }
+        }
+        if (!changes.length) {
+            return { ok: false, message: 'No custom-case parameters changed.' };
+        }
+        const invalid = customProjectFindings(next);
+        if (invalid.some(({ severity }) => severity === 'error')) {
+            return { ok: false, message: 'The proposed values do not make a valid draft.', data: { findings: boundFindings(invalid) } };
+        }
+        if (this.customProposals.size >= OPENFOAM_TEMPLATE_PROPOSAL_LIMIT) {
+            this.customProposals.delete(this.customProposals.keys().next().value!);
+        }
+        const id = globalThis.crypto.randomUUID();
+        this.customProposals.set(id, {
+            before: draftChanges ? this.stateManager.getState() : before,
+            next,
+            create: !!draftChanges,
+            hadProject: this.stateManager.hasProject,
+            changes,
+            path: this.stateManager.projectPath,
+            createdAt: this.now()
+        });
+        return {
+            ok: true,
+            data: { proposalId: id, findings: boundFindings(customProjectFindings(next, true)) },
+            handle: id,
+            changeSet: {
+                id,
+                title: draftChanges ? 'Create a blank OpenFOAM draft' : 'Edit custom case inputs',
+                summary: draftChanges
+                    ? 'Create an unsaved draft. Unspecified inputs remain empty.'
+                    : 'Proposed edits to the active OpenFOAM draft.',
+                changes,
+                applyCapability: OPENFOAM_APPLY_TEMPLATE_PARAMETERS_CAPABILITY
+            }
+        };
+    }
+
+    private applyCustomParameters(id: string, proposal: CustomProposal): NukeCapabilityResult {
+        this.customProposals.delete(id);
+        const path = this.stateManager.projectPath;
+        if (
+            this.stateManager.hasProject !== proposal.hadProject ||
+            (proposal.create && proposal.hadProject && this.stateManager.dirty) ||
+            path !== proposal.path ||
+            this.now() - proposal.createdAt >= OPENFOAM_TEMPLATE_PROPOSAL_TTL_MS ||
+            JSON.stringify(this.stateManager.getState()) !== JSON.stringify(proposal.before)
+        ) {
+            return { ok: false, message: 'The custom case changed or the preview expired. Preview the edit again.' };
+        }
+        const dirty = this.stateManager.dirty;
+        if (proposal.create) {
+            this.stateManager.startProject(proposal.next);
+        } else {
+            this.stateManager.setState(proposal.next, true);
+        }
+        const appliedPath = this.stateManager.projectPath;
+        const stateKey = JSON.stringify(this.stateManager.getState());
+        const undoToken = this.undoService.register({
+            title: 'OpenFOAM custom case parameters',
+            undo: async () => {
+                if (this.stateManager.projectPath !== appliedPath || JSON.stringify(this.stateManager.getState()) !== stateKey) {
+                    return { ok: false, message: STALE_UNDO_MESSAGE };
+                }
+                if (proposal.create) {
+                    if (proposal.hadProject) {
+                        this.stateManager.startProject(proposal.before);
+                        if (path) {
+                            this.stateManager.setProjectPath(path);
+                        }
+                    } else {
+                        this.stateManager.deactivateProject();
+                    }
+                } else {
+                    this.stateManager.setState(proposal.before, false);
+                }
+                if (dirty) {
+                    this.stateManager.markDirty();
+                } else {
+                    this.stateManager.markClean();
+                }
+                this.uiContext.requestSessionReset();
+                return { ok: true, message: 'Restored the previous custom case parameters.' };
+            }
+        });
+        this.uiContext.requestSessionReset(proposal.create);
+        return {
+            ok: true,
+            message: proposal.create
+                ? 'Created an unsaved blank draft. Review the remaining requirements in Case.'
+                : 'Applied the reviewed custom case inputs. Save the draft to keep them.',
+            undoToken
+        };
+    }
+
     /** Apply a stored preview when the project has not changed since the preview. */
     async applyTemplateParameters(input: unknown): Promise<NukeCapabilityResult> {
         const record = readRecord(input);
@@ -1094,6 +2255,10 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         const proposalId = readString(record, 'proposalId')?.trim();
         if (proposalId === undefined || proposalId.length === 0) {
             return { ok: false, message: 'A proposalId from nuke.openfoam.previewTemplateParameters is required.' };
+        }
+        const custom = this.customProposals.get(proposalId);
+        if (custom) {
+            return this.applyCustomParameters(proposalId, custom);
         }
         const proposal = this.getProposal(proposalId);
         if (proposal === undefined) {
@@ -1242,7 +2407,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
         }
         created.solver = card.id === 'generic-pwr' ? 'OFFBEAT' : 'GeN-Foam';
         this.stateManager.startProject(created);
-        this.uiContext.requestSessionReset();
+        this.uiContext.requestSessionReset(true);
 
         const createdStateKey = JSON.stringify(this.stateManager.getState());
         const createdPath = this.stateManager.projectPath;

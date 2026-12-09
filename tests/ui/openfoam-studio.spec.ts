@@ -5,7 +5,7 @@ import {
     OPENFOAM_STATE_SCHEMA_VERSION,
     createDefaultOpenFOAMState
 } from '../../extensions/openfoam-studio/src/common/openfoam-state-schema';
-import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench } from './helpers';
+import { collectErrors, openFileByQuickOpen, runCommand, waitForWorkbench, warmQuickOpen } from './helpers';
 
 /**
  * OpenFOAM Studio smoke: the dashboard opens from the Command Palette with the
@@ -107,8 +107,8 @@ test.describe('openfoam studio', () => {
         await expect(landing).toBeVisible();
         await expect(landing.getByText('No OpenFOAM project')).toBeVisible();
         await expect(dashboard.locator('.openfoam-tab-bar')).toHaveCount(0);
-        await expect(landing.getByRole('button', { name: 'Browse templates' })).toBeVisible();
-        await expect(landing.getByRole('button', { name: 'Open project' })).toBeVisible();
+        await expect(landing.getByRole('button', { name: 'New project' })).toBeVisible();
+        await expect(landing.getByRole('button', { name: 'Open project or case' })).toBeVisible();
         const landingGuided = landing.locator('.openfoam-starter-card').filter({ hasText: 'Guided 1D reactor slab' });
         await expect(landingGuided).toContainText('Use template');
 
@@ -192,6 +192,12 @@ test.describe('openfoam studio', () => {
         await expect(quickStart).toHaveCount(0);
         await page.getByRole('tab', { name: 'Run', exact: true }).click();
         await expect(page.getByRole('tab', { name: 'Run', exact: true })).toHaveAttribute('aria-selected', 'true');
+        const runReview = section(page, 'Run review');
+        await expect(runReview).toBeVisible();
+        await expect(runReview).toContainText(/Setup|Runtime|Mesh|Solver|Ready|Build/i);
+        if ((await dashboard.locator('.openfoam-header-ai').count()) > 0) {
+            await expect(runReview.getByRole('button', { name: 'Review with NukeAI' })).toBeVisible();
+        }
         await page.getByRole('tab', { name: 'Case', exact: true }).click();
         await expect(quickStart).toHaveCount(0);
 
@@ -248,7 +254,12 @@ test.describe('openfoam studio', () => {
         await createDiscard.getByRole('button', { name: 'Discard', exact: true }).click();
         await expect(createDiscard).toBeHidden();
         await expect(picker).toBeHidden();
-        await expect(dashboard.getByText(/Created ffn-guided-slab from Guided 1D reactor slab/)).toBeVisible();
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/Created ffn-guided-slab from Guided 1D reactor slab/)
+                .first()
+        ).toBeVisible();
         await expect(casePanel.locator('.openfoam-quick-start')).toHaveCount(0);
 
         // The guided form stays in the Case tab with grouped fields.
@@ -434,7 +445,7 @@ test.describe('openfoam studio', () => {
         await expect(referenceLibrary.getByText('3D SmallESFR core', { exact: true })).toBeVisible();
         await landingCard.click();
 
-        await expect(dashboard.getByText('Created ffn-fftf from 2D FFTF core.')).toBeVisible();
+        await expect(page.locator('.theia-notifications-overlay').getByText('Created ffn-fftf from 2D FFTF core.').first()).toBeVisible();
         await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
         await expect(dashboard.locator('.openfoam-starter-card')).toHaveCount(0);
         await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('2D FFTF core');
@@ -515,6 +526,32 @@ test.describe('openfoam studio', () => {
         await page.keyboard.press('Escape');
         await expect(menu).toBeHidden();
         await expect(trigger).toBeFocused();
+
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    });
+
+    test('opens the dockable run monitor and Results outline', async ({ page }) => {
+        const errors = collectErrors(page);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await expect(dashboard).toBeVisible({ timeout: 30_000 });
+        const guided = dashboard.locator('.openfoam-landing .openfoam-starter-card').filter({ hasText: 'Guided 1D reactor slab' });
+        if (await guided.isVisible()) {
+            await guided.click();
+        }
+
+        await runCommand(page, 'Open OpenFOAM Run Monitor');
+        const monitor = page.locator('.openfoam-run-monitor-widget');
+        await expect(monitor).toBeVisible({ timeout: 30_000 });
+        await expect(monitor).toContainText(/No saved attempts|Open an OpenFOAM project|residual/i);
+
+        await runCommand(page, 'Open OpenFOAM Results Outline');
+        const outline = page.locator('.openfoam-results-outline-widget');
+        await expect(outline).toBeVisible({ timeout: 30_000 });
+        await expect(outline).toContainText(/Attempt|No saved|Open an OpenFOAM project/i);
 
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });
@@ -697,21 +734,12 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
     fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
     const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'blank-'));
     const file = path.join(root, path.basename(root) + '.nuke-openfoam');
-    const reopen = async () => {
-        await page.keyboard.press('Control+P');
-        const input = page.locator('.quick-input-widget input');
-        await input.fill(path.basename(file));
-        await expect(page.locator('.quick-input-widget .monaco-list-row.focused', { hasText: path.basename(file) })).toBeAttached({
-            timeout: 60_000
-        });
-        await input.press('Enter');
-    };
     try {
         await page.goto('/');
         await waitForWorkbench(page);
         await runCommand(page, 'Open OpenFOAM Studio');
         const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
         const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
         await expect(picker.getByRole('button', { name: /Blank project/ })).toHaveAttribute('aria-pressed', 'true');
         await picker.getByLabel('Project name', { exact: true }).fill(path.basename(root));
@@ -720,10 +748,12 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
         await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toContainText('Choose a solver');
         await expect(section(page, 'Build and check mesh').getByRole('button', { name: 'Build case' })).toBeDisabled();
         await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+        await expect(dashboard.locator('.openfoam-status')).toContainText(`Saved ${path.basename(file)}.`);
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).state).not.toHaveProperty('templateId');
+        await warmQuickOpen(page);
         await page.reload();
         await waitForWorkbench(page);
-        await reopen();
+        await openFileByQuickOpen(page, path.basename(file));
         await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toContainText('Choose a solver');
         if (process.env.NUKE_E2E_OPENFOAM_CUSTOM === '1') {
             await setup.getByRole('button', { name: 'Use channel defaults' }).click();
@@ -740,6 +770,45 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await run.getByRole('button', { name: 'Run case', exact: true }).click();
             await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
             await openTab(page, 'Results');
+            const outcomes = section(page, 'Run outcomes');
+            await expect(outcomes).toContainText('Completion');
+            await expect(outcomes.getByText('Passed').first()).toBeVisible({ timeout: 30_000 });
+            await expect
+                .poll(() => {
+                    const runs = file.replace(/\.nuke-openfoam$/, '.runs');
+                    return fs.existsSync(runs) && fs.readdirSync(runs).some((id) => fs.existsSync(path.join(runs, id, 'evidence.json')));
+                })
+                .toBe(true);
+
+            await runCommand(page, 'Open OpenFOAM Run Monitor');
+            const monitor = page.locator('.openfoam-run-monitor-widget');
+            await expect(monitor).toBeVisible({ timeout: 30_000 });
+            await expect(monitor.getByRole('heading', { name: 'Residuals', exact: true })).toBeVisible({ timeout: 30_000 });
+            await expect(monitor).toContainText(/Ux|Uy|Courant/);
+
+            await runCommand(page, 'Open OpenFOAM Results Outline');
+            const outline = page.locator('.openfoam-results-outline-widget');
+            await expect(outline).toBeVisible({ timeout: 30_000 });
+            await expect(outline).toContainText(/Channel baseline|Saved attempt/i);
+
+            const benchmark = section(page, 'Benchmark');
+            await expect(benchmark).toContainText('Closed-form steady plane Poiseuille solution');
+            await benchmark.getByRole('button', { name: 'Evaluate saved attempt' }).click();
+            await expect(benchmark).toContainText(/Measured|Verdict|Unavailable|outside tolerance|geometry/i, { timeout: 60_000 });
+
+            const report = section(page, 'Engineering report');
+            await report.getByRole('button', { name: 'Export engineering report' }).click();
+            await expect(report.getByRole('button', { name: 'Open HTML report' })).toBeVisible({ timeout: 60_000 });
+            await expect
+                .poll(() => {
+                    const runs = file.replace(/\.nuke-openfoam$/, '.runs');
+                    return (
+                        fs.existsSync(runs) &&
+                        fs.readdirSync(runs).some((id) => fs.existsSync(path.join(runs, id, 'engineering-report.html')))
+                    );
+                })
+                .toBe(true);
+
             await openResultsView(page, 'Fields');
             const fields = section(page, 'Saved run fields');
             await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
@@ -788,6 +857,9 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await sampling.getByRole('button', { name: 'Preview point in Visualizer' }).click();
             await expect(page.locator('[id^="nuke-visualizer.widget:"][id*="/samples/sample-"] canvas').first()).toBeVisible();
             await runCommand(page, 'Open OpenFOAM Studio');
+            await choose('Saved sample', 'New sample');
+            await choose('Sample region', 'Default region');
+            await choose('Sample field', 'U (m/s)');
             await sampling.getByRole('button', { name: 'Pick point on mesh', exact: true }).click();
             const placementViewer = page.locator('.nuke-native-field-series').filter({ hasText: 'Click the mesh to place a point' });
             await expect(placementViewer).toBeVisible({ timeout: 60_000 });
@@ -816,7 +888,7 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
 
             await page.reload();
             await waitForWorkbench(page);
-            await reopen();
+            await openFileByQuickOpen(page, path.basename(file));
             await openTab(page, 'Results');
             await openResultsView(page, 'Fields');
             await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
@@ -844,6 +916,10 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await expect(sampling.getByRole('button', { name: 'Open plane CSV' })).toBeVisible();
             await expect(sampling.getByRole('region', { name: 'Cut-plane measurements' })).toContainText('Area');
             await expect(sampling.getByRole('region', { name: 'Cut-plane measurements' })).toContainText('Volumetric flow');
+            const planeHistory = sampling.getByRole('region', { name: 'Plane measurement history' });
+            await planeHistory.getByRole('button', { name: 'Measure plane history' }).click();
+            await expect(planeHistory).toContainText('2 of 2 writes measured.');
+            await expect(planeHistory.getByRole('button', { name: 'Open history CSV' })).toBeVisible();
             await sampling.getByRole('button', { name: 'Open plane in Visualizer' }).click();
             const plane = page.locator('[id^="native-field-series-widget:plane:"]');
             await expect(plane).toContainText('0.2 s', { timeout: 60_000 });
@@ -862,9 +938,21 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await expect(sampling.getByRole('button', { name: 'Open line CSV' })).toBeVisible();
 
             const patchMeasurement = section(page, 'Named patch measurement');
-            await expect(patchMeasurement.getByRole('combobox', { name: 'Measurement patch' })).toBeVisible();
-            await patchMeasurement.getByRole('button', { name: 'Measure patch' }).click();
-            await expect(patchMeasurement).toContainText('Area');
+            const patchSelector = patchMeasurement.getByRole('combobox', { name: 'Measurement patch' });
+            await expect(patchSelector).toBeVisible();
+            await patchMeasurement.getByRole('button', { name: 'Measure patch', exact: true }).click();
+            const patchResult = patchMeasurement.getByRole('region', { name: 'Named patch measurement result' });
+            await expect(patchResult).toContainText('Area');
+            const originalPatch = await patchSelector.textContent();
+            await patchSelector.press('Enter');
+            await patchSelector.press('ArrowDown');
+            await patchSelector.press('Enter');
+            await expect(patchSelector).not.toHaveText(originalPatch ?? '');
+            await expect(patchResult).toHaveCount(0);
+            const patchHistory = patchMeasurement.getByRole('region', { name: 'Patch measurement history' });
+            await patchHistory.getByRole('button', { name: 'Measure patch history' }).click();
+            await expect(patchHistory).toContainText('2 of 2 writes measured.');
+            await expect(patchHistory.getByRole('button', { name: 'Open history CSV' })).toBeVisible();
 
             await choose('Sample type', 'Cut plane');
             await sampling.getByLabel('Sample name').fill('Picked slice');
@@ -922,15 +1010,256 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             const right = comparison.filter({
                 has: page.locator('.nuke-viewer-comparison-badge').getByText('B', { exact: true })
             });
+            const difference = left.getByRole('button', { name: 'Show field difference (current minus reference)' });
+            await expect(left).toContainText('Select the same explicit vector component');
+            await expect(difference).toBeDisabled();
+            for (const pane of [left, right]) {
+                const component = pane.getByRole('combobox', { name: 'Comparison vector component' });
+                await component.click({ timeout: 15_000 });
+                await page
+                    .getByRole('option')
+                    .filter({ has: page.getByText('X', { exact: true }) })
+                    .click({ timeout: 15_000 });
+                await expect(component).toContainText('X');
+            }
             await expect(left).toContainText('Exported mesh and cell order match.');
-            await left.getByRole('button', { name: 'Show field difference (current minus reference)' }).click();
+            await difference.click();
             await expect(left.locator('.nuke-view-badge-text')).toContainText('Difference · Current − Reference');
-            await expect(left.locator('.nuke-view-badge-text')).toContainText('U (m/s)');
+            await expect(left.locator('.nuke-view-badge-text')).toContainText('U X (m/s)');
             await expect(right.locator('.nuke-view-badge-text')).not.toContainText('Difference');
             await left.getByRole('button', { name: 'Hide field difference' }).click();
             await expect(left.locator('.nuke-view-badge-text')).toContainText('0.2 s · U (m/s)');
         }
         expect(severeErrors(errors)).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('runs the benchmark channel preset and evaluates the analytic reference', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_CUSTOM !== '1', 'requires the configured OpenFOAM toolchain');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'benchmark-'));
+    const name = path.basename(root);
+    const file = path.join(root, name + '.nuke-openfoam');
+    try {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
+        const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+        await picker.getByLabel('Project name', { exact: true }).fill(name);
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        const setup = section(page, 'Custom case setup');
+        await setup.getByRole('button', { name: 'Use benchmark channel' }).click();
+        await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toContainText('Laminar incompressible flow (icoFoam)');
+        const meshSetup = section(page, 'Mesh and patches');
+        await expect(meshSetup.getByLabel('Block dimensions (m) X')).toHaveValue('0.1');
+        await expect(meshSetup.getByLabel('Block dimensions (m) Y')).toHaveValue('0.002');
+        await expect(meshSetup.getByLabel('Block dimensions (m) Z')).toHaveValue('0.02');
+        await expect(meshSetup.getByLabel('Block cell counts X')).toHaveValue('20');
+        await expect(meshSetup.getByLabel('Block cell counts Y')).toHaveValue('20');
+        await expect(meshSetup.getByLabel('Block cell counts Z')).toHaveValue('4');
+        await expect(meshSetup.getByLabel('Patch name 1', { exact: true })).toHaveValue('inlet');
+        await expect(meshSetup.getByLabel('Patch name 2', { exact: true })).toHaveValue('outlet');
+        await expect(meshSetup.getByLabel('Patch name 3', { exact: true })).toHaveValue('wall');
+        const fluid = section(page, 'Fluid, initial values, and time');
+        await expect(fluid.getByLabel('Kinematic viscosity (m²/s)')).toHaveValue('0.000001');
+        await expect(fluid.getByLabel('Inlet velocity (m/s) X')).toHaveValue('0.001');
+        await expect(fluid.getByLabel('End time (s)')).toHaveValue('24');
+        await expect(fluid.getByLabel('Time step (s)')).toHaveValue('0.005');
+        await expect(fluid.getByLabel('Write interval (s)')).toHaveValue('12');
+        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8')).state;
+        expect(saved).toMatchObject({
+            solver: 'icoFoam',
+            mesh: { kind: 'block', size: [0.1, 0.002, 0.02], cells: [20, 20, 4] },
+            viscosity: 1e-6,
+            inletVelocity: [0.001, 0, 0],
+            endTime: 24,
+            deltaT: 0.005,
+            writeInterval: 12
+        });
+        expect(saved).not.toHaveProperty('thermal');
+        expect(saved).not.toHaveProperty('heating');
+        expect(saved).not.toHaveProperty('solidLayer');
+
+        const mesh = section(page, 'Build and check mesh');
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(mesh).toContainText('Mesh checked', { timeout: 60_000 });
+        const run = await openTab(page, 'Run');
+        await expect(section(page, 'Run custom case')).toContainText('icoFoam available');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+
+        await openTab(page, 'Results');
+        const outcomes = section(page, 'Run outcomes');
+        await expect(outcomes).toContainText('Completion');
+        const benchmark = section(page, 'Benchmark');
+        await expect(benchmark).toContainText('Closed-form steady plane Poiseuille solution');
+        await benchmark.getByRole('button', { name: 'Evaluate saved attempt' }).click();
+        await expect(benchmark.getByText('Passed', { exact: true })).toBeVisible({ timeout: 60_000 });
+        await expect(benchmark).toContainText('11 comparison rows');
+        await expect(benchmark).toContainText('write 24 (24 s)');
+        await expect(benchmark.getByText('Outside', { exact: true })).toHaveCount(0);
+        await expect(benchmark).toContainText('4.0005e-8');
+        await expect(benchmark).toContainText('0.00302823');
+        await expect(benchmark).toContainText('Axial velocity at 0 m from the wall');
+        await expect(benchmark).toContainText('1.4500e-4');
+        await expect(benchmark).toContainText('1.5289e-4');
+        await expect(benchmark).toContainText('0.001495');
+        await expect(benchmark).toContainText('0.00152771');
+        await expect(benchmark.locator('tbody tr')).toHaveCount(11);
+        await benchmark.locator('summary', { hasText: 'Checks and evidence' }).click();
+        await expect(benchmark).toContainText('Write 24 (24 s).');
+        await expect(benchmark).toContainText('inside 12–24 s');
+        await expect(benchmark).toContainText('9 positions are within tolerance.');
+        await expect(benchmark).toContainText(/Measured 4\.0005e-8 m³\/s; reference 4\.0000e-8 m³\/s\./);
+        await expect(benchmark).toContainText(/Measured 0\.00302823 m\/s²; reference 0\.003 m\/s²\./);
+        // Past measurements stay tied to the frozen build and run, even while editing the next run.
+        await openTab(page, 'Case');
+        await fluid.getByLabel('MPI processes').fill('2');
+        await fluid.getByLabel('Kinematic viscosity (m²/s)').fill('0.000002');
+        await openTab(page, 'Results');
+        await benchmark.getByRole('button', { name: 'Evaluate saved attempt' }).click();
+        await expect(benchmark.getByText('Passed', { exact: true })).toBeVisible({ timeout: 60_000 });
+        const report = section(page, 'Engineering report');
+        await report.getByRole('button', { name: 'Export engineering report' }).click();
+        await expect(report.getByRole('button', { name: 'Open HTML report' })).toBeVisible({ timeout: 60_000 });
+        const runs = file.replace(/\.nuke-openfoam$/, '.runs');
+        const reportDirectory = fs
+            .readdirSync(runs)
+            .map((id) => path.join(runs, id))
+            .find((directory) => fs.existsSync(path.join(directory, 'engineering-report.json')));
+        expect(reportDirectory).toBeDefined();
+        const evidence = JSON.parse(fs.readFileSync(path.join(reportDirectory!, 'engineering-report.json'), 'utf8'));
+        expect(evidence.runtime).toMatchObject({ processes: 1 });
+        expect(evidence.mesh).toMatchObject({ cells: 1600 });
+        expect(evidence.benchmark).toMatchObject({ verdict: 'passed', write: { id: '24' } });
+        expect(evidence.chart).toMatchObject({ title: 'Saved initial residuals' });
+
+        await runCommand(page, 'Open OpenFOAM Results Outline');
+        const outline = page.locator('.openfoam-results-outline-widget');
+        await outline.getByRole('searchbox', { name: 'Filter Results outline' }).fill('inlet');
+        await outline.getByRole('button', { name: 'Isolate patch inlet' }).click();
+        await expect(page.getByRole('combobox', { name: 'Pick boundary' })).toContainText('inlet', { timeout: 45_000 });
+        await expect(outline).toContainText('Opened isolated patch default/inlet · 24');
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('adds, saves, and reopens derived Visualizer views at an exact write', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_HEATED !== '1', 'requires buoyantPimpleFoam and PyVista');
+    test.setTimeout(420_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'derived-'));
+    const name = path.basename(root);
+    const file = path.join(root, name + '.nuke-openfoam');
+    try {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
+        const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+        await picker.getByLabel('Project name', { exact: true }).fill(name);
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        const setup = section(page, 'Custom case setup');
+        await setup.getByRole('button', { name: 'Use heated channel defaults' }).click();
+        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+        const mesh = section(page, 'Build and check mesh');
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(mesh).toContainText('Mesh checked', { timeout: 120_000 });
+        const run = await openTab(page, 'Run');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+
+        await openTab(page, 'Results');
+        await openResultsView(page, 'Fields');
+        const fields = section(page, 'Saved run fields');
+        await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
+        await fields.getByRole('button', { name: 'Open run in Visualizer' }).click();
+        const panel = page.locator('.openfoam-derived-panel');
+        await expect(panel).toBeVisible({ timeout: 60_000 });
+
+        await panel.getByRole('button', { name: 'Add temperature isosurface' }).click();
+        const isosurface = panel.locator('.openfoam-derived-form');
+        await isosurface.getByLabel('View name').fill('Hot isosurface');
+        await expect(isosurface.getByRole('button', { name: 'Add isosurface' })).toBeEnabled();
+        await isosurface.getByRole('button', { name: 'Add isosurface' }).click();
+        await expect(panel).toContainText(/Isosurface at .* K · \d+ triangles/, { timeout: 60_000 });
+        await expect(panel).toContainText('Hot isosurface is shown.');
+
+        await panel.getByRole('button', { name: 'Add velocity streamlines' }).click();
+        const streamlines = panel.locator('.openfoam-derived-form');
+        await streamlines.getByLabel('Seed count').fill('8');
+        await streamlines.getByRole('button', { name: 'Add streamlines' }).click();
+        await expect(panel.locator('.openfoam-derived-legend')).toContainText('Speed', { timeout: 60_000 });
+        await expect(panel).toContainText(/Streamlines · \d+\/\d+ completed from inlet/, { timeout: 60_000 });
+
+        await runCommand(page, 'Open OpenFOAM Results Outline');
+        const outline = page.locator('.openfoam-results-outline-widget');
+        await expect(outline).toContainText('Saved derived views', { timeout: 30_000 });
+        await outline.getByRole('searchbox', { name: 'Filter Results outline' }).fill('Hot isosurface');
+        await outline.getByRole('button', { name: 'Open derived view' }).first().click();
+        await expect(panel).toContainText('Restored Hot isosurface', { timeout: 60_000 });
+        await expect(panel).toContainText('Hot isosurface is shown.');
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('runs the thermal conduction fixture and evaluates its analytic profile and heat budget', async ({ page }) => {
+    test.skip(process.env.NUKE_E2E_OPENFOAM_THERMAL !== '1', 'requires chtMultiRegionFoam and PyVista');
+    test.setTimeout(300_000);
+    const errors = collectErrors(page);
+    fs.mkdirSync(CASES_DIRECTORY, { recursive: true });
+    const root = fs.mkdtempSync(path.join(CASES_DIRECTORY, 'thermal-'));
+    const name = path.basename(root);
+    const file = path.join(root, name + '.nuke-openfoam');
+    try {
+        await page.goto('/');
+        await waitForWorkbench(page);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
+        const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
+        await picker.getByLabel('Project name', { exact: true }).fill(name);
+        await picker.getByRole('button', { name: 'Create Project' }).click();
+        const verification = section(page, 'Independent verification');
+        await verification.getByRole('button', { name: 'Use thermal conduction benchmark' }).click();
+        const setup = section(page, 'Custom case setup');
+        await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toContainText('chtMultiRegionFoam');
+        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
+        const mesh = section(page, 'Build and check mesh');
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await mesh.getByRole('button', { name: 'Build case', exact: true }).click();
+        await expect(mesh).toContainText('Fluid and solid meshes checked', { timeout: 120_000 });
+        const run = await openTab(page, 'Run');
+        await expect(section(page, 'Run custom case')).toContainText('chtMultiRegionFoam available');
+        await run.getByRole('button', { name: 'Run case', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+
+        await openTab(page, 'Results');
+        await openResultsView(page, 'Overview');
+        const thermal = section(page, 'Thermal benchmark');
+        await expect(thermal).toContainText('two-layer conduction');
+        await thermal.getByRole('button', { name: 'Evaluate thermal benchmark' }).click();
+        await expect(thermal).toContainText('Passed', { timeout: 90_000 });
+        await expect(thermal).toContainText('388.889', { timeout: 30_000 });
+        const budget = section(page, 'Heat budget');
+        await expect(budget).toContainText('Balanced', { timeout: 30_000 });
+        await expect(budget).toContainText('22.222');
+        expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
@@ -980,15 +1309,49 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
         await waitForWorkbench(page);
         await runCommand(page, 'Open OpenFOAM Studio');
         const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
         const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
         await picker.getByLabel('Project name', { exact: true }).fill(name);
         await picker.getByRole('button', { name: 'Create Project' }).click();
         const setup = section(page, 'Custom case setup');
+        await setup.getByText('1 to review', { exact: true }).click();
+        await setup.getByRole('button', { name: 'Choose a supported flow solver.' }).click();
+        await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toBeFocused();
         await setup.getByRole('button', { name: 'Use heated channel defaults' }).click();
         await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
         const mesh = section(page, 'Build and check mesh');
-        const bashrc = process.env.NUKE_E2E_OPENFOAM_BASHRC;
+        let bashrc = process.env.NUKE_E2E_OPENFOAM_BASHRC;
+        const reattach = process.env.NUKE_E2E_OPENFOAM_REATTACH === '1';
+        const entered = path.resolve(root, 'solver-entered');
+        const release = path.resolve(root, 'release-solver');
+        if (reattach) {
+            if (!bashrc) {
+                throw new Error('Set NUKE_E2E_OPENFOAM_BASHRC for the reload test.');
+            }
+            const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+            const wrapper = path.resolve(root, 'buoyantPimpleFoam');
+            fs.writeFileSync(
+                wrapper,
+                [
+                    '#!/bin/bash',
+                    'set -eu',
+                    `touch ${quote(entered)}`,
+                    `for ((n = 0; n < 300; n++)); do [[ -f ${quote(release)} ]] && exec "$NUKE_UI_REAL_SOLVER" "$@"; sleep 0.2; done`,
+                    'exit 1'
+                ].join('\n'),
+                { mode: 0o700 }
+            );
+            const shim = path.resolve(root, 'openfoam-test.bashrc');
+            fs.writeFileSync(
+                shim,
+                [
+                    `source ${quote(bashrc)}`,
+                    'export NUKE_UI_REAL_SOLVER="$(command -v buoyantPimpleFoam)"',
+                    `export PATH=${quote(path.resolve(root))}:"$PATH"`
+                ].join('\n')
+            );
+            bashrc = shim;
+        }
         if (bashrc) {
             await mesh.getByRole('button', { name: 'Project runtime' }).click();
             await page.locator('.quick-input-widget .monaco-list-row', { hasText: 'OpenFOAM bashrc' }).click();
@@ -1012,20 +1375,38 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
         const runTab = await openTab(page, 'Run');
         await expect(section(page, 'Run custom case')).toContainText('buoyantPimpleFoam available');
         await runTab.getByRole('button', { name: 'Run case', exact: true }).click();
+        if (reattach) {
+            await expect.poll(() => fs.existsSync(entered), { timeout: 45_000 }).toBe(true);
+            await page.reload();
+            await waitForWorkbench(page);
+            await openFileByQuickOpen(page, name + '.nuke-openfoam');
+            await openTab(page, 'Run');
+            await expect(dashboard.locator('.openfoam-status')).toContainText('Reconnected to the running OpenFOAM solver.');
+            fs.writeFileSync(release, '');
+        }
         await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
         const fields = section(page, 'Saved run fields');
         await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
         await openResultsView(page, 'Overview');
+        const outcomes = section(page, 'Run outcomes');
+        const conservation = outcomes.locator('[data-assessment="conservation"]');
+        await expect(conservation).toContainText(/Passed|Failed/, { timeout: 60_000 });
+        await expect(conservation).toContainText('sampleCase');
+        await expect(conservation).not.toContainText('Unavailable');
+        await expect(conservation).not.toContainText('Not recorded');
         const history = section(page, 'Patch time series');
         await history.getByRole('button', { name: 'Sample written times' }).click();
         await expect(history.getByRole('figure', { name: /^Sensible heat balance residual \(W\)/ })).toBeVisible();
         await expect(history.getByRole('figure', { name: /^Net outward mass flow \(kg\/s\)/ })).toBeVisible();
         await openResultsView(page, 'Fields');
-        await fields.getByRole('button', { name: 'Continue from this time' }).click();
+        await fields.getByRole('button', { name: 'Find latest complete checkpoint' }).click();
+        await fields.getByRole('button', { name: 'Review continuation from 0.2 s' }).click();
         await page.getByPlaceholder('New end time (s)').fill('0.3');
-        await page.getByRole('button', { name: 'Run continuation' }).click();
+        await page.getByRole('button', { name: 'Review continuation', exact: true }).click();
+        await expect(page.locator('.dialogTitle')).toContainText('Review OpenFOAM continuation');
+        await page.getByRole('button', { name: 'Run continuation', exact: true }).click();
         await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
@@ -1048,9 +1429,25 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
         await sweeps.getByRole('button', { name: 'Run sweep', exact: true }).click();
         await expect(sweeps).toContainText('3 of 3 variants completed.', { timeout: 90_000 });
         await expect(sweeps.getByRole('columnheader', { name: 'Peak temperature (K)' })).toBeVisible();
-        await sweeps.getByRole('button', { name: 'Export JSON' }).click();
         const planRoot = path.join(attemptsRoot, '.sweeps');
         const [sweepId] = fs.readdirSync(planRoot);
+        await openTab(page, 'Case');
+        await section(page, 'Fluid, initial values, and time').getByLabel('Time step (s)').fill('0.025');
+        await openTab(page, 'Sweeps');
+        const verification = section(page, 'Verification study');
+        await verification.getByRole('textbox', { name: 'Verification written time' }).fill('0.2');
+        await verification.getByRole('button', { name: 'Save verification' }).click();
+        const convergence = section(page, 'Mesh convergence (GCI)');
+        await convergence.getByRole('button', { name: 'Analyze mesh convergence' }).click();
+        await expect(convergence.getByRole('columnheader', { name: 'Realized cells' })).toBeVisible({ timeout: 60_000 });
+        await verification.getByRole('button', { name: 'Export sweep engineering report' }).click();
+        await expect(verification.getByRole('button', { name: 'Open sweep HTML' })).toBeVisible({ timeout: 60_000 });
+        const engineering = JSON.parse(fs.readFileSync(path.join(planRoot, sweepId, 'engineering-report.json'), 'utf8'));
+        expect(
+            engineering.meshConvergence.levels.map(({ cells }: { cells: number }) => cells).sort((x: number, y: number) => x - y)
+        ).toEqual([160, 1280, 4320]);
+        expect(engineering.chart.title).toContain('grid size');
+        await sweeps.getByRole('button', { name: 'Export JSON' }).click();
         const report = path.join(planRoot, sweepId, 'comparison.json');
         await expect.poll(() => fs.existsSync(report)).toBe(true);
         const comparison = JSON.parse(fs.readFileSync(report, 'utf8'));
@@ -1086,7 +1483,7 @@ test('picks named Gmsh boundaries and reviews a changed mesh', async ({ page }) 
         await waitForWorkbench(page);
         await runCommand(page, 'Open OpenFOAM Studio');
         const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
         const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
         await picker.getByLabel('Project name', { exact: true }).fill(name);
         await picker.getByRole('button', { name: 'Create Project' }).click();
@@ -1168,7 +1565,7 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await waitForWorkbench(page);
         await runCommand(page, 'Open OpenFOAM Studio');
         const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
-        await dashboard.getByRole('button', { name: 'Blank project', exact: true }).click();
+        await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
         const picker = dashboard.getByRole('dialog', { name: 'New OpenFOAM Project' });
         await picker.getByLabel('Project name', { exact: true }).fill(name);
         await picker.getByRole('button', { name: 'Create Project' }).click();
@@ -1177,8 +1574,9 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await page.getByRole('option', { name: /Conjugate fluid–solid heat transfer/ }).click();
         await setup.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
         await expect(section(page, 'Solid cover').getByLabel('Exterior solid temperature (K)')).toHaveValue('330');
-        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
         const mesh = section(page, 'Build and check mesh');
+        await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
+        await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
         await expect(mesh).toContainText('Build mesh · Ready', { timeout: 60_000 });
         await expect(mesh).toContainText('splitMeshRegions available');
         await expect(mesh).not.toContainText('chtMultiRegionFoam available');
@@ -1238,6 +1636,12 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
             .click({ timeout: 15_000 });
         await expect(fields.getByRole('combobox', { name: 'Field time' })).toContainText('0.2 s');
         await openResultsView(page, 'Overview');
+        const outcomes = section(page, 'Run outcomes');
+        const conservation = outcomes.locator('[data-assessment="conservation"]');
+        await expect(conservation).toContainText(/Passed|Failed/, { timeout: 60_000 });
+        await expect(conservation).toContainText('sampleInterface');
+        await expect(conservation).not.toContainText('Unavailable');
+        await expect(conservation).not.toContainText('Not recorded');
         const heat = section(page, 'Fluid–solid interface heat');
         await heat.getByRole('button', { name: 'Read interface heat history' }).click();
         await expect(heat.getByRole('row').filter({ has: page.getByRole('cell', { name: '0.1', exact: true }) })).toContainText('28.716');
@@ -1252,6 +1656,18 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await expect(viewer.locator('canvas')).toBeVisible();
         await viewer.getByRole('checkbox', { name: 'fluid', exact: true }).press('Space');
         await expect(badge).toHaveText(/0\.2 s · T \(K\) · solid, fluid/i);
+        await runCommand(page, 'Open OpenFOAM Results Outline');
+        const outline = page.locator('.openfoam-results-outline-widget');
+        await outline.getByRole('searchbox', { name: 'Filter Results outline' }).fill('solid');
+        const solidRow = outline.getByRole('treeitem', { name: /Region · solid/ });
+        await solidRow.getByRole('button', { name: 'Hide solid', exact: true }).click();
+        await expect(badge).toHaveText('0.2 s · T (K) · fluid');
+        await solidRow.getByRole('button', { name: 'Show solid', exact: true }).click();
+        await expect(badge).toHaveText(/0\.2 s · T \(K\) · (solid, fluid|fluid, solid)/i);
+        await viewer.getByRole('checkbox', { name: 'fluid', exact: true }).press('Space');
+        await expect(badge).toHaveText('0.2 s · T (K) · solid');
+        await viewer.getByRole('checkbox', { name: 'fluid', exact: true }).press('Space');
+        await expect(badge).toHaveText('0.2 s · T (K) · solid, fluid');
         await viewer.getByRole('checkbox', { name: 'Fixed color range' }).press('Space');
         const clip = viewer.locator('.viewer-nav-clip-trigger');
         await clip.click();
@@ -1331,6 +1747,64 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
             .filter({ has: page.getByText('X', { exact: true }) })
             .click();
         await expect(settings.locator('.viewer-settings-comparison-range-value')).toHaveCount(0);
+        await runCommand(page, 'Open OpenFOAM Studio');
+        await openTab(page, 'Results');
+        await section(page, 'Saved attempt').getByRole('button', { name: 'Save comparison view', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText('Comparison view saved with the project.');
+        const savedView = JSON.parse(fs.readFileSync(file, 'utf8')).state.results.comparison;
+        expect(savedView.panes.map((pane: { selection: { timeId: string } }) => pane.selection.timeId)).toEqual(['0.2', '0.2']);
+        expect(savedView.panes[0].view.camera.position).toHaveLength(3);
+        await page.reload();
+        await waitForWorkbench(page);
+        await openFileByQuickOpen(page, name + '.nuke-openfoam');
+        await openTab(page, 'Results');
+        await section(page, 'Saved attempt').getByRole('button', { name: 'Reopen saved comparison' }).click();
+        await expect(left.locator('.nuke-view-badge-text')).toHaveText('0.2 s · U (m/s) · fluid');
+        await expect(right.locator('.nuke-view-badge-text')).toHaveText('0.2 s · U (m/s) · fluid');
+        await runCommand(page, 'Open OpenFOAM Studio');
+        await openTab(page, 'Case');
+        await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.2');
+        await dashboard.getByRole('button', { name: 'Save project', exact: true }).click();
+        await expect(dashboard.locator('.openfoam-status')).toContainText(`Saved ${path.basename(file)}.`);
+        await openTab(page, 'Sweeps');
+        const planner = section(page, 'Sweep planner');
+        await planner.getByLabel('Sweep values', { exact: true }).fill('1, 2');
+        await planner.getByRole('button', { name: 'Plan sweep', exact: true }).click();
+        await planner.getByRole('button', { name: 'Save sweep', exact: true }).click();
+        await planner.getByRole('button', { name: 'Run sweep', exact: true }).click();
+        await expect(planner).toContainText('2 of 2 variants completed.', { timeout: 90_000 });
+        const study = section(page, 'Verification study');
+        const measurement = study.getByRole('combobox', { name: 'Verification measurement' });
+        await measurement.press('Enter');
+        await measurement.press('ArrowDown');
+        await measurement.press('Enter');
+        await expect(measurement).toContainText('Interface heat on the fluid side');
+        await study.getByLabel('Verification tolerance', { exact: true }).fill('0');
+        await study.getByRole('button', { name: 'Add measurement' }).click();
+        await study.getByLabel('Verification tolerance 2', { exact: true }).fill('1000000');
+        await study.getByRole('button', { name: 'Save verification' }).click();
+        await expect(study).toContainText('Verification saved with this sweep.');
+        await study.getByRole('button', { name: 'Measure variants' }).click();
+        await expect(study.getByText(/2 of 2 variants measured at 0.2 s/)).toHaveCount(2);
+        await expect(study.getByText(/Differences use variant 2/)).toHaveCount(2);
+        await expect(study.getByRole('table', { name: 'Pressure drop by variant' })).toContainText('Within tolerance');
+        await study.getByRole('button', { name: 'Export verification report' }).click();
+        await expect(study.getByRole('button', { name: 'Open report' })).toBeVisible();
+        const store = path.join(root, name + '.runs', '.sweeps');
+        const report = JSON.parse(fs.readFileSync(path.join(store, fs.readdirSync(store)[0], 'verification-report.json'), 'utf8'));
+        expect(report.definition).toMatchObject({ quantity: 'interfaceHeat', timeId: '0.2' });
+        expect(report.rows.map((row: { unit: string }) => row.unit)).toEqual(['W', 'W']);
+        expect(report.measurements[1].rows.map((row: { verdict: string }) => row.verdict)).toEqual(['within', 'reference']);
+        await study
+            .getByRole('table', { name: 'Pressure drop by variant' })
+            .getByRole('button', { name: 'Inspect variant 1 in Visualizer' })
+            .click();
+        await expect(
+            viewer
+                .locator('.nuke-view-badge-text')
+                .filter({ hasText: /^0.2 s · p / })
+                .first()
+        ).toBeVisible();
         expect(severeErrors(errors)).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -1430,7 +1904,9 @@ test('hands a named CAD mesh to Studio and continues the solved fluid–solid ca
         await openResultsView(page, 'Fields');
         await fields.getByRole('button', { name: 'Continue from this time' }).click();
         await page.getByPlaceholder('New end time (s)').fill('0.15');
-        await page.getByRole('button', { name: 'Run continuation' }).click();
+        await page.getByRole('button', { name: 'Review continuation', exact: true }).click();
+        await expect(page.locator('.dialogTitle')).toContainText('Review OpenFOAM continuation');
+        await page.getByRole('button', { name: 'Run continuation', exact: true }).click();
         await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 90_000 });
 
         const runs = path.join(root, name + '.runs');

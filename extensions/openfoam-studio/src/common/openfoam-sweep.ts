@@ -63,6 +63,59 @@ export interface FfnSweepExportRequest {
     format: 'csv' | 'json';
 }
 
+export const MAX_SWEEP_VERIFICATION_MEASUREMENTS = 5;
+
+export interface SweepVerificationMetric {
+    quantity: 'pressureDrop' | 'interfaceHeat' | 'point';
+    point?: Extract<import('./openfoam-sampling').OpenFOAMSample, { kind: 'point' }>;
+    /** Maximum absolute difference from the reference, in the measured units. */
+    tolerance?: number;
+}
+
+export interface SweepVerification extends SweepVerificationMetric {
+    timeId: string;
+    additional?: SweepVerificationMetric[];
+}
+
+export interface SweepVerificationRequest extends FfnProbeRequest {
+    projectFile: string;
+    sweepId: string;
+    action: 'save' | 'measure' | 'export';
+    definition?: SweepVerification;
+}
+
+export interface SweepVerificationRow {
+    index: number;
+    value: number;
+    runId?: string;
+    input?: string;
+    timeId: string;
+    unit?: string;
+    values?: number[];
+    /** Checked mesh and frozen settings for the exact measured attempt. */
+    meshConvergence?: { cells?: number; geometry: string; settings: string; timeStep?: number };
+    difference?: number[];
+    verdict?: 'reference' | 'within' | 'outside' | 'missing' | 'incompatible';
+    detail?: string;
+}
+
+export interface SweepMeasurementResult {
+    metric: SweepVerificationMetric;
+    method: string;
+    rows: SweepVerificationRow[];
+    referenceIndex?: number;
+}
+
+export interface SweepVerificationResult {
+    success: boolean;
+    findings: FfnFinding[];
+    definition?: SweepVerification;
+    measurements?: SweepMeasurementResult[];
+    rows?: SweepVerificationRow[];
+    referenceIndex?: number;
+    artifact?: string;
+}
+
 export interface FfnSweepRunLink {
     sweepId: string;
     index: number;
@@ -96,6 +149,11 @@ export interface SavedFfnSweep {
     variants: FfnSweepVariant[];
     baselineIndex?: number;
     baselineKeff?: number;
+    customSolver?: import('./openfoam-custom-state').CustomSolver;
+    targetTime?: number;
+    /** Realized block cell count of the unrefined base plan, when the plan uses a block mesh. */
+    baseCells?: number;
+    verification?: SweepVerification;
 }
 
 export interface FfnSweepResult {

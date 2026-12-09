@@ -46,7 +46,20 @@ import type {
     Vector3
 } from './openfoam-custom-state';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
-import type { OpenFOAMSample } from './openfoam-sampling';
+import type { OpenFOAMMeshInspection, OpenFOAMMeshSelection } from './openfoam-mesh-inspection';
+import type { OpenFOAMSample, SampleQuantity } from './openfoam-sampling';
+import type {
+    OpenFOAMCaseCopyPreviewRequest,
+    OpenFOAMCaseCopyPreviewResult,
+    OpenFOAMCaseCopyRequest,
+    OpenFOAMCaseCopyResult,
+    OpenFOAMCaseEditApplyRequest,
+    OpenFOAMCaseEditApplyResult,
+    OpenFOAMCaseEditPreviewRequest,
+    OpenFOAMCaseEditPreviewResult,
+    OpenFOAMCaseEditRestoreRequest,
+    OpenFOAMCaseEditRestoreResult
+} from './openfoam-case-copy';
 import { OPENFOAM_STATE_SCHEMA_VERSION } from './openfoam-state-schema';
 import type {
     CreateFfnSweepRequest,
@@ -81,6 +94,8 @@ export interface FfnEnvironmentStatus {
     ready: boolean;
     /** Python interpreter that ran the probe. */
     pythonCommand?: string;
+    /** Source script used for the probe when supplied. */
+    bashrc?: string;
     /** Whether `foamForNuclear` imports. */
     ffnAvailable: boolean;
     /** Installed foamForNuclear distribution version. */
@@ -293,6 +308,8 @@ export interface SavedFfnRun {
     displayName?: string;
     /** User notes stored beside the attempt. */
     notes?: string;
+    /** Optional validated evidence persisted beside the attempt. */
+    evidence?: import('./openfoam-evidence').OpenFOAMRunEvidence;
 }
 
 /** Written custom fields can be inspected after the solver process has stopped. */
@@ -300,7 +317,33 @@ export function hasStoppedCustomCase(run?: SavedFfnRun): run is SavedFfnRun & { 
     return run?.templateId === 'custom' && run.status !== 'running' && !!run.caseDirectory;
 }
 
+/** Bounded engineering inputs from one owned, frozen attempt. */
+export interface FfnRunEngineeringInputs {
+    success: boolean;
+    findings: FfnFinding[];
+    name?: string;
+    solver?: string;
+    description?: string;
+    processes?: number;
+    mesh?: import('./openfoam-benchmark').OpenFOAMReportMesh;
+    custom?: Pick<import('./openfoam-custom-state').OpenFOAMCustomCase, 'solver' | 'mesh' | 'viscosity' | 'inletVelocity' | 'patches'>;
+}
+
+export interface FfnRunInputComparison {
+    success: boolean;
+    findings: FfnFinding[];
+    changes: { path: string; reference: string; current: string }[];
+    truncated?: boolean;
+}
+
+export interface ActiveFfnStream {
+    jobId: string;
+    runId: string;
+    startedAt: string;
+}
+
 export interface ListSavedFfnRunsResult {
+    activeStream?: ActiveFfnStream;
     success: boolean;
     runs: SavedFfnRun[];
     findings: FfnFinding[];
@@ -357,6 +400,7 @@ export interface FfnRunFieldTime {
 export interface FfnRunFieldRegion {
     id: string;
     label: string;
+    patches?: string[];
     times: FfnRunFieldTime[];
 }
 
@@ -364,6 +408,7 @@ export interface FfnRunFieldsResult {
     success: boolean;
     regions: FfnRunFieldRegion[];
     findings: FfnFinding[];
+    timeUnit?: 's' | 'h';
 }
 
 export interface FfnRunFieldRequest extends FfnSavedRunRequest {
@@ -462,6 +507,7 @@ export interface FfnRunPatchMeasurementResult {
     areaWeightedMean?: number;
     componentMeans?: number[];
     flux?: number;
+    fluxUnit?: 'm³/s' | 'kg/s';
     fluxMethod?: 'solver-face-flux' | 'velocity-estimate';
     signConvention?: string;
     unit?: string;
@@ -472,6 +518,109 @@ export interface FfnRunFieldResult {
     artifact?: string;
     orderedMeshId?: string;
     findings: FfnFinding[];
+}
+
+/** Field identity that supplies one derived geometry layer. */
+export interface FfnDerivedViewFieldIdentity {
+    name: string;
+    association: 'cell';
+    components: 1 | 3;
+    dimensions: number[];
+    unit: string;
+}
+
+export type FfnDerivedViewKind = 'temperature-isosurface' | 'velocity-streamlines';
+
+/** One bounded derived-geometry request over an exact saved frame. */
+export interface FfnDerivedViewRequest extends FfnSavedRunRequest {
+    kind: FfnDerivedViewKind;
+    region: string;
+    timeId: string;
+    source: FfnDerivedViewFieldIdentity;
+    /** Temperature isosurface value; omit to probe the field range without an artifact. */
+    isoValue?: number;
+    seedPatch?: string;
+    seedCount?: number;
+    stepLength?: number;
+    maxSteps?: number;
+    maxLength?: number;
+}
+
+export interface FfnDerivedSeedSummary {
+    requested: number;
+    accepted: number;
+    completed: number;
+    skipped: number;
+    patch: string;
+    density: number;
+    patchArea?: number;
+    patchFaces?: number;
+    skipReasons?: Record<string, number>;
+    positions?: [number, number, number][];
+    offsets?: number[];
+}
+
+export interface FfnDerivedIntegration {
+    method: 'rk2-midpoint';
+    sampling: 'containing-cell';
+    stepLength: number;
+    maxSteps: number;
+    maxLength: number;
+    pointBudget: number;
+}
+
+/** Bounded derived geometry and the measured inputs of its request. */
+export interface FfnDerivedViewResult {
+    success: boolean;
+    findings: FfnFinding[];
+    kind?: FfnDerivedViewKind;
+    format?: 'vtp';
+    algorithmVersion?: string;
+    artifact?: string;
+    artifactBytes?: number;
+    arrays?: string[];
+    units?: { field: string; derived: string };
+    sourceFingerprint?: string;
+    cacheKey?: string;
+    isoValue?: number;
+    fieldRange?: [number, number];
+    pointCount?: number;
+    cellCount?: number;
+    bounds?: [number, number, number, number, number, number];
+    interpolation?: 'cell-to-point-average';
+    contour?: 'marching-cubes';
+    maxSpeed?: number;
+    speedRange?: [number, number];
+    seeds?: FfnDerivedSeedSummary;
+    integration?: FfnDerivedIntegration;
+    terminations?: Record<string, number>;
+    truncated?: boolean;
+}
+
+export interface FfnSurfaceHistoryRequest extends FfnSavedRunRequest {
+    surface: Extract<OpenFOAMSample, { kind: 'plane' }> | { kind: 'patch'; patch: string; region: string; field: SampleQuantity };
+}
+
+export interface FfnSurfaceHistoryRow {
+    timeId: string;
+    time: number;
+    status: 'measured' | 'unavailable';
+    detail?: string;
+    area?: number;
+    areaWeightedMean?: number;
+    componentMeans?: number[];
+    flux?: number;
+    fluxUnit?: 'm³/s' | 'kg/s';
+    fluxMethod?: 'solver-face-flux' | 'velocity-estimate' | 'cell-velocity';
+}
+
+export interface FfnSurfaceHistoryResult {
+    success: boolean;
+    findings: FfnFinding[];
+    timeUnit: 's' | 'h';
+    unit: string;
+    rows: FfnSurfaceHistoryRow[];
+    csv?: string;
 }
 
 export const FFN_MODEL_METRIC_IDS = [
@@ -868,12 +1017,16 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
         | 'fieldEnvironment'
         | 'buildCustomCase'
         | 'inspectGmsh'
+        | 'inspectMesh'
         | 'previewHeating'
         | 'inspectExternal'
         | 'sampleCase'
         | 'sampleInterface'
         | 'prepareFestim'
-        | 'casePatches';
+        | 'casePatches'
+        | 'exportRunPatchSurface'
+        | 'measureThermalBenchmark'
+        | 'measureHeatBudget';
     projectFile?: string;
     gmshSource?: string;
     gmshUnits?: GmshUnits;
@@ -881,11 +1034,18 @@ export interface OpenFOAMCaseOperation extends FfnProbeRequest {
     mappedTetrahedra?: boolean;
     runId?: string;
     region?: string;
+    patch?: string;
     timeId?: string;
+    /** Earlier exact write for a two-write inventory/storage comparison. */
+    fromTimeId?: string;
+    /** Later exact write for a two-write inventory/storage comparison. */
+    toTimeId?: string;
     inlet?: string;
     outlet?: string;
     statepoint?: string;
     meshArtifact?: string;
+    /** Exact metric predicate or named set applied to one inspected mesh. */
+    selection?: OpenFOAMMeshSelection;
     tallyId?: number;
     score?: OpenMCHeatingMap['score'];
     sourceRate?: number;
@@ -941,6 +1101,12 @@ export interface OpenFOAMRemoteResult {
     artifacts?: string[];
 }
 
+export interface OpenFOAMCheckpointInventory {
+    success: boolean;
+    findings: FfnFinding[];
+    times: string[];
+}
+
 export interface OpenFOAMCaseOperationResult {
     runtime?: { pythonCommand?: string; bashrc?: string; openfoamVersion?: string };
     buildFindings?: FfnFinding[];
@@ -964,10 +1130,16 @@ export interface OpenFOAMCaseOperationResult {
     };
 
     success: boolean;
+    artifact?: string;
     findings: FfnFinding[];
     tools?: Record<string, boolean>;
     caseDirectory?: string;
     meshArtifact?: string;
+    /** Bounded quality evidence for a successful or retained checked mesh. */
+    meshInspection?: OpenFOAMMeshInspection;
+    /** Exact finite-cell count for the inspection request's selection. */
+    selectedCount?: number;
+    inspectionWarning?: string;
     boundaryArtifact?: string;
     boundaries?: OpenFOAMBoundaryInfo[];
     boundarySourceUnits?: GmshUnits;
@@ -978,34 +1150,58 @@ export interface OpenFOAMCaseOperationResult {
     patches?: OpenFOAMPatchInfo[];
     log?: string;
     logs?: string[];
+    /** Structured check failure retained with the owned log and quality evidence. */
+    failure?: import('./openfoam-mesh-inspection').OpenFOAMMeshInspectionFailure;
     regions?: FfnRunFieldsResult['regions'];
     previewWarning?: string;
     csv?: string;
     series?: { time: number; values: Record<string, number> }[];
     solverFluxSamples?: number;
     foamFile?: string;
+    /** Two-layer conduction measurement for the independent thermal evaluator. */
+    thermalBenchmark?: import('./openfoam-thermal-benchmark').OpenFOAMThermalBenchmarkMeasurement;
+    /** Raw heat-budget measurements from attempt-owned fields and heat reports. */
+    thermalBudget?: import('./openfoam-thermal-budget').OpenFOAMThermalBudgetMeasurement;
 }
 
 export interface OpenFOAMStudioBackendService {
     remoteJob?(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult>;
+    listRunCheckpoints?(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory>;
+    listRemoteCheckpoints?(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory>;
     customCase?(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult>;
     /** Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, MPI, and OpenMC. */
     checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus>;
+    readRunEngineeringInputs?(request: FfnSavedRunRequest): Promise<FfnRunEngineeringInputs>;
+    compareRunInputs?(request: FfnSavedRunRequest & { referenceId: string }): Promise<FfnRunInputComparison>;
     listSavedRuns?(projectFile: string): Promise<ListSavedFfnRunsResult>;
     /** Rename or annotate one saved attempt without touching its input or case. */
     updateRunDisplay(request: UpdateFfnRunDisplayRequest): Promise<FfnRunDisplayResult>;
     exportRunTemperature?(request: FfnRunTemperatureRequest): Promise<FfnRunTemperatureResult>;
     listRunFields?(request: FfnSavedRunRequest): Promise<FfnRunFieldsResult>;
     exportRunFrame?(request: FfnRunFrameRequest): Promise<FfnRunFieldResult>;
+    /** Generate or reuse one bounded isosurface or inlet streamline artifact. */
+    exportRunDerivedView?(request: FfnDerivedViewRequest): Promise<FfnDerivedViewResult>;
     sampleRun?(request: FfnRunSampleRequest): Promise<FfnRunSampleResult>;
     profileRun(request: FfnRunLineRequest): Promise<FfnRunLineResult>;
     measureRunPatch(request: FfnRunPatchMeasurementRequest): Promise<FfnRunPatchMeasurementResult>;
+    measureSurfaceHistory(request: FfnSurfaceHistoryRequest): Promise<FfnSurfaceHistoryResult>;
     exportRunField?(request: FfnRunFieldRequest): Promise<FfnRunFieldResult>;
     summarizeRunModel?(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics>;
     createSweep?(request: CreateFfnSweepRequest): Promise<FfnSweepResult>;
     listSweeps?(projectFile: string): Promise<ListFfnSweepsResult>;
     startSweepVariant?(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult>;
+    verifySweep?(request: import('./openfoam-sweep').SweepVerificationRequest): Promise<import('./openfoam-sweep').SweepVerificationResult>;
     exportSweep?(request: FfnSweepExportRequest): Promise<FfnSweepExportResult>;
+
+    /** Write one engineering-report HTML/JSON pair beside an owned attempt or sweep. */
+    writeEngineeringReport?(
+        request: import('./openfoam-benchmark').OpenFOAMEngineeringReportWriteRequest
+    ): Promise<import('./openfoam-benchmark').OpenFOAMEngineeringReportWriteResult>;
+
+    /** Read one bounded page of residual and Courant history from an owned attempt log. */
+    readRunHistory?(
+        request: import('./openfoam-history').OpenFOAMHistoryReadRequest
+    ): Promise<import('./openfoam-history').OpenFOAMHistoryReadResult>;
 
     /** List the fixed foamForNuclear solver catalog. */
     listSolvers(request?: FfnProbeRequest): Promise<ListFfnSolversResult>;
@@ -1045,4 +1241,19 @@ export interface OpenFOAMStudioBackendService {
 
     /** List OpenMC cells, materials, and universes for the handoff dialog. */
     discoverOpenMcDomains?(request: DiscoverFfnOpenMcDomainsRequest): Promise<DiscoverFfnOpenMcDomainsResult>;
+
+    /** Preview a managed copy of an imported external case without writing. */
+    previewCaseCopy?(request: OpenFOAMCaseCopyPreviewRequest): Promise<OpenFOAMCaseCopyPreviewResult>;
+
+    /** Create the previewed managed copy in a new destination. */
+    createCaseCopy?(request: OpenFOAMCaseCopyRequest): Promise<OpenFOAMCaseCopyResult>;
+
+    /** Preview one reversible controlDict edit in an owned copy. */
+    previewCaseEdit?(request: OpenFOAMCaseEditPreviewRequest): Promise<OpenFOAMCaseEditPreviewResult>;
+
+    /** Apply the previewed edit after rechecking the copy revision and hash. */
+    applyCaseEdit?(request: OpenFOAMCaseEditApplyRequest): Promise<OpenFOAMCaseEditApplyResult>;
+
+    /** Restore the one recoverable previous controlDict revision. */
+    restoreCaseEdit?(request: OpenFOAMCaseEditRestoreRequest): Promise<OpenFOAMCaseEditRestoreResult>;
 }

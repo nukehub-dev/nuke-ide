@@ -69,6 +69,7 @@ from openfoam_custom import (
     gmsh_needs_conversion,
     inspect_external,
     inspect_gmsh,
+    inspect_project_mesh,
     prepare_festim,
     read_boundary,
     sample_case,
@@ -76,6 +77,7 @@ from openfoam_custom import (
 from openfoam_custom import (
     environment as custom_environment,
 )
+from openfoam_derived import export_derived_view
 from openfoam_heating import preview_heating
 
 TARGET_FFN_VERSION = "v2512"
@@ -2572,6 +2574,8 @@ def _run_custom_project(state, project_file, emit, restart=None):
     finally:
         if stop_follow is not None:
             stop_follow()
+    if version := os.environ.get("WM_PROJECT_VERSION"):
+        result["toolchain"] = {"openfoamVersion": version}
     if emit:
         phase = "done" if result["success"] else "run"
         emit(
@@ -4417,6 +4421,39 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 "success": False,
                 "findings": [_finding("error", "openfoam.interface-sampling", str(error))],
             }
+    if operation in ("measureThermalBenchmark", "measureHeatBudget"):
+        from openfoam_thermal_benchmark import measure_heat_budget, measure_thermal_benchmark
+
+        try:
+            case = Path(request["caseDirectory"]).resolve(strict=True)
+            result = (
+                measure_thermal_benchmark(case, request)
+                if operation == "measureThermalBenchmark"
+                else measure_heat_budget(case, request)
+            )
+            return {**result, "findings": result.get("findings", [])}
+        except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.thermal-benchmark", str(error))],
+            }
+    if operation == "listRemoteCheckpoints":
+        from openfoam_remote import local_checkpoints
+
+        try:
+            return {
+                "success": True,
+                "times": local_checkpoints(
+                    Path(request["projectFile"]), request.get("includeDecomposed") is True
+                ),
+                "findings": [],
+            }
+        except (OSError, TypeError, ValueError, KeyError) as error:
+            return {
+                "success": False,
+                "times": [],
+                "findings": [_finding("error", "openfoam.checkpoint-inventory", str(error))],
+            }
     if operation == "remoteJob":
         from openfoam_remote import (
             RemotePreparationError,
@@ -4468,6 +4505,17 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             "runtime": {"pythonCommand": sys.executable},
             "findings": [],
         }
+    if operation == "inspectMesh":
+        try:
+            project = Path(request["projectFile"]).resolve(strict=True)
+            state = _load_project(project)
+            result = inspect_project_mesh(state, project, request)
+            return {"success": True, **result, "findings": []}
+        except (OSError, ValueError, TypeError, KeyError, ImportError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.mesh-inspection-failed", str(error))],
+            }
     if operation in ("buildCustomCase", "inspectGmsh"):
         try:
             project = Path(request["projectFile"]).resolve(strict=True)
@@ -4479,11 +4527,30 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 if operation == "inspectGmsh"
                 else build_preview(state, project.with_suffix(".builds"), project.parent)
             )
+            if result.get("success") is False:
+                failure = result.get("failure") if isinstance(result.get("failure"), dict) else {}
+                message = str(failure.get("message") or "The custom case build did not complete.")
+                return {
+                    **result,
+                    "success": False,
+                    "findings": [_finding("error", "openfoam.custom-build-failed", message)],
+                }
             return {"success": True, **result, "findings": []}
         except (OSError, ValueError, TypeError, KeyError) as error:
             return {
                 "success": False,
                 "findings": [_finding("error", "openfoam.custom-build-failed", str(error))],
+            }
+    if operation == "exportRunPatchSurface":
+        from openfoam_boundaries import export_run_patch_surface
+
+        try:
+            case = Path(request["caseDirectory"]).resolve(strict=True)
+            return {"success": True, **export_run_patch_surface(case, request), "findings": []}
+        except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.patch-export-failed", str(error))],
             }
     if operation in ("inspectExternal", "sampleCase", "prepareFestim", "casePatches"):
         try:
@@ -4508,6 +4575,8 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return export_run_field(request)
     if operation == "exportRunFrame":
         return export_run_frame(request)
+    if operation == "exportRunDerivedView":
+        return export_derived_view(request)
     if operation == "sampleRun":
         from openfoam_sampling import sample_run
 
@@ -4520,6 +4589,17 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         from openfoam_analysis import measure_run_patch
 
         return measure_run_patch(request)
+    if operation == "measureSurfaceHistory":
+        from openfoam_analysis import measure_surface_history
+
+        try:
+            return measure_surface_history(request)
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+            return {
+                "success": False,
+                "findings": [_finding("error", "openfoam.surface-history", str(error))],
+                "rows": [],
+            }
     if operation == "summarizeRunModel":
         return summarize_run_model(request)
     if operation in ("previewOpenMcNuclearData", "previewOpenMcHandoff"):

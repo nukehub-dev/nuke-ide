@@ -35,6 +35,8 @@
  * @module openfoam-studio/common
  */
 
+import { isOpenFOAMDerivedViewList, type OpenFOAMDerivedViewDescriptor } from './openfoam-derived-view';
+
 /** Maximum length of an attempt display name. */
 export const OPENFOAM_RUN_NAME_MAX_LENGTH = 80;
 
@@ -48,6 +50,43 @@ export const OPENFOAM_RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 export interface OpenFOAMResultsPreferences {
     /** Saved attempt pinned as the comparison reference. */
     referenceRunId?: string;
+    comparison?: OpenFOAMSavedComparison;
+    /** Named derived views; absent in older projects. */
+    derivedViews?: OpenFOAMDerivedViewDescriptor[];
+}
+
+/** Two exact OpenFOAM selections and their portable Visualizer views. */
+export interface OpenFOAMSavedComparison {
+    panes: [OpenFOAMComparisonPane, OpenFOAMComparisonPane];
+    linkCameras: boolean;
+    sharedRange: boolean;
+    showLabels: boolean;
+}
+
+interface OpenFOAMComparisonPane {
+    runId: string;
+    selection: { timeId: string; quantityId?: string; regionIds?: readonly string[] };
+    view: unknown;
+}
+
+function boundedText(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= 256;
+}
+
+function validPane(value: unknown): value is OpenFOAMComparisonPane {
+    if (!isRecord(value) || !isOpenFOAMRunId(value.runId) || !isRecord(value.selection) || !isRecord(value.view)) {
+        return false;
+    }
+    const { timeId, quantityId, regionIds } = value.selection;
+    return (
+        boundedText(timeId) &&
+        boundedText(quantityId) &&
+        Array.isArray(regionIds) &&
+        regionIds.length > 0 &&
+        regionIds.length <= 32 &&
+        regionIds.every(boundedText) &&
+        JSON.stringify(value.view).length <= 8192
+    );
 }
 
 /** True for a saved-attempt id that cannot traverse or name a hidden entry. */
@@ -70,7 +109,44 @@ export function isOpenFOAMResultsPreferences(value: unknown): value is OpenFOAMR
     if (!isRecord(value)) {
         return false;
     }
-    return value.referenceRunId === undefined || isOpenFOAMRunId(value.referenceRunId);
+    if (value.referenceRunId !== undefined && !isOpenFOAMRunId(value.referenceRunId)) {
+        return false;
+    }
+    const comparison = value.comparison;
+    const derivedViews = value.derivedViews;
+    return (
+        (comparison === undefined ||
+            (isRecord(comparison) &&
+                Array.isArray(comparison.panes) &&
+                comparison.panes.length === 2 &&
+                comparison.panes.every(validPane) &&
+                comparison.panes[0].runId !== comparison.panes[1].runId &&
+                typeof comparison.linkCameras === 'boolean' &&
+                typeof comparison.sharedRange === 'boolean' &&
+                typeof comparison.showLabels === 'boolean')) &&
+        (derivedViews === undefined || isOpenFOAMDerivedViewList(derivedViews))
+    );
+}
+
+/** Stored derived views, treating an absent list as empty. */
+export function openFOAMDerivedViews(preferences: OpenFOAMResultsPreferences | undefined): readonly OpenFOAMDerivedViewDescriptor[] {
+    return preferences?.derivedViews ?? [];
+}
+
+/**
+ * Replace the derived-view list without touching the comparison preference.
+ * An empty list removes the field so older documents stay compact.
+ */
+export function withOpenFOAMDerivedViews(
+    preferences: OpenFOAMResultsPreferences | undefined,
+    views: readonly OpenFOAMDerivedViewDescriptor[]
+): OpenFOAMResultsPreferences {
+    const next: OpenFOAMResultsPreferences = { ...(preferences ?? {}) };
+    delete next.derivedViews;
+    if (views.length > 0) {
+        next.derivedViews = [...views];
+    }
+    return next;
 }
 
 /** C0 control characters and DEL are not allowed in a display name. */

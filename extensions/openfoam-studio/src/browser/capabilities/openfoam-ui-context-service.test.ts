@@ -147,6 +147,95 @@ describe('OpenFOAMUiContextService', () => {
         service.dispose();
     });
 
+    it('publishes captured evidence ids without publishing evidence payloads', () => {
+        const service = new OpenFOAMUiContextService();
+        service.publish({ dashboardVisible: true, projectFile: '/workspace/a.nuke-openfoam' });
+        const reviewId = service.captureReviewEvidence('/workspace/a.nuke-openfoam', 'draft-a', {
+            scope: 'draft',
+            summary: 'Secret review summary that must not enter #nukeContext.',
+            findings: [
+                {
+                    severity: 'error',
+                    code: 'openfoam.secret',
+                    stage: 'setup',
+                    scope: 'draft',
+                    message: 'Do not publish this finding text.'
+                }
+            ]
+        });
+        const studyId = service.captureStudyEvidence('/workspace/a.nuke-openfoam', 'study-a', {
+            studyKind: 'benchmark',
+            title: 'Study title',
+            rows: [],
+            method: 'method'
+        });
+        const viewId = service.captureViewRecipeEvidence('/workspace/a.nuke-openfoam', 'attempt-a', {
+            runId: 'run-a',
+            inventory: {
+                writes: [{ id: '1', value: 1, unit: 's' }],
+                regions: [{ id: 'fluid', fields: [{ name: 'T', label: 'Temperature', unit: 'K', components: 1 }] }]
+            },
+            selection: { write: '1', region: 'fluid', field: 'T', viewKind: 'field' }
+        });
+        expect(reviewId).toBeDefined();
+        expect(studyId).toBeDefined();
+        expect(viewId).toBeDefined();
+        expect(service.getSnapshot()).toMatchObject({
+            dashboardVisible: true,
+            reviewEvidenceId: reviewId,
+            reviewRevision: 'draft-a',
+            studyEvidenceId: studyId,
+            viewRecipeEvidenceId: viewId
+        });
+        const serialized = JSON.stringify(service.getSnapshot());
+        expect(serialized).not.toContain('Secret review summary');
+        expect(serialized).not.toContain('Do not publish');
+        service.publish({
+            dashboardVisible: true,
+            projectFile: '/workspace/a.nuke-openfoam',
+            activeTab: { id: 'results', label: 'Results' }
+        });
+        expect(service.getSnapshot().reviewEvidenceId).toBe(reviewId);
+        service.dispose();
+    });
+
+    it('clears captured evidence ids and entries on project switch, session reset, and reset', () => {
+        const service = new OpenFOAMUiContextService();
+        const projectA = '/workspace/a.nuke-openfoam';
+        service.publish({ dashboardVisible: true, projectFile: projectA });
+        const reviewId = service.captureReviewEvidence(projectA, 'draft-a', {
+            scope: 'draft',
+            summary: 'Review A.',
+            findings: []
+        })!;
+        const studyId = service.captureStudyEvidence(projectA, 'study-a', {
+            studyKind: 'sweep',
+            title: 'Sweep A',
+            rows: [],
+            method: 'method'
+        })!;
+        expect(service.evidence.readReview(reviewId, projectA)).toBeDefined();
+
+        service.publish({ dashboardVisible: true, projectFile: '/workspace/b.nuke-openfoam' });
+        expect(service.getSnapshot().reviewEvidenceId).toBeUndefined();
+        expect(service.getSnapshot().studyEvidenceId).toBeUndefined();
+        expect(service.evidence.readReview(reviewId, projectA)).toBeUndefined();
+        expect(service.evidence.readStudy(studyId, projectA)).toBeUndefined();
+
+        service.publish({ dashboardVisible: true, projectFile: '/workspace/b.nuke-openfoam' });
+        const secondReview = service.captureReviewEvidence('/workspace/b.nuke-openfoam', 'draft-b', {
+            scope: 'draft',
+            summary: 'Review B.',
+            findings: []
+        })!;
+        expect(service.getSnapshot().reviewEvidenceId).toBe(secondReview);
+        service.requestSessionReset();
+        expect(service.getSnapshot().reviewEvidenceId).toBeUndefined();
+        expect(service.evidence.readReview(secondReview, '/workspace/b.nuke-openfoam')).toBeUndefined();
+        expect(service.getSnapshot().studyEvidenceId).toBeUndefined();
+        service.dispose();
+    });
+
     it('fires every session-reset request and stops after dispose', () => {
         const service = new OpenFOAMUiContextService();
         const listener = vi.fn();

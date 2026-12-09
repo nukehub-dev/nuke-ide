@@ -104,17 +104,21 @@ The run result includes the solver log, residuals, and artifacts. GeN-Foam pulls
 
 The export keeps VTK volume connectivity and the selected cell array, with one component for scalars or three for vectors. The legacy ASCII `.vtk` format lets the shared viewer derive the exterior for supported volume cells. The file name incorporates the region, time, field, and a fingerprint of the source field and mesh file metadata. Matching files are reused and new files are published atomically in the attempt's `fields/` directory.
 
-Run playback converts the requested compatible quantity across the enabled regions. Each requested directory name must be unique at the corresponding numeric time on every required shard. The bridge rechecks array dimensions and the mesh for each region, then writes a volume with separate point IDs across regional interfaces. The fingerprinted cache under `frames/` retains up to 16 exports totaling 512 MiB per attempt, with a 256 MiB limit per file. Remote attempts use only the reconstructed writes downloaded to the local saved case.
+Run playback converts the requested compatible quantity across the enabled regions. Each requested directory name must be unique at the corresponding numeric time on every required shard. For comparison, the bridge reads the solver's internal field lists directly because VTK can downcast them to float32. It verifies cell counts and checks the values against the VTK geometry for each shard, then writes doubles with 17 significant digits. The native field path accepts uniform values and ASCII or declared binary lists, including gzip. When precision or cell order cannot be verified, playback can use the ordinary VTK export and difference is unavailable for that frame. Regions keep separate point IDs across interfaces. The fingerprinted cache under `frames/` retains up to 16 exports totaling 512 MiB per attempt, with a 256 MiB limit per file. Remote attempts use the reconstructed writes downloaded to the local saved case. [VTK reader precision contract](https://vtk.org/doc/nightly/html/classvtkOpenFOAMReader.html)
 
 ### Saved point probes and cut planes
 
 `openfoam_sampling.py` reuses the serial or decomposed field reader, with a temporary case marker outside the source when needed. Each read requires the exact directory name on all saved shards and the declared field class, dimensions, and units. Point history reads up to 200 positive local writes and records an explicit status for an outside point, missing field, or unavailable write. A value comes from the cell containing the point in the chosen region. The point preview draws the mesh bounds and the probe marker.
 
+Verification studies pass an optional exact write to point-history mode. The sampler uses the same containing-cell sampling and CSV provenance as a full history. A missing or ambiguous write yields an unavailable sample.
+
 The cut plane intersects a single region's volume cells at the selected origin and normalized normal. It exports triangles with their source cell values and a CSV row at each triangle centroid. Point and plane exports use native solver time units and metres for coordinates, with the attempt ID, sample name, region, method, and exact write label in the CSV. Plane exports are limited to 50,000 triangles and individual files to 64 MiB. Exports are published atomically under `samples/` beside the saved `case/` directory.
 
-`profileRun` reads one exact write through the same field reader. It samples 2–500 evenly spaced stations including both endpoints, reports distance along the line in metres, and keeps outside or missing stations as explicit statuses. The line CSV records `distance_m`, position, status, and scalar or vector values under `samples/`. Saved line definitions keep their display-unit endpoints; the frontend converts them to metres before requesting the profile.
+`profileRun` reads one exact write through the same field reader. It samples 2–500 evenly spaced stations including both endpoints, reports distance along the line in metres, and keeps outside or missing stations as explicit statuses. The line CSV records `distance_m`, position, status, and scalar or vector values along with the attempt ID, region, field identity, exact write, units, and sampling method. Saved definitions keep their display-unit endpoints. The frontend converts them to metres before requesting the profile.
 
 `openfoam_analysis.py` measures created cut planes and named patches from one exact write. Plane results integrate the actual intersection-triangle areas, report the area-weighted scalar mean or component means, and compute signed volumetric flow as `Σ area × U_cell·normal` when a compatible written `U` exists. Zero-area, degenerate, and coplanar/duplicate-triangle cuts get explicit findings instead of an integral. Named patches reuse the patch-history reader, prefer a compatible solver-written `phi` when the exact write and patch report exist, and otherwise label the velocity estimate. Patch and plane results state the outward/normal sign convention and unit source.
+
+`measureSurfaceHistory` applies the same integrals to up to 200 local writes. Missing fields, ambiguous processor times, and unusable cuts produce rows with findings and no value. It publishes one CSV in the attempt's `samples/` directory with per-write status, metrics, units, flow source, and optional plane origin and normal. History requests leave the saved case untouched.
 
 ### Saved model metrics
 
@@ -178,10 +182,26 @@ The preview returns zone name, fuel fraction, group counts, and min/max/mean ran
 
 The real-profile test is gated by `NUKE_E2E_FFN=1` plus `NUKE_E2E_FFN_OPENMC_STATEPOINT` (statepoint path) and `NUKE_E2E_FFN_OPENMC_MODEL` (model XML path or directory). It skips cleanly when any is unset.
 
+## Mesh inspection
+
+`build_preview` writes `mesh.vtk` from the checked volume fields and retains a versioned `mesh-inspection.json` sidecar. `openfoam_mesh_inspection.py` computes exact finite counts, bounds, and a bounded histogram for `nonOrthoAngle`, `skewness`, `cellVolume`, and `cellVolumeRatio`; it also exposes matching named Gmsh cell zones. Single-region `checkMesh -writeFields` output can land in `constant/`, so the preview stages those arrays at time `0` before the VTK read. A failed check keeps the owned log and any readable evidence; a selected typed range is evaluated server-side, while a bucket-aligned range uses the exact local counts. `inspectMesh` re-reads one project-owned artifact and never rebuilds or runs. The CHT slice exports the fluid region only.
+
+## Derived geometry
+
+`exportRunDerivedView` reads one exact saved frame through the same native field reader as playback. Temperature isosurfaces convert cell values to points with the unweighted incident-cell mean and contour by marching cubes. Streamlines seed deterministically on a saved inlet patch, offset inward into the containing cells, advance with midpoint integration and containing-cell velocity, and stop at mesh exits, invalid values, or step/length/point budgets. The reader returns a bounded PolyData `.vtp` with the source array or `speed`, plus field range, seed accounting, integration settings, termination counts, and a source fingerprint. Node rechecks the attempt-owned `derived/` path, VTP header, 64 MiB artifact budget, 250k point/cell budget, and cache identity before the browser sees it. External cases are rejected.
+
+## Thermal fixture and budget
+
+`openfoam_thermal_benchmark.py` has two readers. `measureThermalBenchmark` requires the committed `layerA`/`layerB` two-solid geometry, reads cell-centre `T`, paired interface patch values, and `wallHeatFlux`, and returns the benchmark measurement plus raw budget terms. `measureHeatBudget` reads attempt-owned wall heat flux, source reports or `qDot`, and two compatible inventories for a generic heated/CHT budget. The browser-only evaluator owns the frozen series-resistance reference and the typed term/scope/window logic. Missing reports, incompatible units, one-sided interfaces, and invalid intervals return named gaps rather than inferred values. The real-solver test is gated by `NUKE_E2E_OPENFOAM_THERMAL=1`.
+
 ## Why no raw dictionaries
 
-The project schema is the stable contract. foamForNuclear owns the template file layout and the custom driver owns the structured OpenFOAM exports. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface.
+The project schema is the stable contract. foamForNuclear owns the template file layout and the custom driver owns the structured OpenFOAM exports. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface. The editable-copy pilot is the one bounded exception: a Node tokenizer edits only a direct `system/controlDict` `endTime` span in an owned copy, never in the imported source.
 
 ## Dependencies
 
 The extension does not add foamForNuclear to a package registry entry. FFN and OpenFOAM are system/source installs, and the selected nuke-core interpreter is probed for them. See [Coverage and Limitations](../user/coverage.md) for the supported line.
+
+### Complete local checkpoints
+
+The checkpoint inventory matches the solver's required fields and checks the written field footer so truncated writes are excluded. For stopped local MPI attempts it can also inspect every expected processor folder at an exact common write. A reconstructed directory takes precedence, matching the continuation path. Remote download inventory continues to inspect only locally received reconstructed writes.

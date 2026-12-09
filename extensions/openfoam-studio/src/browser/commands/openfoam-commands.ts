@@ -70,6 +70,20 @@ export namespace OpenFOAMCommands {
         category: ENVIRONMENT_CATEGORY,
         label: 'Check OpenFOAM Environment'
     };
+
+    /** Reveal one saved attempt in Results at a requested view. */
+    export const OPEN_RESULTS: Command = {
+        id: 'nuke.openfoam.openResults',
+        category: 'OpenFOAM/Results',
+        label: 'Open OpenFOAM Results'
+    };
+
+    /** Reopen the project's saved Visualizer comparison. */
+    export const REOPEN_COMPARISON: Command = {
+        id: 'nuke.openfoam.reopenComparison',
+        category: 'OpenFOAM/Results',
+        label: 'Reopen OpenFOAM Saved Comparison'
+    };
 }
 
 /** Project lifecycle commands, also mirrored by the dashboard header. */
@@ -88,7 +102,7 @@ export namespace OpenFOAMProjectCommands {
     export const OPEN_PROJECT: Command = {
         id: 'nuke.openfoam.openProject',
         category: CATEGORY,
-        label: 'Open OpenFOAM Project...'
+        label: 'Open OpenFOAM Project or Case...'
     };
 
     /** Save the active project. */
@@ -144,6 +158,24 @@ export class OpenFOAMCommandsHandler implements CommandContribution {
             execute: async () => {
                 const widget = await this.openDashboard();
                 await widget.checkEnvironmentNow();
+            }
+        });
+        registry.registerCommand(OpenFOAMCommands.OPEN_RESULTS, {
+            execute: async (runId?: unknown, view?: unknown, sampleId?: unknown) => {
+                const widget = await this.openDashboard();
+                if (typeof runId === 'string' && runId.length > 0) {
+                    await widget.showResults(
+                        runId,
+                        typeof view === 'string' ? view : undefined,
+                        typeof sampleId === 'string' ? sampleId : undefined
+                    );
+                }
+            }
+        });
+        registry.registerCommand(OpenFOAMCommands.REOPEN_COMPARISON, {
+            execute: async () => {
+                const widget = await this.openDashboard();
+                widget.reopenComparison();
             }
         });
         registry.registerCommand(OpenFOAMProjectCommands.NEW_PROJECT, {

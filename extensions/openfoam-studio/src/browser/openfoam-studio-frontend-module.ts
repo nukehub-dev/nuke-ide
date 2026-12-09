@@ -71,8 +71,27 @@ import { OpenFOAMAiCommands, OpenFOAMAiCommandsHandler } from './openfoam-ai-com
 import { OpenFOAMToolchainStatusService } from './openfoam-toolchain-status';
 import { OpenFOAMToolchainStatusBarContribution } from './openfoam-toolchain-status-bar-contribution';
 import { OPENFOAM_DASHBOARD_WIDGET_ID, OpenFOAMDashboardWidget } from './widgets/openfoam-dashboard-widget';
+import {
+    OPENFOAM_RUN_MONITOR_WIDGET_ID,
+    OpenFOAMRunMonitorCommandContribution,
+    OpenFOAMRunMonitorWidget
+} from './widgets/openfoam-run-monitor-widget';
+import {
+    OPENFOAM_RESULTS_OUTLINE_WIDGET_ID,
+    OpenFOAMResultsOutlineCommandContribution,
+    OpenFOAMResultsOutlineWidget
+} from './widgets/openfoam-results-outline-widget';
+import { OPENFOAM_CASE_EDIT_WIDGET_ID, OpenFOAMCaseEditWidget } from './widgets/openfoam-case-edit-widget';
+import { OpenFOAMCaseEditCommandContribution } from './commands/openfoam-case-edit-commands';
+import {
+    OPENFOAM_MESH_INSPECTION_WIDGET_ID,
+    OpenFOAMMeshInspectionCommandContribution,
+    OpenFOAMMeshInspectionWidget
+} from './widgets/openfoam-mesh-inspection-widget';
+import { OpenFOAMDerivedViewWidget } from './widgets/openfoam-derived-view-widget';
 
 import './widgets/openfoam-dashboard.css';
+import './widgets/openfoam-derived-view.css';
 import './icons/openfoam-icon-classes.css';
 
 /**
@@ -95,7 +114,7 @@ export class OpenFOAMOpenHandler implements OpenHandler {
     protected readonly shell: ApplicationShell;
 
     canHandle(uri: URI, _options?: WidgetOpenerOptions): number {
-        return ['.nuke-openfoam', '.foam'].includes(uri.path.ext.toLowerCase()) ? 200 : 0;
+        return uri.scheme.startsWith('nuke-openfoam-') || ['.nuke-openfoam', '.foam'].includes(uri.path.ext.toLowerCase()) ? 200 : 0;
     }
 
     async open(uri: URI): Promise<Widget> {
@@ -103,7 +122,15 @@ export class OpenFOAMOpenHandler implements OpenHandler {
         await this.shell.addWidget(widget, { area: 'main' });
         await this.shell.activateWidget(widget.id);
         if (widget instanceof OpenFOAMDashboardWidget) {
-            if (uri.path.ext.toLowerCase() === '.foam') {
+            if (uri.scheme === 'nuke-openfoam-setup') {
+                widget.revealCustomFinding(uri.path.base);
+            } else if (uri.scheme === 'nuke-openfoam-review') {
+                await widget.revealAiReview(uri.path.base, uri.query);
+            } else if (uri.scheme === 'nuke-openfoam-view') {
+                await widget.revealAiView(uri.path.base, uri.query);
+            } else if (uri.scheme === 'nuke-openfoam-study') {
+                await widget.revealAiStudy(uri.path.base);
+            } else if (uri.path.ext.toLowerCase() === '.foam') {
                 await widget.openCaseMarker(uri);
             } else {
                 await widget.adoptOpenedProject(uri);
@@ -256,6 +283,54 @@ export default new ContainerModule((bind) => {
         .toDynamicValue((ctx) => ({
             id: OPENFOAM_DASHBOARD_WIDGET_ID,
             createWidget: () => ctx.container.get(OpenFOAMDashboardWidget)
+        }))
+        .inSingletonScope();
+
+    bind(OpenFOAMRunMonitorWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue((ctx) => ({
+            id: OPENFOAM_RUN_MONITOR_WIDGET_ID,
+            createWidget: () => ctx.container.get(OpenFOAMRunMonitorWidget)
+        }))
+        .inSingletonScope();
+    bind(OpenFOAMRunMonitorCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenFOAMRunMonitorCommandContribution);
+
+    bind(OpenFOAMResultsOutlineWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue((ctx) => ({
+            id: OPENFOAM_RESULTS_OUTLINE_WIDGET_ID,
+            createWidget: () => ctx.container.get(OpenFOAMResultsOutlineWidget)
+        }))
+        .inSingletonScope();
+    bind(OpenFOAMResultsOutlineCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenFOAMResultsOutlineCommandContribution);
+
+    bind(OpenFOAMCaseEditWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue((ctx) => ({
+            id: OPENFOAM_CASE_EDIT_WIDGET_ID,
+            createWidget: () => ctx.container.get(OpenFOAMCaseEditWidget)
+        }))
+        .inSingletonScope();
+    bind(OpenFOAMCaseEditCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenFOAMCaseEditCommandContribution);
+
+    bind(OpenFOAMMeshInspectionWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue((ctx) => ({
+            id: OPENFOAM_MESH_INSPECTION_WIDGET_ID,
+            createWidget: () => ctx.container.get(OpenFOAMMeshInspectionWidget)
+        }))
+        .inSingletonScope();
+    bind(OpenFOAMMeshInspectionCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(OpenFOAMMeshInspectionCommandContribution);
+
+    bind(OpenFOAMDerivedViewWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue((ctx) => ({
+            id: OpenFOAMDerivedViewWidget.ID,
+            createWidget: () => ctx.container.get(OpenFOAMDerivedViewWidget)
         }))
         .inSingletonScope();
 });

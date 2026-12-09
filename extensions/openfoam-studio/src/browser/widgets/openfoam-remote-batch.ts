@@ -36,7 +36,7 @@
  * @module openfoam-studio/browser/widgets
  */
 
-export const LOCAL_INVENTORY_UNAVAILABLE = 'The local write inventory is unavailable. Refresh Results before downloading.';
+export const LOCAL_INVENTORY_UNAVAILABLE = 'The local checkpoint inventory is unavailable. Check the project runtime and try again.';
 
 export const LOCAL_INVENTORY_LOST_BEFORE = 'The local write inventory became unavailable, so the download batch stopped.';
 

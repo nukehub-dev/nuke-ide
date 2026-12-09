@@ -101,11 +101,6 @@ export function runOrigin(run: SavedFfnRun): { kind: 'local' | 'remote'; label: 
     return { kind: 'remote', label: host !== undefined && host.length > 0 ? `Remote · ${host}` : 'Remote' };
 }
 
-/** Read an optional time unit without requiring it on the fields result. */
-function fieldsTimeUnit(inventory: FfnRunFieldsResult): 's' | 'h' {
-    return (inventory as FfnRunFieldsResult & { timeUnit?: unknown }).timeUnit === 'h' ? 'h' : 's';
-}
-
 /** Count distinct regions, writes, and field identities in one inventory. */
 export function runFieldCoverage(inventory?: FfnRunFieldsResult): OpenFOAMRunFieldCoverage {
     if (inventory === undefined || inventory.success === false) {
@@ -141,7 +136,7 @@ export function runFieldCoverage(inventory?: FfnRunFieldsResult): OpenFOAMRunFie
         regions: regions.length,
         writes: ordered.length,
         fields: fieldNames.size,
-        timeUnit: fieldsTimeUnit(inventory),
+        timeUnit: inventory.timeUnit ?? 's',
         ...(ordered.length === 0 ? {} : { firstWrite: ordered[0][0], lastWrite: ordered[ordered.length - 1][0] })
     };
 }
@@ -151,19 +146,27 @@ export function runCanPin(run: SavedFfnRun): boolean {
     return run.templateId !== 'external' && run.id.trim().length > 0;
 }
 
-/** Filter attempts by display name, status, solver, template, or notes. */
-export function filterSavedRuns(runs: readonly SavedFfnRun[], query: string): SavedFfnRun[] {
+export interface AttemptFilters {
+    status?: SavedFfnRun['status'];
+    origin?: 'local' | 'remote';
+    solver?: string;
+}
+
+export function filterSavedRuns(runs: readonly SavedFfnRun[], query: string, filters: AttemptFilters = {}): SavedFfnRun[] {
     const text = query.trim().toLowerCase();
-    if (text.length === 0) {
-        return [...runs];
-    }
-    return runs.filter((run) =>
-        [savedRunLabel(run), run.status, run.solver, run.templateId, run.displayName, run.notes]
-            .filter((value): value is string => typeof value === 'string' && value.length > 0)
-            .join(' ')
-            .toLowerCase()
-            .includes(text)
-    );
+    return runs.filter((run) => {
+        const origin = runOrigin(run);
+        return (
+            (!filters.status || run.status === filters.status) &&
+            (!filters.origin || origin.kind === filters.origin) &&
+            (!filters.solver || (run.solver ?? run.templateId) === filters.solver) &&
+            [savedRunLabel(run), run.status, run.solver, run.templateId, run.notes, origin.label]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase()
+                .includes(text)
+        );
+    });
 }
 
 /** Resolve the pinned reference attempt from the current inventory. */

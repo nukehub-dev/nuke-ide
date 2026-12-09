@@ -74,7 +74,35 @@ raises one error notification; a shell without `MediaRecorder` refuses with a cl
 
 `NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel.
 
-An initial `NativeSeriesSelection.regionIds` subset seeds the visible regions in source order: unknown ids are ignored and an empty intersection falls back to the first region. Without `regionIds`, previously known regions keep their visibility and regions new to the source become visible; a missing `timeId` still falls back to the latest step. `setPlacement`/`getPlacement` arm a point or plane session for one region: the other region checkboxes disable, and cancelling restores the previous visibility and clears the marker. Every accepted mesh click keeps the session armed, moves the marker (outside the data group), and calls `onPick` once with the current time/quantity ids, the region id, the rendered scene-space position in metres, and a normalized outward face normal in plane mode. Picks honor clip planes and only accept triangle-soup mesh hits; warp reports the rendered position. After a plane pick, the placement header adds a keyboard-accessible **Offset along normal** slider with a metre readout: its symmetric range is ±25 % of the loaded dataset diagonal in diagonal/200 steps, with a small positive range and step when the bounds are degenerate. Moving the slider moves the marker continuously, but the host receives a committed call only on pointer release, key release, or focus loss; that call keeps the original time/quantity/region ids and normal and reports `position + normal * offset`. A new pick resets the offset to zero, and ending placement, changing source/time/quantity, or disposing the widget removes the control and the plane marker; point markers still survive time/quantity changes.
+A saved-results host can read and set visible region IDs on an open series without replacing its
+time or quantity. A source selection can carry a vector component and an axis clip in world
+coordinates. The viewer applies those display settings when the exact frame loads.
+
+An initial `NativeSeriesSelection.regionIds` subset seeds visibility in source order. Unknown IDs are ignored and an empty intersection falls back to the first region. Without `regionIds`, known regions keep their visibility and new regions become visible. A missing `timeId` falls back to the latest step.
+
+`setPlacement` and `getPlacement` arm a point or plane session for one region. After the selected frame is displayed, a mesh hit reports its exact time, quantity, region, and position in metres. Picks honor clipping and require warp to be disabled. The optional `planeNormal` callback can replace the face normal before the marker and offset use it. The **Offset along normal** slider spans ±25 % of the dataset diagonal in diagonal/200 steps, with positive defaults for degenerate bounds. It moves the marker continuously and commits a new position on pointer release, key release, or focus loss. Cancelling restores the previous visibility. Changes to the source, time, or quantity clear the marker and its offset.
+
+### Derived overlays
+
+A field-series host can add one computed PolyData layer beside ordinary playback through
+`NativeFieldSeriesWidget.setDerivedOverlay` (`getDerivedOverlay`, `getDerivedOverlayState`,
+`onDidChangeDerivedOverlay`, and `clearDerivedOverlay`). A
+`NativeSeriesDerivedOverlay` names the artifact URI, `surface` or `lines` drawing, the point scalar
+array and unit, an optional range and colormap, optional seed markers, and the exact frame identity
+(`timeId`, optional `quantityId`, optional `regionId`).
+
+The widget loads the VTP through `readVtkText` and `parseNativeVtk`, builds the group in
+`native-field-series-derived.ts`, and mounts it under the current data group. The group is clipped
+with the same planes as the dataset, never enters the ordinary recolor or shading passes, and is
+rebuilt after every frame install so disposed geometry is never reused. A frame or quantity change
+marks a ready overlay stale and hides it; hiding its region also hides it without calling it stale.
+Each `setDerivedOverlay` increments a token, so a slower parse for an older request cannot replace a
+newer layer. Removing or replacing the overlay cancels the pending load.
+
+`NativeFieldSeriesWidget.selectSeries(selection, view?)` restores one exact step, quantity, region
+visibility, component, and saved viewer state without replacing the source. Saved-view hosts use it
+before setting the matching overlay. Derived overlays are not dataset arrays: probes, field
+differences, and pair comparison keep resolving only the loaded frame.
 
 ### XDMF / VTKHDF / VTX Field Exports
 
@@ -151,7 +179,7 @@ native viewer and the DAGMC viewer both implement the `ComparisonViewHost` surfa
 
 Field-series hosts request quantity-aware sharing. Their range key includes the source quantity identity and the active vector component. The bus supplies a range only when all panes provide the same key and a usable range. A missing frame or an incompatible selection clears the union. Paired series match physical times in seconds while preserving original written labels and expose the source-supplied `orderedMeshId` as a cell correspondence check for the same visible regions and time.
 
-A paired header offers **Show difference** only while both panes are loaded at the same unambiguous physical write, with the same visible region ids, non-empty source `orderedMeshId`, quantity identity, and component count. The derived array is current minus reference, computed from the loaded cell arrays (never the formatted labels), and renders in the current pane only with a zero-centered `[-maxAbs, +maxAbs]` custom range (`[-1, 1]` when every difference is zero) on the default diverging colormap. Its badge reads `Difference · Current − Reference` with both pane labels, the quantity label and unit, time, and regions. The shared comparison range is withdrawn while the derived field is shown. **Hide difference**, a time/quantity/region change, scrubbing, peer unlink, source replacement, dataset reload, or comparison exit restores the original model and its color/range settings exactly; the peer pane and both original fields stay independently inspectable.
+A paired header offers **Show difference** when both displayed frames share one unambiguous physical write, the same visible region IDs, quantity and component count, and the same non-empty `orderedMeshId`. Each pane supplies its own vector component control. Difference requires matching explicit components. The viewer subtracts the reference cell array from the current array using the provider's lossless values. The derived scalar uses a zero-centered `[-maxAbs, +maxAbs]` range or `[-1, 1]` for a zero difference. The current pane's badge includes the quantity, selected component, unit, time, and regions. **Hide difference** or a change to the selection, source, or comparison restores the original frame and color settings.
 
 ### The Color-By Contract
 

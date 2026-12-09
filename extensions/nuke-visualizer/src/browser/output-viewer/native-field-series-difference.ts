@@ -40,7 +40,7 @@ export interface NativeFieldDifferenceArrays {
 
 /** Why two arrays cannot be subtracted. */
 export type NativeFieldDifferenceFailure =
-    'empty' | 'name-mismatch' | 'component-count-mismatch' | 'length-mismatch' | 'shape-mismatch' | 'nonfinite';
+    'empty' | 'name-mismatch' | 'component-count-mismatch' | 'length-mismatch' | 'shape-mismatch' | 'nonfinite' | 'invalid-component';
 
 /** Successful subtraction: current minus reference, zero-centered range. */
 export interface NativeFieldDifferenceSuccess {
@@ -78,7 +78,8 @@ function differenceFailure(reason: NativeFieldDifferenceFailure, message: string
  */
 export function computeFieldDifference(
     current: NativeFieldDifferenceArrays,
-    reference: NativeFieldDifferenceArrays
+    reference: NativeFieldDifferenceArrays,
+    component?: number
 ): NativeFieldDifferenceResult {
     if (current.name !== reference.name) {
         return differenceFailure('name-mismatch', `The fields differ (current "${current.name}", reference "${reference.name}").`);
@@ -101,11 +102,16 @@ export function computeFieldDifference(
     if (current.values.length === 0) {
         return differenceFailure('empty', 'The fields contain no values.');
     }
-    const values = new Float64Array(current.values.length);
+    if (component !== undefined && (!Number.isInteger(component) || component < 0 || component >= current.components)) {
+        return differenceFailure('invalid-component', 'Select a valid vector component.');
+    }
+    const stride = component === undefined ? 1 : current.components;
+    const values = new Float64Array(current.values.length / stride);
     let maxAbs = 0;
     for (let index = 0; index < values.length; index++) {
-        const currentValue = current.values[index];
-        const referenceValue = reference.values[index];
+        const sourceIndex = index * stride + (component ?? 0);
+        const currentValue = current.values[sourceIndex];
+        const referenceValue = reference.values[sourceIndex];
         if (!Number.isFinite(currentValue) || !Number.isFinite(referenceValue)) {
             return differenceFailure('nonfinite', 'The fields contain non-finite values.');
         }
@@ -119,7 +125,7 @@ export function computeFieldDifference(
     return {
         success: true,
         values,
-        components: current.components,
+        components: component === undefined ? current.components : 1,
         range: maxAbs > 0 ? [-maxAbs, maxAbs] : [ZERO_DIFFERENCE_RANGE[0], ZERO_DIFFERENCE_RANGE[1]],
         maxAbs
     };
@@ -139,6 +145,8 @@ export interface NativeFieldDifferenceFrame {
     readonly quantityId: string;
     /** Component count of the displayed array. */
     readonly components: number;
+    /** Explicit component for signed vector differences. */
+    readonly component?: number;
 }
 
 /** Compatibility verdict plus a concise, specific header reason when unavailable. */
@@ -177,6 +185,16 @@ export function checkFieldDifferenceCompatibility(
     }
     if (current.components !== reference.components) {
         return incompatible('The panes show different component counts.');
+    }
+    if (
+        current.components > 1 &&
+        (current.component === undefined ||
+            !Number.isInteger(current.component) ||
+            current.component < 0 ||
+            current.component >= current.components ||
+            current.component !== reference.component)
+    ) {
+        return incompatible('Select the same explicit vector component in both panes.');
     }
     return { compatible: true };
 }

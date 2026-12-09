@@ -47,10 +47,12 @@ const FIX_LABEL: Record<CustomReadinessFix, string> = {
 export function OpenFOAMReadiness({
     action,
     readiness,
+    compact,
     actions
 }: {
     action: CustomReadinessAction;
     readiness: CustomReadiness;
+    compact?: boolean;
     actions?: {
         onChoosePython?(): void;
         onReviewSource?(): void;
@@ -60,7 +62,13 @@ export function OpenFOAMReadiness({
     };
 }): React.ReactElement {
     const { runtime, requirements, findings, state } = readiness;
-    const first = findings.find(({ severity }) => severity === 'error');
+    const missing = requirements.filter(({ available }) => !available);
+    const otherFindings = findings.filter(({ severity, code }) => severity === 'error' && code !== 'openfoam.action-tool-unavailable');
+    const requirementsByLocation = [
+        { label: 'Project Python', items: requirements.filter(({ kind }) => kind === 'python' || kind === 'reader') },
+        { label: 'Local OpenFOAM shell', items: requirements.filter(({ kind }) => kind === 'openfoam' || kind === 'mesh') },
+        { label: 'IDE backend', items: requirements.filter(({ kind }) => kind === 'remote') }
+    ];
     const callbacks: Record<CustomReadinessFix, (() => void) | undefined> = {
         choosePython: actions?.onChoosePython,
         reviewSource: actions?.onReviewSource,
@@ -69,12 +77,8 @@ export function OpenFOAMReadiness({
         checkAgain: actions?.onCheckAgain
     };
     const fixes = readinessFixes(action, readiness).filter((fix) => callbacks[fix] !== undefined);
-    return (
-        <div className="openfoam-action-readiness">
-            <p className="openfoam-hint" role="status">
-                <strong>{CUSTOM_ACTION_LABEL[action]}</strong> ·{' '}
-                {action === 'remote' && state === 'ready' ? 'Local preparation ready' : STATE_LABEL[state]}
-            </p>
+    const details = (
+        <>
             {runtime && (
                 <p className="openfoam-hint">
                     Python <code>{runtime.pythonCommand ?? 'No interpreter selected'}</code>
@@ -87,15 +91,39 @@ export function OpenFOAMReadiness({
                     {runtime.openfoamVersion && <> · OpenFOAM {runtime.openfoamVersion}</>}
                 </p>
             )}
-            {requirements.length > 0 && (
-                <p className="openfoam-hint">
-                    {requirements.map(({ name, available }) => name + (available ? ' available' : ' missing')).join(' · ')}
-                </p>
+            {requirementsByLocation.map(
+                ({ label, items }) =>
+                    items.length > 0 && (
+                        <p className="openfoam-hint" key={label}>
+                            <strong>{label}</strong>
+                            {' · '}
+                            {items.map(({ name, available }) => name + (available ? ' available' : ' missing')).join(' · ')}
+                        </p>
+                    )
             )}
-            {first && (
-                <p className="openfoam-hint">
-                    {first.message} {first.suggestion}
+        </>
+    );
+    return (
+        <div className="openfoam-action-readiness">
+            <p className="openfoam-hint" role="status">
+                <strong>{CUSTOM_ACTION_LABEL[action]}</strong> ·{' '}
+                {action === 'remote' && state === 'ready' ? 'Local preparation ready' : STATE_LABEL[state]}
+            </p>
+            {compact && state === 'ready' ? (
+                <details>
+                    <summary>Runtime details</summary>
+                    {details}
+                </details>
+            ) : (
+                details
+            )}
+            {otherFindings.map(({ code, message, suggestion }, index) => (
+                <p className="openfoam-hint" key={`${code}-${index}`}>
+                    {message} {suggestion}
                 </p>
+            ))}
+            {missing.some(({ kind }) => kind === 'remote') && (
+                <p className="openfoam-hint">The SSH client belongs on the machine running the IDE backend.</p>
             )}
             {fixes.length > 0 && (
                 <div className="openfoam-form-footer">

@@ -29,7 +29,8 @@ import * as React from '@theia/core/shared/react';
 import { OpenFOAMReadiness } from './openfoam-readiness';
 import type { CustomReadiness } from './openfoam-readiness-model';
 import { DEFAULT_BOUNDARY_REGION, boundaryKey, boundaryLabel } from './openfoam-boundary-model';
-import { NukeFormRow, NukeSection, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeFormRow, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
+import { benchmarkChannelPreset } from '../../common/openfoam-benchmark-preset';
 import { customProjectFindings, isGmshUnits } from '../../common/openfoam-custom-state';
 import type {
     CustomPatch,
@@ -39,7 +40,9 @@ import type {
     ThermalFlowInputs,
     Vector3
 } from '../../common/openfoam-custom-state';
+import type { OpenFOAMMeshInspection } from '../../common/openfoam-mesh-inspection';
 import type { OpenFOAMCaseOperation, OpenFOAMCaseOperationResult } from '../../common/openfoam-studio-protocol';
+import { meshInspectionSummary } from './openfoam-mesh-inspection-model';
 
 const ROLES = [
     { value: 'inlet', label: 'Inlet' },
@@ -120,16 +123,18 @@ function VectorInput({
     label,
     value,
     edit,
-    busy
+    busy,
+    field
 }: {
     label: string;
+    field?: string;
     value?: Vector3;
     edit: (value?: Vector3) => void;
     busy: boolean;
 }): React.ReactElement {
     return (
         <NukeFormRow label={label}>
-            <div className="openfoam-vector-input">
+            <div className="openfoam-vector-input" data-openfoam-field={field}>
                 {(['X', 'Y', 'Z'] as const).map((axis, index) => (
                     <input
                         key={axis}
@@ -158,10 +163,15 @@ interface CaseProps {
     state: OpenFOAMCustomCase;
     apply: (changes: Partial<OpenFOAMCustomCase>) => void;
     busy: boolean;
+    focusRequest?: { path: string };
     readiness: CustomReadiness;
     readinessActions?: React.ComponentProps<typeof OpenFOAMReadiness>['actions'];
     checking: boolean;
     build?: OpenFOAMCaseOperationResult;
+    /** Latest inspection evidence supplied independently of the build result. */
+    inspection?: OpenFOAMMeshInspection;
+    /** Open the docked inspector; the control keeps focus as the return target. */
+    inspectMesh?: (origin?: HTMLElement) => void;
     boundaryPreview?: OpenFOAMCaseOperationResult;
     selectedBoundary?: string;
     selectBoundary: (key: string) => void;
@@ -181,6 +191,8 @@ interface CaseProps {
 
 export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
     const { state, apply, busy, readiness, readinessActions, build, open } = props;
+    const inspection = props.inspection ?? build?.meshInspection;
+    const formRef = React.useRef<HTMLDivElement>(null);
     const [revision, setRevision] = React.useState(0);
     const issues = customProjectFindings(state, true);
     const mesh = state.mesh;
@@ -193,6 +205,34 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
     const patches = state.patches ?? [];
     const boundaries = props.boundaryPreview?.boundaries ?? [];
     const selectedBoundary = boundaries.find((item) => boundaryKey(item) === props.selectedBoundary);
+    const requirements = [
+        { label: 'Solver', keys: ['solver'] },
+        { label: 'Mesh', keys: ['mesh'] },
+        { label: 'Boundary roles', keys: ['patches'] },
+        {
+            label: 'Fluid and initial values',
+            keys: ['viscosity', 'initialVelocity', 'inletVelocity', 'initialPressure', 'outletPressure', 'thermal', 'heating']
+        },
+        ...(conjugate ? [{ label: 'Solid material', keys: ['solidLayer'] }] : []),
+        { label: 'Time and parallel execution', keys: ['endTime', 'deltaT', 'writeInterval', 'processes'] }
+    ];
+    const reveal = React.useCallback((key: string) => {
+        const targets = Array.from(formRef.current?.querySelectorAll<HTMLElement>('[data-openfoam-field]') ?? []);
+        const target =
+            targets.find(({ dataset }) => dataset.openfoamField === key) ??
+            targets.find(({ dataset }) => dataset.openfoamField === key.split('.')[0]);
+        const control = target?.querySelector<HTMLElement>(
+            '[role="combobox"]:not([aria-disabled="true"]), input:not(:disabled), button:not(:disabled)'
+        );
+        (control ?? target)?.focus({ preventScroll: true });
+        (control ?? target)?.scrollIntoView({ block: 'center' });
+    }, []);
+    React.useEffect(() => {
+        if (props.focusRequest) {
+            const frame = window.requestAnimationFrame(() => reveal(props.focusRequest!.path));
+            return () => window.cancelAnimationFrame(frame);
+        }
+    }, [props.focusRequest, reveal]);
     const patchRegion = conjugate ? 'fluid' : DEFAULT_BOUNDARY_REGION;
     const updatePatch = (index: number, next: Partial<CustomPatch>) =>
         apply({ patches: patches.map((patch, i) => (i === index ? { ...patch, ...next } : patch)) });
@@ -203,6 +243,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
         <NukeFormRow label={label}>
             <input
                 aria-label={label}
+                data-openfoam-field={key}
                 type="number"
                 step="any"
                 className="theia-input"
@@ -215,10 +256,45 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
         </NukeFormRow>
     );
     return (
-        <div className="openfoam-tab-stack">
+        <div className="openfoam-tab-stack" ref={formRef}>
             <NukeSection title="Custom case setup" icon="settings" className="openfoam-section">
-                <p className="openfoam-hint">{issues[0]?.message ?? 'The case inputs are ready. Build the mesh or open Run.'}</p>
-                <div className="openfoam-form-grid">
+                <ul className="openfoam-setup-checklist" aria-label="Case requirements">
+                    {requirements.map(({ label, keys }) => {
+                        const pending = issues.filter(({ path }) => path !== undefined && keys.includes(path.split('.')[0]));
+                        const blocked = (!state.solver && label !== 'Solver') || (!mesh && label === 'Boundary roles');
+                        return (
+                            <li key={label}>
+                                <strong>{label}</strong>
+                                {blocked ? (
+                                    <span> — {state.solver ? 'Choose a mesh first' : 'Choose a solver first'}</span>
+                                ) : pending.length === 0 ? (
+                                    <span> — Ready</span>
+                                ) : (
+                                    <details>
+                                        <summary>{pending.length} to review</summary>
+                                        <ul>
+                                            {pending.map(({ message, path }) => (
+                                                <li key={message}>
+                                                    <button type="button" className="theia-button secondary" onClick={() => reveal(path!)}>
+                                                        {message}
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </details>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+                {issues
+                    .filter(({ path }) => !path)
+                    .map(({ message }) => (
+                        <p key={message} className="openfoam-hint">
+                            {message}
+                        </p>
+                    ))}
+                <div className="openfoam-form-grid" data-openfoam-field="solver" tabIndex={-1}>
                     <NukeFormRow label="Solver">
                         <NukeSelect
                             ariaLabel="Custom solver"
@@ -273,6 +349,22 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     >
                         Use channel defaults
                     </button>
+                    <Tooltip
+                        content="Benchmark geometry and steady run settings for the analytic plane Poiseuille reference. This is the benchmark case, not a general default."
+                        position="bottom"
+                    >
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={busy}
+                            onClick={() => {
+                                apply(benchmarkChannelPreset());
+                                setRevision(revision + 1);
+                            }}
+                        >
+                            Use benchmark channel
+                        </button>
+                    </Tooltip>
                     <button
                         type="button"
                         className="theia-button secondary"
@@ -303,7 +395,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                 </div>
             </NukeSection>
             <NukeSection title="Mesh and patches" icon="symbol-structure" className="openfoam-section">
-                <div className="openfoam-form-grid">
+                <div data-openfoam-field="mesh" tabIndex={-1} className="openfoam-form-grid">
                     <NukeFormRow label="Mesh source">
                         <NukeSelect
                             ariaLabel="Mesh source"
@@ -329,12 +421,14 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                         <React.Fragment key={revision}>
                             <VectorInput
                                 label="Block dimensions (m)"
+                                field="mesh.size"
                                 value={mesh.size}
                                 busy={busy}
                                 edit={(size) => apply({ mesh: { ...mesh, size } })}
                             />
                             <VectorInput
                                 label="Block cell counts"
+                                field="mesh.cells"
                                 value={mesh.cells}
                                 busy={busy}
                                 edit={(cells) => apply({ mesh: { ...mesh, cells } })}
@@ -346,6 +440,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                             <div className="openfoam-vector-input">
                                 <input
                                     aria-label="Gmsh file"
+                                    data-openfoam-field="mesh.file"
                                     className="theia-input"
                                     value={mesh.file ?? ''}
                                     disabled={busy}
@@ -416,7 +511,11 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                                     disabled={busy}
                                     onChange={(name) =>
                                         apply({
-                                            mesh: { ...mesh, regional: { ...mesh.regional, [key]: name || undefined }, needsReview: true }
+                                            mesh: {
+                                                ...mesh,
+                                                regional: { ...mesh.regional, [key]: name || undefined },
+                                                needsReview: true
+                                            }
                                         })
                                     }
                                 />
@@ -455,12 +554,26 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     </p>
                 )}
                 {props.boundaryPreview?.boundaryWarning && <p className="openfoam-hint">{props.boundaryPreview.boundaryWarning}</p>}
+                {mesh?.kind === 'block' && patches.length === 0 ? (
+                    <button
+                        type="button"
+                        className="theia-button secondary"
+                        data-openfoam-field="patches"
+                        disabled={busy}
+                        onClick={() => apply({ patches: BLOCK_PATCHES })}
+                    >
+                        Add block boundaries
+                    </button>
+                ) : (
+                    <div data-openfoam-field="patches" tabIndex={-1} />
+                )}
                 {patches.map((patch, index) => {
                     const key = boundaryKey({ region: patchRegion, name: patch.name });
                     return (
                         <div
                             className={`openfoam-form-grid openfoam-patch-row${key === props.selectedBoundary ? ' is-selected' : ''}`}
                             data-boundary-key={key}
+                            data-openfoam-field={'patches.' + patch.name}
                             key={index}
                         >
                             <NukeFormRow
@@ -581,6 +694,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     {number('Kinematic viscosity (m²/s)', 'viscosity')}
                     <VectorInput
                         label="Initial velocity (m/s)"
+                        field="initialVelocity"
                         value={state.initialVelocity}
                         busy={busy}
                         edit={(initialVelocity) => apply({ initialVelocity })}
@@ -588,6 +702,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     {number(heated ? 'Initial pressure (Pa)' : 'Initial kinematic pressure (m²/s²)', 'initialPressure')}
                     <VectorInput
                         label="Inlet velocity (m/s)"
+                        field="inletVelocity"
                         value={state.inletVelocity}
                         busy={busy}
                         edit={(inletVelocity) => apply({ inletVelocity })}
@@ -607,12 +722,13 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                             ? 'The named solid volume uses the exterior temperature on every exposed patch.'
                             : 'The solid occupies the top of the channel. Its exposed faces use the exterior temperature.'}
                     </p>
-                    <div className="openfoam-form-grid">
+                    <div data-openfoam-field="solidLayer" tabIndex={-1} className="openfoam-form-grid">
                         {SOLID_INPUTS.filter(([field]) => !namedConjugate || (field !== 'cells' && field !== 'thickness')).map(
                             ([field, label]) => (
                                 <NukeFormRow key={field} label={label}>
                                     <input
                                         aria-label={label}
+                                        data-openfoam-field={'solidLayer.' + field}
                                         type="number"
                                         step={field === 'cells' ? '1' : 'any'}
                                         className="theia-input"
@@ -632,7 +748,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                 </NukeSection>
             )}
             <NukeSection title="Build and check mesh" icon="tools" className="openfoam-section">
-                <OpenFOAMReadiness action="build" readiness={readiness} actions={readinessActions} />
+                <OpenFOAMReadiness action="build" compact readiness={readiness} actions={readinessActions} />
                 {build?.success && (
                     <p role="status">
                         {conjugate ? 'Fluid and solid meshes checked' : 'Mesh checked'}
@@ -641,6 +757,17 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                     </p>
                 )}
                 {build?.previewWarning && <p className="openfoam-hint">{build.previewWarning}</p>}
+                {build?.inspectionWarning && <p className="openfoam-hint">{build.inspectionWarning}</p>}
+                {inspection?.failure && (
+                    <p className="openfoam-hint" role="status">
+                        {inspection.failure.message}
+                    </p>
+                )}
+                {inspection && (
+                    <p className="openfoam-hint" role="status" data-openfoam-inspection-summary>
+                        {meshInspectionSummary(inspection)}
+                    </p>
+                )}
                 {build?.quality && (
                     <dl className="openfoam-form-grid">
                         {(
@@ -684,6 +811,25 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                         <button type="button" className="theia-button secondary" onClick={() => open(build.meshArtifact!)}>
                             {conjugate ? 'Open fluid mesh quality fields' : 'Open mesh quality fields'}
                         </button>
+                    )}
+                    {props.inspectMesh && state.mesh && (
+                        <Tooltip
+                            content={
+                                inspection
+                                    ? 'Open the docked distribution and isolate the checked cells in the native mesh view.'
+                                    : 'Read the checked mesh retained by this project and show its quality distribution.'
+                            }
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                data-openfoam-inspect-mesh
+                                onClick={(event) => props.inspectMesh?.(event.currentTarget)}
+                            >
+                                Inspect mesh
+                            </button>
+                        </Tooltip>
                     )}
                     <button
                         type="button"
@@ -764,11 +910,12 @@ function HeatedFlowEditor({
         <>
             <NukeSection title="Thermal properties and heat source" icon="flame" className="openfoam-section">
                 <p className="openfoam-hint">The solver uses constant fluid properties and k–ω SST turbulence.</p>
-                <div className="openfoam-form-grid">
+                <div data-openfoam-field="thermal" tabIndex={-1} className="openfoam-form-grid">
                     {THERMAL_INPUTS.filter(([name]) => !state.heating || name !== 'powerDensity').map(([name, label]) => (
                         <NukeFormRow key={name} label={label}>
                             <input
                                 aria-label={label}
+                                data-openfoam-field={'thermal.' + name}
                                 className="theia-input"
                                 type="number"
                                 step="any"
@@ -858,7 +1005,7 @@ function HeatedFlowEditor({
                             ? 'Its bounds must match the CFD block.'
                             : 'Build the tetrahedral Gmsh case first, then preview overlap with the checked mesh.'}
                     </p>
-                    <div className="openfoam-form-grid">
+                    <div data-openfoam-field="heating" tabIndex={-1} className="openfoam-form-grid">
                         <NukeFormRow label="Statepoint path">
                             <div className="openfoam-vector-input">
                                 <input

@@ -35,15 +35,20 @@
  * @module openfoam-studio/node
  */
 
+import { stableStringify } from '../common/openfoam-benchmark';
+import type { SavedFfnSweep, SweepMeasurementResult, SweepVerificationMetric, SweepVerificationRow } from '../common/openfoam-sweep';
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { resolvePythonScript } from 'nuke-core/lib/node/utils/script-resolver';
 import { NukeCoreBackendService, NukeCoreBackendServiceInterface } from 'nuke-core/lib/common';
+import type { OpenFOAMCustomCase } from '../common/openfoam-custom-state';
 import type { ChildProcess } from 'child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 import {
+    SavedFfnRun,
     BuildFfnCaseRequest,
     BuildFfnCaseResult,
     CancelFfnRunRequest,
@@ -62,6 +67,10 @@ import {
     FfnProbeRequest,
     FfnResidual,
     FfnRunEvent,
+    FfnDerivedIntegration,
+    FfnDerivedSeedSummary,
+    FfnDerivedViewRequest,
+    FfnDerivedViewResult,
     FfnRunFieldRequest,
     FfnRunFrameRequest,
     FfnRunFieldResult,
@@ -71,6 +80,9 @@ import {
     FfnRunLineRow,
     FfnRunPatchMeasurementRequest,
     FfnRunPatchMeasurementResult,
+    FfnSurfaceHistoryRequest,
+    FfnSurfaceHistoryResult,
+    FfnSurfaceHistoryRow,
     FfnRunSampleRequest,
     FfnRunSampleResult,
     FfnSampleMeasurements,
@@ -98,25 +110,61 @@ import type {
     OpenFOAMCaseOperation,
     OpenFOAMCaseOperationResult,
     OpenFOAMRemoteRequest,
-    OpenFOAMRemoteResult
+    OpenFOAMRemoteResult,
+    OpenFOAMCheckpointInventory
 } from '../common/openfoam-studio-protocol';
+import type {
+    OpenFOAMCaseCopyPreviewRequest,
+    OpenFOAMCaseCopyPreviewResult,
+    OpenFOAMCaseCopyRequest,
+    OpenFOAMCaseCopyResult,
+    OpenFOAMCaseEditApplyRequest,
+    OpenFOAMCaseEditApplyResult,
+    OpenFOAMCaseEditPreviewRequest,
+    OpenFOAMCaseEditPreviewResult,
+    OpenFOAMCaseEditRestoreRequest,
+    OpenFOAMCaseEditRestoreResult
+} from '../common/openfoam-case-copy';
+import { createOpenFOAMCaseCopy, previewOpenFOAMCaseCopy } from './openfoam-case-copy';
+import { applyOpenFOAMCaseEdit, previewOpenFOAMCaseEdit, restoreOpenFOAMCaseEdit } from './openfoam-case-edit';
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
 import { customProjectFindings, isCustomProject, remoteProfileProblem } from '../common/openfoam-custom-state';
 import type { OpenFOAMProjectState } from '../common/openfoam-custom-state';
 import { isOpenFOAMSample } from '../common/openfoam-sampling';
 import type { OpenFOAMCaseState } from '../common/openfoam-state-schema';
+import { OPENFOAM_RUN_EVIDENCE_VERSION } from '../common/openfoam-evidence';
+import { deriveRunAssessments } from '../common/openfoam-review';
 import {
+    compareRunInputs,
+    readSavedRunEngineeringInputs,
+    readSavedRunInput,
+    readSavedRunMesh,
     finishSavedRun,
     listSavedRuns,
     prepareRestartRun,
     prepareSavedRun,
     readRemoteAttempt,
+    runsDirectory,
     savedProjectState,
     updateRunDisplay as updateSavedRunDisplay
 } from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
-import { createSweep, exportSweep, listSweeps, prepareSweepAttempt } from './openfoam-sweep-store';
+import { ensureRunEvidence, readRunEvidence } from './openfoam-run-evidence-store';
+import {
+    compareSweepVerification,
+    sweepVerificationPlan,
+    writeSweepVerification,
+    createSweep,
+    exportSweep,
+    listSweeps,
+    prepareSweepAttempt
+} from './openfoam-sweep-store';
 import type { CreateFfnSweepRequest, FfnSweepExportRequest, StartFfnSweepVariantRequest } from '../common/openfoam-sweep';
+import { OPENFOAM_SWEEP_PARAMETERS } from '../common/openfoam-sweep';
+import type { OpenFOAMEngineeringReportWriteRequest, OpenFOAMEngineeringReportWriteResult } from '../common/openfoam-benchmark';
+import { writeEngineeringReport } from './openfoam-report-writer';
+import { readRunHistory as readSavedRunHistory } from './openfoam-run-history-store';
+import type { OpenFOAMHistoryReadRequest, OpenFOAMHistoryReadResult } from '../common/openfoam-history';
 
 /** Maximum characters of captured stdout/stderr kept in memory. */
 export const MAX_CAPTURED_OUTPUT_CHARS = 1024 * 1024;
@@ -133,6 +181,50 @@ export const MAX_STREAM_LOG_CHARS = 500;
 /** Maximum finished jobs retained for polling. */
 export const MAX_STREAM_JOBS = 16;
 
+/** Native viewer mesh-artifact budget shared with the Python export check. */
+export const OPENFOAM_MESH_ARTIFACT_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * True when an artifact is one `mesh.vtk` directly inside a case directory of
+ * this project's owned `.builds` root.
+ */
+export function ownsOpenFOAMMeshArtifact(
+    projectFile: unknown,
+    artifact: unknown,
+    maximumBytes = OPENFOAM_MESH_ARTIFACT_MAX_BYTES
+): boolean {
+    if (
+        typeof projectFile !== 'string' ||
+        typeof artifact !== 'string' ||
+        !projectFile.endsWith('.nuke-openfoam') ||
+        path.basename(artifact) !== 'mesh.vtk'
+    ) {
+        return false;
+    }
+    const root = projectFile.slice(0, -'.nuke-openfoam'.length) + '.builds';
+    const folder = path.dirname(artifact);
+    if (path.dirname(folder) !== root) {
+        return false;
+    }
+    try {
+        const file = fs.lstatSync(artifact);
+        const caseDirectory = fs.lstatSync(folder);
+        const builds = fs.lstatSync(root);
+        return (
+            file.isFile() &&
+            !file.isSymbolicLink() &&
+            file.size > 0 &&
+            file.size <= maximumBytes &&
+            caseDirectory.isDirectory() &&
+            !caseDirectory.isSymbolicLink() &&
+            builds.isDirectory() &&
+            !builds.isSymbolicLink()
+        );
+    } catch {
+        return false;
+    }
+}
+
 type AnyRecord = Record<string, unknown>;
 
 interface RunningJob {
@@ -146,6 +238,7 @@ type StreamJobStatus = 'running' | 'done' | 'cancelled' | 'error';
 
 interface RunningStreamJob {
     id: string;
+    projectFile?: string;
     child: ChildProcess;
     requestPath: string;
     collector: FfnStreamCollector;
@@ -281,6 +374,139 @@ function stringArray(value: unknown): string[] {
 /** Normalize a finite number. */
 function finiteNumber(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Normalize a bounded list of safe array names. */
+function boundedStringArray(value: unknown, maximum: number): string[] | undefined {
+    if (
+        !Array.isArray(value) ||
+        value.length === 0 ||
+        value.length > maximum ||
+        !value.every((entry) => typeof entry === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/.test(entry))
+    ) {
+        return undefined;
+    }
+    return value;
+}
+
+/** Normalize six finite bounds ordered as min/max per axis. */
+function finiteBounds(value: unknown): [number, number, number, number, number, number] | undefined {
+    if (!Array.isArray(value) || value.length !== 6) {
+        return undefined;
+    }
+    const items = value.map(finiteNumber);
+    if (!items.every((item): item is number => item !== undefined)) {
+        return undefined;
+    }
+    return items[0] <= items[1] && items[2] <= items[3] && items[4] <= items[5]
+        ? (items as [number, number, number, number, number, number])
+        : undefined;
+}
+
+/** Normalize a finite two-value range. */
+function finiteRange(value: unknown): [number, number] | undefined {
+    if (!Array.isArray(value) || value.length !== 2) {
+        return undefined;
+    }
+    const items = value.map(finiteNumber);
+    return items.every((item): item is number => item !== undefined) ? [items[0], items[1]] : undefined;
+}
+
+/** True for a non-negative safe integer count. */
+function safeCount(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Normalize bounded termination counts. */
+function boundedCountRecord(value: AnyRecord): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const [key, entry] of Object.entries(value).slice(0, 16)) {
+        if (key.length <= 64 && safeCount(entry)) {
+            counts[key] = entry;
+        }
+    }
+    return counts;
+}
+
+/** Validate the seed accounting of a streamline result. */
+function normalizeDerivedSeeds(value: unknown): FfnDerivedSeedSummary | undefined {
+    if (!isRecord(value)) {
+        return undefined;
+    }
+    const { requested, accepted, completed, skipped, patch } = value;
+    const density = finiteNumber(value.density);
+    if (
+        !safeCount(requested) ||
+        !safeCount(accepted) ||
+        !safeCount(completed) ||
+        !safeCount(skipped) ||
+        requested < 1 ||
+        requested > 64 ||
+        accepted > requested ||
+        completed > accepted ||
+        skipped !== requested - accepted ||
+        typeof patch !== 'string' ||
+        !SAMPLE_IDENTIFIER.test(patch) ||
+        density === undefined
+    ) {
+        return undefined;
+    }
+    const positions = Array.isArray(value.positions) ? value.positions.map(finiteVector) : [];
+    if (positions.length > accepted || positions.some((entry) => entry === undefined)) {
+        return undefined;
+    }
+    const offsets = Array.isArray(value.offsets) ? value.offsets.map(finiteNumber) : [];
+    if (offsets.length > accepted || offsets.some((entry) => entry === undefined || entry < 0)) {
+        return undefined;
+    }
+    const skipReasons = isRecord(value.skipReasons) ? boundedCountRecord(value.skipReasons) : undefined;
+    const patchArea = finiteNumber(value.patchArea);
+    const patchFaces = safeCount(value.patchFaces) ? value.patchFaces : undefined;
+    return {
+        requested,
+        accepted,
+        completed,
+        skipped,
+        patch,
+        density,
+        ...(patchArea !== undefined ? { patchArea } : {}),
+        ...(patchFaces !== undefined ? { patchFaces } : {}),
+        ...(skipReasons ? { skipReasons } : {}),
+        ...(positions.length > 0 ? { positions: positions as [number, number, number][] } : {}),
+        ...(offsets.length > 0 ? { offsets: offsets as number[] } : {})
+    };
+}
+
+/** Validate the integration summary of a streamline result. */
+function normalizeDerivedIntegration(value: unknown): FfnDerivedIntegration | undefined {
+    if (!isRecord(value) || value.method !== 'rk2-midpoint' || value.sampling !== 'containing-cell') {
+        return undefined;
+    }
+    const stepLength = finiteNumber(value.stepLength);
+    const maxSteps = safeCount(value.maxSteps) ? value.maxSteps : undefined;
+    const maxLength = finiteNumber(value.maxLength);
+    const pointBudget = safeCount(value.pointBudget) ? value.pointBudget : undefined;
+    if (
+        stepLength === undefined ||
+        stepLength <= 0 ||
+        maxSteps === undefined ||
+        maxSteps < 2 ||
+        maxSteps > 2000 ||
+        maxLength === undefined ||
+        maxLength <= 0 ||
+        pointBudget === undefined ||
+        pointBudget < 2
+    ) {
+        return undefined;
+    }
+    return {
+        method: 'rk2-midpoint',
+        sampling: 'containing-cell',
+        stepLength,
+        maxSteps,
+        maxLength,
+        pointBudget
+    };
 }
 
 /** Normalize a finite three-component vector. */
@@ -996,6 +1222,7 @@ export function toFfnPatchMeasurementResult(raw: unknown, request: FfnRunPatchMe
     const areaWeightedMean = finiteNumber(record.areaWeightedMean);
     const componentMeans = finiteNumberArray(record.componentMeans);
     const flux = finiteNumber(record.flux);
+    const fluxUnit = record.fluxUnit === 'm³/s' || record.fluxUnit === 'kg/s' ? record.fluxUnit : undefined;
     const fluxMethod =
         record.fluxMethod === 'solver-face-flux' || record.fluxMethod === 'velocity-estimate' ? record.fluxMethod : undefined;
     const signConvention = typeof record.signConvention === 'string' ? record.signConvention : undefined;
@@ -1010,10 +1237,21 @@ export function toFfnPatchMeasurementResult(raw: unknown, request: FfnRunPatchMe
         ...(areaWeightedMean !== undefined ? { areaWeightedMean } : {}),
         ...(componentMeans !== undefined ? { componentMeans } : {}),
         ...(flux !== undefined ? { flux } : {}),
+        ...(fluxUnit !== undefined ? { fluxUnit } : {}),
         ...(fluxMethod !== undefined ? { fluxMethod } : {}),
         ...(signConvention !== undefined ? { signConvention } : {}),
         ...(unit !== undefined ? { unit } : {})
     };
+}
+
+function ownedSampleCsv(file: unknown, directory: string): file is string {
+    return (
+        typeof file === 'string' &&
+        path.dirname(file) === directory &&
+        /^sample-[0-9a-f]{24}\.csv$/.test(path.basename(file)) &&
+        fs.lstatSync(directory).isDirectory() &&
+        fs.lstatSync(file).isFile()
+    );
 }
 
 /**
@@ -1062,7 +1300,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         }
         const bashrcError = this.bashrcError(request);
         if (bashrcError !== undefined) {
-            return invalidBashrcEnvironmentFailure(bashrcError);
+            return { ...invalidBashrcEnvironmentFailure(bashrcError), pythonCommand, bashrc: request.bashrc };
         }
         const payload = this.buildPayload(request, 'checkEnvironment');
         const raw = await this.runRequestFile<unknown>(
@@ -1073,7 +1311,8 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             'check',
             request.bashrc
         );
-        return toFfnEnvironmentStatus(raw);
+        const status = toFfnEnvironmentStatus(raw);
+        return { ...status, pythonCommand: status.pythonCommand ?? pythonCommand, ...(request.bashrc ? { bashrc: request.bashrc } : {}) };
     }
 
     /** List the fixed foamForNuclear solver catalog. */
@@ -1197,11 +1436,105 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         } catch (error) {
             result = runFailure(String(error), 'openfoam.run-failed');
         }
-        return saved === undefined ? result : finishSavedRun(saved, result);
+        if (saved === undefined) {
+            return result;
+        }
+        const finished = finishSavedRun(saved, result);
+        this.captureRunEvidence(request.projectFile, saved.directory);
+        return finished;
     }
 
-    async listSavedRuns(projectFile: string) {
-        return listSavedRuns(projectFile, toFfnRunResult);
+    private projectStream(projectFile: string): RunningStreamJob | undefined {
+        return [...this.streamingJobs.values()].find(
+            ({ projectFile: owner, finishedAt }) => owner === projectFile && finishedAt === undefined
+        );
+    }
+
+    /**
+     * Persist optional completion evidence beside one finished attempt.
+     *
+     * Saved outcome evidence is additive: a missing, unwritable, or invalid
+     * file never affects the run result, and older attempts stay readable.
+     * Field availability is added by Results when a local inventory exists.
+     */
+    private captureRunEvidence(projectFile: string, directory: string): void {
+        ensureRunEvidence(projectFile, path.basename(directory), (attempt) => {
+            if (attempt.status === 'running') {
+                return undefined;
+            }
+            const run: SavedFfnRun = {
+                id: attempt.runId,
+                startedAt: attempt.startedAt,
+                status: attempt.status,
+                snapshotFile: path.join(attempt.directory, 'input.json'),
+                ...(attempt.finishedAt === undefined ? {} : { finishedAt: attempt.finishedAt }),
+                ...(attempt.result === undefined ? {} : { result: attempt.result })
+            };
+            const assessments = deriveRunAssessments(run).filter(({ id }) => id !== 'fields');
+            return {
+                version: OPENFOAM_RUN_EVIDENCE_VERSION,
+                runId: attempt.runId,
+                generatedAt: new Date().toISOString(),
+                status: attempt.status,
+                assessments
+            };
+        });
+    }
+
+    async listSavedRuns(projectFile: string): Promise<import('../common/openfoam-studio-protocol').ListSavedFfnRunsResult> {
+        const result = listSavedRuns(projectFile, toFfnRunResult);
+        if (!result.success) {
+            return result;
+        }
+        try {
+            const root = runsDirectory(projectFile);
+            result.runs = result.runs.map((run) => {
+                const evidence = readRunEvidence(path.join(root, run.id));
+                return evidence === undefined || evidence.runId !== run.id ? run : { ...run, evidence };
+            });
+        } catch {
+            // Optional evidence must never make an attempt inventory unreadable.
+        }
+        try {
+            const job = this.projectStream(fs.realpathSync(projectFile));
+            if (job?.savedRun && !job.savedRun.record.sweep) {
+                const runId = path.basename(job.savedRun.directory);
+                return { ...result, activeStream: { jobId: job.id, runId, startedAt: job.savedRun.record.startedAt } };
+            }
+        } catch {
+            // A project may have been moved between reading its inventory and checking the live job.
+        }
+        return result;
+    }
+
+    async readRunEngineeringInputs(
+        request: FfnSavedRunRequest
+    ): Promise<import('../common/openfoam-studio-protocol').FfnRunEngineeringInputs> {
+        try {
+            const run = listSavedRuns(request.projectFile, toFfnRunResult).runs.find(({ id }) => id === request.runId);
+            if (!run) {
+                throw new Error('Select a saved attempt from this project.');
+            }
+            return readSavedRunEngineeringInputs(run);
+        } catch (error) {
+            return { success: false, findings: [failureFinding(String(error), 'openfoam.saved-engineering-inputs')] };
+        }
+    }
+
+    async compareRunInputs(
+        request: FfnSavedRunRequest & { referenceId: string }
+    ): Promise<import('../common/openfoam-studio-protocol').FfnRunInputComparison> {
+        try {
+            const runs = listSavedRuns(request.projectFile, toFfnRunResult).runs;
+            const current = runs.find(({ id }) => id === request.runId);
+            const reference = runs.find(({ id }) => id === request.referenceId);
+            if (!current || !reference || current === reference) {
+                throw new Error('Select two saved attempts from this project.');
+            }
+            return compareRunInputs(current, reference);
+        } catch (error) {
+            return { success: false, changes: [], findings: [failureFinding(String(error), 'openfoam.input-comparison')] };
+        }
     }
 
     async updateRunDisplay(request: UpdateFfnRunDisplayRequest): Promise<FfnRunDisplayResult> {
@@ -1218,6 +1551,177 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     async exportSweep(request: FfnSweepExportRequest) {
         return exportSweep(request, () => listSavedRuns(request.projectFile, toFfnRunResult));
+    }
+
+    async writeEngineeringReport(request: OpenFOAMEngineeringReportWriteRequest): Promise<OpenFOAMEngineeringReportWriteResult> {
+        return writeEngineeringReport(request);
+    }
+
+    async readRunHistory(request: OpenFOAMHistoryReadRequest): Promise<OpenFOAMHistoryReadResult> {
+        return readSavedRunHistory(request);
+    }
+
+    async verifySweep(
+        request: import('../common/openfoam-sweep').SweepVerificationRequest
+    ): Promise<import('../common/openfoam-sweep').SweepVerificationResult> {
+        try {
+            const { projectFile, sweepId, action, pythonCommand } = request;
+            const runs = listSavedRuns(projectFile, toFfnRunResult).runs;
+            const { directory, sweep, base, definition } = sweepVerificationPlan(
+                projectFile,
+                sweepId,
+                runs,
+                action === 'save' ? request.definition : undefined
+            );
+            if (!definition || !['save', 'measure', 'export'].includes(action)) {
+                throw new Error('Save a verification measurement first.');
+            }
+            if (action === 'save') {
+                if (!request.definition) {
+                    throw new Error('Choose a verification measurement.');
+                }
+                writeSweepVerification(directory, 'verification.json', definition);
+                return { success: true, findings: [], definition };
+            }
+            const { timeId, additional, ...first } = definition;
+            const measurements: SweepMeasurementResult[] = [];
+            for (const metric of [first, ...(additional ?? [])]) {
+                measurements.push(await this.measureSweep(projectFile, directory, sweep, base, runs, timeId, metric, pythonCommand));
+            }
+            const { method, referenceIndex, rows } = measurements[0];
+            const artifact =
+                action === 'export'
+                    ? writeSweepVerification(directory, 'verification-report.json', {
+                          version: 2,
+                          sweepId,
+                          parameter: sweep.parameter,
+                          parameterUnit: OPENFOAM_SWEEP_PARAMETERS[sweep.parameter].unit,
+                          definition,
+                          timeUnit: 's',
+                          method,
+                          referenceIndex,
+                          rows,
+                          measurements
+                      })
+                    : undefined;
+            return { success: true, findings: [], definition, measurements, rows, referenceIndex, artifact };
+        } catch (error) {
+            return { success: false, findings: [failureFinding(String(error), 'openfoam.sweep-verification')] };
+        }
+    }
+
+    private async measureSweep(
+        projectFile: string,
+        directory: string,
+        sweep: SavedFfnSweep,
+        base: OpenFOAMCustomCase,
+        runs: SavedFfnRun[],
+        timeId: string,
+        metric: SweepVerificationMetric,
+        pythonCommand?: string
+    ): Promise<SweepMeasurementResult> {
+        const { quantity, point, tolerance } = metric;
+        const rows: SweepVerificationRow[] = [];
+        const regional = base.solver === 'chtMultiRegionFoam';
+        for (const variant of sweep.variants) {
+            const attempt = variant.attempts.at(-1);
+            const row: SweepVerificationRow = {
+                index: variant.index,
+                value: variant.value,
+                timeId,
+                runId: attempt?.runId
+            };
+            rows.push(row);
+            if (attempt?.status !== 'succeeded') {
+                row.detail = 'Complete this variant before measuring it.';
+                continue;
+            }
+            const args = { projectFile, runId: attempt.runId, pythonCommand };
+            const run = runs.find(({ id }) => id === attempt.runId)!;
+            row.input = path.relative(directory, run.snapshotFile).split(path.sep).join('/');
+            if (sweep.parameter === 'meshRefinement') {
+                try {
+                    const state = readSavedRunInput(run) as unknown as OpenFOAMProjectState;
+                    if (isCustomProject(state) && state.kind === 'custom' && state.mesh?.kind === 'block') {
+                        const { metadata, artifacts, sampling, results, mesh, solidLayer, ...settings } = state;
+                        const { cells, ...geometry } = mesh;
+                        const { cells: solidCells, ...solid } = solidLayer ?? {};
+                        const realized = readSavedRunMesh(run).cells;
+                        const expected = (cells?.[0] ?? 0) * (cells?.[1] ?? 0) * ((cells?.[2] ?? 0) + (solidCells ?? 0));
+                        const factor = variant.value;
+                        const uniformlyRefined =
+                            base.mesh?.kind === 'block' &&
+                            base.mesh.cells?.every((count, axis) => count != null && cells?.[axis] === count * factor) &&
+                            (base.solver !== 'chtMultiRegionFoam' ||
+                                (base.solidLayer?.cells != null && solidCells === base.solidLayer.cells * factor));
+                        row.meshConvergence = {
+                            ...(uniformlyRefined && expected > 0 && realized === expected ? { cells: realized } : {}),
+                            geometry: JSON.stringify({ geometry, thickness: solid.thickness }),
+                            settings: createHash('sha256')
+                                .update(stableStringify({ settings, solid, toolchain: run.result?.toolchain }))
+                                .digest('hex'),
+                            timeStep: state.deltaT
+                        };
+                    }
+                } catch {
+                    // A missing size or settings record excludes GCI without discarding the scalar measurement.
+                }
+            }
+            try {
+                if (quantity === 'point' && point) {
+                    const result = await this.sampleRun({ ...args, mode: 'history', sample: point, timeId });
+                    const write = result.rows.find((entry) => entry.timeId === timeId && entry.status === 'sampled');
+                    row.unit = point.field.unit;
+                    row.values = write?.values;
+                    row.detail = result.findings[0]?.message;
+                } else if (quantity === 'interfaceHeat') {
+                    const fields = await this.listRunFields(args);
+                    const wrote = ['fluid', 'solid'].every((id) =>
+                        fields.regions.find((region) => region.id === id)?.times.some((time) => time.id === timeId)
+                    );
+                    if (wrote) {
+                        const history = await this.customCase({ ...args, operation: 'sampleInterface' });
+                        const heat = history.interfaceSeries?.find(({ time }) => time === Number(timeId));
+                        row.values = heat && [heat.fluidWatts];
+                        row.unit = 'W';
+                        row.detail = history.findings[0]?.message;
+                    }
+                } else {
+                    const inlet = base.patches?.find(({ role }) => role === 'inlet')?.name;
+                    const outlet = base.patches?.find(({ role }) => role === 'outlet')?.name;
+                    if (!inlet || !outlet) {
+                        throw new Error('The sweep needs named inlet and outlet patches.');
+                    }
+                    const measure = (patch: string) =>
+                        this.measureRunPatch({ ...args, region: regional ? 'fluid' : 'default', patch, name: 'p', timeId });
+                    const [before, after] = await Promise.all([measure(inlet), measure(outlet)]);
+                    if (
+                        before.success &&
+                        after.success &&
+                        before.unit === after.unit &&
+                        before.areaWeightedMean !== undefined &&
+                        after.areaWeightedMean !== undefined
+                    ) {
+                        row.values = [before.areaWeightedMean - after.areaWeightedMean];
+                        row.unit = before.unit;
+                    }
+                    row.detail = (before.success ? after.findings : before.findings).find(({ severity }) => severity === 'error')?.message;
+                }
+                if (!row.values) {
+                    row.detail ??= 'The required fields or measurement are unavailable at this exact write.';
+                }
+            } catch (error) {
+                row.detail = error instanceof Error ? error.message : String(error);
+            }
+        }
+        const referenceIndex = compareSweepVerification(sweep.parameter, rows, tolerance);
+        const method =
+            quantity === 'point'
+                ? 'Containing-cell value'
+                : quantity === 'interfaceHeat'
+                  ? 'Signed solver-reported heat flux on the fluid side'
+                  : 'Area-weighted inlet pressure minus area-weighted outlet pressure';
+        return { metric, method, rows, referenceIndex };
     }
 
     async startSweepVariant(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult> {
@@ -1266,6 +1770,26 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         }
     }
 
+    previewCaseCopy(request: OpenFOAMCaseCopyPreviewRequest): Promise<OpenFOAMCaseCopyPreviewResult> {
+        return Promise.resolve(previewOpenFOAMCaseCopy(request));
+    }
+
+    createCaseCopy(request: OpenFOAMCaseCopyRequest): Promise<OpenFOAMCaseCopyResult> {
+        return Promise.resolve(createOpenFOAMCaseCopy(request));
+    }
+
+    previewCaseEdit(request: OpenFOAMCaseEditPreviewRequest): Promise<OpenFOAMCaseEditPreviewResult> {
+        return Promise.resolve(previewOpenFOAMCaseEdit(request));
+    }
+
+    applyCaseEdit(request: OpenFOAMCaseEditApplyRequest): Promise<OpenFOAMCaseEditApplyResult> {
+        return Promise.resolve(applyOpenFOAMCaseEdit(request));
+    }
+
+    restoreCaseEdit(request: OpenFOAMCaseEditRestoreRequest): Promise<OpenFOAMCaseEditRestoreResult> {
+        return Promise.resolve(restoreOpenFOAMCaseEdit(request));
+    }
+
     private externalCaseSource(projectFile: string): string {
         const state = savedProjectState(projectFile);
         if (!isCustomProject(state) || state.kind !== 'external' || !state.source?.trim()) {
@@ -1280,6 +1804,49 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             return path.dirname(source);
         }
         throw new Error('Choose an OpenFOAM case folder or a .foam marker.');
+    }
+
+    async listRunCheckpoints(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory> {
+        return this.checkpointInventory(request, false);
+    }
+
+    async listRemoteCheckpoints(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory> {
+        return this.checkpointInventory(request, true);
+    }
+
+    private async checkpointInventory(request: FfnSavedRunRequest, remoteOnly: boolean): Promise<OpenFOAMCheckpointInventory> {
+        try {
+            const attempt = listSavedRuns(request.projectFile, toFfnRunResult).runs.find(({ id }) => id === request.runId);
+            if (remoteOnly ? !attempt?.remote : !hasStoppedCustomCase(attempt)) {
+                throw new Error(remoteOnly ? 'Select a saved remote attempt.' : 'Select a stopped custom attempt with a local case.');
+            }
+            const snapshotFile = remoteOnly
+                ? readRemoteAttempt(request.projectFile, request.runId, attempt!.remote!).snapshotFile
+                : attempt!.snapshotFile;
+            const script = this.resolveScript();
+            const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
+            if (!script || !python) {
+                throw new Error('Select a Python environment to read local checkpoints.');
+            }
+            const result = await this.runRequestFile<OpenFOAMCheckpointInventory>(
+                python,
+                buildFfnArgs(script, '<request-file>'),
+                { operation: 'listRemoteCheckpoints', projectFile: snapshotFile, includeDecomposed: !remoteOnly },
+                path.dirname(snapshotFile),
+                'checkpoint-inventory'
+            );
+            return {
+                success: result.success === true,
+                times: Array.isArray(result.times) ? result.times.filter((time) => typeof time === 'string') : [],
+                findings: toFindings(result.findings)
+            };
+        } catch (error) {
+            return {
+                success: false,
+                times: [],
+                findings: [{ severity: 'error', code: 'openfoam.checkpoint-inventory', message: String(error) }]
+            };
+        }
     }
 
     async remoteJob(request: OpenFOAMRemoteRequest): Promise<OpenFOAMRemoteResult> {
@@ -1360,6 +1927,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                         state === 'cancelled',
                         !!result.downloadedTime
                     );
+                    this.captureRunEvidence(request.projectFile, latest.directory);
                     result.findings = stored.findings;
                 }
             }
@@ -1385,12 +1953,16 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     'fieldEnvironment',
                     'buildCustomCase',
                     'inspectGmsh',
+                    'inspectMesh',
                     'previewHeating',
                     'inspectExternal',
                     'casePatches',
+                    'exportRunPatchSurface',
                     'sampleCase',
                     'sampleInterface',
-                    'prepareFestim'
+                    'prepareFestim',
+                    'measureThermalBenchmark',
+                    'measureHeatBudget'
                 ].includes(request.operation)
             ) {
                 throw new Error('Choose a supported OpenFOAM case operation.');
@@ -1452,7 +2024,18 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 }
                 const projectFile = fs.realpathSync(request.projectFile);
                 payload.projectFile = projectFile;
-                if (request.operation !== 'buildCustomCase' && request.operation !== 'inspectGmsh') {
+                if (request.operation === 'inspectMesh') {
+                    if (request.meshArtifact !== undefined) {
+                        const file = fs.realpathSync(request.meshArtifact);
+                        if (!ownsOpenFOAMMeshArtifact(projectFile, file)) {
+                            throw new Error('Select the checked mesh exported by this project.');
+                        }
+                        payload.meshArtifact = file;
+                    }
+                    if (request.selection !== undefined) {
+                        payload.selection = request.selection;
+                    }
+                } else if (request.operation !== 'buildCustomCase' && request.operation !== 'inspectGmsh') {
                     const run =
                         request.runId && request.runId !== 'external'
                             ? (await this.listSavedRuns(projectFile)).runs.find((entry) => entry.id === request.runId)
@@ -1464,8 +2047,25 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                     payload.fieldOutputDirectory = run?.caseDirectory
                         ? path.join(path.dirname(run.caseDirectory), 'fields')
                         : projectFile.slice(0, -'.nuke-openfoam'.length) + '.fields';
+                    if (request.operation === 'exportRunPatchSurface') {
+                        if (
+                            !run?.caseDirectory ||
+                            !request.patch ||
+                            !request.timeId ||
+                            !/^[a-zA-Z][\w.-]*$/.test(request.patch) ||
+                            !/^[a-zA-Z][\w.-]*$/.test(request.region ?? 'default')
+                        ) {
+                            throw new Error('Choose an owned saved patch and written time.');
+                        }
+                        payload.patch = request.patch;
+                        payload.processes = run.processes;
+                    }
                     payload.region = request.region ?? 'default';
                     payload.timeId = request.timeId;
+                    if (request.operation === 'measureThermalBenchmark' || request.operation === 'measureHeatBudget') {
+                        payload.fromTimeId = request.fromTimeId;
+                        payload.toTimeId = request.toTimeId;
+                    }
                     payload.inlet = request.inlet;
                     payload.outlet = request.outlet;
                     if (request.operation === 'prepareFestim' && run?.caseDirectory) {
@@ -1516,9 +2116,37 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 'custom-case',
                 bashrc
             );
+            if (request.operation === 'exportRunPatchSurface' && result.artifact) {
+                const folder = String(payload.fieldOutputDirectory);
+                if (
+                    path.dirname(result.artifact) !== folder ||
+                    !/^patch-[0-9a-f]{20}\.vtk$/.test(path.basename(result.artifact)) ||
+                    !fs.lstatSync(folder).isDirectory() ||
+                    !fs.lstatSync(result.artifact).isFile()
+                ) {
+                    throw new Error('The patch export did not return an owned surface artifact.');
+                }
+            }
             if (result.boundaryArtifact && !this.ownsBoundaryPreview(payload.projectFile, result.boundaryArtifact)) {
                 result.boundaryArtifact = undefined;
                 result.boundaryWarning = 'The boundary reader did not return a project-owned surface preview.';
+            }
+            if (result.meshArtifact && !ownsOpenFOAMMeshArtifact(payload.projectFile, result.meshArtifact)) {
+                result.meshArtifact = undefined;
+                result.meshInspection = undefined;
+                result.inspectionWarning = 'The mesh inspector did not return a project-owned mesh artifact.';
+            }
+            if (result.meshInspection) {
+                const artifact = result.meshInspection.artifact;
+                const declaredBytes = result.meshInspection.artifactBytes ?? 0;
+                if (
+                    (artifact !== undefined && !ownsOpenFOAMMeshArtifact(payload.projectFile, artifact)) ||
+                    declaredBytes > OPENFOAM_MESH_ARTIFACT_MAX_BYTES ||
+                    (artifact !== undefined && result.meshArtifact !== undefined && artifact !== result.meshArtifact)
+                ) {
+                    result.meshInspection = undefined;
+                    result.inspectionWarning = 'The mesh inspector did not return a project-owned mesh artifact.';
+                }
             }
             return runtime ? { ...result, runtime: { ...runtime, ...result.runtime } } : result;
         } catch (error) {
@@ -1552,6 +2180,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             return {
                 success: result.success === true,
                 regions: Array.isArray(result.regions) ? result.regions : [],
+                timeUnit: result.timeUnit === 'h' ? 'h' : 's',
                 findings: toFindings(result.findings)
             };
         } catch (error) {
@@ -1573,6 +2202,179 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         return this.exportSavedVtk(request, 'exportRunFrame', { regions, timeId, name, components, dimensions });
     }
 
+    async exportRunDerivedView(request: FfnDerivedViewRequest): Promise<FfnDerivedViewResult> {
+        const failed = (message: string): FfnDerivedViewResult => ({
+            success: false,
+            findings: [{ code: 'openfoam.derived-view-failed', severity: 'error', message }]
+        });
+        try {
+            if (!request || typeof request !== 'object') {
+                return failed('Select a saved attempt and a derived-view kind.');
+            }
+            const { kind, region, timeId, source, isoValue, seedPatch, seedCount, stepLength, maxSteps, maxLength } = request;
+            if (
+                (kind !== 'temperature-isosurface' && kind !== 'velocity-streamlines') ||
+                typeof region !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(region) ||
+                typeof timeId !== 'string' ||
+                timeId.length === 0 ||
+                timeId.length > 64 ||
+                !isRecord(source) ||
+                typeof source.name !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(source.name) ||
+                source.association !== 'cell' ||
+                (source.components !== 1 && source.components !== 3) ||
+                !Array.isArray(source.dimensions) ||
+                source.dimensions.length !== 7 ||
+                !source.dimensions.every(Number.isSafeInteger) ||
+                typeof source.unit !== 'string' ||
+                source.unit.length === 0 ||
+                source.unit.length > 64
+            ) {
+                return failed('Select a listed region, exact write, and derived-view field.');
+            }
+            if (kind === 'temperature-isosurface') {
+                if (isoValue !== undefined && !finiteNumber(isoValue)) {
+                    return failed('Enter a finite isosurface value.');
+                }
+            } else if (
+                typeof seedPatch !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(seedPatch) ||
+                (seedCount !== undefined && (!Number.isSafeInteger(seedCount) || seedCount < 1 || seedCount > 64)) ||
+                (stepLength !== undefined && !(finiteNumber(stepLength) && stepLength > 0)) ||
+                (maxSteps !== undefined && (!Number.isSafeInteger(maxSteps) || maxSteps < 2 || maxSteps > 2000)) ||
+                (maxLength !== undefined && !(finiteNumber(maxLength) && maxLength > 0))
+            ) {
+                return failed('Choose a named inlet patch and between 1 and 64 seeds.');
+            }
+            const { result, outputDirectory } = await this.runSavedFieldOperation<unknown>(request, 'exportRunDerivedView', {
+                kind,
+                region,
+                timeId,
+                source,
+                ...(isoValue !== undefined ? { isoValue } : {}),
+                ...(seedPatch !== undefined ? { seedPatch } : {}),
+                ...(seedCount !== undefined ? { seedCount } : {}),
+                ...(stepLength !== undefined ? { stepLength } : {}),
+                ...(maxSteps !== undefined ? { maxSteps } : {}),
+                ...(maxLength !== undefined ? { maxLength } : {})
+            });
+            return this.normalizeDerivedViewResult(result, outputDirectory, request);
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    /** Reject geometry outside the attempt-owned derived directory and its budgets. */
+    private normalizeDerivedViewResult(result: unknown, outputDirectory: string, request: FfnDerivedViewRequest): FfnDerivedViewResult {
+        const record = isRecord(result) ? result : {};
+        const findings = toFindings(record.findings);
+        if (record.success !== true) {
+            return { success: false, findings };
+        }
+        const cacheKey = record.cacheKey;
+        const sourceFingerprint = record.sourceFingerprint;
+        const algorithmVersion = record.algorithmVersion;
+        if (
+            typeof cacheKey !== 'string' ||
+            cacheKey.length === 0 ||
+            cacheKey.length > 256 ||
+            /[\u0000-\u001f\u007f]/.test(cacheKey) ||
+            typeof sourceFingerprint !== 'string' ||
+            !/^[0-9a-f]{8,64}$/.test(sourceFingerprint) ||
+            typeof algorithmVersion !== 'string' ||
+            algorithmVersion.length === 0 ||
+            algorithmVersion.length > 32
+        ) {
+            throw new Error('The derived reader returned an invalid cache identity.');
+        }
+        const bounds = finiteBounds(record.bounds);
+        const arrays = boundedStringArray(record.arrays, 8);
+        const units =
+            isRecord(record.units) && typeof record.units.field === 'string' && typeof record.units.derived === 'string'
+                ? { field: record.units.field.slice(0, 64), derived: record.units.derived.slice(0, 64) }
+                : undefined;
+        const fieldRange = finiteRange(record.fieldRange);
+        if (!bounds || !arrays || !units) {
+            throw new Error('The derived reader returned incomplete geometry metadata.');
+        }
+        const base: FfnDerivedViewResult = {
+            success: true,
+            findings,
+            kind: request.kind,
+            algorithmVersion,
+            arrays,
+            units,
+            sourceFingerprint,
+            cacheKey,
+            bounds,
+            ...(fieldRange ? { fieldRange } : {})
+        };
+        if (record.artifact === undefined) {
+            if (request.kind !== 'temperature-isosurface' || request.isoValue !== undefined || !fieldRange) {
+                throw new Error('The derived reader returned no artifact for a geometry request.');
+            }
+            return { ...base, format: 'vtp' };
+        }
+        const artifact = record.artifact;
+        if (
+            typeof artifact !== 'string' ||
+            path.dirname(artifact) !== outputDirectory ||
+            path.extname(artifact) !== '.vtp' ||
+            !fs.lstatSync(outputDirectory).isDirectory()
+        ) {
+            throw new Error('The derived reader returned an artifact outside the saved run derived directory.');
+        }
+        const stat = fs.lstatSync(artifact);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > 64 * 1024 * 1024) {
+            throw new Error('The derived artifact is missing or outside the 64 MiB preview budget.');
+        }
+        const fd = fs.openSync(artifact, 'r');
+        try {
+            const head = Buffer.alloc(512);
+            const read = fs.readSync(fd, head, 0, head.length, 0);
+            if (!/<VTKFile[^>]*type="PolyData"/.test(head.subarray(0, read).toString('utf8'))) {
+                throw new Error('The derived artifact is not a PolyData VTP file.');
+            }
+        } finally {
+            fs.closeSync(fd);
+        }
+        const pointCount = safeCount(record.pointCount) ? record.pointCount : undefined;
+        const cellCount = safeCount(record.cellCount) ? record.cellCount : undefined;
+        if (pointCount === undefined || cellCount === undefined || pointCount > 250_000 || cellCount > 250_000) {
+            throw new Error('The derived artifact exceeds the preview geometry budget.');
+        }
+        const isoValue = finiteNumber(record.isoValue);
+        const rawMaxSpeed = finiteNumber(record.maxSpeed);
+        const maxSpeed = rawMaxSpeed !== undefined && rawMaxSpeed >= 0 ? rawMaxSpeed : undefined;
+        const speedRange = finiteRange(record.speedRange);
+        const seeds = request.kind === 'velocity-streamlines' ? normalizeDerivedSeeds(record.seeds) : undefined;
+        const integration = request.kind === 'velocity-streamlines' ? normalizeDerivedIntegration(record.integration) : undefined;
+        if (request.kind === 'temperature-isosurface' && (isoValue === undefined || !fieldRange)) {
+            throw new Error('The isosurface result is missing its value or field range.');
+        }
+        if (request.kind === 'velocity-streamlines' && (!seeds || !integration || maxSpeed === undefined || !speedRange)) {
+            throw new Error('The streamline result is missing its seed, integration, or speed summary.');
+        }
+        return {
+            ...base,
+            format: 'vtp',
+            artifact,
+            artifactBytes: stat.size,
+            pointCount,
+            cellCount,
+            ...(isoValue !== undefined ? { isoValue } : {}),
+            ...(record.interpolation === 'cell-to-point-average' ? { interpolation: 'cell-to-point-average' as const } : {}),
+            ...(record.contour === 'marching-cubes' ? { contour: 'marching-cubes' as const } : {}),
+            ...(maxSpeed !== undefined ? { maxSpeed } : {}),
+            ...(speedRange ? { speedRange } : {}),
+            ...(seeds ? { seeds } : {}),
+            ...(integration ? { integration } : {}),
+            ...(isRecord(record.terminations) ? { terminations: boundedCountRecord(record.terminations) } : {}),
+            ...(typeof record.truncated === 'boolean' ? { truncated: record.truncated } : {})
+        };
+    }
+
     async sampleRun(request: FfnRunSampleRequest): Promise<FfnRunSampleResult> {
         const failed = (message: string): FfnRunSampleResult => ({
             success: false,
@@ -1584,7 +2386,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             if (
                 !isOpenFOAMSample(sample) ||
                 !['history', 'preview', 'section'].includes(mode) ||
-                (mode !== 'history' && (typeof timeId !== 'string' || timeId.length > 64))
+                ((mode !== 'history' || timeId !== undefined) && (typeof timeId !== 'string' || timeId.length > 64))
             ) {
                 return failed('Select a valid point or plane and an exact written time for a preview.');
             }
@@ -1681,13 +2483,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 return normalized;
             }
             const csv = normalized.csv;
-            if (
-                !csv ||
-                path.dirname(csv) !== outputDirectory ||
-                !/^sample-[0-9a-f]{24}\.csv$/.test(path.basename(csv)) ||
-                !fs.lstatSync(outputDirectory).isDirectory() ||
-                !fs.lstatSync(csv).isFile()
-            ) {
+            if (!ownedSampleCsv(csv, outputDirectory)) {
                 return failed('The sampler did not return a CSV owned by this saved attempt.');
             }
             return normalized;
@@ -1729,6 +2525,75 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 name
             });
             return toFfnPatchMeasurementResult(result, request);
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async measureSurfaceHistory(request: FfnSurfaceHistoryRequest): Promise<FfnSurfaceHistoryResult> {
+        const failed = (message: string): FfnSurfaceHistoryResult => ({
+            success: false,
+            findings: [{ severity: 'error', code: 'openfoam.surface-history', message }],
+            timeUnit: 's',
+            rows: [],
+            unit: ''
+        });
+        try {
+            const surface = request?.surface;
+            const valid =
+                surface?.kind === 'plane'
+                    ? isOpenFOAMSample(surface)
+                    : surface?.kind === 'patch' &&
+                      typeof surface.patch === 'string' &&
+                      SAMPLE_IDENTIFIER.test(surface.patch) &&
+                      isOpenFOAMSample({ ...surface, kind: 'point', id: 'patch', label: 'Patch', units: 'm', position: [0, 0, 0] });
+            if (!valid) {
+                return failed('Choose a cut plane or named patch with a supported cell field.');
+            }
+            const { result, outputDirectory } = await this.runSavedFieldOperation<FfnSurfaceHistoryResult>(
+                request,
+                'measureSurfaceHistory',
+                { surface }
+            );
+            const findings = toFindings(result.findings);
+            if (!result.success) {
+                return { ...failed('The surface history is unavailable.'), findings };
+            }
+            if (!ownedSampleCsv(result.csv, outputDirectory)) {
+                return failed('The surface reader did not return a CSV owned by this saved attempt.');
+            }
+            const rows: FfnSurfaceHistoryRow[] = [];
+            for (const row of Array.isArray(result.rows) ? result.rows.slice(0, 200) : []) {
+                const time = finiteNumber(row.time);
+                if (time === undefined || typeof row.timeId !== 'string' || !['measured', 'unavailable'].includes(row.status)) {
+                    continue;
+                }
+                rows.push({
+                    timeId: row.timeId,
+                    time,
+                    status: row.status,
+                    detail: typeof row.detail === 'string' ? row.detail : undefined,
+                    area: finiteNumber(row.area),
+                    areaWeightedMean: finiteNumber(row.areaWeightedMean),
+                    componentMeans: finiteNumberArray(row.componentMeans),
+                    flux: finiteNumber(row.flux),
+                    fluxUnit: row.fluxUnit === 'm³/s' || row.fluxUnit === 'kg/s' ? row.fluxUnit : undefined,
+                    fluxMethod:
+                        row.fluxMethod === 'solver-face-flux' ||
+                        row.fluxMethod === 'velocity-estimate' ||
+                        row.fluxMethod === 'cell-velocity'
+                            ? row.fluxMethod
+                            : undefined
+                });
+            }
+            return {
+                success: true,
+                rows,
+                findings,
+                timeUnit: result.timeUnit === 'h' ? 'h' : 's',
+                unit: surface.field.unit,
+                csv: result.csv
+            };
         } catch (error) {
             return failed(error instanceof Error ? error.message : String(error));
         }
@@ -1801,16 +2666,33 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     private async runSavedFieldOperation<T>(
         request: FfnSavedRunRequest,
         operation:
-            'listRunFields' | 'exportRunField' | 'exportRunFrame' | 'summarizeRunModel' | 'sampleRun' | 'profileRun' | 'measureRunPatch',
+            | 'listRunFields'
+            | 'exportRunField'
+            | 'exportRunFrame'
+            | 'exportRunDerivedView'
+            | 'summarizeRunModel'
+            | 'sampleRun'
+            | 'profileRun'
+            | 'measureRunPatch'
+            | 'measureSurfaceHistory',
         selection?:
             | Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'>
             | Omit<FfnRunFrameRequest, keyof FfnSavedRunRequest>
+            | Omit<FfnDerivedViewRequest, keyof FfnSavedRunRequest>
             | Omit<FfnRunSampleRequest, keyof FfnSavedRunRequest>
             | Omit<FfnRunLineRequest, keyof FfnSavedRunRequest>
             | Omit<FfnRunPatchMeasurementRequest, keyof FfnSavedRunRequest>
+            | Omit<FfnSurfaceHistoryRequest, keyof FfnSavedRunRequest>
     ): Promise<{ result: T; outputDirectory: string }> {
         const external = request.runId === 'external';
-        if (external && (operation === 'exportRunFrame' || operation === 'sampleRun' || operation === 'profileRun')) {
+        if (
+            external &&
+            (operation === 'exportRunFrame' ||
+                operation === 'exportRunDerivedView' ||
+                operation === 'sampleRun' ||
+                operation === 'profileRun' ||
+                operation === 'measureSurfaceHistory')
+        ) {
             throw new Error('Select an owned saved attempt.');
         }
         const run = external ? undefined : (await this.listSavedRuns(request.projectFile)).runs.find((entry) => entry.id === request.runId);
@@ -1828,7 +2710,13 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             ? fs.realpathSync(request.projectFile).slice(0, -'.nuke-openfoam'.length) + '.fields'
             : path.join(
                   path.dirname(caseDirectory),
-                  operation === 'sampleRun' || operation === 'profileRun' ? 'samples' : operation === 'exportRunFrame' ? 'frames' : 'fields'
+                  operation === 'sampleRun' || operation === 'profileRun' || operation === 'measureSurfaceHistory'
+                      ? 'samples'
+                      : operation === 'exportRunFrame'
+                        ? 'frames'
+                        : operation === 'exportRunDerivedView'
+                          ? 'derived'
+                          : 'fields'
               );
         const templateId = external ? 'external' : run?.templateId;
         const script = this.resolveScript();
@@ -1846,10 +2734,16 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 templateId,
                 ...(external ? { fieldOutputDirectory: outputDirectory } : {}),
                 processes:
-                    operation === 'sampleRun' || operation === 'profileRun' || operation === 'measureRunPatch'
+                    operation === 'sampleRun' ||
+                    operation === 'profileRun' ||
+                    operation === 'measureRunPatch' ||
+                    operation === 'measureSurfaceHistory' ||
+                    operation === 'exportRunDerivedView'
                         ? (run?.processes ?? state?.run?.processes)
                         : state?.run?.processes,
-                ...(operation === 'sampleRun' ? { runId: run?.id } : {}),
+                ...(operation === 'sampleRun' || operation === 'profileRun' || operation === 'measureSurfaceHistory'
+                    ? { runId: run?.id }
+                    : {}),
                 ...(operation === 'summarizeRunModel' && templateId === '2d-fftf'
                     ? { wedgeAngle: state?.mesh?.wedgeAngle, fullCorePower: state?.metadata?.templateParameters?.power }
                     : {}),
@@ -2023,6 +2917,17 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         let savedRun: PendingFfnRun | undefined;
         let requestPath: string | undefined;
         try {
+            const projectFile =
+                request.saveRun || prepare
+                    ? fs.realpathSync(path.resolve(this.existingDirectory(request.workingDirectory), request.projectFile))
+                    : undefined;
+            const active = projectFile ? this.projectStream(projectFile) : undefined;
+            if (active) {
+                return streamStartFailure(
+                    'A solver is already running for this project. Reopen Run to monitor it.',
+                    'openfoam.active-stream'
+                );
+            }
             savedRun = prepare === undefined ? this.prepareRun(request) : prepare(jobId);
             const payload = this.buildPayload({ ...request, projectFile: savedRun?.snapshotFile ?? request.projectFile }, 'runCaseStream');
             requestPath = this.writeRequestFile(payload, 'run-stream');
@@ -2038,6 +2943,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             });
             const job: RunningStreamJob = {
                 id: jobId,
+                projectFile,
                 child,
                 requestPath,
                 savedRun,
@@ -2248,6 +3154,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         job.result = job.result ?? job.collector.result;
         if (job.savedRun !== undefined && job.result !== undefined) {
             job.result = finishSavedRun(job.savedRun, job.result, job.status === 'cancelled');
+            if (job.projectFile !== undefined) {
+                this.captureRunEvidence(job.projectFile, job.savedRun.directory);
+            }
         }
         job.finishedAt = Date.now();
         this.pruneStreamJobs();

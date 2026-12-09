@@ -6,7 +6,7 @@ OpenFOAM Studio manages guided foamForNuclear reactor and fuel cases, structured
 
 The extension ships:
 
-- an empty-project landing page with **Blank project**, **Browse templates**, **Open project**, **Open case folder**, **Create with AI**, and the Starter templates gallery;
+- an empty-project landing page with **New project** (blank draft or template picker), **Open project or case**, **Create with AI**, and the Starter templates gallery;
 - a five-tab workbench (**Case**, **Materials & Nuclear Data**, **Run**, **Results**, **Sweeps**) with a persistent project header and an inline environment checklist;
 - a dismissible **Quick start guide** for setup and saving, a Run **Next step** card, and Results report and comparison guidance;
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
@@ -15,6 +15,9 @@ The extension ships:
 - read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
 - an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
 - streamed run status/log/residuals with cancellation and session run history;
+- a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
+- a dockable run monitor and Results outline that chart residuals and Courant number and link samples to exact written fields;
+- a laminar channel benchmark, three-grid mesh-convergence analysis, and a self-contained engineering HTML report with matching JSON evidence;
 - Results metrics, residual and history charts, artifact opening, and portable Markdown report export;
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
 - a header **Ask AI about this case** menu with read-only case, environment, and run inspection plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
@@ -38,6 +41,8 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or a rectangular `chtMultiRegionFoam` fluid–solid channel. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
 - Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.
+- The channel benchmark is an analytic laminar reference for the supported `icoFoam` channel shape; it does not certify arbitrary geometries, turbulent models, or nuclear templates.
+- The mesh-convergence analysis requires three comparable spatial refinements of the same geometry, physics, and evaluation write; strongly anisotropic or independently refined regional meshes report an unavailable reason.
 
 ## Choose your path
 
@@ -57,6 +62,9 @@ docs/
 ├── user/                  # End-user guides
 │   ├── index.md
 │   ├── getting-started.md
+│   ├── run-review.md
+│   ├── run-monitor.md
+│   ├── benchmarks.md
 │   ├── nukeai.md
 │   └── coverage.md
 └── dev/                   # Developer guides

@@ -41,6 +41,16 @@ from ffn_fields import _owned_directory, read_case_blocks
 from openfoam_boundaries import boundary_preview, mesh_revision
 from openfoam_cht import SOLVER as CHT_SOLVER
 from openfoam_cht import build_cht_case
+from openfoam_mesh_inspection import (
+    MAX_ARTIFACT_BYTES,
+    count_artifact_selection,
+    input_revision,
+    inspect_artifact,
+    mesh_fingerprint,
+    read_evidence,
+    unavailable_evidence,
+    write_evidence,
+)
 from openfoam_thermal import SOLVER as HEATED_SOLVER
 from openfoam_thermal import write_thermal_case
 
@@ -111,6 +121,21 @@ def _write(case, relative, body, cls="dictionary"):
         f"    object {target.name};\n}}\n\n{body}\n",
         encoding="utf-8",
     )
+
+
+def _quality_from_text(text: str) -> dict:
+    quality = {}
+    for name, pattern in _QUALITY_METRICS.items():
+        match = re.search(pattern, text)
+        if match is None:
+            continue
+        try:
+            value = float(match[1].rstrip("."))
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            quality[name] = value
+    return quality
 
 
 def _command(case, tool, *args):
@@ -469,6 +494,10 @@ def build_custom_case(
     if not _owned_directory(case) or any(case.iterdir()):
         raise ValueError("Build into a new empty case directory.")
     args = ("-writeFields", "(" + " ".join(_QUALITY_FIELDS) + ")") if inspect_quality else ()
+    if state["solver"] == CHT_SOLVER and state.get("thermalBenchmark") is not None:
+        from openfoam_thermal_benchmark import build_thermal_benchmark_case
+
+        return build_thermal_benchmark_case(case, state)
     if state["solver"] == CHT_SOLVER:
         if mesh["kind"] == "gmsh" and state.get("processes", 1) != 1:
             raise ValueError("Named fluid–solid meshes use one OpenFOAM process.")
@@ -491,12 +520,7 @@ def build_custom_case(
     _fields(case, state, patches)
     if state["solver"] == HEATED_SOLVER:
         write_thermal_case(case, state, patches)
-    quality = {
-        name: float(match[1].rstrip("."))
-        for name, pattern in _QUALITY_METRICS.items()
-        if (match := re.search(pattern, text)) and math.isfinite(float(match[1].rstrip(".")))
-    }
-    return {"patches": actual, "log": str(log), "quality": quality}
+    return {"patches": actual, "log": str(log), "quality": _quality_from_text(text)}
 
 
 def _attach_cell_zones(case, mesh):
@@ -519,32 +543,308 @@ def _attach_cell_zones(case, mesh):
         mesh.cell_data[f"nukeZone_{name}"] = mask
 
 
+def _build_log_paths(case: Path) -> list[str]:
+    return [
+        str(file) for file in sorted(case.glob("log.*")) if file.is_file() and not file.is_symlink()
+    ]
+
+
+def _primary_build_log(logs: list[str], state: dict) -> str | None:
+    names = {Path(log).name: log for log in logs}
+    preferred = (
+        ("log.checkMesh.fluid", "log.checkMesh", "log.blockMesh", "log.splitMeshRegions")
+        if state.get("solver") == CHT_SOLVER
+        else ("log.checkMesh", "log.blockMesh", "log.gmshToFoam")
+    )
+    for name in preferred:
+        if name in names:
+            return names[name]
+    return logs[0] if logs else None
+
+
+def _stage_quality_fields(case: Path, state: dict) -> None:
+    """Expose checkMesh quality fields at time 0 for the VTK reader."""
+    region = "fluid" if state.get("solver") == CHT_SOLVER else None
+    source = case / "constant" / (region or "")
+    target = case / "0" / (region or "")
+    for name in _QUALITY_FIELDS:
+        for suffix in ("", ".gz"):
+            candidate = source / (name + suffix)
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            existing = target / (name + suffix)
+            if not existing.exists():
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(candidate, existing)
+            break
+
+
+def _export_preview_mesh(state: dict, case: Path) -> tuple[Path, object]:
+    _stage_quality_fields(case, state)
+    if state["solver"] == CHT_SOLVER:
+        blocks = read_case_blocks(case, [case], 0, ("/fluid/internalMesh",), _QUALITY_FIELDS)
+        mesh = blocks["fluid"]["internalMesh"]
+    else:
+        blocks = read_case_blocks(case, [case], 0, ("internalMesh",), _QUALITY_FIELDS)
+        mesh = blocks["internalMesh"]
+    if state["mesh"]["kind"] == "gmsh":
+        _attach_cell_zones(case, mesh)
+    artifact = case / "mesh.vtk"
+    mesh.save(artifact, binary=False)
+    if artifact.stat().st_size > MAX_ARTIFACT_BYTES:
+        artifact.unlink()
+        raise ValueError("The mesh exceeds the native viewer's 256 MiB limit.")
+    return artifact, mesh
+
+
+def _check_failure(text: str) -> dict:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    tail = lines[-1] if lines else ""
+    message = "The retained checkMesh log does not report Mesh OK."
+    if tail and len(tail) <= 300:
+        message = f"{message} Last line: {tail}"
+    return {"code": "openfoam.mesh-check-failed", "message": message, "stage": "check"}
+
+
 def build_preview(state: dict, root: Path, project_directory: Path) -> dict:
     root.mkdir(exist_ok=True)
     if not _owned_directory(root):
         raise ValueError("The build directory must belong to this project.")
     case = Path(tempfile.mkdtemp(prefix="case-", dir=root))
-    built = build_custom_case(state, case, project_directory, inspect_quality=True)
-    result = {"caseDirectory": str(case), **built}
+    if state.get("thermalBenchmark") is not None and state.get("solver") == CHT_SOLVER:
+        try:
+            built = build_custom_case(state, case, project_directory, inspect_quality=True)
+            return {"caseDirectory": str(case), **built}
+        except Exception as error:
+            return {
+                "caseDirectory": str(case),
+                "success": False,
+                "failure": {
+                    "code": "openfoam.thermal-benchmark-build-failed",
+                    "message": str(error),
+                    "stage": "build",
+                },
+                "logs": _build_log_paths(case),
+            }
+    failure = None
     try:
-        if state["solver"] == CHT_SOLVER:
-            blocks = read_case_blocks(case, [case], 0, ("/fluid/internalMesh",), _QUALITY_FIELDS)
-            mesh = blocks["fluid"]["internalMesh"]
-        else:
-            blocks = read_case_blocks(case, [case], 0, ("internalMesh",), _QUALITY_FIELDS)
-            mesh = blocks["internalMesh"]
-        if state["mesh"]["kind"] == "gmsh":
-            _attach_cell_zones(case, mesh)
-        artifact = case / "mesh.vtk"
-        mesh.save(artifact, binary=False)
-        if artifact.stat().st_size > 256 * 1024 * 1024:
-            artifact.unlink()
-            raise ValueError("The mesh exceeds the native viewer's 256 MiB limit.")
+        built = build_custom_case(state, case, project_directory, inspect_quality=True)
+    except Exception as error:
+        logs = _build_log_paths(case)
+        stage = "check" if any("checkMesh" in Path(log).name for log in logs) else "build"
+        failure = {
+            "code": "openfoam.mesh-check-failed"
+            if stage == "check"
+            else "openfoam.custom-build-failed",
+            "message": str(error),
+            "stage": stage,
+        }
+        built = {}
+    result = {"caseDirectory": str(case), **built}
+    logs = _build_log_paths(case)
+    if logs:
+        result["logs"] = logs
+    log = built.get("log") if isinstance(built.get("log"), str) else None
+    log = log or _primary_build_log(logs, state)
+    if log is not None:
+        result["log"] = log
+    text = ""
+    if log is not None:
+        try:
+            text = Path(log).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+    if "quality" not in result and text:
+        quality = _quality_from_text(text)
+        if quality:
+            result["quality"] = quality
+    artifact = None
+    try:
+        artifact, mesh = _export_preview_mesh(state, case)
         result.update(meshArtifact=str(artifact), cells=mesh.n_cells)
     except Exception as error:
-        result["previewWarning"] = f"Mesh checked successfully. The viewer export failed: {error}"
+        result["previewWarning"] = (
+            f"The mesh view could not be exported after the failed check: {error}"
+            if failure is not None
+            else f"Mesh checked successfully. The viewer export failed: {error}"
+        )
+    if artifact is not None:
+        try:
+            result.update(
+                inspect_artifact(
+                    artifact,
+                    state,
+                    status="failed" if failure is not None else "succeeded",
+                    failure=failure,
+                    build_id=case.name,
+                )
+            )
+        except Exception as error:
+            try:
+                result["meshInspection"] = unavailable_evidence(
+                    state,
+                    build_id=case.name,
+                    revision=input_revision(state),
+                    fingerprint=mesh_fingerprint(artifact),
+                    artifact=str(artifact),
+                    artifact_bytes=artifact.stat().st_size,
+                    failure=failure,
+                    message=str(error),
+                )
+            except Exception:
+                result["inspectionWarning"] = f"The mesh inspection failed: {error}"
+        if "meshInspection" in result:
+            try:
+                write_evidence(artifact, result["meshInspection"])
+            except Exception:
+                # The sidecar is optional; the build result still carries the evidence.
+                pass
     regions = ("fluid", "solid") if state["solver"] == CHT_SOLVER else ("default",)
-    result.update(boundary_preview(case, case, regions, state["mesh"].get("units", "m")))
+    try:
+        result.update(boundary_preview(case, case, regions, state["mesh"].get("units", "m")))
+    except Exception as error:
+        result["boundaryWarning"] = f"Boundary inventory is unavailable: {error}"
+    if failure is not None:
+        result["success"] = False
+        result["failure"] = failure
+    return result
+
+
+def _retained_check(logs: list[str]) -> tuple[str, dict | None]:
+    checks = []
+    for log in logs:
+        if not Path(log).name.startswith("log.checkMesh"):
+            continue
+        try:
+            checks.append(Path(log).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    if not checks:
+        return "partial", None
+    for text in checks:
+        if "Mesh OK." not in text:
+            return "failed", _check_failure(text)
+    return "succeeded", None
+
+
+def inspect_project_mesh(state: dict, project: Path, request: dict) -> dict:
+    """Re-read inspection evidence for one retained build artifact."""
+    if state.get("kind") != "custom":
+        raise ValueError("Select a saved custom OpenFOAM project.")
+    root = project.with_suffix(".builds")
+    if not _owned_directory(root):
+        raise ValueError("Build the mesh before inspecting it.")
+    requested = request.get("meshArtifact")
+    if requested is not None:
+        if not isinstance(requested, str):
+            raise ValueError("Select a checked mesh exported by this project.")
+        artifact = Path(requested).resolve(strict=True)
+        if (
+            artifact.name != "mesh.vtk"
+            or artifact.parent.parent != root.resolve(strict=True)
+            or not artifact.is_file()
+            or artifact.is_symlink()
+        ):
+            raise ValueError("Select a checked mesh exported by this project.")
+    else:
+        candidates = [
+            candidate
+            for candidate in root.glob("case-*/mesh.vtk")
+            if candidate.is_file() and not candidate.is_symlink()
+        ]
+        if not candidates:
+            raise ValueError("No checked mesh is retained for this project.")
+        artifact = max(candidates, key=lambda candidate: candidate.stat().st_mtime_ns)
+    case = artifact.parent
+    logs = _build_log_paths(case)
+    log = _primary_build_log(logs, state)
+    text = ""
+    if log is not None:
+        try:
+            text = Path(log).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+    status, failure = _retained_check(logs)
+    selection = request.get("selection")
+    cached = read_evidence(artifact)
+    if cached is not None and selection is None:
+        inspection = {"meshInspection": cached}
+    elif cached is not None:
+        inspection = {
+            "meshInspection": cached,
+            "selectedCount": count_artifact_selection(artifact, cached, selection),
+        }
+    else:
+        inspection = _inspect_retained(
+            artifact,
+            state,
+            status=status,
+            failure=failure,
+            build_id=case.name,
+            selection=selection,
+        )
+    result = {
+        "caseDirectory": str(case),
+        "meshArtifact": str(artifact),
+        "logs": logs,
+        **inspection,
+    }
+    if log is not None:
+        result["log"] = log
+    quality = _quality_from_text(text)
+    if quality:
+        result["quality"] = quality
+    cells = next(
+        (
+            region["analyzedCells"]
+            for region in result["meshInspection"]["regions"]
+            if region["available"]
+        ),
+        None,
+    )
+    if cells is not None:
+        result["cells"] = cells
+    return result
+
+
+def _inspect_retained(
+    artifact: Path,
+    state: dict,
+    *,
+    status: str,
+    failure: dict | None,
+    build_id: str,
+    selection,
+) -> dict:
+    try:
+        result = inspect_artifact(
+            artifact,
+            state,
+            status=status,
+            failure=failure,
+            build_id=build_id,
+            selection=selection,
+        )
+    except Exception as error:
+        evidence = unavailable_evidence(
+            state,
+            build_id=build_id,
+            revision=input_revision(state),
+            fingerprint=mesh_fingerprint(artifact),
+            artifact=str(artifact),
+            artifact_bytes=artifact.stat().st_size,
+            failure=failure,
+            message=str(error),
+        )
+        try:
+            write_evidence(artifact, evidence)
+        except Exception:
+            pass
+        return {"meshInspection": evidence, "inspectionWarning": str(error)}
+    try:
+        write_evidence(artifact, result["meshInspection"])
+    except Exception:
+        pass
     return result
 
 

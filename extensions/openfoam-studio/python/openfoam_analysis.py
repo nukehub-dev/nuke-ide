@@ -31,10 +31,12 @@ from __future__ import annotations
 import gzip
 import math
 import re
+from collections import Counter
 from pathlib import Path
 
 from ffn_fields import (
     GENERIC_CASES,
+    MAX_FIELD_TIMES,
     FieldError,
     _failure,
     _field_path,
@@ -314,9 +316,7 @@ def _surface_arrays(surface, field, velocity):
     return np.asarray(areas, dtype=float), np.asarray(normals, dtype=float), values, velocity_values
 
 
-def _measure_run_patch(request):
-    case = Path(request["caseDirectory"]).resolve(strict=True)
-    template = request["templateId"]
+def _measure_run_patch(request, context=None, signature=None):
     region = request.get("region")
     patch = request.get("patch")
     time_id = request.get("timeId")
@@ -327,8 +327,13 @@ def _measure_run_patch(request):
         raise FieldError("openfoam.invalid-patch-measurement", "Select a named boundary patch.")
     if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
         raise FieldError("openfoam.invalid-patch-measurement", "Select a supported cell field.")
-    shards = _shards(case, request.get("processes"))
-    time = _written_time(shards, time_id)
+    if context is None:
+        case = Path(request["caseDirectory"]).resolve(strict=True)
+        template = request["templateId"]
+        shards = _shards(case, request.get("processes"))
+        time = _written_time(shards, time_id)
+    else:
+        case, template, shards, time = context
     try:
         patches = {entry["name"] for entry in read_boundary(case, region)}
     except (OSError, ValueError) as error:
@@ -342,12 +347,19 @@ def _measure_run_patch(request):
             f"The patch {patch} is unavailable in {region}.",
         )
     field = _field(template, shards, region, time_id, name)
-    if field is None:
+    if field is None or (
+        signature is not None
+        and (
+            field.components != signature["components"]
+            or list(field.dimensions) != signature["dimensions"]
+            or field.unit != signature["unit"]
+        )
+    ):
         raise FieldError(
             "openfoam.patch-field-unavailable",
             f"{name} is unavailable or incomplete on {patch} at {time_id}.",
         )
-    velocity = field if field.name == "U" else _velocity_field(template, shards, region, time_id)
+    velocity = _velocity_field(template, shards, region, time_id)
     names = tuple(dict.fromkeys((field.name, *(("U",) if velocity is not None else ()))))
     surface = _patch_surface(case, shards, region, time, patch, names)
     areas, normals, values, velocity_values = _surface_arrays(surface, field, velocity)
@@ -371,6 +383,7 @@ def _measure_run_patch(request):
         result["componentMeans"] = measured["means"]
     if phi_unit is not None and solver_flux is not None and math.isfinite(solver_flux):
         result["flux"] = float(solver_flux)
+        result["fluxUnit"] = phi_unit
         result["fluxMethod"] = "solver-face-flux"
         result["signConvention"] = f"{_PATCH_SIGN} Solver phi is integrated in {phi_unit}."
         findings.append(
@@ -382,6 +395,7 @@ def _measure_run_patch(request):
         )
     elif "flow" in measured:
         result["flux"] = measured["flow"]
+        result["fluxUnit"] = "m³/s"
         result["fluxMethod"] = "velocity-estimate"
         result["signConvention"] = f"{_PATCH_SIGN} Flux is integrated from cell velocity in m³/s."
         if phi_unit is None:
@@ -425,3 +439,170 @@ def measure_run_patch(request: dict) -> dict:
             "timeId": time_id if isinstance(time_id, str) else "",
             "time": 0.0,
         }
+
+
+def measure_surface_history(request):
+    """Sample an owned plane or patch across exact writes without exporting a mesh for each time."""
+    from openfoam_sampling import (
+        _attempt_id,
+        _cut_measurements,
+        _digest,
+        _plane_normal,
+        _read_sample_grid,
+        _validate,
+        _write_csv,
+    )
+
+    run_id = _attempt_id(request)
+    case = Path(request["caseDirectory"]).resolve(strict=True)
+    template = request["templateId"]
+    if template == "external":
+        raise ValueError("Select an owned saved attempt to measure a surface history.")
+    sample = request["surface"]
+    if not isinstance(sample, dict):
+        raise ValueError("Choose a saved plane or a named boundary patch.")
+    # The same signature and region requirements apply to both surface types.
+    plane = sample.get("kind") == "plane"
+    patch = sample.get("patch")
+    if plane:
+        position = _validate(sample)
+        normal = _plane_normal(sample)
+        label = sample["label"]
+    elif sample.get("kind") == "patch" and isinstance(patch, str) and _IDENTIFIER.fullmatch(patch):
+        _validate(
+            {**sample, "kind": "point", "units": "m", "position": [0, 0, 0], "label": "Patch"}
+        )
+        position, normal, label = None, None, patch
+    else:
+        raise ValueError("Choose a saved plane or a named boundary patch.")
+    quantity = sample["field"]
+    shards = _shards(case, request.get("processes"))
+    writes, *peers = [written_times(shard) for shard in shards]
+    if not writes:
+        raise ValueError("This attempt has no locally available written times.")
+    counts = [Counter(time for time, _ in shard) for shard in [writes, *peers]]
+    names = [dict(shard) for shard in peers]
+    rows = []
+    for time, time_id in reversed(writes[:MAX_FIELD_TIMES]):
+        row = {"timeId": time_id, "time": time}
+        try:
+            if any(count[time] != 1 for count in counts) or any(
+                peer.get(time) != time_id for peer in names
+            ):
+                raise ValueError("The exact write is ambiguous or missing on a processor.")
+            if plane:
+                grid, field, velocity, _ = _read_sample_grid(
+                    case, shards, template, sample, time, time_id, include_velocity=True
+                )
+                _, _, measured, findings = _cut_measurements(
+                    grid, field, velocity, position, normal
+                )
+                if measured is not None and "volumetricFlow" in measured:
+                    measured = {
+                        **measured,
+                        "flux": measured["volumetricFlow"],
+                        "fluxUnit": "m³/s",
+                        "fluxMethod": "cell-velocity",
+                    }
+            else:
+                measured = _measure_run_patch(
+                    {
+                        "region": sample["region"],
+                        "patch": label,
+                        "name": quantity["name"],
+                        "timeId": time_id,
+                    },
+                    (case, template, shards, time),
+                    signature=quantity,
+                )
+                findings = measured["findings"]
+        except (KeyError, OSError, RuntimeError, ValueError) as error:
+            rows.append({**row, "status": "unavailable", "detail": str(error)})
+            continue
+        detail = " ".join(
+            finding["message"]
+            for finding in findings
+            if finding["code"] != "openfoam.patch-flux-source"
+        )
+        if measured is None:
+            rows.append({**row, "status": "unavailable", "detail": detail})
+            continue
+        values = {
+            key: measured[key]
+            for key in (
+                "area",
+                "areaWeightedMean",
+                "componentMeans",
+                "flux",
+                "fluxUnit",
+                "fluxMethod",
+            )
+            if key in measured
+        }
+        rows.append({**row, **values, "status": "measured", "detail": detail})
+
+    unit = _unit(template)
+    sign = "Positive volumetric flow follows the saved plane normal." if plane else _PATCH_SIGN
+    csv_path = _write_csv(
+        case.parent / "samples",
+        _digest("surface-history", run_id, sample, rows),
+        [
+            "Attempt",
+            "Surface",
+            "Region",
+            "Field",
+            "Field unit",
+            "Written time",
+            "Time",
+            "Time unit",
+            "Status",
+            "Area (m²)",
+            "Mean",
+            "Mean X",
+            "Mean Y",
+            "Mean Z",
+            "Flow",
+            "Flow unit",
+            "Flow method",
+            "Sign convention",
+            "Origin X (m)",
+            "Origin Y (m)",
+            "Origin Z (m)",
+            "Normal X",
+            "Normal Y",
+            "Normal Z",
+            "Finding",
+        ],
+        (
+            (
+                run_id,
+                label,
+                sample["region"],
+                quantity["name"],
+                quantity["unit"],
+                row["timeId"],
+                row["time"],
+                unit,
+                row["status"],
+                row.get("area"),
+                row.get("areaWeightedMean"),
+                *row.get("componentMeans", [None] * 3),
+                row.get("flux"),
+                row.get("fluxUnit"),
+                row.get("fluxMethod"),
+                sign,
+                *(position or [None] * 3),
+                *(normal or [None] * 3),
+                row["detail"],
+            )
+            for row in rows
+        ),
+    )
+    return {
+        "success": True,
+        "findings": [],
+        "timeUnit": unit,
+        "unit": quantity["unit"],
+        "rows": rows,
+        "csv": csv_path,
+    }

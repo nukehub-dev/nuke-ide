@@ -391,7 +391,7 @@ export function validateOpenFOAMState(state: OpenFOAMCaseState): OpenFOAMFinding
         push(
             findings,
             'openfoam.invalid-results-preferences',
-            'The pinned reference run is not a valid saved run id.',
+            'Check the reference attempt and saved comparison.',
             'results',
             'Clear the reference or choose a saved run from the current Results list.'
         );

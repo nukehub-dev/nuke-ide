@@ -27,10 +27,12 @@
 """Saved OpenFOAM field inventory and export tests."""
 
 import gzip
+import struct
 import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
@@ -51,6 +53,30 @@ def write_field(directory: Path, name: str, dimensions: str, *, vector=False, co
     else:
         target.write_text(header)
     return target
+
+
+def test_native_field_preserves_precision_in_ascii_and_compressed_binary(tmp_path):
+    ascii_field = tmp_path / "p"
+    ascii_field.write_bytes(
+        b"FoamFile\n{\nformat ascii;\n}\n"
+        b"internalField nonuniform List<scalar>\n2\n(\n300.0000000000001\n-2.0000000000001\n)\n;\n"
+    )
+    assert ffn_fields._native_internal_field(ascii_field, 2, 1).tolist() == [
+        300.0000000000001,
+        -2.0000000000001,
+    ]
+    binary_field = tmp_path / "U.gz"
+    vectors = [[300.0000000000001, 0.0, 1.0], [1.0, -2.0000000000001, 1.0]]
+    header = (
+        b'FoamFile\n{\nformat binary;\narch "LSB;label=32;scalar=64";\n}\n'
+        b"internalField nonuniform List<vector>\n2\n("
+    )
+    payload = struct.pack("<6d", *vectors[0], *vectors[1])
+    binary_field.write_bytes(gzip.compress(header + payload + b")\n;\n"))
+    assert ffn_fields._native_internal_field(binary_field, 2, 3).tolist() == vectors
+    binary_field.write_bytes(gzip.compress(header + payload[:-2]))
+    with pytest.raises(ValueError, match="binary field list is incomplete"):
+        ffn_fields._native_internal_field(binary_field, 2, 3)
 
 
 def test_inventory_reports_only_verified_written_times_and_regions(tmp_path, monkeypatch):
@@ -164,6 +190,11 @@ def test_frame_cache_rejects_ambiguous_or_changed_writes_and_evicts_older_entrie
             )
 
     monkeypatch.setattr(ffn_fields, "_read_grid", lambda *args, **kwargs: Grid())
+
+    def unavailable_native_values(*args):
+        raise ValueError("Native values unavailable")
+
+    monkeypatch.setattr(ffn_fields, "_read_native_grid", unavailable_native_values)
     request = {
         "caseDirectory": str(case),
         "templateId": "generic-pwr",
@@ -177,6 +208,7 @@ def test_frame_cache_rejects_ambiguous_or_changed_writes_and_evicts_older_entrie
         write_field(case / str(time), "T", "0 0 0 1 0 0 0")
         response = ffn_fields.export_run_frame({**request, "timeId": str(time)})
         assert response["success"], response
+        assert response["orderedMeshId"] is None
         initial_artifact = initial_artifact or Path(response["artifact"])
     assert len(list((tmp_path / "frames").glob("*.vtk"))) == 16
     assert not initial_artifact.exists()

@@ -40,25 +40,30 @@ import {
     type NativeVtkDataArray,
     type NativeVtkModel
 } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
-import { MAGNITUDE_COMPONENT, tupleScalar } from '../viewer-core/scalar-mapping';
-import { boundingBoxFromPositions } from '../viewer-core/clip-plane';
+import { MAGNITUDE_COMPONENT, VECTOR_COMPONENT_LABELS, componentOptions, tupleScalar } from '../viewer-core/scalar-mapping';
+import { boundingBoxFromPositions, CLIP_AXES, createClipPlanesState } from '../viewer-core/clip-plane';
 import type { ComparisonRange } from '../viewer-core/comparison-session';
 import { TimeStepControls } from '../viewer-core/time-step-controls';
 import {
     NativeFieldSeriesSource,
+    NativeSeriesDerivedOverlay,
+    NativeSeriesDerivedOverlayState,
     NativeSeriesPlacement,
     NativeSeriesPlacementHit,
     NativeSeriesPlacementOffsetRange,
     NativeSeriesSelection,
+    canPickSeriesFrame,
     clampPlacementOffset,
     findSeriesTime,
     offsetPlacementPosition,
     placementOffsetRange,
     resolveSeriesVisibility,
     selectSeriesRegions,
+    seriesDerivedOverlayMatches,
     seriesTimeSeconds
 } from './native-field-series';
 import { NativeFieldDifferenceFrame, checkFieldDifferenceCompatibility, computeFieldDifference } from './native-field-series-difference';
+import { buildNativeDerivedOverlay, type NativeDerivedOverlayBuild } from './native-field-series-derived';
 
 interface DisplayedFrame extends NativeFieldDifferenceFrame {
     revision: number;
@@ -78,9 +83,14 @@ interface DifferenceView {
     readonly originalShowing: string;
 }
 
+export interface NativeFieldSeriesView {
+    selection: NativeSeriesSelection;
+    view: import('../viewer-core/viewer-state').ViewerState;
+}
+
 @injectable()
 export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
-    static override readonly ID = 'native-field-series-widget';
+    static override readonly ID: string = 'native-field-series-widget';
     private source: NativeFieldSeriesSource | undefined;
     private stepIndex = 0;
     private quantityId = '';
@@ -91,10 +101,13 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     private timer: ReturnType<typeof setTimeout> | undefined;
     private playing = false;
     private showing = '';
+    private frameUnavailable = false;
+    private presentation?: { revision: number; selection: NativeSeriesSelection };
     private notice = '';
     private referenceBounds: ReturnType<NativeVtkViewerWidget['clipBounds']>;
     private installedQuantity = '';
     private displayedFrame?: DisplayedFrame;
+    private restoreView?: { revision: number; state: NativeFieldSeriesView['view'] };
     private peer?: NativeFieldSeriesWidget;
     /** Viewport-only current-minus-reference model (never mutates the loaded frame). */
     private difference?: DifferenceView;
@@ -102,6 +115,16 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     private differenceError = '';
     /** Stale-work guard for difference activation and frame invalidation. */
     private differenceToken = 0;
+    /** Host-supplied derived geometry rendered in the same scene as playback. */
+    private derivedOverlay?: NativeSeriesDerivedOverlay;
+    private derivedModel?: NativeVtkModel;
+    private derivedBuild?: NativeDerivedOverlayBuild;
+    private derivedGroup?: THREE.Group;
+    /** Stale-work guard for asynchronous derived-overlay loads. */
+    private derivedToken = 0;
+    private derivedStatus: NativeSeriesDerivedOverlayState = { status: 'idle' };
+    private readonly derivedChanged = new Emitter<NativeSeriesDerivedOverlayState>();
+    readonly onDidChangeDerivedOverlay = this.derivedChanged.event;
     private componentRange?: { array: NativeVtkDataArray; component: number; range?: [number, number] };
     private placement?: NativeSeriesPlacement;
     /** Visibility captured when the placement session began (restored when it ends). */
@@ -121,39 +144,265 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     protected override init(): void {
         super.init();
         this.toDispose.push(this.settingsChanged);
+        this.toDispose.push(this.derivedChanged);
         this.addClass('nuke-native-field-series');
         this.title.label = 'Run fields';
     }
 
-    setSource(source: NativeFieldSeriesSource, selection?: NativeSeriesSelection): void {
+    getSeriesView(): NativeFieldSeriesView | undefined {
+        const timeId = this.source?.steps[this.stepIndex]?.id;
+        if (this.displayedFrame?.revision !== this.revision || !timeId || this.difference) {
+            return undefined;
+        }
+        const view = this.getViewerState();
+        return view ? { selection: { timeId, quantityId: this.quantityId, regionIds: [...this.visible] }, view } : undefined;
+    }
+
+    /** Read the region selection even while its frame is loading. */
+    visibleRegionIds(): readonly string[] {
+        return [...(this.placementVisible ?? this.visible)];
+    }
+
+    /** Apply a host's region selection while preserving time, field, and camera. */
+    setVisibleRegions(ids: readonly string[]): void {
+        const next = this.source?.regions.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
+        if (!next?.length || (next.length === this.visible.size && next.every((id) => this.visible.has(id)))) {
+            return;
+        }
+        if (this.placement) {
+            this.placementVisible = new Set(next);
+            return;
+        }
+        this.visible = new Set(next);
+        this.refreshDerivedOverlayVisibility();
+        this.requestFrame();
+    }
+
+    /** Active derived overlay, or `undefined` when none was requested. */
+    getDerivedOverlay(): NativeSeriesDerivedOverlay | undefined {
+        return this.derivedOverlay;
+    }
+
+    /** Snapshot for host legends and notices. */
+    getDerivedOverlayState(): NativeSeriesDerivedOverlayState {
+        return {
+            ...this.derivedStatus,
+            ...(this.derivedStatus.overlay ? { overlay: { ...this.derivedStatus.overlay } } : {})
+        };
+    }
+
+    /**
+     * Load one host-owned derived artifact and render it beside ordinary
+     * playback. Every call cancels the previous load; late results for an
+     * older id never reach the scene.
+     */
+    setDerivedOverlay(overlay?: NativeSeriesDerivedOverlay): void {
+        this.derivedToken++;
+        this.detachDerivedGroup();
+        this.derivedOverlay = overlay;
+        this.derivedModel = undefined;
+        this.derivedBuild = undefined;
+        if (!overlay) {
+            this.publishDerivedStatus('idle');
+            return;
+        }
+        this.publishDerivedStatus('loading', `Loading ${overlay.label}…`);
+        const token = this.derivedToken;
+        void this.loadDerivedOverlay(overlay, token);
+    }
+
+    /** Remove the derived overlay and cancel any pending load. */
+    clearDerivedOverlay(): void {
+        this.setDerivedOverlay(undefined);
+    }
+
+    /**
+     * Select one exact step, quantity, and region set without replacing the
+     * source. Used by saved derived views and outline actions; `view` restores
+     * the camera, display, and clip state after the frame lands.
+     */
+    selectSeries(selection: NativeSeriesSelection, view?: NativeFieldSeriesView['view']): void {
+        const source = this.source;
+        if (!source) {
+            return;
+        }
+        const stepIndex = source.steps.findIndex((step) => step.id === selection.timeId);
+        if (stepIndex < 0) {
+            return;
+        }
+        this.playing = false;
+        this.stepIndex = stepIndex;
+        if (selection.quantityId && source.quantities.some(({ id }) => id === selection.quantityId)) {
+            this.quantityId = selection.quantityId;
+        }
+        if (selection.regionIds?.length) {
+            const next = source.regions.filter(({ id }) => selection.regionIds!.includes(id)).map(({ id }) => id);
+            if (next.length > 0) {
+                this.visible = new Set(next);
+            }
+        }
+        this.restoreView = view ? { revision: this.revision + 1, state: view } : undefined;
+        this.presentation =
+            selection.component !== undefined || selection.clip !== undefined ? { revision: this.revision + 1, selection } : undefined;
+        this.requestFrame();
+    }
+
+    /** Current source/step/quantity used by derived-host availability checks. */
+    protected currentSeriesContext():
+        | {
+              source: NativeFieldSeriesSource;
+              step: NativeFieldSeriesSource['steps'][number];
+              stepIndex: number;
+              quantityId: string;
+          }
+        | undefined {
+        const source = this.source;
+        const step = source?.steps[this.stepIndex];
+        return source && step ? { source, step, stepIndex: this.stepIndex, quantityId: this.quantityId } : undefined;
+    }
+
+    protected override installVtkModel(model: NativeVtkModel, fit = true): void {
+        super.installVtkModel(model, fit);
+        // A fresh data group owns the previous overlay objects; rebuild them
+        // from the parsed overlay model so a frame swap never reuses disposed
+        // geometry.
+        this.rebuildDerivedGroup();
+    }
+
+    private async loadDerivedOverlay(overlay: NativeSeriesDerivedOverlay, token: number): Promise<void> {
+        try {
+            const model = await parseNativeVtk(await readVtkText(this.fileService, overlay.uri), overlay.uri.path.ext);
+            if (this.isDisposed || token !== this.derivedToken) {
+                return;
+            }
+            this.derivedModel = model;
+            this.rebuildDerivedGroup();
+            if (this.derivedBuild) {
+                this.publishDerivedStatus('ready');
+            }
+        } catch (error) {
+            if (this.isDisposed || token !== this.derivedToken) {
+                return;
+            }
+            this.derivedModel = undefined;
+            this.derivedBuild = undefined;
+            this.publishDerivedStatus('error', error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    /** Rebuild the overlay group from the parsed VTP model into the current data group. */
+    private rebuildDerivedGroup(): void {
+        this.detachDerivedGroup();
+        const overlay = this.derivedOverlay;
+        const model = this.derivedModel;
+        if (!overlay || !model || !this.dataGroup) {
+            return;
+        }
+        try {
+            this.derivedBuild = buildNativeDerivedOverlay(model, {
+                mode: overlay.mode,
+                arrayName: overlay.arrayName,
+                ...(overlay.colormap ? { colormap: overlay.colormap } : {}),
+                ...(overlay.range ? { range: overlay.range } : {}),
+                ...(overlay.seeds ? { seeds: overlay.seeds } : {})
+            });
+        } catch (error) {
+            this.publishDerivedStatus('error', error instanceof Error ? error.message : String(error));
+            return;
+        }
+        this.dataGroup.add(this.derivedBuild.group);
+        this.derivedGroup = this.derivedBuild.group;
+        this.refreshDerivedOverlayVisibility();
+        this.reapplyClip();
+    }
+
+    private detachDerivedGroup(): void {
+        const group = this.derivedGroup;
+        this.derivedGroup = undefined;
+        if (!group) {
+            return;
+        }
+        group.parent?.remove(group);
+        group.traverse((child) => {
+            if (child instanceof THREE.Points || child instanceof THREE.LineSegments || child instanceof THREE.Mesh) {
+                child.geometry.dispose();
+                (child.material as THREE.Material).dispose();
+            }
+        });
+    }
+
+    /** Hide the overlay when its exact frame or region no longer matches. */
+    private refreshDerivedOverlayVisibility(): void {
+        const overlay = this.derivedOverlay;
+        if (!overlay) {
+            return;
+        }
+        const context = this.currentSeriesContext();
+        const matches = context ? seriesDerivedOverlayMatches(overlay, context.step.id, context.quantityId, this.visible) : true;
+        if (this.derivedGroup) {
+            this.derivedGroup.visible = matches && !this.frameUnavailable;
+        }
+        const frame = overlay.frame;
+        const frameMatches =
+            !context ||
+            !frame ||
+            (frame.timeId === context.step.id && (frame.quantityId === undefined || frame.quantityId === context.quantityId));
+        if (!frameMatches && this.derivedStatus.status === 'ready') {
+            this.derivedStatus = {
+                ...this.derivedStatus,
+                status: 'stale',
+                notice: 'The derived geometry belongs to another write or field. Regenerate the view.'
+            };
+            this.derivedChanged.fire(this.getDerivedOverlayState());
+            this.update();
+        }
+    }
+
+    private publishDerivedStatus(status: NativeSeriesDerivedOverlayState['status'], notice?: string): void {
+        const overlay = this.derivedOverlay;
+        this.derivedStatus = {
+            status,
+            ...(overlay
+                ? {
+                      overlay: {
+                          id: overlay.id,
+                          label: overlay.label,
+                          mode: overlay.mode,
+                          arrayName: overlay.arrayName,
+                          unit: overlay.unit,
+                          ...(overlay.legendTitle ? { legendTitle: overlay.legendTitle } : {}),
+                          ...(overlay.range ? { range: overlay.range } : {})
+                      }
+                  }
+                : {}),
+            ...(notice ? { notice } : {})
+        };
+        this.refreshDerivedOverlayVisibility();
+        this.derivedChanged.fire(this.getDerivedOverlayState());
+        this.update();
+    }
+
+    setSource(source: NativeFieldSeriesSource, selection?: NativeSeriesSelection, view?: NativeFieldSeriesView['view']): void {
+        this.setDerivedOverlay(undefined);
         if (selection) {
             this.playing = false;
         }
         const previous = this.source;
         const previousTime = selection?.timeId ?? previous?.steps[this.stepIndex]?.id;
         const keepTime = source.steps.findIndex((step) => step.id === previousTime);
-        // A source replacement always drops the marker; an armed placement
-        // session survives only when its region exists in the new source.
+        const priorVisible = this.placementVisible ?? this.visible;
+        this.placement = undefined;
+        this.placementVisible = undefined;
         this.placementPoint = undefined;
         this.placementBase = undefined;
         this.placementOffset = 0;
         this.placementCommittedOffset = 0;
         this.showPlacementMarker(undefined);
-        const priorVisible = this.placement && this.placementVisible ? this.placementVisible : this.visible;
-        const resolved = resolveSeriesVisibility(
+        this.visible = resolveSeriesVisibility(
             source.regions,
             previous ? { regions: previous.regions, visible: priorVisible } : undefined,
             selection
         );
-        const placement = this.placement;
-        if (placement && source.regions.some(({ id }) => id === placement.regionId)) {
-            this.placementVisible = resolved;
-            this.visible = new Set([placement.regionId]);
-        } else {
-            this.placement = undefined;
-            this.placementVisible = undefined;
-            this.visible = resolved;
-        }
         this.source = source;
         this.title.label = source.label;
         this.title.caption = source.label;
@@ -163,6 +412,9 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         } else if (!source.quantities.some(({ id }) => id === this.quantityId)) {
             this.quantityId = source.initialQuantityId;
         }
+        this.restoreView = view ? { revision: this.revision + 1, state: view } : undefined;
+        this.presentation =
+            selection?.component !== undefined || selection?.clip !== undefined ? { revision: this.revision + 1, selection } : undefined;
         this.requestFrame();
     }
 
@@ -201,6 +453,9 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             this.showPlacementMarker(undefined);
         }
         this.placement = placement;
+        this.playing = false;
+        clearTimeout(this.timer);
+        this.timer = undefined;
         this.placementBase = undefined;
         this.placementOffset = 0;
         this.placementCommittedOffset = 0;
@@ -221,26 +476,31 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     }
 
     protected override get placementPointPickingEnabled(): boolean {
-        return this.placement !== undefined;
+        return (
+            this.placement !== undefined &&
+            !this.getProps().warpEnabled &&
+            canPickSeriesFrame(this.displayedFrame, this.revision, this.placement.regionId)
+        );
     }
 
     protected override onPlacementPointPicked(point: THREE.Vector3, normal: THREE.Vector3): void {
         const placement = this.placement;
         const source = this.source;
         const step = source?.steps[this.stepIndex];
-        if (!placement || !source || !step) {
+        if (!placement || !source || !step || !this.placementPointPickingEnabled) {
             return;
         }
         this.notice = '';
         const position: [number, number, number] = [point.x, point.y, point.z];
         this.placementPoint = position;
         this.showPlacementMarker(position);
+        const pickedNormal: [number, number, number] = [normal.x, normal.y, normal.z];
         const hit: NativeSeriesPlacementHit = {
             timeId: step.id,
             quantityId: this.quantityId,
             regionId: placement.regionId,
             position,
-            ...(placement.mode === 'plane' ? { normal: [normal.x, normal.y, normal.z] as [number, number, number] } : {}),
+            ...(placement.mode === 'plane' ? { normal: placement.planeNormal?.(pickedNormal) ?? pickedNormal } : {}),
             reason: 'pick'
         };
         // Every pick starts a fresh offset session anchored at the base hit.
@@ -269,7 +529,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     private setPlacementOffset(value: number): void {
         const placement = this.placement;
         const base = this.placementBase;
-        if (!placement || placement.mode !== 'plane' || !base || !base.normal) {
+        if (!placement || placement.mode !== 'plane' || !base || !base.normal || !this.placementPointPickingEnabled) {
             return;
         }
         const offset = clampPlacementOffset(value, this.currentPlacementOffsetRange());
@@ -294,7 +554,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
     private commitPlacementOffset(): void {
         const placement = this.placement;
         const base = this.placementBase;
-        if (!placement || placement.mode !== 'plane' || !base || !base.normal) {
+        if (!placement || placement.mode !== 'plane' || !base || !base.normal || !this.placementPointPickingEnabled) {
             return;
         }
         const offset = clampPlacementOffset(this.placementOffset, this.currentPlacementOffsetRange());
@@ -362,6 +622,18 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         return model?.cellArrays.find(({ name }) => name === frame.arrayName);
     }
 
+    override applyProps(props: NativeVtkViewerProps): void {
+        const changed = props.component !== undefined && props.component !== this.component;
+        if (changed) {
+            this.clearDifference();
+        }
+        super.applyProps(props);
+        if (changed) {
+            this.differenceError = '';
+            this.peer?.peerFrameChanged();
+        }
+    }
+
     /** Pair-state note for the header, and whether Show difference may run. */
     private differenceAvailability(): { readonly ready: boolean; readonly note: string } {
         const peer = this.peer;
@@ -370,7 +642,10 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         if (!peer || !current || !reference || current.revision !== this.revision || reference.revision !== peer.revision) {
             return { ready: false, note: 'Waiting for both selected frames.' };
         }
-        const compatibility = checkFieldDifferenceCompatibility(current, reference);
+        const compatibility = checkFieldDifferenceCompatibility(
+            { ...current, component: this.component },
+            { ...reference, component: peer.component }
+        );
         if (!compatibility.compatible) {
             return { ready: false, note: compatibility.reason };
         }
@@ -421,7 +696,8 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             this.update();
             return;
         }
-        const result = computeFieldDifference(currentArray, referenceArray);
+        const component = currentArray.components > 1 ? this.component : undefined;
+        const result = computeFieldDifference(currentArray, referenceArray, component);
         if (!result.success) {
             this.differenceError = result.message;
             this.update();
@@ -446,7 +722,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             'Difference',
             'Current − Reference',
             ...(paneLabel ? [paneLabel] : []),
-            `${quantity.label}${quantity.unit ? ` (${quantity.unit})` : ''}`,
+            `${quantity.label}${component === undefined ? '' : ` ${VECTOR_COMPONENT_LABELS[component] ?? `component ${component + 1}`}`}${quantity.unit ? ` (${quantity.unit})` : ''}`,
             this.stepLabel(this.stepIndex),
             regions
         ].join(' · ');
@@ -595,7 +871,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         this.differenceError = '';
         // A plane offset is anchored to the picked frame's surface and normal;
         // a frame change drops the control, its marker, and the base hit.
-        if (this.placement?.mode === 'plane' && this.placementBase) {
+        if (this.placementPoint) {
             this.placementBase = undefined;
             this.placementPoint = undefined;
             this.placementOffset = 0;
@@ -603,6 +879,10 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             this.showPlacementMarker(undefined);
         }
         this.revision++;
+        this.refreshDerivedOverlayVisibility();
+        if (this.restoreView?.revision !== this.revision) {
+            this.restoreView = undefined;
+        }
         this.requested = true;
         clearTimeout(this.timer);
         this.timer = undefined;
@@ -626,7 +906,10 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         const { refs, missing, shown } = selectSeriesRegions(source.steps[this.stepIndex], quantity.id, this.visible);
         const label = (id: string): string => source.regions.find((region) => region.id === id)?.label ?? id;
         if (refs.length === 0) {
+            this.frameUnavailable = true;
+            this.showing = '';
             this.notice = `${quantity.label} is unavailable in the visible regions at ${time}.`;
+            this.refreshDerivedOverlayVisibility();
             this.update();
             this.schedulePlayback();
             return;
@@ -649,6 +932,7 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
             const newQuantity = this.installedQuantity !== quantity.id;
             this.fileUri = uri;
             this.componentRange = undefined;
+            this.frameUnavailable = false;
             this.installVtkModel(model, first);
             if (this.placementPoint) {
                 this.showPlacementMarker(this.placementPoint);
@@ -676,6 +960,34 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
                 quantityId: quantity.id,
                 components: displayedArray.components
             };
+            if (this.restoreView?.revision === revision) {
+                const { state } = this.restoreView;
+                this.restoreView = undefined;
+                this.applyViewerState(state);
+            }
+            if (this.presentation?.revision === revision) {
+                const { component, clip } = this.presentation.selection;
+                this.presentation = undefined;
+                if (component !== undefined) {
+                    this.applyProps({ component });
+                }
+                const bounds = this.clipBounds();
+                if (clip && bounds) {
+                    const index = CLIP_AXES.indexOf(clip.axis);
+                    const extent = bounds.max[index] - bounds.min[index];
+                    if (extent > 0) {
+                        this.applyProps({
+                            clip: createClipPlanesState({
+                                [clip.axis]: {
+                                    enabled: true,
+                                    fraction: (clip.coordinate - bounds.min[index]) / extent,
+                                    invert: clip.invert
+                                }
+                            })
+                        });
+                    }
+                }
+            }
             this.publishComparisonRange();
             this.showing = `${time} · ${quantity.label} (${quantity.unit}) · ${shown.map(label).join(', ')}`;
             this.notice = missing.length ? `Unavailable at ${time} for ${missing.map(label).join(', ')}.` : '';
@@ -755,7 +1067,11 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         return (
             <div className="openmc-output-viewer-header">
                 <span className="openmc-output-viewer-hint">
-                    Click the mesh to place a {placement.mode === 'plane' ? 'plane' : 'point'} in {label}.
+                    {this.placementPointPickingEnabled
+                        ? `Click the mesh to place a ${placement.mode === 'plane' ? 'plane' : 'point'} in ${label}.`
+                        : this.getProps().warpEnabled
+                          ? 'Turn off warp to place on the original mesh.'
+                          : `Placement is available when the selected field is displayed in ${label}.`}
                 </span>
                 {this.renderPlacementOffset()}
                 <button className="theia-button secondary" type="button" onClick={() => this.setPlacement(undefined)}>
@@ -774,8 +1090,18 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         const rightTime = right?.time;
         const match = rightTime === undefined ? undefined : findSeriesTime(source, rightTime);
         const availability = this.differenceAvailability();
+        const frame = this.displayedFrame;
+        const components = frame?.revision === this.revision ? componentOptions(frame.components) : [];
         return (
             <div className="openmc-output-viewer-header">
+                {components.length > 0 && (
+                    <NukeSelect
+                        ariaLabel="Comparison vector component"
+                        value={String(this.component)}
+                        options={components.map(({ value, label }) => ({ value: String(value), label }))}
+                        onChange={(value) => this.applyProps({ component: Number(value) })}
+                    />
+                )}
                 <span className="openmc-output-viewer-hint">{this.difference ? this.difference.label : availability.note}</span>
                 {match && right?.revision === peer.revision && match.id !== source.steps[this.stepIndex].id && (
                     <button
@@ -812,6 +1138,16 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
                     </button>
                 )}
             </div>
+        );
+    }
+
+    protected override renderContent(): React.ReactNode {
+        return this.frameUnavailable ? (
+            <p className="openmc-output-viewer-hint" role="status">
+                {this.notice}
+            </p>
+        ) : (
+            super.renderContent()
         );
     }
 
@@ -907,6 +1243,11 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
 
     override dispose(): void {
         this.clearPeer();
+        this.derivedToken++;
+        this.detachDerivedGroup();
+        this.derivedOverlay = undefined;
+        this.derivedModel = undefined;
+        this.derivedBuild = undefined;
         clearTimeout(this.timer);
         this.placementBase = undefined;
         this.placementPoint = undefined;

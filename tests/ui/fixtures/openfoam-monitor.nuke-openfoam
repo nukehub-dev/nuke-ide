@@ -1,0 +1,74 @@
+{
+    "version": "0.1.0",
+    "state": {
+        "metadata": {
+            "name": "Channel run monitor",
+            "description": "Committed icoFoam channel attempt for the run monitor and Results outline docs.",
+            "created": "2026-12-02T10:12:44.000Z",
+            "modified": "2026-12-02T10:12:52.000Z"
+        },
+        "solver": "GeN-Foam",
+        "templateId": "slab-1d-1g",
+        "mesh": {
+            "kind": "blockMesh",
+            "region": "neutroRegion",
+            "length": 1.5,
+            "crossSection": [0.1, 0.1],
+            "cells": 150
+        },
+        "nuclearData": {
+            "stateName": "reference",
+            "zones": [
+                {
+                    "name": "zone0",
+                    "fuelFraction": 0.4,
+                    "removalXS": [5.0082],
+                    "nuFissionXS": [5.5675],
+                    "powerXS": [1],
+                    "scatteringMatrixP0": [[0.1]],
+                    "discFactor": [1],
+                    "chiPrompt": [1],
+                    "chiDelayed": [1],
+                    "inverseVelocity": [7.1e-8],
+                    "diffusionCoefficient": [0.1275],
+                    "integralFlux": [1],
+                    "decayConstant": [0.0125371, 0.0300828, 0.109879, 0.325484, 1.3036, 9.51817],
+                    "delayedFraction": [7.2315e-5, 0.000609661, 0.000471181, 0.00118907, 0.000445487, 9.58515e-5]
+                }
+            ]
+        },
+        "boundaryConditions": [
+            { "patch": "walls", "kind": "zeroGradient" },
+            { "patch": "top", "kind": "fixedValue", "value": 0 },
+            { "patch": "bottom", "kind": "fixedValue", "value": 0 }
+        ],
+        "run": {
+            "endTime": 1,
+            "deltaT": 0.1,
+            "writeInterval": 1,
+            "writeControl": "adjustableRunTime",
+            "adjustTimeStep": false,
+            "processes": 1
+        },
+        "artifacts": {},
+        "sampling": [
+            {
+                "id": "channel-outlet",
+                "label": "Channel outlet",
+                "kind": "point",
+                "region": "default",
+                "units": "m",
+                "position": [0.05, 0.0025, 0.0025],
+                "field": {
+                    "name": "T",
+                    "unit": "K",
+                    "components": 1,
+                    "dimensions": [0, 0, 0, 1, 0, 0, 0]
+                }
+            }
+        ],
+        "results": {
+            "referenceRunId": "icoFoam-channel"
+        }
+    }
+}

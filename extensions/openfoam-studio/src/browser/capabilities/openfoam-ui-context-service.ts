@@ -35,8 +35,11 @@
  * vectors, and unbounded logs never enter this service; strings are trimmed and
  * every list is capped.
  *
+ * Captured review, study, and saved-view entries live in the bounded
+ * {@link OpenFOAMEvidenceContext}; only their opaque ids enter the snapshot.
  * A capability that creates or edits a project calls {@link requestSessionReset}
- * so an open dashboard can drop a build or run that no longer matches the state.
+ * so an open dashboard can drop a build, run, or captured evidence that no
+ * longer matches the state.
  *
  * @module openfoam-studio/browser/capabilities
  */
@@ -49,6 +52,12 @@ import type {
     NukeContextRunState,
     NukeContextValidationSummary
 } from 'nuke-core/lib/common/nuke-capability-protocol';
+import {
+    OpenFOAMEvidenceContext,
+    type OpenFOAMReviewEvidenceInput,
+    type OpenFOAMStudyEvidenceInput,
+    type OpenFOAMViewRecipeInput
+} from './openfoam-evidence-context';
 
 /** Maximum length of a published project path or user-facing label. */
 export const OPENFOAM_UI_CONTEXT_MAX_PATH = 512;
@@ -64,6 +73,9 @@ export const OPENFOAM_UI_CONTEXT_MAX_LOG_TAIL = 4000;
 
 /** Maximum length of the published run start timestamp. */
 export const OPENFOAM_UI_CONTEXT_MAX_TIMESTAMP = 64;
+
+/** Maximum length of a captured evidence id or revision published in the snapshot. */
+export const OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID = 128;
 
 /** Accepted run states. */
 const RUN_STATES: readonly NukeContextRunState[] = ['idle', 'running', 'succeeded', 'failed', 'cancelled'];
@@ -102,12 +114,39 @@ export interface OpenFOAMUiContextSnapshot {
     readonly projectFile?: string;
     /** Whether the active project has unsaved edits. */
     readonly dirty?: boolean;
+    environmentChecked?: boolean;
     /** Whether the last environment probe reported a ready toolchain. */
     readonly environmentReady?: boolean;
     /** Missing toolchain labels from the last probe. */
     readonly environmentMissing?: readonly string[];
     /** Latest run summary. */
     readonly run?: OpenFOAMRunSnapshot;
+    /** Captured review evidence id for the current review scope. */
+    readonly reviewEvidenceId?: string;
+    /** Revision the captured review evidence belongs to. */
+    readonly reviewRevision?: string;
+    /** Captured study evidence id for the current study surface. */
+    readonly studyEvidenceId?: string;
+    /** Captured saved-view recipe id for the current attempt. */
+    readonly viewRecipeEvidenceId?: string;
+}
+
+export interface OpenFOAMMeasurementEvidence {
+    label: string;
+    region: string;
+    field: string;
+    unit: string;
+    timeUnit: 's' | 'h';
+    timeId?: string;
+    artifact?: string;
+    rows?: readonly object[];
+    values?: object;
+}
+
+interface OpenFOAMResultsEvidence {
+    project: string;
+    runId: string;
+    measurement?: OpenFOAMMeasurementEvidence;
 }
 
 /** Default snapshot before the dashboard publishes anything. */
@@ -227,6 +266,18 @@ function finalizeSnapshot(snapshot: OpenFOAMUiContextSnapshot): OpenFOAMUiContex
     const projectFile = sanitizeText(snapshot.projectFile, OPENFOAM_UI_CONTEXT_MAX_PATH);
     const environmentMissing = sanitizeMissing(snapshot.environmentMissing);
     const run = sanitizeRun(snapshot.run);
+    const reviewEvidenceId = snapshot.dashboardVisible
+        ? sanitizeText(snapshot.reviewEvidenceId, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID)
+        : undefined;
+    const reviewRevision = snapshot.dashboardVisible
+        ? sanitizeText(snapshot.reviewRevision, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID)
+        : undefined;
+    const studyEvidenceId = snapshot.dashboardVisible
+        ? sanitizeText(snapshot.studyEvidenceId, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID)
+        : undefined;
+    const viewRecipeEvidenceId = snapshot.dashboardVisible
+        ? sanitizeText(snapshot.viewRecipeEvidenceId, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID)
+        : undefined;
     return Object.freeze({
         dashboardVisible: snapshot.dashboardVisible === true,
         ...(activeTab !== undefined ? { activeTab } : {}),
@@ -235,15 +286,32 @@ function finalizeSnapshot(snapshot: OpenFOAMUiContextSnapshot): OpenFOAMUiContex
         ...(templateId !== undefined ? { templateId } : {}),
         ...(projectFile !== undefined ? { projectFile } : {}),
         ...(typeof snapshot.dirty === 'boolean' ? { dirty: snapshot.dirty } : {}),
+        ...(typeof snapshot.environmentChecked === 'boolean' ? { environmentChecked: snapshot.environmentChecked } : {}),
         ...(typeof snapshot.environmentReady === 'boolean' ? { environmentReady: snapshot.environmentReady } : {}),
         ...(environmentMissing !== undefined ? { environmentMissing } : {}),
-        ...(run !== undefined ? { run } : {})
+        ...(run !== undefined ? { run } : {}),
+        ...(reviewEvidenceId !== undefined ? { reviewEvidenceId } : {}),
+        ...(reviewRevision !== undefined ? { reviewRevision } : {}),
+        ...(studyEvidenceId !== undefined ? { studyEvidenceId } : {}),
+        ...(viewRecipeEvidenceId !== undefined ? { viewRecipeEvidenceId } : {})
     });
 }
 
 /** Stable comparison key for a bounded snapshot. */
 function snapshotKey(snapshot: OpenFOAMUiContextSnapshot): string {
     return JSON.stringify(snapshot);
+}
+
+/** Copy a snapshot without captured evidence ids. */
+function withoutEvidenceIds(snapshot: OpenFOAMUiContextSnapshot): OpenFOAMUiContextSnapshot {
+    const {
+        reviewEvidenceId: _reviewEvidenceId,
+        reviewRevision: _reviewRevision,
+        studyEvidenceId: _studyEvidenceId,
+        viewRecipeEvidenceId: _viewRecipeEvidenceId,
+        ...rest
+    } = snapshot;
+    return rest;
 }
 
 /**
@@ -253,14 +321,144 @@ function snapshotKey(snapshot: OpenFOAMUiContextSnapshot): string {
 @injectable()
 export class OpenFOAMUiContextService implements Disposable {
     protected readonly onDidChangeEmitter = new Emitter<void>();
-    protected readonly onSessionResetEmitter = new Emitter<void>();
+    protected readonly onSessionResetEmitter = new Emitter<boolean>();
     protected snapshot: OpenFOAMUiContextSnapshot = OPENFOAM_UI_CONTEXT_DEFAULT_SNAPSHOT;
+
+    /** Bounded review, study, and saved-view evidence captured by dashboard actions. */
+    readonly evidence = new OpenFOAMEvidenceContext();
+
+    private evidenceScope: {
+        project?: string;
+        reviewEvidenceId?: string;
+        reviewRevision?: string;
+        studyEvidenceId?: string;
+        viewRecipeEvidenceId?: string;
+    } = {};
+
+    private readonly resultsEvidence = new Map<string, OpenFOAMResultsEvidence>();
+    private nextEvidence = 0;
+
+    private readonly fieldLinks = new Map<string, { created: string; project?: string; path: string }>();
+
+    /** Capture review evidence and publish its opaque id, never the payload. */
+    captureReviewEvidence(project: string, revision: string, input: OpenFOAMReviewEvidenceInput): string | undefined {
+        const id = this.evidence.captureReview(project, revision, input);
+        if (id !== undefined) {
+            this.attachEvidence(project, { reviewEvidenceId: id, reviewRevision: revision });
+            this.publish(withoutEvidenceIds(this.snapshot));
+        }
+        return id;
+    }
+
+    /** Capture study evidence and publish its opaque id, never the payload. */
+    captureStudyEvidence(project: string, revision: string, input: OpenFOAMStudyEvidenceInput): string | undefined {
+        const id = this.evidence.captureStudy(project, revision, input);
+        if (id !== undefined) {
+            this.attachEvidence(project, { studyEvidenceId: id });
+            this.publish(withoutEvidenceIds(this.snapshot));
+        }
+        return id;
+    }
+
+    /** Capture a saved-view recipe and publish its opaque id, never the payload. */
+    captureViewRecipeEvidence(project: string, revision: string, input: OpenFOAMViewRecipeInput): string | undefined {
+        const id = this.evidence.captureViewRecipe(project, revision, input);
+        if (id !== undefined) {
+            this.attachEvidence(project, { viewRecipeEvidenceId: id });
+            this.publish(withoutEvidenceIds(this.snapshot));
+        }
+        return id;
+    }
+
+    /** Merge captured ids for one project, dropping ids from another project. */
+    private attachEvidence(
+        project: string,
+        patch: {
+            reviewEvidenceId?: string;
+            reviewRevision?: string;
+            studyEvidenceId?: string;
+            viewRecipeEvidenceId?: string;
+        }
+    ): void {
+        if (this.evidenceScope.project !== undefined && this.evidenceScope.project !== project) {
+            this.evidenceScope = {};
+        }
+        this.evidenceScope = { ...this.evidenceScope, project, ...patch };
+    }
+
+    /** Publish an already-captured review id after a dashboard selection change. */
+    publishReviewEvidence(id: string | undefined, revision?: string): void {
+        const evidenceId = sanitizeText(id, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID);
+        this.evidenceScope = {
+            ...this.evidenceScope,
+            ...(evidenceId !== undefined
+                ? {
+                      reviewEvidenceId: evidenceId,
+                      ...(sanitizeText(revision, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID) !== undefined
+                          ? { reviewRevision: sanitizeText(revision, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID)! }
+                          : {})
+                  }
+                : { reviewEvidenceId: undefined, reviewRevision: undefined })
+        };
+        this.publish(withoutEvidenceIds(this.snapshot));
+    }
+
+    /** Publish an already-captured study id after a dashboard selection change. */
+    publishStudyEvidence(id: string | undefined): void {
+        this.evidenceScope = { ...this.evidenceScope, studyEvidenceId: sanitizeText(id, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID) };
+        this.publish(withoutEvidenceIds(this.snapshot));
+    }
+
+    /** Publish an already-captured view recipe id after a dashboard selection change. */
+    publishViewRecipeEvidence(id: string | undefined): void {
+        this.evidenceScope = { ...this.evidenceScope, viewRecipeEvidenceId: sanitizeText(id, OPENFOAM_UI_CONTEXT_MAX_EVIDENCE_ID) };
+        this.publish(withoutEvidenceIds(this.snapshot));
+    }
+
+    captureFieldLink(created: string, project: string | undefined, path: string): string {
+        if (this.fieldLinks.size >= 40) {
+            this.fieldLinks.delete(this.fieldLinks.keys().next().value!);
+        }
+        const token = globalThis.crypto.randomUUID();
+        this.fieldLinks.set(token, { created, project, path });
+        return 'nuke-openfoam-setup:/' + token;
+    }
+
+    readFieldLink(token: string, created: string, project?: string): string | undefined {
+        const link = this.fieldLinks.get(token);
+        return link?.created === created && link.project === project ? link.path : undefined;
+    }
+
+    captureEvidence(project: string, runId: string, measurement?: OpenFOAMMeasurementEvidence): string {
+        const id = `openfoam-${++this.nextEvidence}`;
+        if (this.resultsEvidence.size >= 20) {
+            this.resultsEvidence.delete(this.resultsEvidence.keys().next().value!);
+        }
+        const rows = measurement?.rows;
+        this.resultsEvidence.set(id, {
+            project,
+            runId,
+            measurement:
+                measurement &&
+                structuredClone({
+                    ...measurement,
+                    rows: rows && (rows.length > 12 ? [...rows.slice(0, 6), ...rows.slice(-6)] : rows),
+                    values: { ...measurement.values, ...(rows && { totalRows: rows.length }) }
+                })
+        });
+        return id;
+    }
+
+    readEvidence(id: string, project?: string): OpenFOAMResultsEvidence | undefined {
+        const evidence = this.resultsEvidence.get(id);
+        return evidence?.project === project ? evidence : undefined;
+    }
 
     /** Fires after the published snapshot actually changes. */
     readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
 
     /** Fires when a capability asks the dashboard to drop stale build/run state. */
-    readonly onSessionReset: Event<void> = this.onSessionResetEmitter.event;
+    readonly onSessionReset: Event<boolean> = this.onSessionResetEmitter.event;
 
     /** Current immutable snapshot. */
     getSnapshot(): OpenFOAMUiContextSnapshot {
@@ -269,7 +467,29 @@ export class OpenFOAMUiContextService implements Disposable {
 
     /** Publish a whole bounded snapshot; no-op when nothing changed. */
     publish(snapshot: OpenFOAMUiContextSnapshot): void {
-        const finalized = finalizeSnapshot(snapshot);
+        let clearEvidence = false;
+        if (snapshot.dashboardVisible !== true) {
+            this.evidenceScope = {};
+            clearEvidence = true;
+        } else if (
+            snapshot.projectFile !== undefined &&
+            this.evidenceScope.project !== undefined &&
+            snapshot.projectFile !== this.evidenceScope.project
+        ) {
+            this.evidenceScope = {};
+            this.evidence.clear();
+            clearEvidence = true;
+        }
+        const payload = clearEvidence ? withoutEvidenceIds(snapshot) : snapshot;
+        const finalized = finalizeSnapshot({
+            ...(this.evidenceScope.reviewEvidenceId !== undefined ? { reviewEvidenceId: this.evidenceScope.reviewEvidenceId } : {}),
+            ...(this.evidenceScope.reviewRevision !== undefined ? { reviewRevision: this.evidenceScope.reviewRevision } : {}),
+            ...(this.evidenceScope.studyEvidenceId !== undefined ? { studyEvidenceId: this.evidenceScope.studyEvidenceId } : {}),
+            ...(this.evidenceScope.viewRecipeEvidenceId !== undefined
+                ? { viewRecipeEvidenceId: this.evidenceScope.viewRecipeEvidenceId }
+                : {}),
+            ...payload
+        });
         if (snapshotKey(finalized) === snapshotKey(this.snapshot)) {
             return;
         }
@@ -278,12 +498,17 @@ export class OpenFOAMUiContextService implements Disposable {
     }
 
     /** Ask the dashboard to clear build/run state that no longer matches the project. */
-    requestSessionReset(): void {
-        this.onSessionResetEmitter.fire();
+    requestSessionReset(openCase = false): void {
+        this.evidenceScope = {};
+        this.evidence.clear();
+        this.publish(withoutEvidenceIds(this.snapshot));
+        this.onSessionResetEmitter.fire(openCase);
     }
 
     /** Clear every published field while keeping the dashboard hidden. */
     reset(): void {
+        this.evidenceScope = {};
+        this.evidence.clear();
         this.publish(OPENFOAM_UI_CONTEXT_DEFAULT_SNAPSHOT);
     }
 

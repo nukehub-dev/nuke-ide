@@ -47,6 +47,27 @@ python3 -m ruff format --check extensions/openfoam-studio/python extensions/open
   and unavailable or missing inventory results. The orchestrator injects inventory, fetch, activity, and
   stop fakes, so it needs no SSH fixture or browser; live SSH/Slurm qualification remains in the gated
   remote tests below.
+- Run Review (`openfoam-run-review-model.ts`, `openfoam-log-evidence.ts`): staged finding order, closed
+  locations, one next action, unsaved/built/stale/unchecked states, fixed and adaptive write estimates,
+  revision supersede behavior, and independent completion/convergence/conservation/field assessments.
+  Small log fixtures cover FOAM fatal blocks, undefined dictionary keys, missing files and boundary
+  fields, checkMesh failure, wrapped lines, CRLF, and truncated logs. The evidence store tests atomic
+  writes, version and size validation, attempt containment, corrupt/absent files, and path escapes.
+- Benchmark, GCI, and reports (`openfoam-benchmark-model.ts`, `openfoam-mesh-convergence.ts`,
+  `openfoam-engineering-report.ts`, `openfoam-report-writer.ts`): analytic profile rows at several
+  positions, containing-cell station mapping at faces and walls, a reviewed real-run 24 s measurement,
+  units, steady window, missing fields, incompatible geometry, exact and flat data, known second-order
+  convergence, unequal ratios, duplicate resolutions, near-zero normalization, asymptotic-range
+  checks, and deterministic JSON. Report tests cover offline HTML, escaping, instruction-like titles,
+  named gaps, relative paths, and atomic attempt/sweep writes. `openfoam-benchmark-preset.test.ts`
+  checks the benchmark channel preset against the committed definition, its fixed-step Courant bound,
+  build validation, heated-input clearing, and copy independence.
+- Run history and outline (`openfoam-run-history-model.ts`, `openfoam-run-history-store.ts`,
+  `openfoam-results-outline-model.ts`): multiple equations and correctors, interrupted and truncated
+  writes, lost cursors and resumed streams, growing logs, incompatible units across attempts, bounded
+  pages, downsampling that preserves spikes, exact-write aliases, missing local writes, project and
+  revision isolation, and outline selection/visibility/keyboard navigation. Fixtures are generated
+  in temporary directories; no solver is required.
 
 The suite never fakes a successful solver run. The only successful run comes from the gated full profile.
 
@@ -89,11 +110,17 @@ an earlier FFTF attempt, compares it to another saved result, then opens a vecto
 
 Run playback tests cover exact written-time names, field compatibility, bounded cache eviction, and attempt-owned exports. With `NUKE_E2E_OPENFOAM_CHT=1`, the Python tests compare regional temperatures from serial, local MPI, and reconstructed single-write case layouts. The browser test opens the authored fluid–solid run, changes the visible regions and field, and verifies that stepping preserves the clip plane and fixed range.
 
-The gated CHT browser test also compares two runs with different meshes and write schedules. It checks the latest common write, a step without a matching write, **Match written time**, and shared range removal for incompatible quantities. The Python checks verify that different field values on the same ordered mesh keep its identity, and that changing the exported regions changes it.
+The gated CHT browser test also compares two runs with different meshes and write schedules. It checks the latest common write, a step without a matching write, **Match written time**, and shared range removal for incompatible quantities. Python checks verify that the same ordered mesh keeps its identity when values change, that selecting other regions changes the identity, and that small differences survive the native field read and export. It also runs two block refinements, saves interface heat at an exact write, and checks the chart, finest-variant reference, and the exported report.
 
-With `NUKE_E2E_OPENFOAM_CUSTOM=1`, the Python sampler recovers a known uniform pressure from a real laminar channel, checks the cut geometry and CSV units, and confirms the original case stays unchanged. The CHT tests sample both sides near the interface from a reconstructed single-write download. The custom Chromium test reopens a saved definition, compares the same point across two actual runs, and opens the point and the plane in Nuke Visualizer.
+With `NUKE_E2E_OPENFOAM_CUSTOM=1`, the Python sampler recovers a known uniform pressure from a real channel, checks the cut geometry and surface histories, and verifies CSV provenance and missing-write gaps. The CHT tests sample both sides near the interface from a reconstructed single-write download. The custom Chromium test reopens a saved definition, compares it across two runs, checks mesh placement and a plane offset, exercises plane and patch history controls, and compares matching vector components.
 
-Readiness tests cover a mesher-only toolchain, parallel launcher requirements, a field-only interpreter, and the local SSH fixture. The fixture runs **Test connection** against its fake SSH transport and checks that no job or remote case is created. Set `NUKE_E2E_OPENFOAM_SSH_FIXTURE=1` for the browser test only when the IDE backend's PATH contains a local SSH test double for `openfoam-test-cluster`.
+Set `NUKE_E2E_OPENFOAM_MESH=1` for the docked inspection test. It builds a real 1,280-cell channel, opens the inspector, selects a histogram bucket and typed range, reuses one native `mesh.vtk` viewer, switches metric without resetting the camera, and verifies focus returns to the Case action. The Python tests cover exact histogram counts, finite/non-finite splits, named Gmsh sets, retained failed checks, and stale/region evidence.
+
+Set `NUKE_E2E_OPENFOAM_THERMAL=1` for the dedicated two-layer conduction journey. It selects the thermal preset, builds and runs serial `chtMultiRegionFoam`, evaluates the analytic profile, and checks the typed heat budget. The Python test builds and solves the same fixture directly and asserts the reviewed interface temperature, flux, rate, storage window, and negative cases; it skips when the solver is unavailable.
+
+`tests/ui/openfoam-editable-copy.spec.ts` needs no OpenFOAM runtime. It saves an external reference, previews a managed copy, applies one `controlDict` `endTime` change, restores it, and hashes the source before and after. The Node tests add staged-copy cleanup, overlap/symlink rejection, duplicate/include/binary blocks, stale apply, and two approved writes.
+
+Readiness tests cover a mesher-only toolchain, parallel launcher requirements, a field-only interpreter, and the local SSH fixture. The fixture runs **Test connection** against its fake SSH transport and checks that no job or remote case is created. It also verifies an empty inventory on a fresh attempt and checks three exact writes around a partial local checkpoint. Set `NUKE_E2E_OPENFOAM_SSH_FIXTURE=1` for the browser test only when the IDE backend's PATH contains a local SSH test double for `openfoam-test-cluster`.
 
 With `NUKE_E2E_OPENFOAM_CUSTOM=1`, Chromium converts a small named Gmsh channel, picks a face, assigns roles, and checks the effect of replacing one physical group. The CHT smoke checks that both generated interface sides are selectable and that the form reports their pairing. The Python tests read back the polygon tags, coordinate scaling, and matching CHT face counts.
 
@@ -148,6 +175,14 @@ See [Python Backends](python-backends.md) for the operation contracts and [Archi
 
 Run the Python tests with `NUKE_E2E_OPENFOAM_CUSTOM=1` under the configured OpenFOAM runtime. They verify a real authored channel with analytical outlet flow, a named Gmsh 4.1 mesh round trip with millimetre scale, and read-only registration and FESTIM preparation using the small CFD channel fixture. Set the same gate for the optional Chromium custom run and external-to-FESTIM smoke.
 
+The benchmark channel preset has a focused real-run browser check. Build the browser bundle first (`yarn build:browser`), install Chromium once (`npx playwright install chromium`), source the supported ESI OpenFOAM runtime, and run:
+
+```bash
+NUKE_E2E_OPENFOAM_CUSTOM=1 npx playwright test tests/ui/openfoam-studio.spec.ts -g "benchmark channel preset"
+```
+
+The test opens a blank project, applies **Use benchmark channel**, saves, builds, and runs the serial 24 s case. It opens Results and evaluates the saved attempt, asserting the 9 containing-cell velocity rows, the `4.0005e-8 m³/s` section flow, the `0.00302823 m/s²` kinematic pressure gradient, the 12 s/24 s writes, and a **Passed** verdict. The 24 s run takes about 10 seconds; the whole test takes about one minute on a warmed bundle. It needs the configured Python environment with PyVista, not foamForNuclear.
+
 ## Heated custom cases
 
 Set `NUKE_E2E_OPENFOAM_HEATED=1` with ESI OpenFOAM sourced and `buoyantPimpleFoam` available. The custom Python suite checks spatial power transfer, mass and sensible heat closure, FESTIM snapshot eligibility and continuation on a 160-cell channel. The overlap unit test runs with NumPy alone. The TypeScript tests check run isolation, restart provenance and interpreter selection.
@@ -161,3 +196,5 @@ The heated workflow browser test also checks the mesh-quality export and runs th
 Set `NUKE_E2E_OPENFOAM_CHT=1` with `chtMultiRegionFoam`, `splitMeshRegions`, and MPI on the sourced path. The authored-channel integration test checks both region meshes and temperatures, compares the signed interface reports, and continues from an exact write for one and two processes. The same gate enables the Chromium fluid–solid workflow.
 
 `test_openfoam_remote.py` replaces the SSH executable with a local transport fixture. Its scheduler fixtures cover queue, accounting and cancellation states. The tests cover selective downloads, recovering a cancelled write, incomplete field detection and rejection of unsafe archive paths. For deployment smoke testing, use a configured host and Slurm partition with the same OpenFOAM build as the IDE.
+
+The real heated browser test can gate solver execution through a temporary wrapper and reload the workbench while it is running. Set `NUKE_E2E_OPENFOAM_HEATED=1`, `NUKE_E2E_OPENFOAM_REATTACH=1`, and `NUKE_E2E_OPENFOAM_BASHRC` to a usable source script. The test checks reconnection and then continues from the latest complete write. The fluid–solid browser test covers saving and reopening a comparison, exact-time measurement tolerances, report export, and inspection of a measured variant in Visualizer.

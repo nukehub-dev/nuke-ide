@@ -1,0 +1,390 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * Dockable OpenFOAM run monitor.
+ *
+ * The component establishes inline-size containment so a narrow right dock
+ * reflows the pickers, legend, and sample rows without depending on the
+ * window width. All colors are Theia theme variables; spacing and radius use
+ * the shared --nuke-* tokens.
+ */
+
+.openfoam-run-monitor-widget-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    height: 100%;
+    min-height: 0;
+    padding: var(--nuke-space-3);
+    overflow: auto;
+    color: var(--theia-foreground);
+    background: var(--theia-editor-background);
+}
+
+.openfoam-run-monitor {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    min-width: 0;
+    --openfoam-muted: color-mix(in srgb, var(--theia-foreground) 90%, transparent);
+    --openfoam-error-text: color-mix(in srgb, var(--theia-errorForeground) 80%, var(--theia-foreground));
+    --openfoam-warning-text: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-foreground));
+}
+
+.openfoam-run-monitor .openfoam-section {
+    margin-bottom: 0;
+}
+
+.openfoam-run-monitor .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-run-monitor .openfoam-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+    align-items: center;
+}
+
+.openfoam-run-monitor .openfoam-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--nuke-space-3);
+}
+
+.openfoam-run-monitor .theia-button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+}
+
+.openfoam-run-monitor .openfoam-status,
+.openfoam-run-monitor-widget-body > .openfoam-status {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-run-monitor .openfoam-status.is-info,
+.openfoam-run-monitor-widget-body > .openfoam-status.is-info {
+    color: var(--theia-foreground);
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.openfoam-run-monitor .openfoam-status.is-error,
+.openfoam-run-monitor-widget-body > .openfoam-status.is-error {
+    color: var(--openfoam-error-text, var(--theia-errorForeground));
+    background: var(--theia-inputValidation-errorBackground);
+    border-color: var(--theia-errorForeground);
+    border-left-color: var(--theia-errorForeground);
+}
+
+.openfoam-run-monitor .openfoam-tone-warning {
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-run-monitor button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-run-monitor-pickers {
+    margin-bottom: var(--nuke-space-2);
+}
+
+.openfoam-run-monitor-axis {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-run-monitor-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--nuke-space-1);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-run-monitor-legend-item {
+    display: flex;
+    gap: var(--nuke-space-2);
+    align-items: flex-start;
+    padding: 6px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: transparent;
+    color: var(--openfoam-muted);
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+}
+
+.openfoam-run-monitor-legend-item:hover {
+    border-color: var(--theia-focusBorder);
+}
+
+.openfoam-run-monitor-legend-item.is-visible {
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.openfoam-run-monitor-legend-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-run-monitor-legend-item .nuke-badge {
+    flex: 0 0 auto;
+}
+
+.openfoam-run-monitor-swatch {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 0;
+    margin-top: 6px;
+    border-top: 3px solid currentColor;
+}
+
+.openfoam-run-monitor-swatch.is-dashed {
+    border-top-style: dashed;
+}
+
+.openfoam-run-monitor-series-0 {
+    color: var(--theia-charts-blue);
+}
+
+.openfoam-run-monitor-series-1 {
+    color: var(--theia-charts-orange);
+}
+
+.openfoam-run-monitor-series-2 {
+    color: var(--theia-charts-green);
+}
+
+.openfoam-run-monitor-series-3 {
+    color: var(--theia-charts-purple);
+}
+
+.openfoam-run-monitor-series-4 {
+    color: var(--theia-charts-yellow);
+}
+
+.openfoam-run-monitor-series-5 {
+    color: var(--theia-charts-red);
+}
+
+.openfoam-run-monitor-zoom {
+    margin-bottom: var(--nuke-space-2);
+}
+
+.openfoam-run-monitor-chart {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    margin: 0;
+    min-width: 0;
+}
+
+.openfoam-run-monitor-chart figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+    align-items: baseline;
+    justify-content: space-between;
+}
+
+.openfoam-run-monitor-chart-title {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-run-monitor-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    min-height: 160px;
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-foreground) 2%, transparent);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+}
+
+.openfoam-run-monitor-axis {
+    stroke: var(--theia-descriptionForeground);
+    stroke-width: 1;
+    opacity: 0.8;
+}
+
+.openfoam-run-monitor-grid {
+    stroke: var(--theia-panel-border);
+    stroke-width: 1;
+    stroke-dasharray: 2 4;
+    opacity: 0.6;
+}
+
+.openfoam-run-monitor-tick {
+    fill: var(--theia-descriptionForeground);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 9px;
+}
+
+.openfoam-run-monitor-point {
+    cursor: pointer;
+    stroke: currentColor;
+    stroke-width: 1;
+}
+
+.openfoam-run-monitor-point.is-written {
+    fill: currentColor;
+}
+
+.openfoam-run-monitor-point.is-unwritten {
+    fill: var(--theia-editor-background);
+    stroke: var(--theia-descriptionForeground);
+}
+
+.openfoam-run-monitor-point-ring {
+    color: var(--theia-focusBorder);
+    pointer-events: none;
+}
+
+.openfoam-run-monitor-point-cursor {
+    color: var(--theia-charts-orange);
+    pointer-events: none;
+}
+
+.openfoam-run-monitor-gap {
+    stroke: var(--theia-descriptionForeground);
+    stroke-width: 1;
+    stroke-dasharray: 3 4;
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.openfoam-run-monitor-selection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    margin-top: var(--nuke-space-2);
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-run-monitor-writes {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 220px;
+    margin: var(--nuke-space-1) 0 0;
+    padding: 0;
+    overflow: auto;
+    list-style: none;
+}
+
+.openfoam-run-monitor-write {
+    display: grid;
+    grid-template-columns: minmax(70px, auto) minmax(52px, auto) auto auto minmax(0, 1fr);
+    gap: var(--nuke-space-2);
+    align-items: baseline;
+    width: 100%;
+    padding: 5px 7px;
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: var(--theia-foreground);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-run-monitor-write:hover {
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+}
+
+.openfoam-run-monitor-write.is-missing {
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-run-monitor-write span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-run-monitor-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+}
+
+@container (max-width: 560px) {
+    .openfoam-run-monitor .openfoam-form-grid,
+    .openfoam-run-monitor-legend {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-run-monitor-write {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .openfoam-run-monitor-chart figcaption {
+        justify-content: flex-start;
+    }
+}
+
+@container (max-width: 380px) {
+    .openfoam-run-monitor .openfoam-action-row {
+        gap: 4px;
+    }
+
+    .openfoam-run-monitor-axis {
+        width: 100%;
+    }
+
+    .openfoam-run-monitor-axis .theia-button {
+        flex: 1 1 0;
+    }
+}

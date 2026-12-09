@@ -49,6 +49,7 @@ describe('viewer-settings-model binding', () => {
     it('matches per-file instance ids carrying a path suffix', () => {
         expect(isViewerSettingsWidgetId('native-vtk-viewer-widget:/tmp/native-polydata.vtp')).toBe(true);
         expect(isViewerSettingsWidgetId('native-field-series-widget:compare:project:run-a:run-b:left')).toBe(true);
+        expect(isViewerSettingsWidgetId('openfoam-derived-view-widget:project:run')).toBe(true);
         expect(isViewerSettingsWidgetId('dagmc-viewer-widget:/tmp/native-volumes.vtm')).toBe(true);
         expect(isViewerSettingsWidgetId('tally-native-viewer-widget:/tmp/tally.vti')).toBe(true);
         expect(isViewerSettingsWidgetId('geometry-native-viewer-widget:/tmp/geometry.xml')).toBe(true);

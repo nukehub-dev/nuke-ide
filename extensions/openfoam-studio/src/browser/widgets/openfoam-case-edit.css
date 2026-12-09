@@ -1,0 +1,297 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * Dockable editable-copy panel.
+ *
+ * The panel reflows in a narrow right dock and uses only Theia theme
+ * variables and the shared --nuke-* spacing tokens.
+ */
+
+.openfoam-case-edit-widget-body {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    min-height: 0;
+    padding: 10px;
+    overflow: auto;
+    color: var(--theia-sideBar-foreground);
+    background: var(--theia-sideBar-background);
+}
+
+.openfoam-case-edit-widget-body .openfoam-section {
+    margin-bottom: 0;
+    padding: 10px;
+    border: 1px solid var(--theia-sideBarSectionHeader-border);
+    border-radius: var(--nuke-radius-md);
+    background: transparent;
+    box-shadow: none;
+}
+
+.openfoam-case-edit-widget-body .nuke-section-title {
+    margin-bottom: 8px;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+}
+
+.openfoam-case-edit-widget-body .openfoam-action-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 6px;
+}
+
+.openfoam-case-edit-widget-body .openfoam-action-row .theia-button {
+    width: 100%;
+    justify-content: center;
+}
+
+.openfoam-case-edit-widget-body > .nuke-empty-state {
+    margin: auto;
+    padding: var(--nuke-space-4) var(--nuke-space-2);
+}
+
+.openfoam-case-edit-widget-body .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: color-mix(in srgb, var(--theia-foreground) 90%, transparent);
+}
+
+.openfoam-case-edit-widget-body > .openfoam-status {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-sideBarSectionHeader-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-case-edit-widget-body > .openfoam-status.is-info {
+    background: var(--theia-inputValidation-infoBackground);
+}
+
+.openfoam-case-edit-widget-body > .openfoam-status.is-error {
+    color: var(--theia-errorForeground);
+    background: var(--theia-inputValidation-errorBackground);
+    border-color: var(--theia-errorForeground);
+    border-left-color: var(--theia-errorForeground);
+}
+
+.openfoam-case-edit-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    margin: var(--nuke-space-2) 0;
+}
+
+.openfoam-case-edit-field > span {
+    color: var(--theia-descriptionForeground);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.openfoam-case-edit-field input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 5px 7px;
+    color: var(--theia-input-foreground);
+    background: var(--theia-input-background);
+    border: 1px solid var(--theia-input-border);
+    border-radius: var(--nuke-radius-sm);
+    font-family: var(--theia-code-font-family);
+    font-size: 12px;
+}
+
+.openfoam-case-edit-field input:focus {
+    border-color: var(--theia-focusBorder);
+    outline: none;
+}
+
+.openfoam-case-edit-summary {
+    display: grid;
+    grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);
+    gap: 4px var(--nuke-space-2);
+    margin: 0 0 var(--nuke-space-2);
+    font-size: 12px;
+}
+
+.openfoam-case-edit-summary dt {
+    color: color-mix(in srgb, var(--theia-foreground) 78%, transparent);
+}
+
+.openfoam-case-edit-summary dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-case-edit-summary code,
+.openfoam-case-edit-rows code {
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+}
+
+.openfoam-case-edit-details {
+    margin-top: var(--nuke-space-2);
+    font-size: 12px;
+}
+
+.openfoam-case-edit-details summary {
+    cursor: pointer;
+    color: var(--theia-foreground);
+}
+
+.openfoam-case-edit-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 180px;
+    margin: var(--nuke-space-1) 0 0;
+    padding: 0;
+    overflow: auto;
+    list-style: none;
+}
+
+.openfoam-case-edit-rows li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+    padding: 2px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--theia-panel-border) 45%, transparent);
+}
+
+.openfoam-case-edit-rows li code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-case-edit-rows li span {
+    flex: none;
+    color: color-mix(in srgb, var(--theia-foreground) 78%, transparent);
+}
+
+.openfoam-case-edit-diff {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin: var(--nuke-space-2) 0;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    overflow: hidden;
+    font-family: var(--theia-code-font-family);
+    font-size: 11px;
+    line-height: 1.55;
+}
+
+.openfoam-case-edit-diff-line {
+    display: grid;
+    grid-template-columns: 3ch minmax(0, 1fr);
+    gap: 4px;
+    padding: 2px 6px;
+    min-width: 0;
+}
+
+.openfoam-case-edit-diff-line code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.openfoam-case-edit-diff-line.is-before {
+    background: color-mix(in srgb, var(--theia-errorForeground) 10%, transparent);
+    color: color-mix(in srgb, var(--theia-errorForeground) 75%, var(--theia-foreground));
+}
+
+.openfoam-case-edit-diff-line.is-after {
+    background: color-mix(in srgb, var(--theia-successForeground) 12%, transparent);
+    color: color-mix(in srgb, var(--theia-successForeground) 75%, var(--theia-foreground));
+}
+
+.openfoam-case-edit-line-number {
+    text-align: right;
+    color: color-mix(in srgb, var(--theia-foreground) 60%, transparent);
+    user-select: none;
+}
+
+.openfoam-case-edit-findings {
+    margin: var(--nuke-space-2) 0;
+    font-size: 12px;
+}
+
+.openfoam-case-edit-label {
+    margin: 0 0 2px;
+    color: color-mix(in srgb, var(--theia-foreground) 85%, transparent);
+}
+
+.openfoam-case-edit-findings ul {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.openfoam-case-edit-findings li.is-warning {
+    color: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-foreground));
+}
+
+.openfoam-case-edit-findings li.is-error {
+    color: color-mix(in srgb, var(--theia-errorForeground) 80%, var(--theia-foreground));
+}
+
+.openfoam-case-edit-preview,
+.openfoam-case-edit-applied {
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-case-edit-applied {
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-successForeground) 8%, transparent);
+    font-size: 12px;
+}
+
+.openfoam-case-edit-applied p {
+    margin: 0;
+}
+
+@container (max-width: 340px) {
+    .openfoam-case-edit-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-case-edit-summary dt {
+        margin-top: 2px;
+    }
+}

@@ -34,6 +34,7 @@ import type { OpenFOAMCaseState } from '../common/openfoam-state-schema';
 import type { FfnFinding, ListSavedFfnRunsResult, SavedFfnRun } from '../common/openfoam-studio-protocol';
 import {
     isSweepParameter,
+    MAX_SWEEP_VERIFICATION_MEASUREMENTS,
     nextSweepVariant,
     OPENFOAM_SWEEP_PARAMETERS,
     sweepBaseNeedsBuild,
@@ -54,6 +55,8 @@ import type {
 import { ensureOwnedDirectory, prepareRunSnapshot, runsDirectory, savedProjectState } from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
 
+import { isOpenFOAMSample } from '../common/openfoam-sampling';
+import type { SweepVerification, SweepVerificationMetric, SweepVerificationRow } from '../common/openfoam-sweep';
 import type { OpenFOAMProjectState, Vector3 } from '../common/openfoam-custom-state';
 
 interface SweepPlan {
@@ -114,8 +117,13 @@ function sweepFinding(code: string, error: unknown, severity: 'error' | 'warning
 function sweepBaseFindings(base: OpenFOAMProjectState, parameter: OpenFOAMSweepParameter, values: number[]): FfnFinding[] {
     const unavailable = () => [sweepFinding('sweep-parameter-unavailable', 'The sweep parameter is unavailable for this project.')];
     if (OPENFOAM_SWEEP_PARAMETERS[parameter].templateId === 'custom') {
-        if (!isCustomProject(base) || base.kind !== 'custom' || base.solver !== 'buoyantPimpleFoam' || base.mesh?.kind !== 'block') {
-            return [sweepFinding('sweep-custom-block', 'Convergence studies require a heated rectangular block case.')];
+        if (
+            !isCustomProject(base) ||
+            base.kind !== 'custom' ||
+            !(base.solver === 'buoyantPimpleFoam' || base.solver === 'chtMultiRegionFoam') ||
+            base.mesh?.kind !== 'block'
+        ) {
+            return [sweepFinding('sweep-custom-block', 'Verification sweeps require a heated or fluid–solid rectangular block case.')];
         }
         const findings = customProjectFindings(base, true);
         if (findings.length) {
@@ -127,7 +135,8 @@ function sweepBaseFindings(base: OpenFOAMProjectState, parameter: OpenFOAMSweepP
         ) {
             return [sweepFinding('sweep-patches', 'Convergence studies require one inlet and one outlet.')];
         }
-        const cellCount = base.mesh.cells!.reduce<number>((total, count) => total * count!, 1);
+        const [nx, ny, nz] = base.mesh.cells! as Vector3;
+        const cellCount = nx! * ny! * (nz! + (base.solidLayer?.cells ?? 0));
         const divisible = (duration: number, step: number) => {
             const steps = duration / step;
             return steps >= 1 && Math.abs(steps - Math.round(steps)) <= 1e-8;
@@ -230,12 +239,27 @@ function summarizeSweep(id: string, plan: SweepPlan, runs: readonly SavedFfnRun[
             variant.deltaKeff = keff - baseline.keff;
         }
     }
+    const meshCells =
+        isCustomProject(plan.base) && plan.base.kind === 'custom' && plan.base.mesh?.kind === 'block' ? plan.base.mesh.cells : undefined;
+    const baseCells = meshCells
+        ? meshCells.reduce<number | undefined>(
+              (product, count) => (product === undefined || typeof count !== 'number' ? undefined : product * count),
+              1
+          )
+        : undefined;
     return {
         id,
         createdAt: plan.createdAt,
         parameter: plan.parameter,
         processes: isCustomProject(plan.base) ? (plan.base.kind === 'custom' ? (plan.base.processes ?? 1) : 1) : plan.base.run.processes,
         baseName: plan.base.metadata.name,
+        ...(isCustomProject(plan.base) && plan.base.kind === 'custom'
+            ? {
+                  customSolver: plan.base.solver,
+                  targetTime: plan.base.endTime,
+                  ...(baseCells === undefined ? {} : { baseCells })
+              }
+            : {}),
         variants,
         baselineIndex: baseline?.variant.index,
         baselineKeff: baseline?.keff
@@ -258,7 +282,13 @@ export function listSweeps(projectFile: string, readRuns: () => ListSavedFfnRuns
             }
             try {
                 const plan = readPlan(path.join(root, entry.name));
-                sweeps.push(summarizeSweep(entry.name, plan, runs));
+                const sweep = summarizeSweep(entry.name, plan, runs);
+                try {
+                    sweep.verification = readVerification(path.join(root, entry.name), plan);
+                } catch (error) {
+                    findings.push(sweepFinding('study-unreadable', error, 'warning'));
+                }
+                sweeps.push(sweep);
             } catch (error) {
                 findings.push(sweepFinding('sweep-unreadable', 'Could not open sweep ' + entry.name + '. ' + String(error), 'warning'));
             }
@@ -277,6 +307,9 @@ function applyVariant(state: OpenFOAMProjectState, parameter: OpenFOAMSweepParam
         }
         if (parameter === 'meshRefinement') {
             state.mesh.cells = state.mesh.cells.map((count) => count! * value) as Vector3;
+            if (state.solidLayer?.cells !== undefined) {
+                state.solidLayer.cells *= value;
+            }
         } else if (parameter === 'timeStep') {
             state.deltaT = value;
         }
@@ -393,4 +426,137 @@ export function exportSweep(request: FfnSweepExportRequest, readRuns: () => List
     } catch (error) {
         return { success: false, findings: [sweepFinding('sweep-export-failed', error)] };
     }
+}
+
+function validateVerification(definition: SweepVerification | undefined, plan: SweepPlan): SweepVerification {
+    const base = plan.base;
+    if (
+        !isCustomProject(base) ||
+        base.kind !== 'custom' ||
+        !definition ||
+        typeof definition.timeId !== 'string' ||
+        definition.timeId.length > 64 ||
+        !/^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/.test(definition.timeId) ||
+        !Number.isFinite(Number(definition.timeId)) ||
+        Number(definition.timeId) <= 0
+    ) {
+        throw new Error('Choose a verification measurement and an exact positive written time.');
+    }
+    const extra = definition.additional ?? [];
+    if (!Array.isArray(extra) || extra.length >= MAX_SWEEP_VERIFICATION_MEASUREMENTS) {
+        throw new Error(`Choose at most ${MAX_SWEEP_VERIFICATION_MEASUREMENTS} verification measurements.`);
+    }
+    const keys = new Set<string>();
+    const normalize = (metric: SweepVerificationMetric): SweepVerificationMetric => {
+        if (!metric || !['pressureDrop', 'interfaceHeat', 'point'].includes(metric.quantity)) {
+            throw new Error('Choose a supported verification measurement.');
+        }
+        const { quantity, point, tolerance } = metric;
+        if (quantity === 'interfaceHeat' && base.solver !== 'chtMultiRegionFoam') {
+            throw new Error('Interface heat needs a fluid–solid sweep.');
+        }
+        if (quantity === 'point' && (!isOpenFOAMSample(point) || point.kind !== 'point')) {
+            throw new Error('Choose a saved point probe.');
+        }
+        if (tolerance !== undefined && (!Number.isFinite(tolerance) || tolerance < 0)) {
+            throw new Error('Each tolerance must be a finite, nonnegative absolute difference.');
+        }
+        const key = quantity === 'point' ? quantity + ':' + point!.id : quantity;
+        if (keys.has(key)) {
+            throw new Error('Choose different quantities or saved probes for each measurement.');
+        }
+        keys.add(key);
+        return { quantity, ...(quantity === 'point' && point ? { point } : {}), ...(tolerance === undefined ? {} : { tolerance }) };
+    };
+    const first = normalize(definition);
+    return { timeId: definition.timeId, ...first, ...(extra.length ? { additional: extra.map(normalize) } : {}) };
+}
+
+function readVerification(directory: string, plan: SweepPlan): SweepVerification | undefined {
+    const file = path.join(directory, 'verification.json');
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!info) {
+        return undefined;
+    }
+    if (!info.isFile() || info.size > 65536) {
+        throw new Error('The saved verification definition is unreadable.');
+    }
+    return validateVerification(JSON.parse(fs.readFileSync(file, 'utf8')), plan);
+}
+
+export function sweepVerificationPlan(projectFile: string, id: string, runs: SavedFfnRun[], definition?: SweepVerification) {
+    const directory = planDirectory(projectFile, id);
+    const plan = readPlan(directory);
+    const sweep = summarizeSweep(id, plan, runs);
+    const base = plan.base;
+    if (!isCustomProject(base) || base.kind !== 'custom') {
+        throw new Error('Select a saved custom verification sweep.');
+    }
+    return { directory, sweep, base, definition: definition ? validateVerification(definition, plan) : readVerification(directory, plan) };
+}
+
+export function writeSweepVerification(
+    directory: string,
+    filename: 'verification.json' | 'verification-report.json',
+    data: object
+): string {
+    const artifact = path.join(directory, filename);
+    const staging = path.join(directory, '.verification-' + randomUUID());
+    try {
+        fs.writeFileSync(staging, JSON.stringify(data, undefined, 2) + '\n', { mode: 0o600, flag: 'wx' });
+        fs.renameSync(staging, artifact);
+    } finally {
+        fs.rmSync(staging, { force: true });
+    }
+    return artifact;
+}
+
+export function compareSweepVerification(
+    parameter: OpenFOAMSweepParameter,
+    rows: SweepVerificationRow[],
+    tolerance?: number
+): number | undefined {
+    const available = rows.filter(({ values }) => values !== undefined);
+    const reference = available.reduce<SweepVerificationRow | undefined>((best, row) => {
+        if (!best || (parameter === 'timeStep' ? row.value < best.value : row.value > best.value)) {
+            return row;
+        }
+        return best;
+    }, undefined);
+    if (reference?.values) {
+        for (const row of available) {
+            if (row.unit === reference.unit && row.values?.length === reference.values.length) {
+                row.difference = row.values.map((value, i) => value - reference.values![i]);
+            }
+        }
+    }
+    for (const row of rows) {
+        if (!row.values) {
+            row.verdict = 'missing';
+        } else if (!row.difference) {
+            row.verdict = 'incompatible';
+        } else if (row === reference) {
+            row.verdict = 'reference';
+        } else if (tolerance !== undefined) {
+            row.verdict = row.difference.every((value) => Math.abs(value) <= tolerance) ? 'within' : 'outside';
+        }
+    }
+    return reference?.index;
+}
+
+/**
+ * Resolve one owned sweep directory for report artifacts.
+ *
+ * The ID is validated, the plan is read and checked, and the directory must be
+ * a direct, non-symlink child of the project's `.sweeps` store. Report writers
+ * use this instead of composing project paths themselves.
+ */
+export function sweepReportDirectory(projectFile: string, id: string): string {
+    const directory = planDirectory(projectFile, id);
+    const info = fs.lstatSync(directory);
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+        throw new Error('The sweep location must be a project directory.');
+    }
+    readPlan(directory);
+    return directory;
 }

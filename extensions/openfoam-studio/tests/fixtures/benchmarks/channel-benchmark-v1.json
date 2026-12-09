@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "id": "laminar-parallel-plate-channel",
+  "title": "Laminar plane Poiseuille channel",
+  "evidenceClass": "analytic",
+  "case": {
+    "solver": "icoFoam",
+    "mesh": "block",
+    "patches": {
+      "inlet": "inlet",
+      "outlet": "outlet",
+      "walls": ["wall"]
+    },
+    "geometry": {
+      "length": 0.1,
+      "height": 0.002,
+      "width": 0.02,
+      "unit": "m"
+    },
+    "cells": [20, 20, 4],
+    "wallSpacing": {
+      "value": 5e-5,
+      "unit": "m",
+      "definition": "First cell-centre distance from each wall: H / (2 Ny)"
+    },
+    "viscosity": {
+      "value": 0.000001,
+      "unit": "m2/s",
+      "convention": "kinematic"
+    },
+    "inletVelocity": {
+      "value": 0.001,
+      "unit": "m/s",
+      "profile": "uniform"
+    },
+    "outletPressure": {
+      "value": 0,
+      "unit": "m2/s2",
+      "convention": "kinematic"
+    },
+    "minimumWidthRatio": 10
+  },
+  "reference": {
+    "method": "Closed-form steady plane Poiseuille solution",
+    "equation": "u(y) = G / (2 ν) · y · (H − y); G = 12 ν U_mean / H²; Q = U_mean · H · W",
+    "provenance": "Derived from the incompressible Navier–Stokes equations for steady, fully developed laminar flow between parallel no-slip plates. No external dataset is used.",
+    "assumptions": [
+      "Steady, laminar, constant-density flow with constant kinematic viscosity ν.",
+      "Fully developed profile: streamwise derivatives vanish and the only body force is the axial pressure gradient.",
+      "No-slip walls at y = 0 and y = H; the evaluated section is after the inlet development region.",
+      "Spanwise width is at least ten times the wall-normal height, so side-wall and corner effects are treated as secondary.",
+      "The inlet is uniform; mass conservation makes its mean velocity equal to the developed section mean velocity.",
+      "icoFoam pressure is kinematic p/ρ in m²/s², so the reported gradient G is kinematic (m/s²), not Pa/m.",
+      "The Results line profile reports containing-cell values; a station on a cell face resolves to the low-coordinate cell and is compared with the analytic average over that cell."
+    ],
+    "limitations": [
+      "The generated block has no-slip side walls; a narrow channel will read below the plane reference near the span centreline.",
+      "The inlet develops a boundary layer before the evaluated section; inspect the measured profile for an entrance-region deficit.",
+      "A transient icoFoam start-up must reach the documented steady window; a write before it is not comparable.",
+      "Containing-cell stations need the through-thickness cell height; cell-average measurements supply it explicitly and require cell-centre positions.",
+      "A coarser through-thickness mesh has larger containing-cell differences even when the governing flow is correct.",
+      "This fixture is analytic evidence, not a solver regression result: it never claims an OpenFOAM run succeeded."
+    ]
+  },
+  "evaluation": {
+    "window": {
+      "from": 12,
+      "to": 24,
+      "unit": "s"
+    },
+    "developedFrom": {
+      "value": 0.05,
+      "unit": "m"
+    },
+    "sampling": "sample-position",
+    "required": ["axialVelocity", "sectionFlow", "pressureGradient"],
+    "tolerance": {
+      "axialVelocity": {
+        "absolute": 0.00001,
+        "relative": 0.03
+      },
+      "sectionFlow": {
+        "absolute": 1e-9,
+        "relative": 0.02
+      },
+      "pressureGradient": {
+        "absolute": 0.00002,
+        "relative": 0.02
+      }
+    }
+  }
+}

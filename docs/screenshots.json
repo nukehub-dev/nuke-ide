@@ -210,7 +210,7 @@
       "id": "openfoam-landing",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-landing.png",
       "title": "OpenFOAM Studio empty-project landing page",
-      "description": "The empty-project landing page with project actions, starter cards, and the expanded Reference templates library."
+      "description": "The empty-project landing page with New project, Open project or case, Create with AI, starter cards, and the expanded Reference templates library."
     },
     {
       "id": "openfoam-dashboard",
@@ -228,7 +228,7 @@
       "id": "openfoam-custom-draft",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-custom-draft.png",
       "title": "OpenFOAM Studio custom case setup",
-      "description": "The Case tab showing a heated flow case with a rectangular mesh, named thermal patch roles, inlet temperature profile, MPI controls, and OpenMC heating."
+      "description": "The Case tab showing a heated flow case with the independent thermal verification action, a rectangular mesh, named thermal patch roles, inlet temperature profile, MPI controls, OpenMC heating, and the Inspect mesh action."
     },
     {
       "id": "openfoam-solid-cover",
@@ -247,6 +247,12 @@
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-results.png",
       "title": "OpenFOAM Studio Results tab",
       "description": "A summarized slab case with real k-eff and reported power, residual bars per equation, grouped log and CSV artifacts, the session k-eff history, the Compare runs control, and the Report card naming the Markdown output."
+    },
+    {
+      "id": "openfoam-run-monitor",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-run-monitor.png",
+      "title": "OpenFOAM Studio run monitor",
+      "description": "Residual and Courant charts for a saved icoFoam channel attempt, with the attempt picker and the linked series legend."
     },
     {
       "id": "openfoam-fields",

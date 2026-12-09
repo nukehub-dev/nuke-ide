@@ -18,8 +18,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`,
   `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
   `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `profileRun`,
-  `measureRunPatch`, `createSweep`, `listSweeps`, `startSweepVariant`, `exportSweep`, `summarizeResults`,
-  `discoverOpenMcDomains`, `previewOpenMcNuclearData`, and `applyOpenMcNuclearData`, `customCase`, and `remoteJob`.
+  `measureRunPatch`, `measureSurfaceHistory`, `readRunEngineeringInputs`, `compareRunInputs`, `verifySweep`, `createSweep`, `listSweeps`, `startSweepVariant`, `exportSweep`, `writeEngineeringReport`, `readRunHistory`, `summarizeResults`,
+  `exportRunDerivedView`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, `applyOpenMcNuclearData`, `customCase` (`inspectMesh`, `measureThermalBenchmark`, `measureHeatBudget`), `previewCaseCopy`, `createCaseCopy`, `previewCaseEdit`, `applyCaseEdit`, `restoreCaseEdit`, `remoteJob`, and `listRemoteCheckpoints`.
   Every result carries `success`, `findings`, and an optional `error`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
   suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
@@ -45,21 +45,59 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Custom readiness scopes the probe to mesh build, local run, remote preparation, or saved-field reading. Remote connection checks
   are explicit and read-only. Guided templates keep their own environment checks. See `docs/dev/python-backends.md`.
 - Dashboard runs preserve each attempt in `<stem>.runs/` and recover its summary, input, and log in
-  Results. Completed FFTF and OFFBEAT runs expose written region, time, and cell-field selections.
+  Results. While the same backend owns a running saved job, reopening its project reattaches live monitoring. Completed FFTF and OFFBEAT runs expose written region, time, and cell-field selections.
   Exports live inside the saved attempt. Legacy `exportRunTemperature` still exports the FFTF surface.
   Run playback serves exact times and compatible cell quantities to Nuke Visualizer. See `docs/dev/architecture.md`.
 - Results compares metrics from the latest complete writes of two saved runs with the same template.
   Sampling, scope, and units are defined in `docs/dev/python-backends.md`.
 - Results keeps one project reference and three views (Overview, Fields, Sampling). Attempt names and notes live in
-  the attempt-owned `display.json`; the reference ID lives in project state. See `docs/dev/architecture.md`.
-- Saved field comparison opens two owned attempts in linked Visualizer panes. Shared scales require matching quantity and component.
+  the attempt-owned `display.json`; the reference ID lives in project state. Filters retain the current selection.
+  Input comparison reads the two owned snapshots and shows changed solver settings. See `docs/dev/architecture.md`.
+- Run Review assembles a read-only preflight from validation, scoped readiness, the retained build, and run settings.
+  Findings carry a stage and one closed location (Case field, log line, patch, owned artifact). The existing Run
+  action stays authoritative; a blocked review offers one next action. See `docs/user/run-review.md`.
+- Saved attempts keep optional versioned `evidence.json` beside `run.json`; `listSavedRuns` exposes it when valid,
+  and Results derives completion, convergence, conservation, and field availability independently. Conservation
+  reads the signed CHT `sampleInterface` balance or the heated `sampleCase` residual, with a visible criterion and
+  window; unsupported or incomplete balances stay unavailable. Older attempts without evidence stay readable.
+  See `docs/dev/architecture.md`.
+- Results evaluates the laminar channel benchmark against the analytic plane Poiseuille reference. **Use benchmark
+  channel** fills the documented 0.1 m case; `sample-position` values compare against the containing-cell average,
+  not the point value at a wall. Mesh-refinement sweeps add an optional three-grid GCI study. Results exports one
+  self-contained HTML report plus matching JSON evidence through `writeEngineeringReport`. Engineering evidence uses frozen attempt inputs,
+  retained mesh logs, and exact writes. See `docs/user/benchmarks.md`.
+- Mesh inspection retains versioned quality evidence beside the checked `mesh.vtk`: per-array unit, association, finite
+  count, bounds, exact histogram bins, and named Gmsh zones. `inspectMesh` re-reads the owned artifact; the dockable
+  `openfoam-mesh-inspection` widget thresholds the native viewer. CHT exports the fluid region only; failures keep
+  their log and any independently readable evidence. See `docs/user/mesh-inspection.md`.
+- `exportRunDerivedView` generates one bounded temperature isosurface or inlet-seeded streamline VTP under the
+  attempt-owned `derived/` cache. `openfoam-derived-view-widget` extends the shared native field series with an
+  overlay, exact seed/speed/range evidence, and named views stored additively in Results preferences; the outline
+  restores them at their exact write. External cases stay read-only. See `docs/user/derived-views.md`.
+- The dedicated two-layer conduction fixture is selected by the additive `thermalBenchmark` custom-state field.
+  `measureThermalBenchmark` evaluates cell-centre temperatures, paired interface values, flux, and rate against the
+  frozen analytic reference; `measureHeatBudget` returns raw boundary, interface, source, and inventory terms for the
+  deterministic budget model. Missing coverage stays a named gap. See `docs/user/thermal-validation.md`.
+- Editable copies are additive `editableCopy` records on an external project. A Node helper stages a bounded serial
+  input set and publishes atomically; the edit helper tokenizes `system/controlDict`, previews one direct `endTime`
+  span, applies against expected hashes, and restores one previous revision. The imported source is never written.
+  See `docs/user/editable-copies.md`.
+- The dockable `openfoam-run-monitor` widget charts residual and Courant history from attempt-owned logs through the
+  bounded `readRunHistory` RPC, links a written sample to the exact Visualizer frame, and tracks the displayed
+  Visualizer write as its chart cursor. The dockable `openfoam-results-outline` widget groups attempts, regions,
+  patches, writes, samples, and the saved comparison; its sample action focuses the exact saved sample in Results.
+  Commands are `nuke.openfoam.openRunMonitor`, `nuke.openfoam.openResults` (run, view, optional sample),
+  `nuke.openfoam.openResultsOutline`, `nuke.openfoam.focusResultsOutline`, and `nuke.openfoam.reopenComparison`.
+  Outline visibility controls the native attempt view. Patch isolation exports one owned patch surface. No read starts a solver. See `docs/user/run-monitor.md`.
+- Saved field comparison opens two owned attempts in linked Visualizer panes. Differences require a common exact write, ordered mesh,
+  and matching quantity and explicit vector component. Playback preserves solver precision.
   See `docs/dev/architecture.md`.
 - Results stores named point probes, line profiles, and cut planes in the project and samples exact local writes from
   owned attempts. The selected region and cell-field identity are explicit. Plane and named-patch measurements report
-  area, area-weighted means, and signed flow with their method labelled. Placement returns a picked point or plane from
-  the shared field-series viewer as an unsaved draft. See `docs/dev/python-backends.md`.
+  area, area-weighted means, and signed flow at one write or across a history. CSVs retain the source and units. Placement returns an
+  unsaved draft from the displayed frame and uses the stored plane normal for offsets. See `docs/dev/python-backends.md`.
 - Runtime readiness rows lead to the affected setting: project Python, OpenFOAM source script, or the remote profile.
-  Rechecks are scoped to the selected action and never submit a run. See `docs/dev/architecture.md`.
+  Requirements name the Python, local shell, IDE backend, or remote host that supplies them. Rechecks stay scoped to the action. See `docs/dev/architecture.md`.
 - OpenMC handoff (`widgets/openfoam-openmc-handoff-model.ts`, `openfoam-openmc-handoff-dialog.tsx`):
   Materials & Nuclear Data → **From OpenMC…** opens one dialog with project/statepoint/model, energy
   edges, delayed groups, state name, scattering order, prompt nu-fission, repeatable
@@ -67,7 +105,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   read-only; Apply writes `<stem>.openmc.nuke-openfoam` and adopts its state. The original project
   is never overwritten and the solver never runs. OpenMC Studio reaches the same dialog through
   `nuke.openmc.sendToOpenFoam`; only `.nuke-openfoam` targets are accepted.
-- The landing and New project picker offer blank drafts and templates. Incomplete custom drafts save and reopen.
+- The landing offers **New project** (one picker with a blank draft and templates), **Open project or case** (one dialog for `.nuke-openfoam`, `.foam`, or a case folder), and **Create with AI**. Incomplete custom drafts save and reopen.
   Custom cases support icoFoam and buoyantPimpleFoam on checked block or named Gmsh meshes, and chtMultiRegionFoam on a
   rectangular fluid–solid channel or a named conformal Gmsh mesh. See `docs/dev/python-backends.md`.
 - Boundary previews use region and patch name as the selection identity. Gmsh assignments preserve verified roles and require review
@@ -75,17 +113,17 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - The fluid–solid profile checks both regions and saves interface heat history. CAD handoffs keep source units and mesh revision.
   Named meshes run in serial. Continuation requires matching fluid and solid fields. See `docs/dev/python-backends.md`.
 - Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm.
-  Downloads keep the selected time and preserve the remote outcome; batches transfer selected exact writes sequentially with
-  per-time status, retry, and stop-after-current. See `docs/dev/architecture.md`.
+  Downloads keep the selected time and preserve the remote outcome. Batches verify locally complete restart fields, transfer exact
+  writes sequentially, and preserve partial local destinations for review. See `docs/dev/architecture.md`.
 - Heated custom cases support thermal wall conditions, inlet ramps, local MPI, and saved block convergence sweeps.
   The solver writes boundary fluxes, volumetric heat and comparison metrics. See `docs/dev/python-backends.md`.
 - Heating maps preview power coverage for regular blocks or tetrahedral CFD cells. Saved CFD handoffs carry the
   mesh checksum, run and time identifiers, and optional OpenMC tally provenance. See `docs/dev/architecture.md`.
-- Continuations seed a separate saved attempt from an exact written custom case time.
+- Continuations verify local checkpoints, review the end-time change, and seed a separate attempt from an exact custom write.
 - External cases use read-only source references. Generic fields, patch histories and FESTIM snapshot
   handoff share saved source resolution with Results. See `docs/dev/architecture.md`.
 - The Case tab guides review, save, and build for the active project through a dismissible quick
-  start, toolchain checklist, and parameter form. See `docs/dev/architecture.md` for the other tabs.
+  start and an active parameter form. Custom findings carry field paths for the case checklist and AI links. See `docs/dev/architecture.md`.
 - Dirty project discards use the shared Theia `ConfirmDialog`, never `window.confirm`.
 - Dashboard context: publishes the bounded tab/project/environment/validation/run snapshot from
   `refresh()` and synchronously on show, then hides it on hide/dispose. The header Ask AI menu resolves
@@ -99,13 +137,13 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Project runtime executable paths are stored in local IDE settings by saved project path. The fallback is
   nuke-core Python and the `openfoamStudio.bashrc` preference. See `docs/dev/python-backends.md`.
 - Sweeps freeze inputs in the project run store, run one variant at a time, and keep every retry.
-  The guided slab and built FFTF expose up to five values for one parameter. See `docs/dev/architecture.md`.
+  Heated and fluid–solid block sweeps compare saved measurements against finest available variants at one exact write, with optional absolute tolerances.
 - Artifacts: `openArtifact(file)` resolves `OpenerService.getOpener` (XDMF/VTKHDF/VTX →
   nuke-visualizer, others default); Run/Results rows are tooltip-labeled buttons and failures show
   the dashboard status alert. Build file lists stay informational.
 - NukeAI boundary (`src/browser/capabilities/`): read-only case, environment, and run inspection plus
-  template-parameter and create-project preview/apply with confirmation and scoped session undo. No raw
-  dictionaries, shell commands, arbitrary solver input, direct run control, or OpenMC transport.
+  structured template, blank draft, parameter, and named boundary previews with confirmation and scoped session undo. Results passes bounded
+  evidence for a specific saved attempt. AI tools stay within declared case fields and never launch solver processes.
   `OpenFOAMUiContextService` publishes the bounded dashboard snapshot and the context contribution omits
   OpenFOAM actions when the dashboard is closed. Commands use the `nuke.openfoam.*` namespace; the dashboard
   is `openfoam-dashboard`, and Nuke Tools ids include `openfoam.workspace.open` and `openfoam.environment.check`.

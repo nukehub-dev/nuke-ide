@@ -282,6 +282,16 @@ def list_run_fields(request: dict[str, Any]) -> dict[str, Any]:
                     times.append({"id": folder, "value": time, "fields": fields})
             if times:
                 regions.append({"id": region, "label": _REGION_LABELS[region], "times": times})
+        if request["templateId"] != "external":
+            from openfoam_custom import read_boundary
+
+            for region in regions:
+                try:
+                    region["patches"] = [
+                        patch["name"] for patch in read_boundary(case, region["id"])
+                    ]
+                except (OSError, ValueError):
+                    pass  # A missing boundary inventory does not invalidate readable fields.
         findings = []
         if len(candidates) > MAX_FIELD_TIMES:
             findings.append(
@@ -291,7 +301,12 @@ def list_run_fields(request: dict[str, Any]) -> dict[str, Any]:
                     "message": f"Showing fields from the newest {MAX_FIELD_TIMES} written times.",
                 }
             )
-        return {"success": True, "regions": regions, "findings": findings}
+        return {
+            "success": True,
+            "regions": regions,
+            "findings": findings,
+            "timeUnit": "h" if request["templateId"] == "generic-pwr" else "s",
+        }
     except Exception as error:
         return {**_failure(error, "openfoam.field-inventory-failed"), "regions": []}
 
@@ -492,6 +507,77 @@ def _read_grid(
     )
 
 
+def _native_internal_field(path: Path, cell_count: int, components: int):
+    """Read the solver's internal cell values before VTK rounds them to float32."""
+    import numpy as np
+
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as handle:
+        head = handle.read(_HEADER_BYTES)
+        uniform = re.search(rb"(?m)^\s*internalField\s+uniform\s+([^;]+);", head)
+        if uniform:
+            value = np.fromstring(uniform[1].strip(b" \t\r\n()"), sep=" ", dtype=np.float64)
+            if len(value) != components:
+                raise ValueError("The uniform field does not match its declared components.")
+            values = np.tile(value, (cell_count, 1))
+        else:
+            kind = b"scalar" if components == 1 else b"vector"
+            listing = re.search(
+                rb"(?m)^\s*internalField\s+nonuniform\s+(?:List<" + kind + rb">\s+)?(\d+)\s*\(",
+                head,
+            )
+            if listing is None or int(listing[1]) != cell_count:
+                raise ValueError("The saved field does not match the ordered mesh cells.")
+            handle.seek(listing.end())
+            if re.search(rb"(?m)^\s*format\s+binary\s*;", head[: listing.start()]):
+                arch = re.search(
+                    rb'arch\s+"(LSB|MSB);[^"]*scalar=(32|64)"', head[: listing.start()]
+                )
+                if arch is None:
+                    raise ValueError("The binary field does not declare its scalar layout.")
+                byte_order = "<" if arch[1] == b"LSB" else ">"
+                size = int(arch[2]) // 8
+                count = cell_count * components
+                if count * size > _MAX_VTK_BYTES:
+                    raise ValueError("The native field exceeds the frame size limit.")
+                payload = handle.read(count * size)
+                if handle.read(128).lstrip()[:1] != b")":
+                    raise ValueError("The binary field list is incomplete.")
+                values = np.frombuffer(payload, dtype=f"{byte_order}f{size}", count=count).astype(
+                    np.float64
+                )
+            else:
+                payload, delimiter, _ = handle.read(_MAX_VTK_BYTES + 1).partition(b";")
+                if not delimiter or not payload.rstrip().endswith(b")"):
+                    raise ValueError("The ASCII field list is incomplete.")
+                values = np.fromstring(
+                    payload.replace(b"(", b" ").replace(b")", b" "), sep=" ", dtype=np.float64
+                )
+    values = values.reshape((cell_count,) if components == 1 else (cell_count, components))
+    if not np.isfinite(values).all():
+        raise ValueError("The native field contains invalid cell values.")
+    return values
+
+
+def _read_native_grid(shards, region, time, field, inputs):
+    import numpy as np
+
+    grids = []
+    for shard, file in zip(shards, inputs, strict=True):
+        # A serial reader on each shard keeps cells in the corresponding field-list order.
+        grid = _read_grid(
+            shard, [shard], region, time, field, read_only=True, double_precision=True
+        )
+        values = _native_internal_field(file, grid.n_cells, field.components)
+        if not np.allclose(values, cell_values(grid, field), rtol=1e-6, atol=1e-44):
+            raise ValueError(
+                "The native field and the displayed mesh cell order could not be verified."
+            )
+        grid.cell_data[field.name] = values
+        grids.append(grid)
+    return grids[0].merge(grids[1:], merge_points=True) if len(grids) > 1 else grids[0]
+
+
 def export_run_field(request: dict[str, Any]) -> dict[str, Any]:
     """Write a cacheable ASCII VTK volume with the selected cell field."""
     try:
@@ -537,10 +623,31 @@ def export_run_field(request: dict[str, Any]) -> dict[str, Any]:
         return _failure(error, "openfoam.field-export-failed")
 
 
-def _write_volume(grid, artifact: Path, case: Path, sources: list[Path], fingerprint: str):
+def _save_precise_volume(grid, file):
+    from vtkmodules.vtkIOLegacy import vtkUnstructuredGridWriter
+
+    writer = vtkUnstructuredGridWriter()
+    precision = getattr(writer, "SetPrecision", None)
+    if precision is None:
+        raise ValueError("VTK cannot write an ASCII volume at full precision.")
+    writer.SetFileName(str(file))
+    writer.SetFileTypeToASCII()
+    writer.SetInputData(grid)
+    # Seventeen significant digits round-trip IEEE double values.
+    precision(17)
+    if not writer.Write() or writer.GetErrorCode():
+        raise ValueError("The saved field could not be written at full precision.")
+
+
+def _write_volume(
+    grid, artifact: Path, case: Path, sources: list[Path], fingerprint: str, *, precise=False
+):
     with tempfile.TemporaryDirectory(prefix=".field-", dir=artifact.parent) as staging:
         temporary = Path(staging) / artifact.name
-        grid.save(temporary, binary=False)
+        if precise:
+            _save_precise_volume(grid, temporary)
+        else:
+            grid.save(temporary, binary=False)
         if temporary.stat().st_size > _MAX_VTK_BYTES:
             raise ValueError("The field export exceeds the native viewer's 256 MiB limit.")
         if fingerprint != _fingerprint(case, sources):
@@ -566,9 +673,18 @@ def _prune_frames(directory: Path, current: Path) -> None:
             total += size
 
 
-def _ordered_mesh_id(artifact: Path) -> str | None:
-    """Hash the exported points, cell connectivity and cell types in file order."""
+def _merge_frame_regions(grids):
+    # Separate vertices keep both faces of a regional interface visible.
+    return grids[0].merge(grids[1:], merge_points=False) if len(grids) > 1 else grids[0]
+
+
+def _ordered_mesh_id(artifact: Path, points: list[Path]) -> str | None:
+    """Hash native point coordinates and the ordered exported mesh topology."""
     digest = hashlib.sha256()
+    for file in points:
+        opener = gzip.open if file.suffix == ".gz" else open
+        with opener(file, "rb") as handle:
+            digest.update(hashlib.file_digest(handle, "sha256").digest())
     sections = set()
     with artifact.open("rb") as handle:
         for line in iter(lambda: handle.readline(65536), b""):
@@ -616,6 +732,7 @@ def export_run_frame(request: dict[str, Any]) -> dict[str, Any]:
                 )
         selected = []
         sources = []
+        points = []
         for region in sorted(regions):
             field = (
                 discover_field(shards[0], region, time_id, name)
@@ -633,27 +750,40 @@ def export_run_frame(request: dict[str, Any]) -> dict[str, Any]:
                 mesh = _mesh_sources(shard, region, time)
                 if len(mesh) != len(_MESH_FILES):
                     raise ValueError(f"The saved mesh is incomplete in {region} at {time_id}.")
+                points.append(next(file for file in mesh if file.name in ("points", "points.gz")))
                 sources.extend(mesh)
             sources.extend(inputs)
-            selected.append((region, field))
+            selected.append((region, field, inputs))
         directory = case.parent / "frames"
         directory.mkdir(exist_ok=True)
         if not _owned_directory(directory):
             raise ValueError("The frame cache must be owned by the saved run.")
         fingerprint = _fingerprint(case, sources)
-        artifact = directory / f"frame-{fingerprint}.vtk"
+        precise = True
+        artifact = directory / f"frame-native-{fingerprint}.vtk"
+        fallback = directory / f"frame-display-{fingerprint}.vtk"
         if _valid_cached_volume(artifact):
             artifact.touch()
+        elif _valid_cached_volume(fallback):
+            artifact, precise = fallback, False
+            artifact.touch()
         else:
-            grids = [
-                _read_grid(case, shards, region, time, field, read_only=True)
-                for region, field in selected
-            ]
-            # Keep separate vertices on each side of an interface. The native
-            # surface reader cancels faces only when they share point IDs.
-            grid = grids[0].merge(grids[1:], merge_points=False) if len(grids) > 1 else grids[0]
-            _write_volume(grid, artifact, case, sources, fingerprint)
-        ordered_mesh_id = _ordered_mesh_id(artifact)
+            try:
+                grids = [
+                    _read_native_grid(shards, region, time, field, inputs)
+                    for region, field, inputs in selected
+                ]
+                _write_volume(
+                    _merge_frame_regions(grids), artifact, case, sources, fingerprint, precise=True
+                )
+            except (OSError, EOFError, RuntimeError, ValueError):
+                artifact, precise = fallback, False
+                grids = [
+                    _read_grid(case, shards, region, time, field, read_only=True)
+                    for region, field, _ in selected
+                ]
+                _write_volume(_merge_frame_regions(grids), artifact, case, sources, fingerprint)
+        ordered_mesh_id = _ordered_mesh_id(artifact, points) if precise else None
         _prune_frames(directory, artifact)
         return {
             "success": True,

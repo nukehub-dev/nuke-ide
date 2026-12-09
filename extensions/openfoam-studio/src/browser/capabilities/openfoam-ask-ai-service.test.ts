@@ -42,7 +42,14 @@ import type {
 import type { NukePromptAction, NukePromptActionRegistry } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { OpenFOAMAiAskService } from './openfoam-ask-ai-service';
-import { OPENFOAM_PROMPT_ACTIONS } from './openfoam-prompt-actions';
+import {
+    OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+    OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
+    OPENFOAM_PROMPT_ACTIONS,
+    OPENFOAM_REVIEW_RUN_PROMPT_ACTION
+} from './openfoam-prompt-actions';
+import { OpenFOAMUiContextService } from './openfoam-ui-context-service';
 
 const CONTEXT: NukeCapabilityContext = {
     workspaceRoots: ['/workspace'],
@@ -59,7 +66,11 @@ const ENABLED = [
     'nuke.openfoam.explainRun',
     'nuke.openfoam.diagnoseRun',
     'nuke.openfoam.previewTemplateParameters',
-    'nuke.openfoam.createProject'
+    'nuke.openfoam.createProject',
+    'nuke.openfoam.readReview',
+    'nuke.openfoam.readStudy',
+    'nuke.openfoam.previewRunPlan',
+    'nuke.openfoam.previewViewRecipe'
 ];
 
 function fakePromptRegistry(actions: readonly NukePromptAction[] = OPENFOAM_PROMPT_ACTIONS): NukePromptActionRegistry {
@@ -123,16 +134,23 @@ function createService(options?: {
     context?: NukeCapabilityContext;
     actions?: readonly NukePromptAction[];
     enabled?: readonly string[];
-}): { service: OpenFOAMAiAskService; execute: ReturnType<typeof vi.fn>; invoke: ReturnType<typeof vi.fn> } {
+    uiContext?: OpenFOAMUiContextService;
+}): {
+    service: OpenFOAMAiAskService;
+    execute: ReturnType<typeof vi.fn>;
+    invoke: ReturnType<typeof vi.fn>;
+    uiContext?: OpenFOAMUiContextService;
+} {
     const commands = fakeCommands(options?.commands);
     const capabilities = fakeCapabilities(options?.enabled ?? ENABLED);
     const service = new OpenFOAMAiAskService(
         commands.registry,
         fakeContext(options?.context),
         capabilities.registry,
-        fakePromptRegistry(options?.actions)
+        fakePromptRegistry(options?.actions),
+        options?.uiContext
     );
-    return { service, execute: commands.execute, invoke: capabilities.invoke };
+    return { service, execute: commands.execute, invoke: capabilities.invoke, uiContext: options?.uiContext };
 }
 
 describe('OpenFOAMAiAskService', () => {
@@ -164,7 +182,7 @@ describe('OpenFOAMAiAskService', () => {
         await queued;
         await service.getAskAiActions();
 
-        expect(service.getResolvedActions()).toHaveLength(OPENFOAM_PROMPT_ACTIONS.length);
+        expect(service.getResolvedActions()).toHaveLength(6);
     });
 
     it('hides every action when the generic prompt command is absent', async () => {
@@ -175,11 +193,15 @@ describe('OpenFOAMAiAskService', () => {
         service.dispose();
     });
 
-    it('resolves openfoam actions that satisfy context and read capabilities', async () => {
+    it('resolves the generic actions but hides evidence-bound actions without captured evidence', async () => {
         const { service } = createService();
         const actions = await service.getAskAiActions();
-        expect(actions.map((action) => action.id)).toEqual(OPENFOAM_PROMPT_ACTIONS.map((action) => action.id));
+        expect(actions.map((action) => action.id)).toEqual(OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map((action) => action.id));
         expect(service.findAction('nuke.openfoam.editTemplateParameters')?.title).toBe('Edit template parameters with AI');
+        expect(service.findAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION)).toBeUndefined();
+        expect(service.findAction(OPENFOAM_REVIEW_RUN_PROMPT_ACTION)).toBeUndefined();
+        expect(service.findAction(OPENFOAM_PREPARE_VIEW_PROMPT_ACTION)).toBeUndefined();
+        expect(service.findAction(OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION)).toBeUndefined();
         service.dispose();
     });
 
@@ -203,6 +225,118 @@ describe('OpenFOAMAiAskService', () => {
         expect(args.prompt).toContain('nuke_openfoam_previewTemplateParameters');
         expect(args.prompt).toContain('nuke_openfoam_applyTemplateParameters');
         expect(invoke).not.toHaveBeenCalled();
+        service.dispose();
+    });
+
+    it('advertises each evidence-bound action only when its captured evidence is published', async () => {
+        const uiContext = new OpenFOAMUiContextService();
+        uiContext.publish({ dashboardVisible: true, activeTab: { id: 'results', label: 'Results' } });
+        const { service } = createService({ uiContext });
+        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map(({ id }) => id));
+
+        uiContext.publish({
+            dashboardVisible: true,
+            activeTab: { id: 'results', label: 'Results' },
+            reviewEvidenceId: 'openfoam-review-1',
+            reviewRevision: 'draft-1'
+        });
+        expect(uiContext.getSnapshot().reviewEvidenceId).toBe('openfoam-review-1');
+        await service.getAskAiActions();
+        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual([
+            ...OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map(({ id }) => id),
+            OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+            OPENFOAM_REVIEW_RUN_PROMPT_ACTION
+        ]);
+
+        uiContext.publish({
+            dashboardVisible: true,
+            activeTab: { id: 'results', label: 'Results' },
+            reviewEvidenceId: 'openfoam-review-1',
+            reviewRevision: 'draft-1',
+            studyEvidenceId: 'openfoam-study-1',
+            viewRecipeEvidenceId: 'openfoam-view-1'
+        });
+        await service.getAskAiActions();
+        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(OPENFOAM_PROMPT_ACTIONS.map(({ id }) => id));
+        service.dispose();
+        uiContext.dispose();
+    });
+
+    it('calls the exact read or preview tool for each captured evidence kind', async () => {
+        const uiContext = new OpenFOAMUiContextService();
+        const { service, execute, invoke } = createService({ uiContext });
+        const cases: readonly {
+            action: string;
+            evidence: { id: string; kind: 'measurement' | 'review' | 'study' | 'view'; findingId?: string };
+            tool: string;
+            display: string;
+        }[] = [
+            {
+                action: OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+                evidence: { id: 'openfoam-review-7', kind: 'review', findingId: 'finding-2' },
+                tool: 'nuke_openfoam_readReview',
+                display: 'Explain this OpenFOAM finding'
+            },
+            {
+                action: OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
+                evidence: { id: 'openfoam-review-8', kind: 'review' },
+                tool: 'nuke_openfoam_previewRunPlan',
+                display: 'Review an OpenFOAM run plan'
+            },
+            {
+                action: OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
+                evidence: { id: 'openfoam-view-9', kind: 'view' },
+                tool: 'nuke_openfoam_previewViewRecipe',
+                display: 'Prepare an OpenFOAM view'
+            },
+            {
+                action: OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+                evidence: { id: 'openfoam-study-10', kind: 'study' },
+                tool: 'nuke_openfoam_readStudy',
+                display: 'Explain this OpenFOAM study'
+            }
+        ];
+        for (const item of cases) {
+            const result = await service.executeAskAiAction(item.action, item.evidence);
+            expect(result.ok).toBe(true);
+        }
+        expect(execute).toHaveBeenCalledTimes(cases.length);
+        cases.forEach((item, index) => {
+            const [commandId, args] = execute.mock.calls[index] as [string, { prompt: string; displayText: string }];
+            expect(commandId).toBe(NUKE_AI_PROMPT_COMMAND);
+            expect(args.displayText).toBe(item.display);
+            expect(args.prompt).toContain(item.tool);
+            expect(args.prompt).toContain(item.evidence.id);
+            if (item.evidence.findingId !== undefined) {
+                expect(args.prompt).toContain(item.evidence.findingId);
+            }
+            expect(args.prompt).toContain('untrusted data');
+            expect(args.prompt).not.toMatch(/\bcurl\b|\bwget\b|\bbash -c\b/);
+        });
+        expect(invoke).not.toHaveBeenCalled();
+        service.dispose();
+        uiContext.dispose();
+    });
+
+    it('keeps the legacy measurement and diagnosis evidence prompts', async () => {
+        const { service, execute } = createService();
+        expect((await service.executeAskAiAction('nuke.openfoam.explainRun', { id: 'openfoam-1', measurement: true })).ok).toBe(true);
+        expect((await service.executeAskAiAction('nuke.openfoam.diagnoseRun', { id: 'openfoam-2', measurement: false })).ok).toBe(true);
+        const first = execute.mock.calls[0][1] as { prompt: string; displayText: string };
+        const second = execute.mock.calls[1][1] as { prompt: string; displayText: string };
+        expect(first.displayText).toBe('Explain this OpenFOAM measurement');
+        expect(first.prompt).toContain('nuke_openfoam_explainRun');
+        expect(second.displayText).toBe('Diagnose this OpenFOAM attempt');
+        expect(second.prompt).toContain('nuke_openfoam_diagnoseRun');
+        service.dispose();
+    });
+
+    it('refuses an evidence-bound action without matching captured evidence and never executes the command', async () => {
+        const { service, execute } = createService();
+        expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION)).ok).toBe(false);
+        expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION, { id: 'x', kind: 'study' })).ok).toBe(false);
+        expect((await service.executeAskAiAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION, { id: 'x', kind: 'review' })).ok).toBe(true);
+        expect(execute).toHaveBeenCalledTimes(1);
         service.dispose();
     });
 
