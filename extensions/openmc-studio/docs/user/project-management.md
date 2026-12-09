@@ -75,20 +75,22 @@ Click a `.nuke-openmc` file in the Explorer sidebar. OpenMC Studio's open handle
 
 Templates give you a verified starting point instead of a blank slate. They are ordinary project states, not a second schema.
 
-![OpenMC Project New Project picker showing blank, pin cell, assembly, core, shielding, and criticality-safety templates](images/project-templates.png)
+![OpenMC Project New Project picker showing the runnable template cards](images/project-templates.png)
 
 _Pick a template card to see what the starting model includes and which parameters it exposes; Create Project opens the new dashboard on the Simulation tab so you can review the model before the first run._
 
-| Template               | What you get                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| **Blank Project**      | Empty geometry/materials/tallies with default eigenvalue settings                                                               |
-| **Pin Cell**           | One UO2 fuel pin, Zircaloy cladding, light-water moderator, reflective radial and vacuum axial boundaries, fuel fission tally   |
-| **17x17 PWR Assembly** | 17×17 rectangular lattice with 264 fuel pins, 24 guide tubes, and 1 instrument tube; assembly fission and axial-leakage tallies |
-| **Demonstration Core** | 3×3 assembly core with nested 3×3 pin lattices (72 fuel pins, 9 guide tubes); clearly labeled demonstration, not a benchmark    |
-| **Shielding**          | Fixed-source monoenergetic neutrons through a lead slab into a detector cell with a flux tally                                  |
-| **Criticality Safety** | Bare HEU metal sphere with a vacuum boundary, eigenvalue settings, and a fission tally                                          |
+| Template                 | What you get                                                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Blank Project**        | Empty geometry/materials/tallies with default eigenvalue settings                                                                                                    |
+| **Pin Cell**             | One UO2 fuel pin, Zircaloy cladding, light-water moderator, reflective radial and vacuum axial boundaries, fuel fission tally                                        |
+| **17x17 PWR Assembly**   | 17×17 rectangular lattice with 264 fuel pins, 24 guide tubes, and 1 instrument tube; assembly fission and axial-leakage tallies                                      |
+| **Demonstration Core**   | 3×3 assembly core with nested 3×3 pin lattices (72 fuel pins, 9 guide tubes); clearly labeled demonstration, not a benchmark                                         |
+| **Shielding**            | Fixed-source monoenergetic neutrons through a lead slab into a detector cell with a flux tally                                                                       |
+| **Criticality Safety**   | Bare HEU metal sphere with a vacuum boundary, eigenvalue settings, and a fission tally                                                                               |
+| **Fusion Blanket (TBR)** | Spherical PbLi breeder with a steel first wall and a 14.1 MeV DT point source; tritium production tally split by Li-6 and Li-7. A screening model, not a reactor TBR |
+| **TRISO Fuel Compact**   | Five-layer TRISO particles in a 3×3×3 reflective graphite lattice; fission, nu-fission, and flux tallies in the kernel. One compact, not a full core                 |
 
-The picker shows each card's icon, description, "what's included" list, and a live preview. Enrichment, pitch, source energy, shield thickness, and sphere radius are exposed only where they change the model. **Blank Project** is the default.
+The picker shows each card's icon, description, "what's included" list, and a live preview. Enrichment, pitch, source energy, shield thickness, sphere radius, Li-6 enrichment, first-wall and breeder thickness, and TRISO pitch are exposed only where they change the model. **Blank Project** is the default.
 
 To create a custom starting point, build a project and save it as a normal `.nuke-openmc` file; there is no marketplace or template-authoring format.
 

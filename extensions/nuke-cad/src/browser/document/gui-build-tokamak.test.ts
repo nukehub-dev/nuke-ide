@@ -35,14 +35,18 @@ import { validateNukeCadDocument, type NukeCadDocument, type SketchDef } from '.
 import { TOKAMAK_PROFILES } from './tokamak-profiles';
 
 /**
- * GUI-path authoring driver for the tokamak_with_divertor demo model.
+ * GUI-path authoring driver for the tokamak demo models.
  *
- * Bodies with rectilinear boundaries use exact sketches; plasma-facing spline
- * boundaries are approximated with dense polylines sampled from the reference
- * STEP. Dense polylines are loaded through SketchSession.fromSketchDef so the
- * solver is exercised once per sketch instead of once per segment. The fixture
- * is written only under NUKE_CAD_WRITE_FIXTURE=1.
+ * `sector` is the 180-degree fixture; `full` revolves and patterns the same
+ * geometry through a full turn. Bodies with rectilinear boundaries use exact
+ * sketches; plasma-facing spline boundaries are approximated with dense
+ * polylines sampled from the reference STEP. Dense polylines are loaded
+ * through SketchSession.fromSketchDef so the solver is exercised once per
+ * sketch instead of once per segment. Fixtures are written only under
+ * NUKE_CAD_WRITE_FIXTURE=1 / NUKE_CAD_WRITE_FULL_FIXTURE=1.
  */
+
+type TokamakVariant = 'sector' | 'full';
 
 const PLASMA_MAJOR = 450.0;
 const PLASMA_MINOR = 150.0;
@@ -220,7 +224,9 @@ describe('GUI build tokamak', () => {
         }
     }
 
-    async function buildTokamakDocument(): Promise<NukeCadDocument> {
+    async function buildTokamakDocument(variant: TokamakVariant = 'sector'): Promise<NukeCadDocument> {
+        const full = variant === 'full';
+        const revolveAngle = full ? 360 : 180;
         const store = new CadDocumentStore();
         expect(store.createDocument('tokamak').success).toBe(true);
 
@@ -246,7 +252,9 @@ describe('GUI build tokamak', () => {
         const first_wall_outboard = store.addBody('first_wall_outboard', 'first_wall_outboard').value!;
         const outboard_blanket = store.addBody('outboard_blanket', 'outboard_blanket').value!;
         const plasma = store.addBody('plasma', 'plasma').value!;
-        const cuttingWedge = store.addBody('cutting_wedge').value!;
+        // The sector fixture clips the TF coil pattern to the half-space with a
+        // rectangular wedge; the full 360 model has no symmetry plane.
+        const cuttingWedge = full ? undefined : store.addBody('cutting_wedge').value!;
 
         const addSketch = async (id: string, datumId: string, build: (s: SketchSession) => Promise<void>): Promise<SketchDef> => {
             const session = await makeSession(id, datumId);
@@ -274,7 +282,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_coil_1,
                 sketchId: pfCoil1Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -290,7 +298,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_coil_2,
                 sketchId: pfCoil2Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -306,7 +314,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_coil_3,
                 sketchId: pfCoil3Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -322,7 +330,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_coil_4,
                 sketchId: pfCoil4Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -339,7 +347,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_case_1,
                 sketchId: pfCase1Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -356,7 +364,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_case_2,
                 sketchId: pfCase2Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -373,7 +381,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_case_3,
                 sketchId: pfCase3Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -390,7 +398,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: pf_case_4,
                 sketchId: pfCase4Sketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -408,7 +416,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: divertor,
                 sketchId: divertorSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -445,6 +453,21 @@ describe('GUI build tokamak', () => {
                     suppressed: false
                 }).success
             ).toBe(true);
+            // Each ribbon covers one 30-degree slice; the six pads together
+            // reach 180 degrees. A 2x 360-degree pattern completes the ring.
+            if (full) {
+                expect(
+                    store.addFeature({
+                        id: `inner-leg-${i + 1}-pattern`,
+                        name: `inner-leg-${i + 1}-pattern`,
+                        type: 'circularPattern',
+                        body: innerLegs[i],
+                        params: { source: `inner-leg-${i + 1}`, count: 2, angle: 360, axis: 'z' },
+                        dependsOn: [`inner-leg-${i + 1}`],
+                        suppressed: false
+                    }).success
+                ).toBe(true);
+            }
         }
 
         const centerColumnSketch = await addSketch('center-column-sketch', 'datum-xz', async (s) => {
@@ -458,7 +481,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: center_column,
                 sketchId: centerColumnSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -476,7 +499,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: inboard_blanket,
                 sketchId: inboardBlanketSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -493,7 +516,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: first_wall_inboard,
                 sketchId: firstWallInboardSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -510,7 +533,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: first_wall_outboard,
                 sketchId: firstWallOutboardSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -527,7 +550,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: outboard_blanket,
                 sketchId: outboardBlanketSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -541,7 +564,7 @@ describe('GUI build tokamak', () => {
                 type: 'revolve',
                 body: plasma,
                 sketchId: plasmaSketch.id,
-                params: { axis: 'z', angle: 180 },
+                params: { axis: 'z', angle: revolveAngle },
                 dependsOn: [],
                 suppressed: false
             }).success
@@ -569,7 +592,9 @@ describe('GUI build tokamak', () => {
                 name: 'tf-coil-pattern',
                 type: 'circularPattern',
                 body: tf_coils,
-                params: { source: 'tf-coil-pad', count: 7, angle: 180, axis: 'z' },
+                // 12 coils at 30-degree spacing fill a full turn; the pattern
+                // steps 360 / count and does not duplicate 0/360.
+                params: { source: 'tf-coil-pad', count: full ? 12 : 7, angle: full ? 360 : 180, axis: 'z' },
                 dependsOn: ['tf-coil-pad'],
                 suppressed: false
             }).success
@@ -588,33 +613,35 @@ describe('GUI build tokamak', () => {
             }).success
         ).toBe(true);
 
-        const wedgeSketch = await addSketch('wedge-sketch', 'datum-xy', async (s) => {
-            await drawRectangle(s, -1000, 0, 1000, 1000);
-            await closeAndAnchor(s);
-        });
-        expect(
-            store.addFeature({
-                id: 'wedge-pad',
-                name: 'wedge-pad',
-                type: 'pad',
-                body: cuttingWedge,
-                sketchId: wedgeSketch.id,
-                params: { length: 2000, axis: 'z', symmetric: true },
-                dependsOn: [],
-                suppressed: false
-            }).success
-        ).toBe(true);
-        expect(
-            store.addFeature({
-                id: 'tf-coil-clip',
-                name: 'tf-coil-clip',
-                type: 'booleanCommon',
-                body: tf_coils,
-                params: { targetBody: tf_coils, toolBodies: [cuttingWedge], keepTools: false },
-                dependsOn: ['wedge-pad'],
-                suppressed: false
-            }).success
-        ).toBe(true);
+        if (!full && cuttingWedge !== undefined) {
+            const wedgeSketch = await addSketch('wedge-sketch', 'datum-xy', async (s) => {
+                await drawRectangle(s, -1000, 0, 1000, 1000);
+                await closeAndAnchor(s);
+            });
+            expect(
+                store.addFeature({
+                    id: 'wedge-pad',
+                    name: 'wedge-pad',
+                    type: 'pad',
+                    body: cuttingWedge,
+                    sketchId: wedgeSketch.id,
+                    params: { length: 2000, axis: 'z', symmetric: true },
+                    dependsOn: [],
+                    suppressed: false
+                }).success
+            ).toBe(true);
+            expect(
+                store.addFeature({
+                    id: 'tf-coil-clip',
+                    name: 'tf-coil-clip',
+                    type: 'booleanCommon',
+                    body: tf_coils,
+                    params: { targetBody: tf_coils, toolBodies: [cuttingWedge], keepTools: false },
+                    dependsOn: ['wedge-pad'],
+                    suppressed: false
+                }).success
+            ).toBe(true);
+        }
 
         return store.document!;
     }
@@ -625,10 +652,55 @@ describe('GUI build tokamak', () => {
         expect(validation.valid).toBe(true);
     }, 60000);
 
+    it('builds the full 360-degree tokamak document and validates', async () => {
+        const doc = await buildTokamakDocument('full');
+        expect(validateNukeCadDocument(doc).valid).toBe(true);
+        expect(doc.bodies).toHaveLength(22);
+        expect(doc.bodies.some((body) => body.name === 'cutting_wedge')).toBe(false);
+
+        const params = (feature: { params: unknown }) => feature.params as Record<string, unknown>;
+        const revolves = doc.features.filter((feature) => feature.type === 'revolve');
+        expect(revolves).toHaveLength(15);
+        expect(revolves.every((feature) => params(feature).angle === 360)).toBe(true);
+        expect(params(doc.features.find((feature) => feature.id === 'tf-coil-pattern')!)).toMatchObject({
+            count: 12,
+            angle: 360,
+            axis: 'z'
+        });
+
+        const innerLegPatterns = doc.features.filter(
+            (feature) => feature.type === 'circularPattern' && feature.id.startsWith('inner-leg-')
+        );
+        expect(innerLegPatterns).toHaveLength(6);
+        expect(
+            innerLegPatterns.every(
+                (feature) =>
+                    params(feature).source === feature.id.replace('-pattern', '') &&
+                    params(feature).count === 2 &&
+                    params(feature).angle === 360 &&
+                    params(feature).axis === 'z'
+            )
+        ).toBe(true);
+
+        expect(doc.features.some((feature) => feature.id === 'wedge-pad' || feature.id === 'tf-coil-clip')).toBe(false);
+    }, 60000);
+
     it('produces a deterministic fixture that matches the committed asset', async () => {
         const doc = await buildTokamakDocument();
         const fixturePath = path.resolve(__dirname, '..', '..', '..', 'tests', 'e2e', 'assets', 'tokamak_with_divertor.nuke-cad');
         if (process.env.NUKE_CAD_WRITE_FIXTURE === '1') {
+            fs.mkdirSync(path.dirname(fixturePath), { recursive: true });
+            fs.writeFileSync(fixturePath, canonicalJson(doc) + '\n', 'utf-8');
+        }
+        expect(fs.existsSync(fixturePath)).toBe(true);
+        const fixtureDoc = JSON.parse(fs.readFileSync(fixturePath, 'utf-8')) as NukeCadDocument;
+        expect(canonicalJson(doc)).toBe(canonicalJson(fixtureDoc));
+    }, 60000);
+
+    it('produces a deterministic full 360-degree fixture that matches the committed asset', async () => {
+        const doc = await buildTokamakDocument('full');
+        const fixturePath = path.resolve(__dirname, '..', '..', '..', 'tests', 'e2e', 'assets', 'tokamak_full.nuke-cad');
+        if (process.env.NUKE_CAD_WRITE_FULL_FIXTURE === '1') {
             fs.mkdirSync(path.dirname(fixturePath), { recursive: true });
             fs.writeFileSync(fixturePath, canonicalJson(doc) + '\n', 'utf-8');
         }

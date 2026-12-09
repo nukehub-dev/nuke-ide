@@ -70,7 +70,15 @@ const COMPAT = {
     particleProductionFilter: true
 };
 
-const RUNNABLE_TEMPLATES = ['pin-cell', 'fuel-assembly', 'full-core', 'shielding', 'criticallity-safety'] as const;
+const RUNNABLE_TEMPLATES = [
+    'pin-cell',
+    'fuel-assembly',
+    'full-core',
+    'shielding',
+    'criticallity-safety',
+    'fusion-blanket',
+    'triso-compact'
+] as const;
 
 /** Validate structural references that the generators rely on. */
 function expectResolvableState(state: OpenMCState): void {
@@ -150,7 +158,16 @@ describe('project templates', () => {
 
     it('exposes every template with coherent card metadata', () => {
         const ids = PROJECT_TEMPLATE_DEFINITIONS.map((template) => template.id);
-        expect(ids).toEqual(['blank', 'pin-cell', 'fuel-assembly', 'full-core', 'shielding', 'criticallity-safety']);
+        expect(ids).toEqual([
+            'blank',
+            'pin-cell',
+            'fuel-assembly',
+            'full-core',
+            'shielding',
+            'criticallity-safety',
+            'fusion-blanket',
+            'triso-compact'
+        ]);
         expect(previewProjectTemplate('blank')).toContain('Empty model');
         for (const template of PROJECT_TEMPLATE_DEFINITIONS) {
             expect(template.name.length).toBeGreaterThan(0);
@@ -230,5 +247,58 @@ describe('project templates', () => {
         expect(state.metadata.description?.toLowerCase()).toContain('demonstration');
         expect(state.metadata.description?.toLowerCase()).toContain('not a benchmark');
         expect(previewProjectTemplate('full-core')).toContain('3x3 assemblies');
+    });
+
+    it('splits PbLi lithium by Li-6 enrichment and tallies tritium production', () => {
+        const state = buildProjectTemplate('fusion-blanket', { li6EnrichmentPct: 60, firstWallThicknessCm: 5, breederThicknessCm: 80 });
+        const breeder = state.materials.find((material) => material.id === 2);
+        expect(breeder?.density).toBeCloseTo(3.2720171e-2, 10);
+        expect(breeder?.densityUnit).toBe('atom/b-cm');
+        expect(breeder?.nuclides.find((nuclide) => nuclide.name === 'Li6')?.fraction).toBeCloseTo(9.48, 10);
+        expect(breeder?.nuclides.find((nuclide) => nuclide.name === 'Li7')?.fraction).toBeCloseTo(6.32, 10);
+        const lead = breeder?.nuclides.filter((nuclide) => nuclide.name.startsWith('Pb')) ?? [];
+        expect(lead.reduce((sum, nuclide) => sum + nuclide.fraction, 0)).toBeCloseTo(84.2, 10);
+
+        const pureLithium = buildProjectTemplate('fusion-blanket', { li6EnrichmentPct: 100 });
+        const pureBreeder = pureLithium.materials.find((material) => material.id === 2);
+        expect(pureBreeder?.nuclides.some((nuclide) => nuclide.name === 'Li7')).toBe(false);
+
+        const tally = state.tallies[0];
+        expect(tally.scores).toEqual(['H3-production']);
+        expect(tally.nuclides).toEqual(['Li6', 'Li7']);
+        expect(tally.filters).toEqual([{ type: 'cell', bins: [3] }]);
+
+        const spheres = state.geometry.surfaces.filter((entry) => entry.type === 'sphere');
+        expect(spheres.map((entry) => (entry.coefficients as { r: number }).r)).toEqual([500, 505, 585]);
+        expect(state.metadata.description?.toLowerCase()).toContain('screening model');
+        expect(state.metadata.description?.toLowerCase()).toContain('not a reactor tbr');
+        expect(previewProjectTemplate('fusion-blanket', { li6EnrichmentPct: 60 })).toContain('60% Li-6');
+    });
+
+    it('builds five TRISO shells in a reflective 3x3x3 lattice', () => {
+        const state = buildProjectTemplate('triso-compact', { enrichmentPct: 10, pitchCm: 0.12 });
+        const spheres = state.geometry.surfaces.filter((entry) => entry.type === 'sphere');
+        expect(spheres).toHaveLength(5);
+        expect(spheres.map((entry) => (entry.coefficients as { r: number }).r)).toEqual([0.0215, 0.0315, 0.035, 0.0385, 0.0425]);
+
+        const lattice = state.geometry.lattices[0];
+        expect(lattice.type).toBe('rect');
+        if (lattice.type !== 'rect') {
+            throw new Error('expected a rectangular TRISO lattice');
+        }
+        expect(lattice.dimensions).toEqual([3, 3, 3]);
+        expect(lattice.pitch).toEqual([0.12, 0.12, 0.12]);
+        expect(lattice.lowerLeft).toEqual([-0.18, -0.18, -0.18]);
+        expect(lattice.universes.flat(2)).toHaveLength(27);
+        expect(state.geometry.surfaces.filter((entry) => entry.boundary === 'reflective')).toHaveLength(6);
+
+        const kernel = state.materials.find((material) => material.id === 1);
+        expect(kernel?.nuclides.find((nuclide) => nuclide.name === 'U235')?.fraction).toBeCloseTo(10, 10);
+        expect(state.materials.filter((material) => material.thermalScattering?.some((entry) => entry.name === 'c_Graphite'))).toHaveLength(
+            4
+        );
+        expect(state.tallies.map((tally) => tally.scores)).toEqual([['fission', 'nu-fission'], ['flux']]);
+        expect(state.metadata.description?.toLowerCase()).toContain('not a full core');
+        expect(previewProjectTemplate('triso-compact', { enrichmentPct: 10, pitchCm: 0.12 })).toContain('10% U-235');
     });
 });

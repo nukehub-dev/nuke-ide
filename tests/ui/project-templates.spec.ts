@@ -12,8 +12,23 @@ const TEMPLATE_CARDS = [
     { name: '17x17 PWR Assembly', header: '17x17 PWR Assembly', preview: '264 fuel pins' },
     { name: 'Demonstration Core', header: 'Demonstration Core', preview: '3x3 assemblies' },
     { name: 'Shielding', header: 'Shielding', parameter: { label: 'Lead thickness', value: '25', preview: '25 cm lead' } },
-    { name: 'Criticality Safety', header: 'Criticality Safety', preview: 'HEU sphere' }
+    { name: 'Criticality Safety', header: 'Criticality Safety', preview: 'HEU sphere' },
+    {
+        name: 'Fusion Blanket (TBR)',
+        header: 'Fusion Blanket (TBR)',
+        parameter: { label: 'Li-6 enrichment', value: '65', preview: '65% Li-6' }
+    },
+    {
+        name: 'TRISO Fuel Compact',
+        header: 'TRISO Fuel Compact',
+        parameter: { label: 'U-235 enrichment', value: '10', preview: '10% U-235' }
+    }
 ];
+
+/** Escape a template name for the card-name regular expression. */
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 test.describe('new project templates', () => {
     test('picker shows all cards, blank selected by default, and the readiness note', async ({ page }) => {
@@ -85,7 +100,7 @@ test.describe('new project templates', () => {
             await runCommand(page, 'New Project');
             const dialog = page.locator('.new-project-dialog');
             await expect(dialog).toBeVisible({ timeout: 30_000 });
-            const option = dialog.getByRole('radio', { name: new RegExp(`^${card.name}`) });
+            const option = dialog.getByRole('radio', { name: new RegExp(`^${escapeRegExp(card.name)}`) });
             await option.click();
             await expect(option).toHaveAttribute('aria-checked', 'true');
 

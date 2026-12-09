@@ -83,6 +83,11 @@ const NATURAL_LEAD: OpenMCNuclide[] = [
     { name: 'Pb208', fraction: 0.524, fractionType: 'ao' }
 ];
 
+/** TRISO layer outer radii (cm), kernel through outer PyC. */
+const TRISO_SHELL_RADII = [0.0215, 0.0315, 0.035, 0.0385, 0.0425];
+const TRISO_SHELL_NAMES = ['Fuel kernel', 'Buffer', 'Inner PyC', 'SiC', 'Outer PyC'];
+const DEFAULT_TRISO_PITCH = 0.1;
+
 /** Clamp a numeric parameter to a safe range. */
 function numericParameter(parameters: ProjectTemplateParameters, key: string, fallback: number, min: number, max: number): number {
     const value = Number(parameters[key]);
@@ -217,6 +222,94 @@ function heuMetal(enrichmentPct: number): OpenMCMaterial {
         thermalScattering: [],
         color: '#eab308'
     };
+}
+
+/** PbLi breeder with the Li-6/Li-7 split from a Li-6 enrichment percentage (atomic). */
+function lithiumLeadBreeder(li6EnrichmentPct: number): OpenMCMaterial {
+    const lithium = 15.8;
+    const li6 = lithium * (li6EnrichmentPct / 100);
+    const li7 = lithium - li6;
+    const lithiumNuclides: OpenMCNuclide[] = [];
+    if (li6 > 0) {
+        lithiumNuclides.push({ name: 'Li6', fraction: li6, fractionType: 'ao' });
+    }
+    if (li7 > 0) {
+        lithiumNuclides.push({ name: 'Li7', fraction: li7, fractionType: 'ao' });
+    }
+    return {
+        id: 2,
+        name: `PbLi (${formatPercent(li6EnrichmentPct)} Li-6)`,
+        density: 3.2720171e-2,
+        densityUnit: 'atom/b-cm',
+        nuclides: [...NATURAL_LEAD.map((nuclide) => ({ ...nuclide, fraction: 84.2 * nuclide.fraction })), ...lithiumNuclides],
+        thermalScattering: [],
+        color: '#7c3aed'
+    };
+}
+
+/** First-wall steel: Fe 95 wt%, C 5 wt%. Element symbols expand against the active library. */
+function firstWallSteel(): OpenMCMaterial {
+    return {
+        id: 1,
+        name: 'First wall steel',
+        density: 7.75,
+        densityUnit: 'g/cm3',
+        nuclides: [
+            { name: 'Fe', fraction: 0.95, fractionType: 'wo' },
+            { name: 'C', fraction: 0.05, fractionType: 'wo' }
+        ],
+        thermalScattering: [],
+        color: '#9aa5b1'
+    };
+}
+
+/** Graphite-family TRISO material with the graphite thermal scattering law. */
+function graphiteMaterial(id: number, name: string, density: number, color: string): OpenMCMaterial {
+    return {
+        id,
+        name,
+        density,
+        densityUnit: 'g/cm3',
+        nuclides: [{ name: 'C', fraction: 1, fractionType: 'ao' }],
+        thermalScattering: [{ name: 'c_Graphite', fraction: 1 }],
+        color
+    };
+}
+
+/** UCO kernel and the four coating layers plus the graphite matrix. */
+function trisoMaterials(enrichmentPct: number): OpenMCMaterial[] {
+    return [
+        {
+            id: 1,
+            name: `UCO kernel (${formatPercent(enrichmentPct)} U-235)`,
+            density: 10.5,
+            densityUnit: 'g/cm3',
+            nuclides: [
+                { name: 'U235', fraction: enrichmentPct, fractionType: 'ao' },
+                { name: 'U238', fraction: 100 - enrichmentPct, fractionType: 'ao' },
+                { name: 'O16', fraction: 150, fractionType: 'ao' },
+                { name: 'C', fraction: 50, fractionType: 'ao' }
+            ],
+            thermalScattering: [],
+            color: '#f37524'
+        },
+        graphiteMaterial(2, 'Buffer carbon', 1.0, '#4b5563'),
+        graphiteMaterial(3, 'PyC-1', 1.9, '#6b7280'),
+        {
+            id: 4,
+            name: 'SiC',
+            density: 3.2,
+            densityUnit: 'g/cm3',
+            nuclides: [
+                { name: 'Si', fraction: 1, fractionType: 'ao' },
+                { name: 'C', fraction: 1, fractionType: 'ao' }
+            ],
+            thermalScattering: [],
+            color: '#0ea5e9'
+        },
+        graphiteMaterial(5, 'PyC-2', 1.87, '#64748b'),
+        graphiteMaterial(6, 'Graphite matrix', 1.7, '#334155')
+    ];
 }
 
 /** Pin-cell surfaces (radial boundaries optional for standalone vs. lattice use). */
@@ -567,6 +660,129 @@ function buildCriticalitySafety(parameters: ProjectTemplateParameters): OpenMCSt
     return state;
 }
 
+/** Spherical PbLi breeder blanket with a steel first wall and a DT point source. */
+function buildFusionBlanket(parameters: ProjectTemplateParameters): OpenMCState {
+    const li6Enrichment = numericParameter(parameters, 'li6EnrichmentPct', 50, 0, 100);
+    const firstWallThickness = numericParameter(parameters, 'firstWallThicknessCm', 10, 1, 20);
+    const breederThickness = numericParameter(parameters, 'breederThicknessCm', 100, 20, 150);
+    const plasmaRadius = 500;
+    const firstWallOuter = plasmaRadius + firstWallThickness;
+    const breederOuter = firstWallOuter + breederThickness;
+    const state = baseState(
+        `Fusion Blanket (TBR, ${formatPercent(li6Enrichment)} Li-6)`,
+        'Spherical PbLi breeder blanket with a steel first wall and a 14.1 MeV DT point source. A screening model, not a reactor TBR.'
+    );
+    state.materials = [firstWallSteel(), lithiumLeadBreeder(li6Enrichment)];
+    state.geometry.surfaces = [
+        surface(1, 'sphere', { x0: 0, y0: 0, z0: 0, r: plasmaRadius }, { name: 'Plasma chamber' }),
+        surface(2, 'sphere', { x0: 0, y0: 0, z0: 0, r: firstWallOuter }, { name: 'First wall outer' }),
+        surface(3, 'sphere', { x0: 0, y0: 0, z0: 0, r: breederOuter }, { boundary: 'vacuum', name: 'Breeder outer' })
+    ];
+    state.geometry.cells = [
+        cell(1, 'void', undefined, '-1', 'Plasma chamber'),
+        cell(2, 'material', 1, '+1 -2', 'First wall'),
+        cell(3, 'material', 2, '+2 -3', 'Breeder blanket')
+    ];
+    state.geometry.cells[2].volume = (4 / 3) * Math.PI * (breederOuter ** 3 - firstWallOuter ** 3);
+    state.geometry.universes = [{ id: 0, name: 'root', cellIds: [1, 2, 3] }];
+    state.settings = {
+        run: { mode: 'fixed source', particles: 5000, batches: 20 },
+        sources: [
+            {
+                spatial: { type: 'point', origin: [0, 0, 0] },
+                energy: { type: 'discrete', energies: [14.1e6] },
+                particle: NEUTRON_PARTICLE,
+                strength: 1
+            }
+        ],
+        sourceRejectionFraction: 0
+    };
+    state.tallies = [
+        {
+            id: 1,
+            name: 'Tritium breeding (Li-6 + Li-7)',
+            scores: ['H3-production'],
+            nuclides: ['Li6', 'Li7'],
+            filters: [{ type: 'cell', bins: [3] }]
+        }
+    ];
+    return state;
+}
+
+/** 3x3x3 regular lattice of five-layer TRISO particles in a reflective graphite cube. */
+function buildTrisoCompact(parameters: ProjectTemplateParameters): OpenMCState {
+    const enrichment = numericParameter(parameters, 'enrichmentPct', 19.75, 5, 20);
+    const pitch = numericParameter(parameters, 'pitchCm', DEFAULT_TRISO_PITCH, 0.09, 0.12);
+    const half = 1.5 * pitch;
+    const state = baseState(
+        `TRISO Fuel Compact (${formatPercent(enrichment)} U-235)`,
+        '3x3x3 TRISO particles in a graphite matrix with reflective boundaries. One fuel compact, not a full core.'
+    );
+    state.materials = trisoMaterials(enrichment);
+    state.geometry.surfaces = [
+        ...TRISO_SHELL_RADII.map((radius, index) =>
+            surface(index + 1, 'sphere', { x0: 0, y0: 0, z0: 0, r: radius }, { name: TRISO_SHELL_NAMES[index] })
+        ),
+        surface(10, 'x-plane', { x0: -half }, { boundary: 'reflective', name: 'Compact -x' }),
+        surface(11, 'x-plane', { x0: half }, { boundary: 'reflective', name: 'Compact +x' }),
+        surface(12, 'y-plane', { y0: -half }, { boundary: 'reflective', name: 'Compact -y' }),
+        surface(13, 'y-plane', { y0: half }, { boundary: 'reflective', name: 'Compact +y' }),
+        surface(14, 'z-plane', { z0: -half }, { boundary: 'reflective', name: 'Compact -z' }),
+        surface(15, 'z-plane', { z0: half }, { boundary: 'reflective', name: 'Compact +z' })
+    ];
+    state.geometry.cells = [
+        cell(1, 'material', 1, '-1', 'Fuel kernel'),
+        cell(2, 'material', 2, '+1 -2', 'Buffer'),
+        cell(3, 'material', 3, '+2 -3', 'Inner PyC'),
+        cell(4, 'material', 4, '+3 -4', 'SiC'),
+        cell(5, 'material', 5, '+4 -5', 'Outer PyC'),
+        cell(6, 'material', 6, '+5', 'Graphite matrix'),
+        cell(7, 'lattice', 100, '+10 -11 +12 -13 +14 -15', 'TRISO compact')
+    ];
+    state.geometry.universes = [
+        { id: 0, name: 'root', cellIds: [7] },
+        { id: 10, name: 'TRISO particle', cellIds: [1, 2, 3, 4, 5, 6] }
+    ];
+    const universes: number[][][] = [];
+    for (let z = 0; z < 3; z++) {
+        const plane: number[][] = [];
+        for (let y = 0; y < 3; y++) {
+            plane.push([10, 10, 10]);
+        }
+        universes.push(plane);
+    }
+    state.geometry.lattices = [
+        {
+            id: 100,
+            type: 'rect',
+            name: '3x3x3 TRISO lattice',
+            lowerLeft: [-half, -half, -half],
+            pitch: [pitch, pitch, pitch],
+            dimensions: [3, 3, 3],
+            universes
+        }
+    ];
+    state.settings.run = { mode: 'eigenvalue', particles: 500, inactive: 5, batches: 50 };
+    state.settings.sources = [boxSource([-half, -half, -half], [half, half, half])];
+    state.tallies = [
+        {
+            id: 1,
+            name: 'Kernel fission rate',
+            scores: ['fission', 'nu-fission'],
+            nuclides: ['total'],
+            filters: [{ type: 'cell', bins: [1] }]
+        },
+        {
+            id: 2,
+            name: 'Kernel flux',
+            scores: ['flux'],
+            nuclides: ['total'],
+            filters: [{ type: 'cell', bins: [1] }]
+        }
+    ];
+    return state;
+}
+
 /** Template cards shown in the New Project dialog. */
 export const PROJECT_TEMPLATE_DEFINITIONS: OpenMCProjectTemplate[] = [
     {
@@ -659,6 +875,43 @@ export const PROJECT_TEMPLATE_DEFINITIONS: OpenMCProjectTemplate[] = [
         ],
         requires: 'Needs an OpenMC environment and cross sections to run.',
         defaultState: {}
+    },
+    {
+        id: 'fusion-blanket',
+        name: 'Fusion Blanket (TBR)',
+        description: 'A spherical PbLi breeder blanket that tallies tritium production per DT neutron.',
+        icon: 'codicon codicon-openmc-feed',
+        whatYouGet: [
+            'PbLi breeder with tunable Li-6 enrichment',
+            'Steel first wall',
+            '14.1 MeV DT point source at the origin',
+            'Tritium production tally split by Li-6 and Li-7'
+        ],
+        parameters: [
+            { key: 'li6EnrichmentPct', label: 'Li-6 enrichment', unit: '%', default: 50, min: 0, max: 100, step: 1 },
+            { key: 'firstWallThicknessCm', label: 'First wall thickness', unit: 'cm', default: 10, min: 1, max: 20, step: 1 },
+            { key: 'breederThicknessCm', label: 'Breeder thickness', unit: 'cm', default: 100, min: 20, max: 150, step: 5 }
+        ],
+        requires: 'Needs an OpenMC environment and cross sections to run. A screening model, not a reactor TBR.',
+        defaultState: {}
+    },
+    {
+        id: 'triso-compact',
+        name: 'TRISO Fuel Compact',
+        description: 'Layered TRISO particles in a graphite matrix with reflective boundaries.',
+        icon: 'codicon codicon-openmc-universe',
+        whatYouGet: [
+            'Five-layer TRISO particle: kernel, buffer, PyC, SiC, and outer PyC',
+            '3x3x3 regular lattice in a graphite matrix',
+            'Six reflective cube boundaries',
+            'Fission, nu-fission, and flux tallies in the kernel'
+        ],
+        parameters: [
+            { key: 'enrichmentPct', label: 'U-235 enrichment', unit: '%', default: 19.75, min: 5, max: 20, step: 0.25 },
+            { key: 'pitchCm', label: 'Lattice pitch', unit: 'cm', default: DEFAULT_TRISO_PITCH, min: 0.09, max: 0.12, step: 0.005 }
+        ],
+        requires: 'Needs an OpenMC environment and cross sections to run. One compact, not a full core.',
+        defaultState: {}
     }
 ];
 
@@ -699,6 +952,10 @@ export function buildProjectTemplate(id: string, parameters: ProjectTemplatePara
             return buildShielding(parameters);
         case 'criticallity-safety':
             return buildCriticalitySafety(parameters);
+        case 'fusion-blanket':
+            return buildFusionBlanket(parameters);
+        case 'triso-compact':
+            return buildTrisoCompact(parameters);
         default:
             return baseState('Untitled Project');
     }
@@ -727,6 +984,17 @@ export function previewProjectTemplate(id: string, parameters: ProjectTemplatePa
         case 'criticallity-safety': {
             const radius = numericParameter(parameters, 'radiusCm', 8, 2, 20);
             return `${round(radius, 2)} cm HEU sphere · vacuum boundary · fission tally`;
+        }
+        case 'fusion-blanket': {
+            const li6Enrichment = numericParameter(parameters, 'li6EnrichmentPct', 50, 0, 100);
+            const firstWallThickness = numericParameter(parameters, 'firstWallThicknessCm', 10, 1, 20);
+            const breederThickness = numericParameter(parameters, 'breederThicknessCm', 100, 20, 150);
+            return `14.1 MeV DT · ${round(firstWallThickness, 2)} cm steel · ${round(breederThickness, 2)} cm PbLi · ${formatPercent(li6Enrichment)} Li-6 · H3-production tally`;
+        }
+        case 'triso-compact': {
+            const enrichment = numericParameter(parameters, 'enrichmentPct', 19.75, 5, 20);
+            const pitch = numericParameter(parameters, 'pitchCm', DEFAULT_TRISO_PITCH, 0.09, 0.12);
+            return `3x3x3 TRISO · ${round(pitch, 3)} cm pitch · ${formatPercent(enrichment)} U-235 UCO · fission + flux tallies`;
         }
         default:
             return 'Empty model · default eigenvalue settings';

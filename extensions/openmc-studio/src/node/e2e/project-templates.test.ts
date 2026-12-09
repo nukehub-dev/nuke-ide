@@ -49,7 +49,15 @@ const OPENMC_EXE = PYTHON ? path.join(path.dirname(PYTHON), 'openmc') : undefine
 const CAN_RUN = !!(PYTHON && OPENMC_EXE && fs.existsSync(OPENMC_EXE) && CROSS_SECTIONS && fs.existsSync(CROSS_SECTIONS));
 const SKIP_REASON = 'template e2e requires NUKE_TEST_PYTHON (env python with openmc) and OPENMC_CROSS_SECTIONS';
 
-const RUNNABLE_TEMPLATES = ['pin-cell', 'fuel-assembly', 'full-core', 'shielding', 'criticallity-safety'] as const;
+const RUNNABLE_TEMPLATES = [
+    'pin-cell',
+    'fuel-assembly',
+    'full-core',
+    'shielding',
+    'criticallity-safety',
+    'fusion-blanket',
+    'triso-compact'
+] as const;
 const RUN_TIMEOUT = 120_000;
 
 /** Reduce the template run to a smoke-test length without changing the model. */
@@ -107,7 +115,7 @@ describe('project templates e2e (real OpenMC)', () => {
         }
     });
 
-    it.skipIf(!CAN_RUN)('pin cell and shielding complete a short transport run', async () => {
+    it.skipIf(!CAN_RUN)('pin cell and shielding complete a short transport run', { timeout: RUN_TIMEOUT * 2 }, async () => {
         for (const templateId of ['pin-cell', 'shielding'] as const) {
             const state = buildProjectTemplate(templateId);
             shortenRun(state);
@@ -131,24 +139,28 @@ describe('project templates e2e (real OpenMC)', () => {
         }
     });
 
-    it.skipIf(!CAN_RUN)('every runnable template initializes and transports particles without lost-particle errors', async () => {
-        for (const templateId of RUNNABLE_TEMPLATES) {
-            const state = buildProjectTemplate(templateId);
-            shortenRun(state);
-            const directory = fs.mkdtempSync(path.join(os.tmpdir(), `openmc-template-${templateId}-`));
-            tempDirs.push(directory);
-            const service = new XMLGenerationService();
-            const generated = await service.generateXML({
-                state,
-                outputDirectory: directory,
-                files: { materials: true, geometry: true, settings: true, tallies: true, plots: false }
-            });
-            expect(generated.success, generated.error).toBe(true);
+    it.skipIf(!CAN_RUN)(
+        'every runnable template initializes and transports particles without lost-particle errors',
+        { timeout: RUN_TIMEOUT * 2 },
+        async () => {
+            for (const templateId of RUNNABLE_TEMPLATES) {
+                const state = buildProjectTemplate(templateId);
+                shortenRun(state);
+                const directory = fs.mkdtempSync(path.join(os.tmpdir(), `openmc-template-${templateId}-`));
+                tempDirs.push(directory);
+                const service = new XMLGenerationService();
+                const generated = await service.generateXML({
+                    state,
+                    outputDirectory: directory,
+                    files: { materials: true, geometry: true, settings: true, tallies: true, plots: false }
+                });
+                expect(generated.success, generated.error).toBe(true);
 
-            const run = runOpenMC(directory);
-            expect(run.status, `openmc failed for ${templateId}:\n${run.stdout}\n${run.stderr}`).toBe(0);
-            expect(run.stderr, templateId).not.toContain('lost particle');
-            expect(run.stdout, templateId).not.toContain('could not be located in any cell');
+                const run = runOpenMC(directory);
+                expect(run.status, `openmc failed for ${templateId}:\n${run.stdout}\n${run.stderr}`).toBe(0);
+                expect(run.stderr, templateId).not.toContain('lost particle');
+                expect(run.stdout, templateId).not.toContain('could not be located in any cell');
+            }
         }
-    });
+    );
 });
