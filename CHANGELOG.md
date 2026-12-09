@@ -67,95 +67,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the Drift tab adds a static spatial-expression velocity mode emitted as a vector fem.Function
 - festim-studio: uploaded vector velocity checkpoints are read on the model mesh for an AdvectionTerm
 - festim-studio: Materials adds an optional h_transport_materials browser with explicit picks and citations
-- openfoam-studio: probe foamForNuclear/OpenFOAM, build the guided 1D slab through the FFN API, run GeN-Foam, and summarize results
-- openfoam-studio: Materials & nuclear data imports an OpenMC statepoint into FFN zones with a preview/apply handoff
-- openfoam-studio: an OpenMC apply writes a patched `.nuke-openfoam` copy, adopts it as active, and never overwrites the original
-- openfoam-studio: reactor/fuel reference cards, a run-readiness strip, and result artifacts that open in the native field viewer
-- openfoam-studio: the reactor and fuel reference gallery adds generic PWR, TRISO, MSR, HTGR, and SFR cards beside FFTF, SmallESFR, and the OFFBEAT fuel pin
-- openfoam-studio: save, resume, retry, and export guided-slab and FFTF parameter sweeps
-- openfoam-studio: five workbench tabs, an inline environment checklist, a modal New Project template picker, and a persistent project header replace the single scroll
-- openfoam-studio: `.nuke-openfoam` projects open, save, reopen, and track recent paths with validation, dirty state, and a project open handler
-- openfoam-studio: the 2D FFTF and generic PWR fuel templates build through the FFN API with fixed descriptor-driven parameter forms
-- openfoam-studio: Run streams solver phase, time, k-eff, power, residuals, and log lines, and supports cancellation with session run history
-- openfoam-studio: Results adds residual and run-history charts, artifact opening, and portable Markdown report export
-- openfoam-studio: the OpenMC handoff auto-detects cells, materials, and universes from the model, and only `.nuke-openfoam` targets are accepted
-- openfoam-studio: a status-bar readiness item and `openfoamStudio.bashrc` setting remove the sourced-shell launch requirement
-- openfoam-studio: NukeAI inspects case/environment/run and previews template-parameter and project creation with confirmation and undo
-- openfoam-studio: a dismissible Quick start guide, Run next-step card, and Results report/compare guidance walk first-run users to a solved case
-- openfoam-studio: the dashboard header Ask AI menu exposes six OpenFOAM prompt actions with live case, environment, and run context
-- openfoam-studio: the empty-project landing page offers Browse templates, one-click template creation, and Create with AI
-- openfoam-studio: saved runs keep each case, input snapshot, and log
-- openfoam-studio: browse saved FFTF and OFFBEAT fields by region and time and open scalar or vector data in the native viewer
-- openfoam-studio: compare saved FFTF coolant and power metrics or OFFBEAT rod temperature and displacement
-- openfoam-studio: start a blank project, save it as a draft, and build and run a custom laminar flow case
-- openfoam-studio: import named Gmsh meshes from CAD, assign patch roles, and inspect mesh checks
-- openfoam-studio: open existing OpenFOAM case folders and view written scalar and vector fields
-- openfoam-studio: plot patch pressure, temperature, and flow histories and open the CSV
-- openfoam-studio: send compatible saved CFD snapshots to the FESTIM import dialog
-- openfoam-studio: author and run heated turbulent flow cases and send the resulting CFD snapshots to FESTIM
-- openfoam-studio: preview and apply conservative spatial heating from a fixed-source OpenMC tally
-- openfoam-studio: view and export mass and sensible heat balance histories for custom heated runs
-- openfoam-studio: configure a Python environment and OpenFOAM source script per project
-- openfoam-studio: continue a stopped custom run from a written time as a separate attempt
-- openfoam-studio: inspect mesh quality fields and see peak Courant number during custom runs
-- openfoam-studio: read per-patch fluxes from the solver and compare heated cases across meshes or time steps
-- openfoam-studio: set heated wall temperature or heat flux and ramp inlet temperature
-- openfoam-studio: map OpenMC heating to checked tetrahedral CAD meshes and report unmapped power
-- openfoam-studio: run custom cases with local MPI and reconstruct their written fields
-- openfoam-studio: carry the CFD attempt, mesh checksum, saved time, and OpenMC tally into FESTIM
-- openfoam-studio: build fluid–solid heat transfer cases and inspect regional fields and interface heat balance
-- openfoam-studio: submit custom cases over SSH or Slurm, reconnect to jobs, and download individual checkpoints
-- openfoam-studio: download selected remote writes in bounded batches with per-time status, retry, and stop-after-current
-- openfoam-studio: play saved fields in Nuke Visualizer with region visibility, clipping, and a fixed color range
-- openfoam-studio: show readiness for build, local run, remote run, and saved fields, with an explicit SSH or Slurm connection test
-- openfoam-studio: pick named boundaries in 3D, assign roles in Case, and review changes after remeshing
-- openfoam-studio: compare two saved attempts in linked 3D panes with matched written times and compatible color scales
-- openfoam-studio: linked comparison shows a zero-centered current-minus-reference field when time, regions, quantity, and cell order match
-- openfoam-studio: run conjugate heat transfer on named CAD and Gmsh fluid–solid meshes
-- openfoam-studio: save point probes and cut planes, compare point histories, and export samples from written fields
-- openfoam-studio: line profiles sample evenly spaced stations and overlay a reference at the same exact write
-- openfoam-studio: cut planes and named patches report area, area-weighted means, and signed flow with their method labelled
-- openfoam-studio: Results names attempts, pins one project reference, and shares the attempt, field, and time across Overview, Fields, and Sampling
-- openfoam-studio: saved-run playback starts at the selected write, field, and region, and a mesh pick returns a point or plane to Sampling as an unsaved draft
-- openfoam-studio: a picked cut plane can be offset along its normal before the draft is saved
-- openfoam-studio: blocked readiness rows open the affected Python, OpenFOAM source, or remote profile and recheck only that action
-- openfoam-studio: chart area, field means, and signed flow across saved writes for cut planes and named patches, with CSV export
-- openfoam-studio: NukeAI validates custom drafts, reviews custom edits, and explains selected attempts and measurements
-- openfoam-studio: filter saved attempts by outcome, solver, and origin and compare inputs with the pinned reference
-- openfoam-studio: verification studies chart and export pressure drop, interface heat, or probe values across saved sweep variants
-- openfoam-studio: jump from a custom case requirements checklist to the affected setup controls
-- openfoam-studio: create blank drafts and review named boundary assignments with NukeAI
-- openfoam-studio: reconnect to live solvers after reload and review the latest complete checkpoint before continuing
-- openfoam-studio: save and reopen a Visualizer comparison with both attempts and their display settings
-- openfoam-studio: verify multiple sweep measurements with tolerances and inspect measured variants in Visualizer
-- openfoam-studio: Run Review groups setup, runtime, mesh, and solver findings and opens the exact field, log line, patch, or artifact before launch
-- openfoam-studio: saved Results reports completion, convergence, conservation, and field availability independently and keeps optional attempt evidence after reload
-- openfoam-studio: Results evaluates a saved laminar channel against the analytic plane Poiseuille reference with units, method, and limitations
-- openfoam-studio: mesh-refinement sweeps add a three-grid GCI study with realized sizes, observed order, uncertainty, and explicit unavailable reasons
-- openfoam-studio: Results and Sweeps export a self-contained engineering HTML report with matching machine-readable JSON evidence
-- openfoam-studio: a dockable run monitor charts residuals and Courant number against solver time or iteration, overlays a pinned attempt, and opens exact written fields
-- openfoam-studio: a dockable Results outline groups attempts, regions, patches, writes, samples, and the saved comparison with selection separate from visibility
-- openfoam-studio: NukeAI explains a captured finding or study, reviews a run, and prepares a view recipe through bounded project/revision-scoped evidence
-- openfoam-studio: NukeAI review and view proposals link back to the ordinary Run Review and Results selection without applying edits or launching
-- openfoam-studio: Use benchmark channel fills the 0.1 m laminar reference case, and Results confirms its profile, section flow, and pressure gradient on a real 24 s solve
-- openfoam-studio: saved outcomes derive Conservation from the signed CHT interface or heated mass/heat balance with the criterion, source, and evaluated window
-- openfoam-studio: the run monitor marks the displayed Visualizer write, and outline sample rows focus the exact saved sample
-- openfoam-studio: the run monitor guide ships a committed saved-attempt screenshot
-- openfoam-studio: Inspect mesh reads retained quality distributions and isolates the checked cells in the native viewer
-- openfoam-studio: Visualizer adds temperature isosurfaces and inlet-seeded streamlines at an exact saved write, with named views that reopen from the Results outline
-- openfoam-studio: a dedicated two-layer conduction fixture is compared against its analytic reference and reports a typed heat budget for heated and fluid–solid attempts
-- openfoam-studio: imported cases can be copied into a managed project and receive one reversible, token-precise `controlDict` end-time edit without changing the source
-- openfoam-studio: Environment registers an existing OpenFOAM v2606 tree, validates it, and pins it per project or globally without cloning or building
-- openfoam-studio: saved attempts record the launcher, toolchain, and observed OpenFOAM/Python runtime, with unavailable values explicit and older attempts showing Runtime history unavailable
-- openfoam-studio: Continue previews changed runtime fields before the existing explicit continuation without rewriting historical evidence
-- openfoam-studio: a failed pinned OpenFOAM source script stops the launch with a source-script failure instead of falling back to ambient OpenFOAM
-- openfoam-studio: integrated transient heat budgets report boundary, source, storage, and residual energy in joules with cadence, coverage, gaps, and paired-interface checks
-- openfoam-studio: an independent transient slab reference and committed OpenFOAM v2606 evidence qualify the integrated energy balance
-- openfoam-studio: Results selects exact writes and a documented cadence for the integrated energy-budget panel with exact term links
-- openfoam-studio: inspect both regions of a conjugate fluid–solid build with per-region artifacts, check state, logs, metrics, and named sets
-- openfoam-studio: select verified checkMesh checker cell sets from the mesh dock or a Run Review finding and reuse one native viewport across regions
-- openfoam-studio: keep older single-artifact mesh records readable and preserve a readable region when the other check fails
-- openfoam-studio: explain a selected mesh finding or thermal term/gap with bounded, revalidated evidence and open its exact retained Studio destination
+- openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
+- openfoam-studio: an environment checklist and registered toolchains select foamForNuclear, OpenFOAM, GeN-Foam, OFFBEAT, MPI, and OpenMC
+- openfoam-studio: a Sweeps tab runs up to five values for one guided-slab or FFTF parameter, resumes variants, and exports the comparison
+- openfoam-studio: streamed runs report phase, time, k-eff, power, residuals, and logs with cancellation and saved attempt snapshots
+- openfoam-studio: custom laminar, heated, and fluid–solid cases use block or named Gmsh meshes, MPI, named boundaries, and OpenMC heating
+- openfoam-studio: external cases open read-only with fields, patch histories, CSV export, and a same-mesh FESTIM snapshot handoff
+- openfoam-studio: the OpenMC statepoint handoff detects zones, materials, and universes, previews ranges, and writes a patched project copy
+- openfoam-studio: Results plays saved fields, compares attempts in linked panes, and samples points, lines, and cut planes at exact writes
+- openfoam-studio: temperature isosurfaces and inlet-seeded streamlines save named views that reopen at the exact solve write
+- openfoam-studio: remote SSH and Slurm runs reconnect to jobs and download selected checkpoints in bounded batches with per-write status
+- openfoam-studio: Run Review groups setup, runtime, mesh, and solver findings and opens the exact field, patch, log line, or artifact
+- openfoam-studio: a dockable run monitor and Results outline chart residuals and Courant number and focus exact attempts and writes
+- openfoam-studio: the channel benchmark, three-grid GCI study, two-layer fixture, and integrated transient heat budgets report verdicts
+- openfoam-studio: a docked mesh inspector shows both fluid and solid artifacts, logs, metrics, Gmsh zones, and verified checkMesh cell sets
+- openfoam-studio: one engineering HTML report and matching JSON evidence include the attempt, mesh, runtime, and verification
+- openfoam-studio: existing OpenFOAM trees register as logical toolchains, validate, and pin per project or globally
+- openfoam-studio: attempts record launcher, toolchain, and observed runtime; Continue compares changes before an explicit launch
+- openfoam-studio: NukeAI explains cases, runs, findings, studies, mesh findings, and thermal terms with exact retained links
+- openfoam-studio: NukeAI previews template and custom-case edits, run plans, view recipes, and project creation with confirmation and undo
+- openfoam-studio: imported cases can become editable copies with one reversible `controlDict` end-time edit without changing the source
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
@@ -201,8 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-core: optional toolchain providers register machine-local descriptors and resolve logical project pins with no providers or probes in a bare build
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
-- openfoam-studio: the Case tab focuses on the active project with shortcuts to check the environment, save, and build
-- openfoam-studio: runtime checks show which interpreter, source script, or remote host supplies each requirement
+- openfoam-studio: the Case tab focuses on the active project, and readiness rows name the interpreter, source script, or remote host
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -255,27 +185,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
 - nuke-visualizer: saved-field differences preserve solver precision and compare the same selected vector component
 - nuke-visualizer: sample placement waits for the selected frame and offsets along the stored plane normal
-- openfoam-studio: benchmarks, engineering reports, and heated balances use the selected attempt’s frozen inputs
-- openfoam-studio: sweeps verify GCI against the measured variants and export their engineering evidence together
-- openfoam-studio: NukeAI reviews preserve draft scope, study outcomes, and exact proposals when opened in Studio
-- openfoam-studio: Results outline visibility updates the Visualizer and patch isolation opens the saved patch surface
-- openfoam-studio: Run Review opens the originating log and the monitor preserves incomplete history notices
-- openfoam-studio: the 2D FFTF case and one-hour PWR fuel rod solve and write fields on the supported toolchain
-- openfoam-studio: Run checks the selected solver and MPI, and OFFBEAT Results shows fission gas release
-- openfoam-studio: streamed runs retain pending progress after completion and report cancellation consistently
-- openfoam-studio: Environment identifies missing OpenFOAM utilities and keeps serial runs ready without parallel tools
-- openfoam-studio: parallel templates partition their meshes using the requested MPI process count
-- openfoam-studio: the reference template library adds spacing around its disclosure, description, and cards
-- openfoam-studio: starter template actions use higher-contrast text in light and dark themes
-- openfoam-studio: saved OFFBEAT field times display in hours
-- openfoam-studio: start remote batches before any local download and detect incomplete checkpoints before marking them local
-- openfoam-studio: refresh patch measurements when a selection changes and show unusable cut-plane findings in Sampling
-- openfoam-studio: show OFFBEAT write coverage in hours and record the attempt, field, exact write, and units in line exports
-- openfoam-studio: save the first project toolchain pin and keep removed pins from attaching to another installation
-- openfoam-studio: tie heat budgets to the evaluated write and report measured heated and fluid–solid boundary heat and storage
-- openfoam-studio: block end-time edits when an unresolved include could override the value
-- openfoam-studio: show exactly the selected mesh cells and frame their bounds with Fit selection
-- openfoam-studio: keep the derived-view cache bounded by removing metadata with evicted geometry
+- openfoam-studio: benchmarks, reports, sweeps, and heat budgets follow the selected attempt inputs and exact write
+- openfoam-studio: remote batches start before downloads and incomplete checkpoints stay scoped to the affected write
+- openfoam-studio: toolchain pins, removed records, and editable-copy includes fail closed instead of attaching elsewhere
+- openfoam-studio: Results, the monitor, and the outline keep exact field, patch, log, and write selections across reloads
+- openfoam-studio: mesh selection, derived-view cache eviction, OFFBEAT hour labels, and line exports stay consistent
+- openfoam-studio: Run readiness reports missing utilities, parallel templates partition correctly, and OFFBEAT shows fission gas release
+- openfoam-studio: streamed runs preserve pending progress and cancellation, and starter actions stay readable in both themes
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element
