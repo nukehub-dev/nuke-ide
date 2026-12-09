@@ -97,6 +97,12 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
   both. Share `TimeStepControls` with `NativeFieldSeriesWidget`, which loads region and quantity frames on demand
   through a provider and retains native display state. See `docs/dev/output-viewers.md`.
+- Field placement (`NativeFieldSeriesWidget.setPlacement`) restricts visibility to one region, reports the current
+  step, quantity, region, rendered position and plane normal, and keeps its marker outside `dataGroup`. A committed
+  plane offset re-emits the same hit with `reason: 'offset'`. Disable warp before treating picks as mesh coordinates.
+- Field differences (`native-field-series-difference.ts`) are viewport-only current-minus-reference arrays over paired
+  frames with equal unambiguous time, regions, quantity and ordered mesh id. The zero-centered scale withdraws the
+  shared comparison range, and any time/region/quantity/peer change restores the original frame.
 - Native tagged surfaces use `NativeSurfaceSelectionWidget` with a caller-supplied cell-tag array and catalog.
   Face picks and keyboard selection report a tag to the caller. See `docs/dev/output-viewers.md`.
 - XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):

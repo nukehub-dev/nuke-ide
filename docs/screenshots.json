@@ -261,6 +261,12 @@
       "description": "Two saved FFTF runs compared by coolant temperature and clearly labeled power values at their latest written times."
     },
     {
+      "id": "openfoam-field-difference",
+      "file": "extensions/openfoam-studio/docs/user/images/openfoam-field-difference.png",
+      "title": "OpenFOAM Studio linked field difference",
+      "description": "A linked FFTF comparison showing a zero-centered current-minus-reference temperature field with both attempts labelled."
+    },
+    {
       "id": "openfoam-nukeai",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-nukeai.png",
       "title": "OpenFOAM Studio Ask AI menu",

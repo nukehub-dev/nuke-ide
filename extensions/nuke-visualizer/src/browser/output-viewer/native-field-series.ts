@@ -59,6 +59,112 @@ export interface NativeFieldSeriesSource {
 export interface NativeSeriesSelection {
     timeId: string;
     quantityId?: string;
+    /** Initial visibility; unknown ids are ignored and an empty intersection falls back to the first region. */
+    regionIds?: readonly string[];
+}
+
+/** One successful canvas pick while placement is armed. Positions are in rendered scene space (metres). */
+export interface NativeSeriesPlacementHit {
+    timeId: string;
+    quantityId: string;
+    regionId: string;
+    position: [number, number, number];
+    /** Normalized outward face normal, supplied for plane placement only. */
+    normal?: [number, number, number];
+    /** Whether this is a new canvas pick or a committed plane-offset adjustment. */
+    reason?: 'pick' | 'offset';
+}
+
+/** Point/plane placement session owned by the host; `onPick` runs once per accepted canvas click. */
+export interface NativeSeriesPlacement {
+    mode: 'point' | 'plane';
+    regionId: string;
+    onPick(hit: NativeSeriesPlacementHit): void;
+}
+
+/** Prior visibility carried across `setSource` calls. */
+export interface NativeSeriesVisibility {
+    regions: readonly NativeSeriesRegion[];
+    visible: ReadonlySet<string>;
+}
+
+/** Symmetric slider limits for the plane-placement offset, in metres. */
+export interface NativeSeriesPlacementOffsetRange {
+    readonly min: number;
+    readonly max: number;
+    readonly step: number;
+}
+
+/** The offset slider spans this fraction of the dataset diagonal in each direction. */
+export const PLACEMENT_OFFSET_RANGE_FRACTION = 0.25;
+/** Slider granularity as a fraction of the dataset diagonal. */
+export const PLACEMENT_OFFSET_STEP_DIVISOR = 200;
+/** Smallest half-range when the dataset diagonal is zero, negative, or not finite (metres). */
+export const PLACEMENT_OFFSET_MIN_RANGE = 1e-3;
+/** Smallest slider step regardless of dataset size (metres). */
+export const PLACEMENT_OFFSET_MIN_STEP = 1e-5;
+
+/**
+ * Derive symmetric offset-slider limits from a dataset diagonal. Degenerate or
+ * non-finite diagonals fall back to a small positive range so the native range
+ * input always has a valid `min < max` span and a positive step.
+ */
+export function placementOffsetRange(diagonal: number | undefined): NativeSeriesPlacementOffsetRange {
+    const measurable = diagonal !== undefined && Number.isFinite(diagonal) && diagonal > 0;
+    const half = measurable ? Math.max(diagonal * PLACEMENT_OFFSET_RANGE_FRACTION, PLACEMENT_OFFSET_MIN_RANGE) : PLACEMENT_OFFSET_MIN_RANGE;
+    const step = measurable ? Math.max(diagonal / PLACEMENT_OFFSET_STEP_DIVISOR, PLACEMENT_OFFSET_MIN_STEP) : PLACEMENT_OFFSET_MIN_STEP;
+    return { min: -half, max: half, step };
+}
+
+/** Clamp a requested offset to the slider range; non-finite requests are rejected with `undefined`. */
+export function clampPlacementOffset(offset: number, range: NativeSeriesPlacementOffsetRange): number | undefined {
+    if (!Number.isFinite(offset)) {
+        return undefined;
+    }
+    return Math.min(range.max, Math.max(range.min, offset));
+}
+
+/**
+ * Move a picked position along its normalized plane normal (`position + normal * offset`).
+ * Negative offsets are valid; any non-finite input or result yields `undefined`.
+ */
+export function offsetPlacementPosition(
+    position: readonly [number, number, number],
+    normal: readonly [number, number, number],
+    offset: number
+): [number, number, number] | undefined {
+    if (!Number.isFinite(offset) || !position.every(Number.isFinite) || !normal.every(Number.isFinite)) {
+        return undefined;
+    }
+    const result: [number, number, number] = [
+        position[0] + normal[0] * offset,
+        position[1] + normal[1] * offset,
+        position[2] + normal[2] * offset
+    ];
+    return result.every(Number.isFinite) ? result : undefined;
+}
+
+/**
+ * Resolve the visible region set for a new source: an explicit `selection.regionIds`
+ * wins (source order, unknown ids dropped, first region when nothing matches),
+ * otherwise previously known regions keep their visibility and new regions show.
+ */
+export function resolveSeriesVisibility(
+    regions: readonly NativeSeriesRegion[],
+    previous?: NativeSeriesVisibility,
+    selection?: Pick<NativeSeriesSelection, 'regionIds'>
+): Set<string> {
+    if (selection?.regionIds) {
+        const requested = new Set(selection.regionIds);
+        const selected = regions.filter(({ id }) => requested.has(id));
+        return new Set((selected.length > 0 ? selected : regions.slice(0, 1)).map(({ id }) => id));
+    }
+    const known = new Set(previous?.regions.map(({ id }) => id) ?? []);
+    const visible = new Set(regions.filter(({ id }) => !known.has(id) || previous?.visible.has(id)).map(({ id }) => id));
+    if (!visible.size && regions.length) {
+        visible.add(regions[0].id);
+    }
+    return visible;
 }
 
 export function seriesTimeSeconds(value: number, unit: string): number | undefined {

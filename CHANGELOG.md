@@ -105,11 +105,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: carry the CFD attempt, mesh checksum, saved time, and OpenMC tally into FESTIM
 - openfoam-studio: build fluid–solid heat transfer cases and inspect regional fields and interface heat balance
 - openfoam-studio: submit custom cases over SSH or Slurm, reconnect to jobs, and download individual checkpoints
+- openfoam-studio: download selected remote writes in bounded batches with per-time status, retry, and stop-after-current
 - openfoam-studio: play saved fields in Nuke Visualizer with region visibility, clipping, and a fixed color range
 - openfoam-studio: show readiness for build, local run, remote run, and saved fields, with an explicit SSH or Slurm connection test
 - openfoam-studio: pick named boundaries in 3D, assign roles in Case, and review changes after remeshing
 - openfoam-studio: compare two saved attempts in linked 3D panes with matched written times and compatible color scales
+- openfoam-studio: linked comparison shows a zero-centered current-minus-reference field when time, regions, quantity, and cell order match
 - openfoam-studio: run conjugate heat transfer on named CAD and Gmsh fluid–solid meshes
+- openfoam-studio: save point probes and cut planes, compare point histories, and export samples from written fields
+- openfoam-studio: line profiles sample evenly spaced stations and overlay a reference at the same exact write
+- openfoam-studio: cut planes and named patches report area, area-weighted means, and signed flow with their method labelled
+- openfoam-studio: Results names attempts, pins one project reference, and shares the attempt, field, and time across Overview, Fields, and Sampling
+- openfoam-studio: saved-run playback starts at the selected write, field, and region, and a mesh pick returns a point or plane to Sampling as an unsaved draft
+- openfoam-studio: a picked cut plane can be offset along its normal before the draft is saved
+- openfoam-studio: blocked readiness rows open the affected Python, OpenFOAM source, or remote profile and recheck only that action
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions

@@ -1311,6 +1311,92 @@
     flex: 1 1 320px;
 }
 
+.openfoam-dashboard .openfoam-remote-downloads {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-remote-download-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-remote-download-head .openfoam-hint {
+    margin: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-download-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-remote-download-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-remote-download-range .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-time-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 220px;
+    margin: 0;
+    padding: var(--nuke-space-1);
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-remote-time-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+    padding: 2px var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-remote-time-row .nuke-checkbox {
+    flex: 1 1 130px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-time-row > .nuke-badge {
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-remote-time-label {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-remote-time-message {
+    flex: 1 1 100%;
+    font-size: 11px;
+    color: var(--openfoam-error-text);
+    overflow-wrap: anywhere;
+}
+
 .openfoam-dashboard .openfoam-summary-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -1661,6 +1747,74 @@
     gap: var(--nuke-space-1);
     flex-wrap: wrap;
     margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-results-views {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    padding: 5px 10px;
+    border: 0;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: var(--openfoam-muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:hover:not(:disabled) {
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab.is-active {
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-button-background) 14%, transparent);
+    box-shadow: inset 0 -2px 0 var(--theia-button-background);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.openfoam-dashboard .openfoam-results-view-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-attempt-notes-disclosure summary {
+    margin-bottom: 8px;
+    color: var(--theia-textLink-foreground);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-attempt-notes {
+    width: 100%;
+    min-height: 48px;
+    resize: vertical;
 }
 
 .openfoam-dashboard .openfoam-compare-actions {
@@ -2219,6 +2373,15 @@
     .openfoam-dashboard .openfoam-residual-track {
         grid-column: 1 / -1;
         grid-row: 2;
+    }
+
+    .openfoam-dashboard .openfoam-results-views {
+        width: 100%;
+    }
+
+    .openfoam-dashboard .openfoam-results-view-tab {
+        flex: 1 1 auto;
+        justify-content: center;
     }
 }
 

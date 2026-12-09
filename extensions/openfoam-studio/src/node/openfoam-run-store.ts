@@ -31,14 +31,17 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type {
     FfnFinding,
+    FfnRunDisplayResult,
     ListSavedFfnRunsResult,
     OpenFOAMRemoteTarget,
     RunFfnCaseResult,
-    SavedFfnRun
+    SavedFfnRun,
+    UpdateFfnRunDisplayRequest
 } from '../common/openfoam-studio-protocol';
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
 import type { CustomSolver, OpenFOAMProjectState, OpenFOAMRestartPoint } from '../common/openfoam-custom-state';
 import { isCustomProject } from '../common/openfoam-custom-state';
+import { isOpenFOAMRunId, normalizeOpenFOAMRunName, normalizeOpenFOAMRunNotes } from '../common/openfoam-results';
 import { OPENFOAM_PROJECT_SUFFIX, OPENFOAM_STATE_SCHEMA_VERSION } from '../common/openfoam-state-schema';
 import type { FfnSweepRunLink } from '../common/openfoam-sweep';
 
@@ -100,6 +103,126 @@ function existingOwnedPath(directory: string, file: string): string | undefined 
     } catch {
         return undefined;
     }
+}
+
+/** Attempt-owned display metadata. */
+interface RunDisplay {
+    name?: string;
+    notes?: string;
+}
+
+/** Stable warning code for malformed attempt display metadata. */
+const RUN_DISPLAY_WARNING = 'openfoam.run-display-unreadable';
+
+/** Regular display file owned by the attempt, or undefined when it is absent. */
+function displayFile(directory: string): string | undefined {
+    const candidate = path.join(directory, 'display.json');
+    let entry: fs.Stats;
+    try {
+        entry = fs.lstatSync(candidate);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            return undefined;
+        }
+        throw error;
+    }
+    if (!entry.isFile() || entry.isSymbolicLink()) {
+        throw new Error('display.json must be a regular file.');
+    }
+    const actual = fs.realpathSync(candidate);
+    const relative = path.relative(directory, actual);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+        throw new Error('display.json resolves outside the saved attempt.');
+    }
+    return actual;
+}
+
+/** Read and validate attempt display metadata. */
+function readDisplay(directory: string): RunDisplay {
+    const file = displayFile(directory);
+    if (file === undefined) {
+        return {};
+    }
+    const payload: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('The display metadata is not an object.');
+    }
+    const record = payload as { version?: unknown; name?: unknown; notes?: unknown };
+    if (record.version !== 1) {
+        throw new Error('The display metadata version is unsupported.');
+    }
+    const display: RunDisplay = {};
+    if (record.name !== undefined) {
+        const name = normalizeOpenFOAMRunName(record.name);
+        if (name === undefined) {
+            throw new Error('The display name is invalid.');
+        }
+        if (name.length > 0) {
+            display.name = name;
+        }
+    }
+    if (record.notes !== undefined) {
+        const notes = normalizeOpenFOAMRunNotes(record.notes);
+        if (notes === undefined) {
+            throw new Error('The display notes are invalid.');
+        }
+        if (notes.length > 0) {
+            display.notes = notes;
+        }
+    }
+    return display;
+}
+
+/** Write attempt display metadata atomically with private permissions. */
+function writeDisplay(directory: string, display: RunDisplay): void {
+    const existing = displayFile(directory);
+    const target = existing ?? path.join(directory, 'display.json');
+    const pending = path.join(directory, `.display.json.${randomUUID()}.tmp`);
+    const payload = {
+        version: 1,
+        ...(display.name === undefined ? {} : { name: display.name }),
+        ...(display.notes === undefined ? {} : { notes: display.notes })
+    };
+    fs.writeFileSync(pending, JSON.stringify(payload, undefined, 2), { mode: 0o600, flag: 'wx' });
+    try {
+        fs.renameSync(pending, target);
+    } finally {
+        fs.rmSync(pending, { force: true });
+    }
+}
+
+/** Remove attempt display metadata when both fields are cleared. */
+function removeDisplay(directory: string): void {
+    const file = displayFile(directory);
+    if (file !== undefined) {
+        fs.rmSync(file);
+    }
+}
+
+/** Resolve one direct, real attempt directory beneath the run store. */
+function ownedAttemptDirectory(root: string, runId: string): string {
+    const candidate = path.join(root, runId);
+    let entry: fs.Stats;
+    try {
+        entry = fs.lstatSync(candidate);
+    } catch {
+        throw new Error('The selected saved run is unavailable.');
+    }
+    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+        throw new Error('The selected saved run is unavailable.');
+    }
+    const actual = fs.realpathSync(candidate);
+    const relative = path.relative(root, actual);
+    if (
+        !relative ||
+        relative === '..' ||
+        relative.startsWith('..' + path.sep) ||
+        path.isAbsolute(relative) ||
+        relative.includes(path.sep)
+    ) {
+        throw new Error('The selected saved run is outside the project run store.');
+    }
+    return actual;
 }
 
 export function savedProjectState(projectFile: string): OpenFOAMProjectState {
@@ -411,6 +534,16 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                         ? customRunContext(snapshotFile)
                         : undefined;
                 const processes = record.processes ?? context?.processes;
+                let display: RunDisplay = {};
+                try {
+                    display = readDisplay(directory);
+                } catch (error) {
+                    findings.push({
+                        severity: 'warning',
+                        code: RUN_DISPLAY_WARNING,
+                        message: `Could not read display metadata for run ${entry.name}: ${String(error)}`
+                    });
+                }
                 runs.push({
                     id: entry.name,
                     templateId: typeof record.templateId === 'string' ? record.templateId : undefined,
@@ -424,7 +557,9 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                     remote: record.remote,
                     sweep: record.sweep,
                     restart: record.restart,
-                    result
+                    result,
+                    ...(display.name === undefined ? {} : { displayName: display.name }),
+                    ...(display.notes === undefined ? {} : { notes: display.notes })
                 });
             } catch (error) {
                 findings.push({
@@ -444,4 +579,69 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
     }
     runs.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id));
     return { success: true, runs, findings };
+}
+
+/**
+ * Update the display name and notes stored beside one saved attempt.
+ *
+ * The attempt's `input.json`, case, and result are never touched. The current
+ * display file is read inside this call so an existing name or notes value
+ * survives an update that changes only the other field.
+ */
+export function updateRunDisplay(request: UpdateFfnRunDisplayRequest): FfnRunDisplayResult {
+    const failure = (message: string): FfnRunDisplayResult => ({
+        success: false,
+        findings: [{ severity: 'error', code: 'openfoam.run-display-update-failed', message }]
+    });
+    try {
+        const root = runsDirectory(request.projectFile);
+        if (!isOpenFOAMRunId(request.runId)) {
+            throw new Error('Select a saved run to update.');
+        }
+        const directory = ownedAttemptDirectory(root, request.runId);
+        const nameProvided = request.name !== undefined;
+        let name: string | undefined;
+        if (nameProvided) {
+            name = normalizeOpenFOAMRunName(request.name);
+            if (name === undefined) {
+                throw new Error('Run names must be 1-80 characters without control characters.');
+            }
+        }
+        const notesProvided = request.notes !== undefined;
+        let notes: string | undefined;
+        if (notesProvided) {
+            notes = normalizeOpenFOAMRunNotes(request.notes);
+            if (notes === undefined) {
+                throw new Error('Run notes must be at most 2000 characters.');
+            }
+        }
+        const findings: FfnFinding[] = [];
+        let current: RunDisplay = {};
+        try {
+            current = readDisplay(directory);
+        } catch (error) {
+            findings.push({
+                severity: 'warning',
+                code: RUN_DISPLAY_WARNING,
+                message: `Replacing unreadable display metadata for ${request.runId}: ${String(error)}`
+            });
+        }
+        const merged: RunDisplay = {
+            name: nameProvided ? name || undefined : current.name,
+            notes: notesProvided ? notes || undefined : current.notes
+        };
+        if (merged.name === undefined && merged.notes === undefined) {
+            removeDisplay(directory);
+            return { success: true, findings };
+        }
+        writeDisplay(directory, merged);
+        return {
+            success: true,
+            findings,
+            ...(merged.name === undefined ? {} : { displayName: merged.name }),
+            ...(merged.notes === undefined ? {} : { notes: merged.notes })
+        };
+    } catch (error) {
+        return failure(String(error));
+    }
 }

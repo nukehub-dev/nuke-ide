@@ -54,7 +54,14 @@ import type {
     FfnRunFieldRequest,
     FfnRunFrameRequest,
     FfnRunFieldResult,
+    FfnRunLineRequest,
+    FfnRunLineResult,
+    FfnRunPatchMeasurementRequest,
+    FfnRunPatchMeasurementResult,
+    FfnRunSampleRequest,
+    FfnRunSampleResult,
     FfnRunFieldsResult,
+    FfnRunDisplayResult,
     FfnRunTemperatureRequest,
     FfnRunTemperatureResult,
     FfnSavedRunRequest,
@@ -68,7 +75,8 @@ import type {
     RunFfnStreamEventsResult,
     RunFfnStreamStartResult,
     SummarizeFfnResultsRequest,
-    SummarizeFfnResultsResult
+    SummarizeFfnResultsResult,
+    UpdateFfnRunDisplayRequest
 } from '../common/openfoam-studio-protocol';
 import { OpenFOAMStudioBackendService as OpenFOAMStudioBackendServiceToken } from '../common/openfoam-studio-protocol';
 import type {
@@ -190,6 +198,15 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         return this.proxy.listSavedRuns?.(projectFile) ?? Promise.resolve({ success: true, runs: [], findings: [] });
     }
 
+    async updateRunDisplay(request: UpdateFfnRunDisplayRequest): Promise<FfnRunDisplayResult> {
+        return (
+            (await this.proxy.updateRunDisplay?.(request)) ?? {
+                success: false,
+                findings: [unsupportedCapability('The backend does not support renaming saved runs.')]
+            }
+        );
+    }
+
     createSweep(request: CreateFfnSweepRequest): Promise<FfnSweepResult> {
         return (
             this.proxy.createSweep?.(request) ??
@@ -242,6 +259,21 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
             this.proxy.exportRunFrame?.((await this.withRuntime(request))!) ??
             Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot export saved run frames.')] })
         );
+    }
+
+    async sampleRun(request: FfnRunSampleRequest): Promise<FfnRunSampleResult> {
+        return (
+            this.proxy.sampleRun?.((await this.withRuntime(request))!) ??
+            Promise.resolve({ success: false, rows: [], findings: [unsupportedCapability('Cannot sample written OpenFOAM fields.')] })
+        );
+    }
+
+    async profileRun(request: FfnRunLineRequest): Promise<FfnRunLineResult> {
+        return this.proxy.profileRun((await this.withRuntime(request))!);
+    }
+
+    async measureRunPatch(request: FfnRunPatchMeasurementRequest): Promise<FfnRunPatchMeasurementResult> {
+        return this.proxy.measureRunPatch((await this.withRuntime(request))!);
     }
 
     async summarizeRunModel(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics> {

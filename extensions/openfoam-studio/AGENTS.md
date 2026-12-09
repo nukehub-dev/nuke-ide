@@ -17,9 +17,10 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - RPC (`src/common/openfoam-studio-protocol.ts`): `OpenFOAMStudioBackendService` (Symbol) at
   `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`,
   `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
-  `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `createSweep`,
-  `listSweeps`, `startSweepVariant`, `exportSweep`, `summarizeResults`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, and
-  `applyOpenMcNuclearData`, `customCase`, and `remoteJob`. Every result carries `success`, `findings`, and an optional `error`.
+  `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `profileRun`,
+  `measureRunPatch`, `createSweep`, `listSweeps`, `startSweepVariant`, `exportSweep`, `summarizeResults`,
+  `discoverOpenMcDomains`, `previewOpenMcNuclearData`, and `applyOpenMcNuclearData`, `customCase`, and `remoteJob`.
+  Every result carries `success`, `findings`, and an optional `error`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
   suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
   data, boundary conditions, run settings, and artifacts. `createDefaultOpenFOAMState()` returns
@@ -49,8 +50,16 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   Run playback serves exact times and compatible cell quantities to Nuke Visualizer. See `docs/dev/architecture.md`.
 - Results compares metrics from the latest complete writes of two saved runs with the same template.
   Sampling, scope, and units are defined in `docs/dev/python-backends.md`.
+- Results keeps one project reference and three views (Overview, Fields, Sampling). Attempt names and notes live in
+  the attempt-owned `display.json`; the reference ID lives in project state. See `docs/dev/architecture.md`.
 - Saved field comparison opens two owned attempts in linked Visualizer panes. Shared scales require matching quantity and component.
   See `docs/dev/architecture.md`.
+- Results stores named point probes, line profiles, and cut planes in the project and samples exact local writes from
+  owned attempts. The selected region and cell-field identity are explicit. Plane and named-patch measurements report
+  area, area-weighted means, and signed flow with their method labelled. Placement returns a picked point or plane from
+  the shared field-series viewer as an unsaved draft. See `docs/dev/python-backends.md`.
+- Runtime readiness rows lead to the affected setting: project Python, OpenFOAM source script, or the remote profile.
+  Rechecks are scoped to the selected action and never submit a run. See `docs/dev/architecture.md`.
 - OpenMC handoff (`widgets/openfoam-openmc-handoff-model.ts`, `openfoam-openmc-handoff-dialog.tsx`):
   Materials & Nuclear Data → **From OpenMC…** opens one dialog with project/statepoint/model, energy
   edges, delayed groups, state name, scattering order, prompt nu-fission, repeatable
@@ -66,7 +75,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - The fluid–solid profile checks both regions and saves interface heat history. CAD handoffs keep source units and mesh revision.
   Named meshes run in serial. Continuation requires matching fluid and solid fields. See `docs/dev/python-backends.md`.
 - Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm.
-  Downloads keep the selected time and preserve the remote outcome. See `docs/dev/architecture.md`.
+  Downloads keep the selected time and preserve the remote outcome; batches transfer selected exact writes sequentially with
+  per-time status, retry, and stop-after-current. See `docs/dev/architecture.md`.
 - Heated custom cases support thermal wall conditions, inlet ramps, local MPI, and saved block convergence sweeps.
   The solver writes boundary fluxes, volumetric heat and comparison metrics. See `docs/dev/python-backends.md`.
 - Heating maps preview power coverage for regular blocks or tetrahedral CFD cells. Saved CFD handoffs carry the

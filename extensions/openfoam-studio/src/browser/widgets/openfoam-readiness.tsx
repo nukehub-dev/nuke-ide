@@ -26,7 +26,8 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
-import { CUSTOM_ACTION_LABEL, CustomReadiness, CustomReadinessAction } from './openfoam-readiness-model';
+import { CUSTOM_ACTION_LABEL, readinessFixes } from './openfoam-readiness-model';
+import type { CustomReadiness, CustomReadinessAction, CustomReadinessFix } from './openfoam-readiness-model';
 
 const STATE_LABEL: Record<CustomReadiness['state'], string> = {
     unchecked: 'Runtime unchecked',
@@ -35,15 +36,39 @@ const STATE_LABEL: Record<CustomReadiness['state'], string> = {
     blocked: 'Requirements missing'
 };
 
+const FIX_LABEL: Record<CustomReadinessFix, string> = {
+    choosePython: 'Choose Python environment',
+    reviewSource: 'Review OpenFOAM source',
+    editRemote: 'Edit remote profile',
+    testConnection: 'Test connection',
+    checkAgain: 'Check again'
+};
+
 export function OpenFOAMReadiness({
     action,
-    readiness
+    readiness,
+    actions
 }: {
     action: CustomReadinessAction;
     readiness: CustomReadiness;
+    actions?: {
+        onChoosePython?(): void;
+        onReviewSource?(): void;
+        onEditRemote?(): void;
+        onTestConnection?(): void;
+        onCheckAgain?(): void;
+    };
 }): React.ReactElement {
-    const { runtime, tools, findings, state } = readiness;
+    const { runtime, requirements, findings, state } = readiness;
     const first = findings.find(({ severity }) => severity === 'error');
+    const callbacks: Record<CustomReadinessFix, (() => void) | undefined> = {
+        choosePython: actions?.onChoosePython,
+        reviewSource: actions?.onReviewSource,
+        editRemote: actions?.onEditRemote,
+        testConnection: actions?.onTestConnection,
+        checkAgain: actions?.onCheckAgain
+    };
+    const fixes = readinessFixes(action, readiness).filter((fix) => callbacks[fix] !== undefined);
     return (
         <div className="openfoam-action-readiness">
             <p className="openfoam-hint" role="status">
@@ -62,15 +87,31 @@ export function OpenFOAMReadiness({
                     {runtime.openfoamVersion && <> · OpenFOAM {runtime.openfoamVersion}</>}
                 </p>
             )}
-            {tools.length > 0 && (
+            {requirements.length > 0 && (
                 <p className="openfoam-hint">
-                    {tools.map(({ name, available }) => name + (available ? ' available' : ' missing')).join(' · ')}
+                    {requirements.map(({ name, available }) => name + (available ? ' available' : ' missing')).join(' · ')}
                 </p>
             )}
             {first && (
                 <p className="openfoam-hint">
                     {first.message} {first.suggestion}
                 </p>
+            )}
+            {fixes.length > 0 && (
+                <div className="openfoam-form-footer">
+                    {fixes.map((fix) => (
+                        <button
+                            key={fix}
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={state === 'checking'}
+                            aria-label={`${FIX_LABEL[fix]} for ${CUSTOM_ACTION_LABEL[action]}`}
+                            onClick={callbacks[fix]}
+                        >
+                            {FIX_LABEL[fix]}
+                        </button>
+                    ))}
+                </div>
             )}
         </div>
     );

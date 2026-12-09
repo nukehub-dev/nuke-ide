@@ -365,5 +365,18 @@ describe('buildResultsReport', () => {
         });
         expect(report).toContain('No residual lines were found');
         expect(report).toContain('No artifact files were found');
+        expect(report).not.toContain('Saved attempt:');
+    });
+
+    it('names the selected attempt and a distinct pinned reference', () => {
+        const report = buildResultsReport({
+            state: createDefaultOpenFOAMState(),
+            summary: { success: true, artifacts: [], findings: [] },
+            attempt: 'Channel baseline',
+            reference: 'Timestamp · Succeeded',
+            generatedAt: '2026-01-02T00:00:00.000Z'
+        });
+        expect(report).toContain('- Saved attempt: Channel baseline');
+        expect(report).toContain('- Pinned reference: Timestamp · Succeeded');
     });
 });

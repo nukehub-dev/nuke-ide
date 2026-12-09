@@ -4508,6 +4508,18 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         return export_run_field(request)
     if operation == "exportRunFrame":
         return export_run_frame(request)
+    if operation == "sampleRun":
+        from openfoam_sampling import sample_run
+
+        return sample_run(request)
+    if operation == "profileRun":
+        from openfoam_sampling import profile_run
+
+        return profile_run(request)
+    if operation == "measureRunPatch":
+        from openfoam_analysis import measure_run_patch
+
+        return measure_run_patch(request)
     if operation == "summarizeRunModel":
         return summarize_run_model(request)
     if operation in ("previewOpenMcNuclearData", "previewOpenMcHandoff"):

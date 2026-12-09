@@ -531,6 +531,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private probeSamples: ProbeSample[] = [];
     /** World-anchored probe markers, kept outside the data group like the measure overlay. */
     private probeMarkerGroup: THREE.Group | undefined;
+    /** Canvas placement marker (point/plane pick), kept outside the data group like the probe markers. */
+    private placementMarkerGroup: THREE.Group | undefined;
+    private placementMarker: THREE.Mesh | undefined;
+    /** Pointer-down origin for the placement click guard (orbit drags must not place). */
+    private placementPointerOrigin?: { x: number; y: number };
     private probeProfileRunning = false;
     private probeProfileError: string | undefined;
     private probeProfileResult: ProbeLineResult | undefined;
@@ -2803,7 +2808,46 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     protected onSurfaceCellPicked(_cell: number): void {}
 
+    /** Subclasses arm point/plane placement by overriding this (canvas clicks then place instead of picking cells). */
+    protected get placementPointPickingEnabled(): boolean {
+        return false;
+    }
+
+    /** A placement click landed on the mesh: world-space point and normalized face normal. */
+    protected onPlacementPointPicked(_point: THREE.Vector3, _normal: THREE.Vector3): void {}
+
+    /** A placement click landed on no acceptable mesh hit (no callback, empty space, or a clipped-away triangle). */
+    protected onPlacementPickMiss(): void {}
+
     private surfacePointerOrigin?: { x: number; y: number };
+
+    /**
+     * Canvas click while placement is armed: only triangle-soup mesh hits
+     * count, clip planes are honored, and an orbit drag is not a pick.
+     */
+    private pickPlacementPoint(event: MouseEvent): void {
+        const origin = this.placementPointerOrigin;
+        if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) {
+            return;
+        }
+        const planes = this.toThreePlanes();
+        const candidate = this.canvasDataIntersections(event).find(
+            (hit) =>
+                hit.object.visible &&
+                this.probeHitKind(hit.object) === 'mesh' &&
+                hit.face !== undefined &&
+                planes.every((plane) => plane.distanceToPoint(hit.point) >= -1e-9)
+        );
+        if (!candidate) {
+            this.onPlacementPickMiss();
+            return;
+        }
+        const point = candidate.point.clone();
+        const normalMatrix = new THREE.Matrix3().getNormalMatrix(candidate.object.matrixWorld);
+        const normal = (candidate.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().applyMatrix3(normalMatrix).normalize();
+        this.onPlacementPointPicked(point, normal);
+        this.renderScene();
+    }
 
     private pickSurfaceCell(event: MouseEvent): void {
         const model = this.model;
@@ -2836,6 +2880,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         if (this.probePicking) {
             this.onProbeClick(event);
+            return;
+        }
+        if (this.placementPointPickingEnabled) {
+            this.pickPlacementPoint(event);
             return;
         }
         if (!this.measure.active) {
@@ -3018,6 +3066,54 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         group.removeFromParent();
         this.probeMarkerGroup = undefined;
+    }
+
+    /**
+     * Create or move the single placement marker (outside `dataGroup`, so
+     * clipping and probes never touch it). `undefined` removes it. Sized from
+     * the dataset bounds via {@link measureMarkerSize} and accented like the
+     * newest probe marker.
+     */
+    protected showPlacementMarker(point?: [number, number, number]): void {
+        if (!point) {
+            this.clearPlacementMarker();
+            this.renderScene();
+            return;
+        }
+        if (!this.scene) {
+            return;
+        }
+        if (!this.placementMarkerGroup) {
+            this.placementMarkerGroup = new THREE.Group();
+            this.placementMarkerGroup.name = 'placement-marker';
+            this.scene.add(this.placementMarkerGroup);
+        }
+        if (!this.placementMarker) {
+            const geometry = new THREE.SphereGeometry(Math.max(this.measureMarkerSize * 1.5, 1e-9), 16, 12);
+            const material = new THREE.MeshBasicMaterial({ color: PROBE_MARKER_NEWEST_COLOR });
+            this.placementMarker = new THREE.Mesh(geometry, material);
+            this.placementMarkerGroup.add(this.placementMarker);
+        }
+        this.placementMarker.position.set(point[0], point[1], point[2]);
+        this.renderScene();
+    }
+
+    /** Dispose the placement marker geometry/material and detach its overlay group. */
+    private clearPlacementMarker(): void {
+        const group = this.placementMarkerGroup;
+        this.placementMarker = undefined;
+        this.placementMarkerGroup = undefined;
+        if (!group) {
+            return;
+        }
+        while (group.children.length > 0) {
+            const child = group.children.pop();
+            if (child instanceof THREE.Mesh) {
+                child.geometry.dispose();
+                (child.material as THREE.Material).dispose();
+            }
+        }
+        group.removeFromParent();
     }
 
     /**
@@ -3382,6 +3478,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // Invalidate any in-flight line-profile run (same guard pattern as loads).
         this.probeProfileToken++;
         this.clearProbeMarkers();
+        this.clearPlacementMarker();
         this.dropCameraLinkSubscription();
         this.dropComparisonRangeSubscription();
         this.comparisonView = undefined;
@@ -3428,6 +3525,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             if (this.surfacePickingEnabled && event.button === 0) {
                 this.surfacePointerOrigin = { x: event.clientX, y: event.clientY };
             }
+            if (this.placementPointPickingEnabled && event.button === 0) {
+                this.placementPointerOrigin = { x: event.clientX, y: event.clientY };
+            }
             this.renderer?.domElement.focus();
         });
         this.renderer.localClippingEnabled = true;
@@ -3472,6 +3572,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.camera = undefined;
         this.dataGroup = undefined;
         this.measureGroup = undefined;
+        this.clearPlacementMarker();
     }
 
     private resizeRenderer(): void {
@@ -3531,6 +3632,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.probePicking = false;
         this.probeSamples = [];
         this.clearProbeMarkers();
+        // The placement marker belongs to the previous dataset; callers may
+        // re-show it for a frame swap, so only the marker is dropped here.
+        this.clearPlacementMarker();
         this.probeProfileRunning = false;
         this.probeProfileError = undefined;
         this.probeProfileResult = undefined;

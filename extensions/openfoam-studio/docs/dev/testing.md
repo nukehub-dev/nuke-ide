@@ -42,6 +42,11 @@ python3 -m ruff format --check extensions/openfoam-studio/python extensions/open
 - OpenMC handoff form defaults (Fuel/Cladding/Water domains and fuel/cladding/water zones), energy-edge and delayed-group parsing,
   zone/domain uniqueness and fuel-fraction rules, scan order, state name, request building,
   preview/apply gating, range formatting, and the patched `<stem>.openmc.nuke-openfoam` name.
+- Remote download batch sequencing (`openfoam-remote-batch.ts`): request deduplication and ascending
+  exact-time order, local-inventory skips, failure continuation, stop-after-current, stale-batch aborts,
+  and unavailable or missing inventory results. The orchestrator injects inventory, fetch, activity, and
+  stop fakes, so it needs no SSH fixture or browser; live SSH/Slurm qualification remains in the gated
+  remote tests below.
 
 The suite never fakes a successful solver run. The only successful run comes from the gated full profile.
 
@@ -85,6 +90,8 @@ an earlier FFTF attempt, compares it to another saved result, then opens a vecto
 Run playback tests cover exact written-time names, field compatibility, bounded cache eviction, and attempt-owned exports. With `NUKE_E2E_OPENFOAM_CHT=1`, the Python tests compare regional temperatures from serial, local MPI, and reconstructed single-write case layouts. The browser test opens the authored fluid–solid run, changes the visible regions and field, and verifies that stepping preserves the clip plane and fixed range.
 
 The gated CHT browser test also compares two runs with different meshes and write schedules. It checks the latest common write, a step without a matching write, **Match written time**, and shared range removal for incompatible quantities. The Python checks verify that different field values on the same ordered mesh keep its identity, and that changing the exported regions changes it.
+
+With `NUKE_E2E_OPENFOAM_CUSTOM=1`, the Python sampler recovers a known uniform pressure from a real laminar channel, checks the cut geometry and CSV units, and confirms the original case stays unchanged. The CHT tests sample both sides near the interface from a reconstructed single-write download. The custom Chromium test reopens a saved definition, compares the same point across two actual runs, and opens the point and the plane in Nuke Visualizer.
 
 Readiness tests cover a mesher-only toolchain, parallel launcher requirements, a field-only interpreter, and the local SSH fixture. The fixture runs **Test connection** against its fake SSH transport and checks that no job or remote case is created. Set `NUKE_E2E_OPENFOAM_SSH_FIXTURE=1` for the browser test only when the IDE backend's PATH contains a local SSH test double for `openfoam-test-cluster`.
 

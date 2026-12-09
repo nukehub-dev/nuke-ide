@@ -106,6 +106,16 @@ The export keeps VTK volume connectivity and the selected cell array, with one c
 
 Run playback converts the requested compatible quantity across the enabled regions. Each requested directory name must be unique at the corresponding numeric time on every required shard. The bridge rechecks array dimensions and the mesh for each region, then writes a volume with separate point IDs across regional interfaces. The fingerprinted cache under `frames/` retains up to 16 exports totaling 512 MiB per attempt, with a 256 MiB limit per file. Remote attempts use only the reconstructed writes downloaded to the local saved case.
 
+### Saved point probes and cut planes
+
+`openfoam_sampling.py` reuses the serial or decomposed field reader, with a temporary case marker outside the source when needed. Each read requires the exact directory name on all saved shards and the declared field class, dimensions, and units. Point history reads up to 200 positive local writes and records an explicit status for an outside point, missing field, or unavailable write. A value comes from the cell containing the point in the chosen region. The point preview draws the mesh bounds and the probe marker.
+
+The cut plane intersects a single region's volume cells at the selected origin and normalized normal. It exports triangles with their source cell values and a CSV row at each triangle centroid. Point and plane exports use native solver time units and metres for coordinates, with the attempt ID, sample name, region, method, and exact write label in the CSV. Plane exports are limited to 50,000 triangles and individual files to 64 MiB. Exports are published atomically under `samples/` beside the saved `case/` directory.
+
+`profileRun` reads one exact write through the same field reader. It samples 2–500 evenly spaced stations including both endpoints, reports distance along the line in metres, and keeps outside or missing stations as explicit statuses. The line CSV records `distance_m`, position, status, and scalar or vector values under `samples/`. Saved line definitions keep their display-unit endpoints; the frontend converts them to metres before requesting the profile.
+
+`openfoam_analysis.py` measures created cut planes and named patches from one exact write. Plane results integrate the actual intersection-triangle areas, report the area-weighted scalar mean or component means, and compute signed volumetric flow as `Σ area × U_cell·normal` when a compatible written `U` exists. Zero-area, degenerate, and coplanar/duplicate-triangle cuts get explicit findings instead of an integral. Named patches reuse the patch-history reader, prefer a compatible solver-written `phi` when the exact write and patch report exist, and otherwise label the velocity estimate. Patch and plane results state the outward/normal sign convention and unit source.
+
 ### Saved model metrics
 
 `ffn_model_metrics.py` finds the latest positive time directory shared by all shards and samples that single write. It uses the FFN field reader's class, dimension, and per-rank checks. The bridge reports the written time in seconds for FFTF and hours for the fixed OFFBEAT rod.

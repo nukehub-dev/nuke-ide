@@ -49,6 +49,7 @@ import {
     toFfnOpenMcPreviewResult,
     toFfnRunEvent,
     toFfnRunResult,
+    toFfnSampleMeasurements,
     toFfnSolverCatalogResult,
     toFfnStreamEventsResult,
     toFfnStreamStartResult,
@@ -958,6 +959,30 @@ describe('saved solver runs', () => {
         fs.symlinkSync(projectFile, path.join(caseDirectory, '0.5/external'));
         expect(() => prepareRestartRun(projectFile, point, source)).toThrow('regular case files');
     });
+    it('renames a saved attempt through the backend without touching its snapshot', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-display-'));
+        scriptedDirs.push(root);
+        const project = path.join(root, 'fftf.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ state: createDefaultOpenFOAMState('2d-fftf') }));
+        const attempt = prepareSavedRun(project);
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const snapshot = fs.readFileSync(attempt.snapshotFile);
+        const service = new OpenFOAMBackendServiceImpl();
+        const runId = path.basename(attempt.directory);
+
+        expect(await service.updateRunDisplay({ projectFile: project, runId, name: '  Baseline  ' })).toEqual({
+            success: true,
+            findings: [],
+            displayName: 'Baseline'
+        });
+        expect(fs.readFileSync(attempt.snapshotFile)).toEqual(snapshot);
+        expect((await service.listSavedRuns(project)).runs[0].displayName).toBe('Baseline');
+
+        const invalid = await service.updateRunDisplay({ projectFile: project, runId: '../case', name: 'Outside' });
+        expect(invalid.success).toBe(false);
+        expect(invalid.findings[0].code).toBe('openfoam.run-display-update-failed');
+    });
+
     it('isolates attempts and resolves their artifacts after moving the project', () => {
         const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-history-'));
         scriptedDirs.push(parent);
@@ -1035,6 +1060,176 @@ describe('saved fields', () => {
         fs.unlinkSync(target);
         fs.writeFileSync(target, 'owned');
         expect(await service.exportRunFrame(frameRequest)).toMatchObject({ success: true, artifact: target });
+    });
+});
+
+describe('saved line and patch measurements', () => {
+    it('keeps finite cut-plane measurements and drops malformed fields', () => {
+        expect(
+            toFfnSampleMeasurements({
+                area: 0.01,
+                areaWeightedMean: 350,
+                componentMeans: [0.2, 0, 0],
+                volumetricFlow: 0.002,
+                flowMethod: 'cell-velocity',
+                fieldName: 'T',
+                unit: 'K',
+                normal: [1, 0, 0],
+                signConvention: 'Positive flow follows the normal.'
+            })
+        ).toEqual({
+            area: 0.01,
+            areaWeightedMean: 350,
+            componentMeans: [0.2, 0, 0],
+            volumetricFlow: 0.002,
+            flowMethod: 'cell-velocity',
+            fieldName: 'T',
+            unit: 'K',
+            normal: [1, 0, 0],
+            signConvention: 'Positive flow follows the normal.'
+        });
+        expect(toFfnSampleMeasurements({ area: Infinity, normal: [1, 0], flowMethod: 'unknown' })).toBeUndefined();
+    });
+
+    function savedRun(
+        root: string,
+        name: string,
+        output: string
+    ): { projectFile: string; runId: string; service: OpenFOAMBackendServiceImpl } {
+        const projectFile = path.join(root, `${name}.nuke-openfoam`);
+        fs.writeFileSync(projectFile, JSON.stringify({ state: createDefaultOpenFOAMState('2d-fftf') }));
+        const script = path.join(root, `${name}.js`);
+        fs.writeFileSync(script, output);
+        const service = new ScriptedStreamService(script, process.execPath);
+        const attempt = prepareSavedRun(projectFile);
+        fs.mkdirSync(path.join(attempt.directory, 'case'));
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        return { projectFile, runId: path.basename(attempt.directory), service };
+    }
+
+    it('dispatches a line profile and validates its endpoints and stations', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-line-'));
+        scriptedDirs.push(root);
+        const { projectFile, runId, service } = savedRun(
+            root,
+            'line',
+            `const fs = require('fs');
+const path = require('path');
+const index = process.argv.indexOf('--request');
+const request = JSON.parse(fs.readFileSync(process.argv[index + 1], 'utf8'));
+const directory = path.join(path.dirname(request.caseDirectory), 'samples');
+fs.mkdirSync(directory, { recursive: true });
+const csv = path.join(directory, 'sample-0123456789abcdef01234567.csv');
+fs.writeFileSync(csv, 'distance_m,x_m,y_m,z_m,status,T\\n');
+console.log(JSON.stringify({ success: true, findings: [], timeUnit: 's', timeId: request.timeId, time: 1, unit: request.operation + ':' + request.stations, rows: [
+    { distance: 0, position: [0, 0, 0], status: 'sampled', values: [300] },
+    { distance: 1, position: [1, 0, 0], status: 'outside-region' },
+    { distance: 2, position: [2, 0, 0], status: 'sampled' }
+], csv }));`
+        );
+        const request = {
+            projectFile,
+            runId,
+            region: 'default',
+            timeId: '1',
+            name: 'T',
+            components: 1 as const,
+            dimensions: [0, 0, 0, 1, 0, 0, 0],
+            start: [0, 0, 0] as [number, number, number],
+            end: [1, 0, 0] as [number, number, number],
+            stations: 3
+        };
+        const result = await service.profileRun(request);
+        expect(result).toMatchObject({ success: true, timeUnit: 's', timeId: '1', time: 1, unit: 'profileRun:3' });
+        expect(result.rows).toHaveLength(3);
+        expect(result.rows[0]).toEqual({ distance: 0, position: [0, 0, 0], status: 'sampled', values: [300] });
+        expect(result.rows[1]).toEqual({ distance: 1, position: [1, 0, 0], status: 'outside-region' });
+        expect(result.rows[2]).toMatchObject({ status: 'unavailable-field' });
+        expect(result.csv && path.basename(result.csv)).toBe('sample-0123456789abcdef01234567.csv');
+
+        for (const invalid of [
+            { ...request, stations: 1 },
+            { ...request, stations: 501 },
+            { ...request, end: [0, 0, 0] as [number, number, number] },
+            { ...request, end: [Infinity, 0, 0] as [number, number, number] },
+            { ...request, start: [1e10, 0, 0] as [number, number, number] },
+            { ...request, components: 2 as unknown as 1 }
+        ]) {
+            const failed = await service.profileRun(invalid);
+            expect(failed.success).toBe(false);
+            expect(failed.findings[0].code).toBe('openfoam.sampling-failed');
+        }
+    });
+
+    it('rejects a line CSV outside the attempt samples directory', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-line-'));
+        scriptedDirs.push(root);
+        const outside = path.join(root, 'sample-0123456789abcdef01234567.csv');
+        fs.writeFileSync(outside, 'outside');
+        const { projectFile, runId, service } = savedRun(
+            root,
+            'outside',
+            `console.log(JSON.stringify({ success: true, findings: [], timeUnit: 's', timeId: '1', time: 1, unit: 'K', rows: [], csv: ${JSON.stringify(outside)} }));`
+        );
+        const result = await service.profileRun({
+            projectFile,
+            runId,
+            region: 'default',
+            timeId: '1',
+            name: 'T',
+            components: 1,
+            dimensions: [0, 0, 0, 1, 0, 0, 0],
+            start: [0, 0, 0],
+            end: [1, 0, 0],
+            stations: 3
+        });
+        expect(result.success).toBe(false);
+        expect(result.findings[0].message).toContain('owned by this saved attempt');
+    });
+
+    it('dispatches a named patch measurement and keeps method and sign labels', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-patch-'));
+        scriptedDirs.push(root);
+        const { projectFile, runId, service } = savedRun(
+            root,
+            'patch',
+            `const fs = require('fs');
+const index = process.argv.indexOf('--request');
+const request = JSON.parse(fs.readFileSync(process.argv[index + 1], 'utf8'));
+console.log(JSON.stringify({ success: true, findings: [{ code: 'openfoam.patch-flux-source', severity: 'info', message: 'solver phi' }], timeUnit: 's', timeId: request.timeId, time: 1, area: 1, areaWeightedMean: 622, flux: 0.0875, fluxMethod: 'solver-face-flux', signConvention: request.operation + ':' + request.patch, unit: 'K' }));`
+        );
+        const result = await service.measureRunPatch({
+            projectFile,
+            runId,
+            region: 'default',
+            patch: 'outlet',
+            timeId: '1',
+            name: 'T'
+        });
+        expect(result).toEqual({
+            success: true,
+            findings: [{ severity: 'info', code: 'openfoam.patch-flux-source', message: 'solver phi' }],
+            timeUnit: 's',
+            timeId: '1',
+            time: 1,
+            area: 1,
+            areaWeightedMean: 622,
+            flux: 0.0875,
+            fluxMethod: 'solver-face-flux',
+            signConvention: 'measureRunPatch:outlet',
+            unit: 'K'
+        });
+
+        const invalid = await service.measureRunPatch({
+            projectFile,
+            runId,
+            region: 'default',
+            patch: 'bad patch',
+            timeId: '1',
+            name: 'T'
+        });
+        expect(invalid.success).toBe(false);
+        expect(invalid.findings[0].code).toBe('openfoam.patch-measurement-failed');
     });
 });
 

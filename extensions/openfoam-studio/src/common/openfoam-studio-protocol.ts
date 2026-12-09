@@ -46,6 +46,7 @@ import type {
     Vector3
 } from './openfoam-custom-state';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
+import type { OpenFOAMSample } from './openfoam-sampling';
 import { OPENFOAM_STATE_SCHEMA_VERSION } from './openfoam-state-schema';
 import type {
     CreateFfnSweepRequest,
@@ -288,6 +289,10 @@ export interface SavedFfnRun {
     caseDirectory?: string;
     result?: RunFfnCaseResult;
     sweep?: FfnSweepRunLink;
+    /** User-assigned attempt name stored beside the attempt. */
+    displayName?: string;
+    /** User notes stored beside the attempt. */
+    notes?: string;
 }
 
 /** Written custom fields can be inspected after the solver process has stopped. */
@@ -299,6 +304,24 @@ export interface ListSavedFfnRunsResult {
     success: boolean;
     runs: SavedFfnRun[];
     findings: FfnFinding[];
+}
+
+/** Request to rename or annotate one saved attempt. */
+export interface UpdateFfnRunDisplayRequest {
+    projectFile: string;
+    runId: string;
+    /** Trimmed 1-80 character name; an empty string clears it. */
+    name?: string;
+    /** Trimmed notes of at most 2000 characters; an empty string clears them. */
+    notes?: string;
+}
+
+/** Updated attempt-owned display metadata. Unset fields are omitted. */
+export interface FfnRunDisplayResult {
+    success: boolean;
+    findings: FfnFinding[];
+    displayName?: string;
+    notes?: string;
 }
 
 export interface FfnSavedRunRequest extends FfnProbeRequest {
@@ -355,6 +378,93 @@ export interface FfnRunFrameRequest extends FfnSavedRunRequest {
     name: string;
     components: FfnRunField['components'];
     dimensions: FfnRunField['dimensions'];
+}
+
+export interface FfnRunSampleRequest extends FfnSavedRunRequest {
+    sample: OpenFOAMSample;
+    mode: 'history' | 'preview' | 'section';
+    timeId?: string;
+}
+
+export interface FfnSampleRow {
+    timeId: string;
+    time: number;
+    status: 'sampled' | 'outside-region' | 'unavailable-field' | 'unavailable-write';
+    values?: number[];
+}
+
+export interface FfnSampleMeasurements {
+    area?: number;
+    areaWeightedMean?: number;
+    componentMeans?: number[];
+    volumetricFlow?: number;
+    flowMethod?: 'cell-velocity';
+    fieldName?: string;
+    unit?: string;
+    normal?: [number, number, number];
+    signConvention?: string;
+}
+
+export interface FfnRunSampleResult {
+    success: boolean;
+    findings: FfnFinding[];
+    timeUnit?: 's' | 'h';
+    rows: FfnSampleRow[];
+    artifact?: string;
+    csv?: string;
+    cellCount?: number;
+    measurements?: FfnSampleMeasurements;
+}
+
+export interface FfnRunLineRequest extends FfnSavedRunRequest {
+    region: string;
+    timeId: string;
+    name: string;
+    components: 1 | 3;
+    dimensions: number[];
+    start: [number, number, number];
+    end: [number, number, number];
+    stations: number;
+}
+
+export interface FfnRunLineRow {
+    distance: number;
+    position: [number, number, number];
+    status: 'sampled' | 'outside-region' | 'unavailable-field';
+    values?: number[];
+}
+
+export interface FfnRunLineResult {
+    success: boolean;
+    findings: FfnFinding[];
+    timeUnit: 's' | 'h';
+    timeId: string;
+    time: number;
+    unit: string;
+    rows: FfnRunLineRow[];
+    csv?: string;
+}
+
+export interface FfnRunPatchMeasurementRequest extends FfnSavedRunRequest {
+    region: string;
+    patch: string;
+    timeId: string;
+    name: string;
+}
+
+export interface FfnRunPatchMeasurementResult {
+    success: boolean;
+    findings: FfnFinding[];
+    timeUnit: 's' | 'h';
+    timeId: string;
+    time: number;
+    area?: number;
+    areaWeightedMean?: number;
+    componentMeans?: number[];
+    flux?: number;
+    fluxMethod?: 'solver-face-flux' | 'velocity-estimate';
+    signConvention?: string;
+    unit?: string;
 }
 
 export interface FfnRunFieldResult {
@@ -882,9 +992,14 @@ export interface OpenFOAMStudioBackendService {
     /** Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, MPI, and OpenMC. */
     checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus>;
     listSavedRuns?(projectFile: string): Promise<ListSavedFfnRunsResult>;
+    /** Rename or annotate one saved attempt without touching its input or case. */
+    updateRunDisplay(request: UpdateFfnRunDisplayRequest): Promise<FfnRunDisplayResult>;
     exportRunTemperature?(request: FfnRunTemperatureRequest): Promise<FfnRunTemperatureResult>;
     listRunFields?(request: FfnSavedRunRequest): Promise<FfnRunFieldsResult>;
     exportRunFrame?(request: FfnRunFrameRequest): Promise<FfnRunFieldResult>;
+    sampleRun?(request: FfnRunSampleRequest): Promise<FfnRunSampleResult>;
+    profileRun(request: FfnRunLineRequest): Promise<FfnRunLineResult>;
+    measureRunPatch(request: FfnRunPatchMeasurementRequest): Promise<FfnRunPatchMeasurementResult>;
     exportRunField?(request: FfnRunFieldRequest): Promise<FfnRunFieldResult>;
     summarizeRunModel?(request: FfnSavedRunRequest): Promise<FfnModelRunMetrics>;
     createSweep?(request: CreateFfnSweepRequest): Promise<FfnSweepResult>;

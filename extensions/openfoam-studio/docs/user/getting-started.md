@@ -84,7 +84,7 @@ A project is a `*.nuke-openfoam` JSON file. The header shows the project title a
 - **Recent** lists the last eight project paths.
 - **New project** offers **Blank project** and the buildable templates.
 
-Opening a project restores its completed run records in **Results → Saved runs**. **Save As** starts a new run history at the new path. Move the project and its adjacent `<stem>.runs` folder together to retain the saved history and artifacts. A dirty project requests confirmation in the IDE's shared dialog before it is discarded.
+Opening a project restores its completed run records in **Results → Attempt**. **Save As** starts a new run history at the new path. Move the project and its adjacent `<stem>.runs` folder together to retain the saved history and artifacts. A dirty project requests confirmation in the IDE's shared dialog before it is discarded.
 
 ## Start a blank project
 
@@ -92,7 +92,7 @@ Opening a project restores its completed run records in **Results → Saved runs
 2. Select **Save draft** at any point. A saved draft can reopen with incomplete inputs, including before a solver is selected.
 3. In **Case**, choose **Laminar incompressible flow (icoFoam)**, **Turbulent heated flow (buoyantPimpleFoam)**, or **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)**. Choose a rectangular block or **Gmsh / CAD mesh**. Set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
 4. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Open mesh quality fields** opens the checked mesh with per-cell non-orthogonality, skewness, volume, and volume ratio. **Run → Run case** builds and streams a new attempt and displays the peak Courant number as the solver reports it.
-5. Open **Results → Saved run fields** to inspect the fields at a written time. Move the project with its `.runs` folder to preserve attempts.
+5. Open **Results → Fields** to inspect the fields at a written time. Move the project with its `.runs` folder to preserve attempts.
 
 For a single-region CAD mesh, choose a first-order Gmsh volume mesh with named physical surfaces, set **Mesh coordinate units**, and select **Read patches**. Assign every nonempty patch. The selected Python environment needs the Gmsh package for 4.x, binary, or coordinates supplied in centimetres or millimetres. ASCII Gmsh 2.2 in metres can go directly through `gmshToFoam`. The mesh is copied into each saved attempt.
 
@@ -108,7 +108,7 @@ A built fluid–solid case lists both sides of the generated interface. Select e
 
 ### Check the runtime for each action
 
-The custom case shows the effective Python interpreter and OpenFOAM source under **Build and check mesh** and **Run custom case**. Use **Project runtime** to change them and **Check custom tools** to check them again.
+The custom case shows the effective Python interpreter and OpenFOAM source under **Build and check mesh** and **Run custom case**. Each blocked action names its first requirement and offers a direct fix: **Choose Python environment**, **Review OpenFOAM source**, or **Edit remote profile**. **Test connection** runs the explicit remote check, and **Check again** reruns only that action's probe. Use **Project runtime** for the combined picker.
 
 | Action       | Requirements                                                                                                                                                                                                     |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -127,7 +127,7 @@ For spatial heating, open **OpenMC heating** after choosing a case mesh. Select 
 
 Choose **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)** and select **Use fluid–solid channel defaults** to start from a working example. The rectangular channel flows from X minimum to X maximum. A conducting layer above the fluid in the positive Z direction shares a mesh interface with it. In **Solid cover**, set the cover thickness, cells through the layer, material properties, and initial and exterior temperatures. The exterior temperature applies to all exposed solid faces.
 
-Use **Build case** with `blockMesh`, `splitMeshRegions`, and `checkMesh` on the local OpenFOAM path. Open the two mesh check logs separately or view the fluid mesh quality fields. After solving, choose **Results → Saved run fields → Open run in Visualizer** to inspect fluid and solid temperature together or toggle either region. **Fluid–solid interface heat → Read interface heat history** shows signed watts entering each region and their sum at common writes. To continue, select the fluid region at a time where both regions wrote their fields.
+Use **Build case** with `blockMesh`, `splitMeshRegions`, and `checkMesh` on the local OpenFOAM path. Open the two mesh check logs separately or view the fluid mesh quality fields. After solving, choose **Results → Fields → Open run in Visualizer** to inspect the selected region's temperature, then enable the other region to compare both sides. **Fluid–solid interface heat → Read interface heat history** shows signed watts entering each region and their sum at common writes. To continue, select the fluid region at a time where both regions wrote their fields.
 
 ![OpenFOAM Studio conjugate heat transfer case and solid cover inputs](images/openfoam-solid-cover.png)
 
@@ -154,6 +154,8 @@ Set **MPI processes** in Case to a number greater than one. The selected runtime
 5. In **Remote attempt**, select a saved attempt and use **Refresh remote status** or **Follow progress**. Reopening the project restores the attempt list. Polling uses the original host and launcher. **Cancel remote job** stops a queued or running attempt.
 6. After a job stops, choose **Written time to download** and select **Download selected time**. Studio downloads that field snapshot and available reports and logs. For an interrupted parallel job, it reconstructs the selected write on the remote host first. Open **Results** to inspect or continue locally from a complete checkpoint.
 
+To download several writes, select them under **Batch downloads** or use **Select all remote**, **Select missing**, or a **Range from**/**Range to** pair with **Select range**. Each exact written time shows **Local**, **Remote**, **Queued**, **Downloading**, or **Failed** with any failure message inline. **Download selected times** transfers one write at a time and skips writes already stored locally; **Retry failed** retries failed rows. **Stop downloads** lets the current transfer finish before it stops scheduling new times, and stopping downloads never cancels the remote job.
+
 Remote working files stay under `~/.cache/nuke-openfoam/` on the selected host. Slurm status uses `squeue` and falls back to `sacct`. The remote setup script is evaluated by Bash. Interrupted parallel recovery uses `flock` and `reconstructPar`.
 
 ### Compare a heated case across meshes or time steps
@@ -162,7 +164,7 @@ Save a heated rectangular-block case with one inlet and one outlet. In **Sweeps*
 
 ### Continue a stopped custom run
 
-In **Results → Saved run fields**, select a written time from a stopped custom attempt and choose **Continue from this time**. Enter a later end time. The continuation uses the selected attempt's snapshot and records the original attempt and start time in Results. The original attempt remains available for viewing and comparison.
+In **Results → Fields**, select a written time from a stopped custom attempt and choose **Continue from this time**. Enter a later end time. The continuation uses the selected attempt's snapshot and records the original attempt and start time in Results. The original attempt remains available for viewing and comparison.
 
 ## Open an existing OpenFOAM case
 
@@ -261,20 +263,17 @@ A completed run writes its solver log (`log.GeN-Foam` or `log.offbeat`) and the 
 
 ## Results
 
-The **Results** tab summarizes the active case without rerunning it:
+The **Results** tab keeps one saved attempt and one project reference at the top, then switches among three views:
 
-- Latest k-eff and reported power for GeN-Foam. OFFBEAT shows the percentage of produced fission gas released when the solver reports it. Both show the session run count and residual-equation count.
-- A residual bar chart for the latest initial residual per equation.
-- Session k-eff and power history.
-- Grouped log, CSV, and VTK/XDMF artifacts. Each row opens through the standard IDE opener; XDMF, VTKHDF, and VTX fields render in the native field viewer.
-- **Export report** writes a portable Markdown report beside the saved project. The report uses basenames and relative paths.
-- **Compare runs** compares the latest two session runs after the second run exists, and explains why it is disabled before that. The **Report** card names the output path before you export.
+- **Overview** shows the attempt name and notes, status, solver, local or remote origin, write coverage, summary metrics, residual bars, balance histories, artifacts, the Markdown report, and the session run comparison.
+- **Fields** chooses the exact region, written time, and cell field. **Open in viewer** exports that one field; **Open run in Visualizer** starts playback at the same selection.
+- **Sampling** saves point probes and cut planes and reads them across attempts.
 
-**Summarize results** reads the case directory again. **Go to Run** switches to the Run tab.
+The header **Attempt** selector includes **Current case** plus every saved attempt. **Rename** changes the display name only. **Pin as reference** stores one reference attempt in the project; the pinned attempt is the default for point comparison and model metrics. The **Overview** note editor stores optional notes on the attempt. Names and notes live in the attempt folder and never change its input snapshot, case, or solver record.
 
-Use **Saved runs** to select a previous attempt, recover its summary, open its input or log, or reveal the case folder.
+Use the attempt actions to open the input snapshot, reveal the run case, or open the solver log. A missing reference is reported and falls back to another compatible attempt.
 
-**Saved run fields** lists the regions, written times, and cell fields present in a completed FFTF or generic PWR run or a stopped custom attempt. Choose a **Region**, **Time**, and **Field**, then select **Open in viewer**. The picker starts at the latest available time for the first region and shows each field's units. FFTF times are in seconds and OFFBEAT rod times are in hours. **Refresh fields** rechecks the saved files after a missing or changed field.
+**Fields** lists the regions, written times, and cell fields present in a completed FFTF or generic PWR run or a stopped custom attempt. Choose a **Region**, **Time**, and **Field**, then select **Open in viewer** for one field or **Open run in Visualizer** for playback. Playback starts at exactly that written time, field, and region; the viewer's own controls stay independent afterwards. The picker shows each field's units. FFTF times are in seconds and OFFBEAT rod times are in hours. **Refresh fields** rechecks the saved files after a missing or changed field. A remote attempt with no downloaded writes keeps **Fields** available and links to **Run** for the missing checkpoints.
 
 | Case                  | Region                      | Cell fields                                             |
 | --------------------- | --------------------------- | ------------------------------------------------------- |
@@ -288,7 +287,7 @@ The picker shows up to the newest 200 written times after initialization. PyVist
 
 ### Play saved fields in Nuke Visualizer
 
-Select **Open run in Visualizer** to open the saved attempt and start at its latest written time. The viewer defaults to temperature when available. Use the **Time step** slider or **Play** to move through actual outputs. Region checkboxes control which meshes are shown. Choose **Run field** to change quantities, and use **Viewer Settings** to choose a vector component. The view identifies the rendered time, field, units, and regions. A region with no compatible data at that time is listed as unavailable.
+Select **Open run in Visualizer** to open the saved attempt at the Region, Time, and Field selected in **Fields**. When you open it from a source without an explicit selection, it starts at the latest written time with temperature when available. Use the **Time step** slider or **Play** to move through actual outputs. Region checkboxes control which meshes are shown. Choose **Run field** to change quantities, and use **Viewer Settings** to choose a vector component. The view identifies the rendered time, field, units, and regions. A region with no compatible data at that time is listed as unavailable.
 
 Enable **Fixed color range** to hold the current color scale while stepping. Adjust the endpoints under **Viewer Settings → Range**. Camera and clip settings persist across steps. For the fluid–solid case, enable both regions, choose temperature, and use the clip control in the viewer's bottom bar to cut through the shared interface. See the [Nuke Visualizer guide](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback).
 
@@ -296,15 +295,30 @@ A remote attempt shows the writes downloaded to this workspace. Use **Refresh fi
 
 ### Compare saved fields in Nuke Visualizer
 
-In **Results → Saved run fields**, select **Compare in Visualizer** and choose a second saved attempt from the same project. Both panes start at the latest common written time when one is available. Otherwise, each starts at its own latest write. Scrub each pane independently or use **Match written time** when the other pane's time exists in this attempt. Each pane labels its actual written time and visible regions.
+In **Results → Fields**, select **Compare with saved attempt** and choose a second saved attempt from the same project. The pinned reference is offered first. Both panes start at the latest common written time when one is available. Otherwise, each starts at its own latest write. Scrub each pane independently or use **Match written time** when the other pane's time exists in this attempt. Each pane labels its actual written time and visible regions.
 
 The pane cameras share their viewing direction. **Viewer Settings → Comparison** controls camera linking and the shared color range. To share a range, select the same field and vector component on both sides. For remote attempts, download the desired writes before opening the comparison.
 
-The comparison reports whether exported mesh and cell order agree for the displayed regions at a common time. It displays both original fields side by side. [Nuke Visualizer comparison controls](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback)
+The comparison reports whether exported mesh and cell order agree for the displayed regions at a common time. It displays both original fields side by side. When both panes show the same unambiguous write, regions, field, component count, and verified cell order, select **Show difference** to render current minus reference in the current pane with a zero-centered diverging scale. The reference pane keeps its original field, the shared comparison range is withdrawn while the difference is shown, and **Hide difference** restores the current pane. [Nuke Visualizer comparison controls](../../../nuke-visualizer/docs/user/base-visualizer.md#openfoam-run-playback)
+
+![Linked FFTF comparison showing a zero-centered current-minus-reference temperature field](images/openfoam-field-difference.png)
+
+### Sample point probes, lines, and cut planes
+
+Select an attempt, then open **Results → Sampling → Point probes, lines, and cut planes**. Choose a type, name, region, field, and coordinate units. Use the saved mesh's coordinate system. For a fluid–solid interface, choose the side you want to read. Select **Save sample** to reuse the definition after reopening the project or switching attempts.
+
+**Pick point on mesh** or **Pick plane on mesh** opens the saved field in Nuke Visualizer with placement armed in the selected region. Click the visible surface to place the marker; for a plane, the pick sets the origin and snaps the normal to the nearest axis. A plane pick adds an **Offset along normal** slider that moves the plane along its normal and reports the adjusted origin back to Sampling. **Discard placement** leaves the saved definitions unchanged. Returning to Sampling fills the name, region, field, and coordinates for review; nothing is saved until you name the sample and select **Save sample**. Changing coordinate units converts the entered coordinates, and **Normal preset** sets an axis-aligned cut plane.
+
+- **Point probe** reads the cell containing the point. Use **Preview point in Visualizer** to see the marker against the selected region's bounds. **Sample point history** charts the available writes and marks outside points and missing fields in **Written time values**. **Open point CSV** opens the measurements with their sample location and source attempt. Choose **Compare point with** to use the same location, region, and field in another saved attempt. **Point differences** shows current minus reference at exact common writes.
+- **Line profile** samples evenly spaced **Line stations** between **Start** and **End** at one exact written time. **Sample line profile** charts distance in metres against the native cell values and marks outside or missing stations as gaps. Choose **Compare line with** to overlay the pinned or another attempt at the same physical write; the reference must contain an exact matching time. **Open line CSV** keeps each station's distance, position, status, and values.
+- **Cut plane** uses an origin and a nonzero normal. Select a **Preview written time**, then choose **Open plane in Visualizer** to inspect the cross-section and step through compatible writes. **Export plane CSV** prepares one row per cut triangle and reports the intersection area, area-weighted mean, and signed volumetric flow when the region supplies a compatible cell velocity. **Open plane CSV** opens the per-triangle rows.
+- **Named patch measurement** chooses a patch in the selected region and reports its area, area-weighted mean, and outward-signed flow. The result labels whether flow uses the solver-written face flux or the written velocity estimate.
+
+Sampling reads the newest 200 written times available in the saved case with PyVista and VTK. For remote attempts, download the desired writes first. Time labels stay in seconds for custom and FFTF cases and hours for OFFBEAT. CSV coordinates are in metres. Sampling uses the values written in the mesh cells, with no spatial or time interpolation.
 
 ### Compare model metrics
 
-The model metrics section samples the latest written time shared by all processors in each completed run. Use **Reference run** to compare with another saved attempt for the same template. The table identifies each sampling time and calculates the selected run minus the reference. **Refresh metrics** rereads the saved output.
+The model metrics section samples the latest written time shared by all processors in each completed run. **Reference run** defaults to the pinned project reference when it is compatible; choose another saved attempt for the same template instead. The table identifies each sampling time and calculates the selected run minus the reference. **Refresh metrics** rereads the saved output.
 
 - **FFTF coolant and power** shows inlet and outlet temperatures as face-area-weighted averages of the saved `fluidRegion/T` boundary values, plus the outlet-minus-inlet temperature rise. **Full-core power input** is the project setting in watts. **Wedge target power** scales that setting by the saved wedge angle. **Wedge fuel-pin power** is the solver’s final reported fuel-pin power for that write.
 - **OFFBEAT rod metrics** shows the highest cell temperature in the `fuel` cell zone (K) and the maximum displacement-vector magnitude over the fuel and cladding cells (mm).

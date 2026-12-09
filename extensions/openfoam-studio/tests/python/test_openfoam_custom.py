@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -36,6 +37,7 @@ from pathlib import Path
 import pytest
 from ffn_fields import export_run_field, export_run_frame, list_run_fields
 from ffn_service import run_case, run_case_stream
+from openfoam_analysis import measure_run_patch
 from openfoam_cht import interface_history
 from openfoam_custom import (
     build_custom_case,
@@ -46,6 +48,7 @@ from openfoam_custom import (
     sample_case,
 )
 from openfoam_heating import map_block_heating
+from openfoam_sampling import sample_run
 from openfoam_tetra_heating import map_tetra_heating
 
 
@@ -256,7 +259,100 @@ def test_authored_channel_solves_and_samples_physical_outlet_flow(tmp_path):
     for row in series["series"]:
         assert row["values"]["Outlet volumetric flow (m³/s)"] == pytest.approx(0.0005, rel=1e-4)
         assert row["values"]["Pressure inlet minus outlet (m²/s²)"] > 0
+    measurement = measure_run_patch(
+        {
+            "caseDirectory": str(case),
+            "templateId": "custom",
+            "region": "default",
+            "patch": "drain",
+            "timeId": "0.2",
+            "name": "U",
+        }
+    )
+    assert measurement["success"], measurement
+    assert measurement["fluxMethod"] == "velocity-estimate"
+    assert measurement["flux"] == pytest.approx(
+        next(row for row in series["series"] if row["time"] == 0.2)["values"][
+            "Outlet volumetric flow (m³/s)"
+        ]
+    )
     assert Path(series["csv"]).is_file()
+
+
+@pytest.mark.skipif(
+    os.environ.get("NUKE_E2E_OPENFOAM_CUSTOM") != "1", reason="Requires real custom OpenFOAM tools."
+)
+def test_saved_point_and_plane_recover_known_pressure_without_mutating_case(tmp_path):
+    pyvista = pytest.importorskip("pyvista")
+    state = {
+        **channel_state(),
+        "inletVelocity": [0, 0, 0],
+        "initialPressure": 2,
+        "outletPressure": 2,
+    }
+    project = tmp_path / "input.json"
+    project.write_text(json.dumps({"state": state}))
+    run = run_case({"projectFile": str(project)})
+    assert run["success"], run
+    case = tmp_path / "case"
+    before = {item: item.stat().st_mtime_ns for item in case.rglob("*")}
+    field = next(
+        field
+        for field in list_run_fields({"caseDirectory": str(case), "templateId": "custom"})[
+            "regions"
+        ][0]["times"][0]["fields"]
+        if field["name"] == "p"
+    )
+    point = {
+        "kind": "point",
+        "id": "channel-center",
+        "label": "Channel center",
+        "region": "default",
+        "position": [51, 4, 4],
+        "units": "cm",
+        "field": field,
+    }
+    request = {"caseDirectory": str(case), "templateId": "custom", "runId": "test-attempt"}
+    history = sample_run({**request, "sample": point, "mode": "history"})
+    assert history["success"], history
+    assert [row["timeId"] for row in history["rows"]] == ["0.1", "0.2"]
+    assert [row["values"][0] for row in history["rows"]] == pytest.approx([2, 2])
+    with Path(history["csv"]).open() as handle:
+        first = next(csv.DictReader(handle))
+    assert first["X (m)"] == "0.51"
+    assert first["Time unit"] == "s"
+    assert first["Written time"] == "0.1"
+    assert first["Attempt"] == "test-attempt"
+    assert first["Method"] == "containing-cell"
+    assert float(first[f"p ({field['unit']})"]) == pytest.approx(2)
+    preview = sample_run({**request, "sample": point, "mode": "preview", "timeId": "0.1"})
+    assert preview["success"], preview
+    assert pyvista.read(preview["artifact"]).n_lines == 15
+    outside = sample_run(
+        {**request, "sample": {**point, "position": [51, 40, 4]}, "mode": "history"}
+    )
+    assert all(row["status"] == "outside-region" and "values" not in row for row in outside["rows"])
+
+    plane = {**point, "kind": "plane", "normal": [2, 0, 0]}
+    section = sample_run({**request, "sample": plane, "mode": "section", "timeId": "0.2"})
+    assert section["success"], section
+    cut = pyvista.read(section["artifact"])
+    assert cut.n_cells == section["cellCount"] == 32
+    assert cut.bounds == pytest.approx([0.51, 0.51, 0, 0.1, 0, 0.1])
+    assert cut.cell_data["p"] == pytest.approx([2] * 32)
+    with Path(section["csv"]).open() as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 32
+    assert float(rows[0]["Cell X (m)"]) == pytest.approx(0.51)
+    assert rows[0]["Normal X"] == "1.0"
+    assert not sample_run({**request, "sample": plane, "mode": "preview", "timeId": "0.20"})[
+        "success"
+    ]
+    assert before == {item: item.stat().st_mtime_ns for item in case.rglob("*")}
+
+    (case / "0.1/p").unlink()
+    unavailable = sample_run({**request, "sample": point, "mode": "history"})
+    assert [row["status"] for row in unavailable["rows"]] == ["unavailable-field", "sampled"]
 
 
 @pytest.mark.skipif(
@@ -434,6 +530,28 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
     downloaded_frame = export_run_frame(download)
     assert downloaded_frame["success"], downloaded_frame
     assert pyvista.read(downloaded_frame["artifact"]).n_cells == 280
+
+    for region, z, expected in (
+        ("fluid", 49, "sampled"),
+        ("solid", 49, "outside-region"),
+        ("solid", 51, "sampled"),
+    ):
+        sample = {
+            "id": "interface-probe",
+            "kind": "point",
+            "label": "Near coupled interface",
+            "region": region,
+            "position": [110, 25, z],
+            "units": "mm",
+            "field": {"name": "T", "components": 1, "unit": "K", "dimensions": frame["dimensions"]},
+        }
+        measured = sample_run(
+            {**download, "runId": "downloaded", "mode": "history", "sample": sample}
+        )
+        assert measured["success"], measured
+        assert [(row["timeId"], row["status"]) for row in measured["rows"]] == [("0.1", expected)]
+        if expected == "sampled":
+            assert 300 < measured["rows"][0]["values"][0] < 330
 
     restart = tmp_path / "restart"
     for folder in ("0", "0.1", "constant", "system"):

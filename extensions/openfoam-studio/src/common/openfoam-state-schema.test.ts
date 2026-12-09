@@ -28,6 +28,8 @@
 import { describe, expect, it } from 'vitest';
 import type { OpenFOAMCaseState } from './openfoam-state-schema';
 import { createDefaultOpenFOAMState, OPENFOAM_STATE_SCHEMA_VERSION, validateOpenFOAMState } from './openfoam-state-schema';
+import type { OpenFOAMCustomState } from './openfoam-custom-state';
+import { customProjectFindings, newCustomCase } from './openfoam-custom-state';
 
 function codes(state: OpenFOAMCaseState): string[] {
     return validateOpenFOAMState(state).map((finding) => finding.code);
@@ -174,5 +176,60 @@ describe('validateOpenFOAMState', () => {
         const found = codes(state as unknown as OpenFOAMCaseState);
         expect(found).toContain('openfoam.invalid-solver');
         expect(found).toContain('openfoam.invalid-template');
+    });
+
+    it('accepts a safe pinned reference run without changing older projects', () => {
+        const state = createDefaultOpenFOAMState();
+        expect(state.results).toBeUndefined();
+        expect(validateOpenFOAMState(state)).toEqual([]);
+
+        state.results = { referenceRunId: '1f0b6a5c-1111-4222-8333-444455556666' };
+        expect(validateOpenFOAMState(state)).toEqual([]);
+        expect(clone(state)).toEqual(state);
+
+        state.results = {};
+        expect(validateOpenFOAMState(state)).toEqual([]);
+    });
+
+    it('reports invalid results preferences with one stable code', () => {
+        const invalid: unknown[] = [
+            null,
+            [],
+            'run-1',
+            { referenceRunId: '' },
+            { referenceRunId: '../outside' },
+            { referenceRunId: '.hidden' },
+            { referenceRunId: 'has space' },
+            { referenceRunId: 'a'.repeat(101) },
+            { referenceRunId: 42 }
+        ];
+        for (const results of invalid) {
+            const state = createDefaultOpenFOAMState();
+            state.results = results as OpenFOAMCaseState['results'];
+            const findings = validateOpenFOAMState(state);
+            expect(findings.filter((finding) => finding.code === 'openfoam.invalid-results-preferences')).toHaveLength(1);
+            expect(findings.find((finding) => finding.code === 'openfoam.invalid-results-preferences')?.path).toBe('results');
+        }
+    });
+
+    it('validates custom-case results preferences and ignores the external shape', () => {
+        const custom = newCustomCase('Custom case');
+        expect(customProjectFindings(custom)).toEqual([]);
+
+        custom.results = { referenceRunId: 'run-1' };
+        expect(customProjectFindings(custom)).toEqual([]);
+
+        custom.results = { referenceRunId: 'bad id' };
+        const found = customProjectFindings(custom);
+        expect(found.filter((finding) => finding.code === 'openfoam.invalid-results-preferences')).toHaveLength(1);
+
+        const external = {
+            kind: 'external',
+            metadata: custom.metadata,
+            source: '/workspace/case',
+            artifacts: {},
+            results: { referenceRunId: 'bad id' }
+        } as unknown as OpenFOAMCustomState;
+        expect(customProjectFindings(external).some((finding) => finding.code === 'openfoam.invalid-results-preferences')).toBe(false);
     });
 });

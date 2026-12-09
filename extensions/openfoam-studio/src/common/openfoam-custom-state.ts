@@ -26,6 +26,8 @@
 // *****************************************************************************
 
 import type { OpenFOAMArtifacts, OpenFOAMCaseMetadata, OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
+import { validOpenFOAMSamples, type OpenFOAMSample } from './openfoam-sampling';
+import { isOpenFOAMResultsPreferences, type OpenFOAMResultsPreferences } from './openfoam-results';
 
 export type Vector3 = [number | null, number | null, number | null];
 export type PatchRole = 'inlet' | 'outlet' | 'wall' | 'symmetry';
@@ -141,6 +143,9 @@ export interface OpenFOAMRestartPoint {
 
 export interface OpenFOAMCustomCase {
     kind: 'custom';
+    sampling?: OpenFOAMSample[];
+    /** Results preferences such as the pinned reference attempt. */
+    results?: OpenFOAMResultsPreferences;
     metadata: OpenFOAMCaseMetadata;
     solver?: CustomSolver;
     thermal?: ThermalFlowInputs;
@@ -229,6 +234,16 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
             findings.push(finding('Choose an OpenFOAM case folder or .foam file.'));
         }
         return findings;
+    }
+    if (state.results !== undefined && !isOpenFOAMResultsPreferences(state.results)) {
+        findings.push({
+            severity: 'error',
+            code: 'openfoam.invalid-results-preferences',
+            message: 'The pinned reference run is not a valid saved run id.'
+        });
+    }
+    if (state.sampling !== undefined && !validOpenFOAMSamples(state.sampling)) {
+        findings.push(finding('Check the named point and plane definitions.'));
     }
     if ((build || state.solver !== undefined) && !['icoFoam', 'buoyantPimpleFoam', 'chtMultiRegionFoam'].includes(state.solver ?? '')) {
         findings.push(finding('Choose a supported flow solver.'));

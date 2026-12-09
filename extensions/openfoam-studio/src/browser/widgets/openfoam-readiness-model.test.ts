@@ -26,9 +26,36 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
-import { customReadiness, type ProbeState } from './openfoam-readiness-model';
+import { customReadiness, readinessFixes, type CustomReadiness, type ProbeState } from './openfoam-readiness-model';
 
 const buildTools = { blockMesh: true, checkMesh: true, ssh: true };
+
+const writtenInventory = {
+    success: true,
+    regions: [
+        {
+            id: 'default',
+            label: 'Default',
+            times: [
+                {
+                    id: '0.1',
+                    value: 0.1,
+                    fields: [
+                        {
+                            name: 'T',
+                            label: 'Temperature',
+                            unit: 'K',
+                            association: 'cell' as const,
+                            dimensions: [],
+                            components: 1 as const
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    findings: []
+};
 
 function checked(tools: Record<string, boolean>): ProbeState {
     return { state: 'checked', result: { success: true, tools, findings: [] } };
@@ -48,6 +75,9 @@ describe('action-specific OpenFOAM readiness', () => {
         ]);
         expect(customReadiness({ action: 'local', probe: checked({ ...buildTools, icoFoam: true }), ...args, processes: 1 }).state).toBe(
             'ready'
+        );
+        expect(customReadiness({ action: 'local', probe, ...args }).findings.find(({ path }) => path === 'mpirun')?.suggestion).toContain(
+            'Set MPI processes to 1'
         );
     });
 
@@ -94,5 +124,136 @@ describe('action-specific OpenFOAM readiness', () => {
         };
         expect(customReadiness({ action: 'fields', probe, inventory }).state).toBe('ready');
         expect(customReadiness({ action: 'fields', probe: checked({}), inventory }).findings[0].path).toBe('PyVista and VTK');
+    });
+
+    it('offers source review for a missing solver without Python or remote recovery', () => {
+        const probe = checked(buildTools);
+        const args = { mesh: { kind: 'block' as const }, solver: 'icoFoam' as const, processes: 1 };
+        expect(customReadiness({ action: 'build', probe, ...args }).state).toBe('ready');
+        const local = customReadiness({ action: 'local', probe, ...args });
+        expect(local.state).toBe('blocked');
+        expect(local.findings[0].path).toBe('icoFoam');
+        expect(readinessFixes('local', local)).toEqual(['reviewSource', 'checkAgain']);
+        expect(readinessFixes('local', local)).not.toContain('choosePython');
+        expect(readinessFixes('local', local)).not.toContain('editRemote');
+    });
+
+    it('offers a Python environment fix when the saved-field reader is missing', () => {
+        const fields = customReadiness({ action: 'fields', probe: checked({}), inventory: writtenInventory });
+        expect(fields.state).toBe('blocked');
+        expect(fields.requirements).toContainEqual({ kind: 'reader', name: 'PyVista and VTK', available: false });
+        expect(readinessFixes('fields', fields)).toEqual(['choosePython', 'checkAgain']);
+    });
+
+    it('always offers remote profile recovery for remote actions', () => {
+        const remote = customReadiness({ action: 'remote', probe: checked(buildTools), mesh: { kind: 'block' }, solver: 'icoFoam' });
+        expect(remote.state).toBe('ready');
+        expect(readinessFixes('remote', remote)).toEqual(['editRemote', 'testConnection', 'checkAgain']);
+    });
+
+    it('classifies required tools by runtime kind', () => {
+        const local = customReadiness({
+            action: 'local',
+            probe: checked({ blockMesh: true, checkMesh: true, icoFoam: true }),
+            mesh: { kind: 'block' },
+            solver: 'icoFoam'
+        });
+        expect(local.requirements).toEqual([
+            { kind: 'openfoam', name: 'blockMesh', available: true },
+            { kind: 'openfoam', name: 'checkMesh', available: true },
+            { kind: 'openfoam', name: 'icoFoam', available: true }
+        ]);
+
+        const remote = customReadiness({
+            action: 'remote',
+            probe: checked({
+                gmshToFoam: true,
+                checkMesh: true,
+                ssh: true,
+                'Gmsh Python package': true,
+                'PyVista and VTK': true,
+                SciPy: true
+            }),
+            mesh: { kind: 'gmsh' }
+        });
+        expect(remote.requirements).toEqual([
+            { kind: 'openfoam', name: 'gmshToFoam', available: true },
+            { kind: 'openfoam', name: 'checkMesh', available: true },
+            { kind: 'remote', name: 'ssh', available: true },
+            { kind: 'python', name: 'Gmsh Python package', available: true },
+            { kind: 'reader', name: 'PyVista and VTK', available: true },
+            { kind: 'python', name: 'SciPy', available: true }
+        ]);
+
+        const fields = customReadiness({ action: 'fields', probe: checked({ 'PyVista and VTK': true }), inventory: writtenInventory });
+        expect(fields.requirements).toEqual([{ kind: 'reader', name: 'PyVista and VTK', available: true }]);
+    });
+
+    it('deduplicates and orders recovery actions, and offers no Python fix while checking', () => {
+        const blocked = customReadiness({
+            action: 'remote',
+            probe: checked({ 'Gmsh Python package': false, 'PyVista and VTK': false, SciPy: false }),
+            mesh: { kind: 'gmsh' }
+        });
+        expect(readinessFixes('remote', blocked)).toEqual(['choosePython', 'reviewSource', 'editRemote', 'testConnection', 'checkAgain']);
+
+        const synthetic: CustomReadiness = {
+            state: 'blocked',
+            requirements: [
+                { kind: 'python', name: 'SciPy', available: false },
+                { kind: 'mesh', name: 'mesh', available: false },
+                { kind: 'python', name: 'SciPy', available: false },
+                { kind: 'reader', name: 'PyVista and VTK', available: false }
+            ],
+            tools: [],
+            findings: []
+        };
+        expect(readinessFixes('local', synthetic)).toEqual(['choosePython', 'reviewSource', 'checkAgain']);
+
+        const checking = customReadiness({ action: 'local', probe: { state: 'checking' } });
+        expect(readinessFixes('local', checking)).toEqual([]);
+        const stale: CustomReadiness = {
+            state: 'checking',
+            requirements: [
+                { kind: 'python', name: 'SciPy', available: false },
+                { kind: 'openfoam', name: 'blockMesh', available: false }
+            ],
+            tools: [],
+            findings: []
+        };
+        expect(readinessFixes('local', stale)).toEqual([]);
+        expect(readinessFixes('remote', stale)).toEqual(['editRemote', 'testConnection']);
+        const remoteChecking = customReadiness({ action: 'remote', probe: { state: 'checking' } });
+        expect(readinessFixes('remote', remoteChecking)).not.toContain('checkAgain');
+    });
+
+    it('offers only a recheck for a ready local action', () => {
+        const local = customReadiness({
+            action: 'local',
+            probe: checked({ blockMesh: true, checkMesh: true, icoFoam: true }),
+            mesh: { kind: 'block' },
+            solver: 'icoFoam'
+        });
+        expect(local.state).toBe('ready');
+        expect(readinessFixes('local', local)).toEqual(['checkAgain']);
+    });
+
+    it('maps a Python runtime failure to the environment fix', () => {
+        const failed: ProbeState = {
+            state: 'checked',
+            result: {
+                success: false,
+                findings: [
+                    {
+                        severity: 'error',
+                        code: 'openfoam.custom-case-failed',
+                        message: 'Select a Python environment to work with OpenFOAM cases.'
+                    }
+                ]
+            }
+        };
+        const local = customReadiness({ action: 'local', probe: failed, mesh: { kind: 'block' }, solver: 'icoFoam' });
+        expect(local.requirements).toEqual([]);
+        expect(readinessFixes('local', local)).toEqual(['choosePython', 'checkAgain']);
     });
 });

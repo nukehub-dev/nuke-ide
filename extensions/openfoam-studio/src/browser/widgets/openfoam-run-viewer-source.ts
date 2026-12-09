@@ -26,10 +26,24 @@
 // *****************************************************************************
 
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import type { NativeFieldSeriesSource, NativeSeriesStep } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
+import type {
+    NativeFieldSeriesSource,
+    NativeSeriesSelection,
+    NativeSeriesStep
+} from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
 import type { FfnRunField, FfnRunFieldRegion, FfnRunFieldResult, FfnRunFrameRequest } from '../../common/openfoam-studio-protocol';
 
 type FrameExporter = (request: FfnRunFrameRequest) => Promise<FfnRunFieldResult>;
+
+/** Cross-source field identity used by the shared field-series viewer. */
+export function runViewerQuantityId(field: Pick<FfnRunField, 'association' | 'name' | 'dimensions' | 'components' | 'unit'>): string {
+    return JSON.stringify([field.association, field.name, field.dimensions, field.components, field.unit]);
+}
+
+/** Open one exact Results field, written time and region in the shared viewer. */
+export function runViewerSelection(field: FfnRunField, timeId: string, regionId: string): NativeSeriesSelection {
+    return { timeId, quantityId: runViewerQuantityId(field), regionIds: [regionId] };
+}
 
 export function createRunViewerSource(
     projectFile: string,
@@ -50,7 +64,7 @@ export function createRunViewerSource(
                 steps.set(time.id, step);
             }
             for (const field of time.fields) {
-                const quantityId = JSON.stringify([field.association, field.name, field.dimensions, field.components, field.unit]);
+                const quantityId = runViewerQuantityId(field);
                 if (!quantities.has(quantityId)) {
                     quantities.set(quantityId, field);
                 }

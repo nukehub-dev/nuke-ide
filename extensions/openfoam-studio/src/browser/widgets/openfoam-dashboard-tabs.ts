@@ -559,6 +559,10 @@ export interface ResultsReportInput {
     run?: RunFfnCaseResult;
     history?: readonly OpenFOAMRunHistoryEntry[];
     generatedAt?: string;
+    /** Display label of the selected saved attempt, when one is active. */
+    attempt?: string;
+    /** Display label of the pinned reference, when it differs from the attempt. */
+    reference?: string;
 }
 
 /** Basename of one artifact without exposing an absolute path. */
@@ -588,6 +592,8 @@ export function buildResultsReport(input: ResultsReportInput): string {
         `- Solver: ${input.state.solver}`,
         `- Nuclear-data state: ${input.state.nuclearData.stateName || '—'}`,
         `- Zones: ${input.state.nuclearData.zones.map((zone) => zone.name).join(', ') || '—'}`,
+        ...(input.attempt === undefined ? [] : [`- Saved attempt: ${input.attempt}`]),
+        ...(input.reference === undefined ? [] : [`- Pinned reference: ${input.reference}`]),
         '',
         '## Metrics',
         '',

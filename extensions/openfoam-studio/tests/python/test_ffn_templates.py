@@ -460,3 +460,27 @@ def test_run_reactor_and_fuel_templates(
             )
             assert frame["success"], frame["findings"]
             assert pyvista.read(frame["artifact"]).cell_data[name] == pytest.approx(values)
+            sampled = ffn_service.dispatch(
+                {
+                    **field_request,
+                    "operation": "sampleRun",
+                    "mode": "history",
+                    "runId": "template-attempt",
+                    "sample": {
+                        "kind": "point",
+                        "label": "First cell center",
+                        "region": selection["region"],
+                        "units": "m",
+                        "field": definition,
+                        "position": volume.cell_centers().points[0].tolist(),
+                    },
+                }
+            )
+            assert sampled["success"], sampled["findings"]
+            assert sampled["timeUnit"] == ("h" if offbeat else "s")
+            first = sampled["rows"][0]
+            assert first["timeId"] == earlier_time
+            assert first["status"] == "sampled"
+            expected = [float(values[0])] if definition["components"] == 1 else values[0].tolist()
+            # The reference volume uses the legacy VTK ASCII writer's decimal precision.
+            assert first["values"] == pytest.approx(expected, rel=5e-6)

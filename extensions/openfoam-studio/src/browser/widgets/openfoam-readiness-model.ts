@@ -32,9 +32,18 @@ import type { FfnFinding, FfnRunFieldsResult, OpenFOAMCaseOperationResult } from
 export type CustomReadinessAction = 'build' | 'local' | 'remote' | 'continuation' | 'fields';
 export type ProbeState = { state: 'unchecked' | 'checking' } | { state: 'checked'; result: OpenFOAMCaseOperationResult };
 
+export type CustomReadinessRequirementKind = 'python' | 'openfoam' | 'remote' | 'reader' | 'mesh';
+
+export interface CustomReadinessRequirement {
+    kind: CustomReadinessRequirementKind;
+    name: string;
+    available: boolean;
+}
+
 export interface CustomReadiness {
     state: 'unchecked' | 'checking' | 'ready' | 'blocked';
     runtime?: OpenFOAMCaseOperationResult['runtime'];
+    requirements: CustomReadinessRequirement[];
     tools: { name: string; available: boolean }[];
     findings: FfnFinding[];
 }
@@ -46,6 +55,39 @@ export const CUSTOM_ACTION_LABEL: Record<CustomReadinessAction, string> = {
     continuation: 'Run continuation',
     fields: 'View results'
 };
+
+export type CustomReadinessFix = 'choosePython' | 'reviewSource' | 'editRemote' | 'testConnection' | 'checkAgain';
+
+const PYTHON_REQUIREMENTS = new Set(['Gmsh Python package', 'SciPy']);
+const READER_REQUIREMENTS = new Set(['PyVista and VTK']);
+const REMOTE_REQUIREMENTS = new Set(['ssh']);
+const READINESS_FIX_ORDER: CustomReadinessFix[] = ['choosePython', 'reviewSource', 'editRemote', 'testConnection', 'checkAgain'];
+
+function readinessRequirementKind(name: string): CustomReadinessRequirementKind {
+    if (PYTHON_REQUIREMENTS.has(name)) {
+        return 'python';
+    }
+    if (READER_REQUIREMENTS.has(name)) {
+        return 'reader';
+    }
+    if (REMOTE_REQUIREMENTS.has(name)) {
+        return 'remote';
+    }
+    return 'openfoam';
+}
+
+function checkFailedForPythonOrReader(readiness: CustomReadiness): boolean {
+    return readiness.findings.some(({ severity, path, message, suggestion }) => {
+        if (severity !== 'error') {
+            return false;
+        }
+        if (path !== undefined && (PYTHON_REQUIREMENTS.has(path) || READER_REQUIREMENTS.has(path))) {
+            return true;
+        }
+        const reason = `${message} ${suggestion ?? ''}`.toLowerCase();
+        return reason.includes('python') || reason.includes('pyvista') || reason.includes('vtk');
+    });
+}
 
 interface ReadinessInput {
     action: CustomReadinessAction;
@@ -92,12 +134,12 @@ export function customReadiness({
         issues.push({ code: 'openfoam.missing-custom-solver', severity: 'error', message: 'Choose a supported solver.' });
     }
     if (probe.state !== 'checked') {
-        return { state: probe.state, findings: issues, tools: [] };
+        return { state: probe.state, findings: issues, tools: [], requirements: [] };
     }
     const result = probe.result;
     if (action === 'fields') {
         if (!inventory && result.success) {
-            return { state: 'checking', runtime: result.runtime, findings: [], tools: [] };
+            return { state: 'checking', runtime: result.runtime, findings: [], tools: [], requirements: [] };
         }
         if (inventory?.success && !inventory.regions.some(({ times }) => times.some(({ fields }) => fields.length > 0))) {
             issues.push({
@@ -115,7 +157,10 @@ export function customReadiness({
         }
         issues.push(...(result.buildFindings ?? []));
     }
-    const tools = result.success ? required.map((name) => ({ name, available: result.tools?.[name] === true })) : [];
+    const requirements = result.success
+        ? required.map((name) => ({ kind: readinessRequirementKind(name), name, available: result.tools?.[name] === true }))
+        : [];
+    const tools = requirements.map(({ name, available }) => ({ name, available }));
     const findings: FfnFinding[] = [
         ...issues,
         ...result.findings,
@@ -131,7 +176,9 @@ export function customReadiness({
                     ? 'Install the missing package in the selected Python environment or select another environment.'
                     : name === 'ssh'
                       ? 'Make the OpenSSH client available to the IDE backend.'
-                      : 'Check the project OpenFOAM source script and install the required executable.'
+                      : ['decomposePar', 'mpirun', 'reconstructPar'].includes(name)
+                        ? 'Set MPI processes to 1 to run serially, or install the missing MPI tool in the selected environment.'
+                        : 'Check the project OpenFOAM source script and install the required executable.'
             }))
     ];
     return {
@@ -141,7 +188,8 @@ export function customReadiness({
                 : 'blocked',
         runtime: result.runtime,
         findings,
-        tools
+        tools,
+        requirements
     };
 }
 
@@ -153,4 +201,27 @@ export function customReadinessReason(readiness: CustomReadiness): string | unde
         readiness.findings.find((finding) => finding.severity === 'error')?.message ??
         (readiness.state === 'checking' ? 'Checking the selected runtime…' : 'Check the selected runtime.')
     );
+}
+
+export function readinessFixes(action: CustomReadinessAction, readiness: CustomReadiness): CustomReadinessFix[] {
+    const fixes = new Set<CustomReadinessFix>();
+    const checking = readiness.state === 'checking';
+    if (
+        !checking &&
+        (readiness.requirements.some(({ kind, available }) => !available && (kind === 'python' || kind === 'reader')) ||
+            checkFailedForPythonOrReader(readiness))
+    ) {
+        fixes.add('choosePython');
+    }
+    if (!checking && readiness.requirements.some(({ kind, available }) => !available && (kind === 'openfoam' || kind === 'mesh'))) {
+        fixes.add('reviewSource');
+    }
+    if (action === 'remote') {
+        fixes.add('editRemote');
+        fixes.add('testConnection');
+    }
+    if (!checking) {
+        fixes.add('checkAgain');
+    }
+    return READINESS_FIX_ORDER.filter((fix) => fixes.has(fix));
 }

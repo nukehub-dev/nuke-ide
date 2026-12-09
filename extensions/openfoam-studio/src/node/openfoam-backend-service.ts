@@ -65,6 +65,15 @@ import {
     FfnRunFieldRequest,
     FfnRunFrameRequest,
     FfnRunFieldResult,
+    FfnRunDisplayResult,
+    FfnRunLineRequest,
+    FfnRunLineResult,
+    FfnRunLineRow,
+    FfnRunPatchMeasurementRequest,
+    FfnRunPatchMeasurementResult,
+    FfnRunSampleRequest,
+    FfnRunSampleResult,
+    FfnSampleMeasurements,
     FfnRunFieldsResult,
     FfnRunTemperatureRequest,
     FfnRunTemperatureResult,
@@ -82,7 +91,8 @@ import {
     RunFfnStreamEventsResult,
     RunFfnStreamStartResult,
     SummarizeFfnResultsRequest,
-    SummarizeFfnResultsResult
+    SummarizeFfnResultsResult,
+    UpdateFfnRunDisplayRequest
 } from '../common/openfoam-studio-protocol';
 import type {
     OpenFOAMCaseOperation,
@@ -93,6 +103,7 @@ import type {
 import { hasStoppedCustomCase } from '../common/openfoam-studio-protocol';
 import { customProjectFindings, isCustomProject, remoteProfileProblem } from '../common/openfoam-custom-state';
 import type { OpenFOAMProjectState } from '../common/openfoam-custom-state';
+import { isOpenFOAMSample } from '../common/openfoam-sampling';
 import type { OpenFOAMCaseState } from '../common/openfoam-state-schema';
 import {
     finishSavedRun,
@@ -100,7 +111,8 @@ import {
     prepareRestartRun,
     prepareSavedRun,
     readRemoteAttempt,
-    savedProjectState
+    savedProjectState,
+    updateRunDisplay as updateSavedRunDisplay
 } from './openfoam-run-store';
 import type { PendingFfnRun } from './openfoam-run-store';
 import { createSweep, exportSweep, listSweeps, prepareSweepAttempt } from './openfoam-sweep-store';
@@ -270,6 +282,17 @@ function stringArray(value: unknown): string[] {
 function finiteNumber(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
+
+/** Normalize a finite three-component vector. */
+function finiteVector(value: unknown): [number, number, number] | undefined {
+    if (!Array.isArray(value) || value.length !== 3) {
+        return undefined;
+    }
+    const items = value.map(finiteNumber);
+    return items.every((item): item is number => item !== undefined) ? (items as [number, number, number]) : undefined;
+}
+
+const SAMPLE_IDENTIFIER = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
 
 /** Normalize one finding. */
 function toFinding(value: unknown): FfnFinding | undefined {
@@ -898,6 +921,101 @@ function parseLastJsonLine(stdout: string): AnyRecord | undefined {
     return undefined;
 }
 
+/** Normalize optional cut-plane measurements. */
+export function toFfnSampleMeasurements(raw: unknown): FfnSampleMeasurements | undefined {
+    if (!isRecord(raw)) {
+        return undefined;
+    }
+    const area = finiteNumber(raw.area);
+    const areaWeightedMean = finiteNumber(raw.areaWeightedMean);
+    const componentMeans = finiteNumberArray(raw.componentMeans);
+    const volumetricFlow = finiteNumber(raw.volumetricFlow);
+    const normal = finiteVector(raw.normal);
+    const fieldName = typeof raw.fieldName === 'string' && raw.fieldName.length > 0 ? raw.fieldName : undefined;
+    const unit = typeof raw.unit === 'string' ? raw.unit : undefined;
+    const signConvention = typeof raw.signConvention === 'string' ? raw.signConvention : undefined;
+    const flowMethod = raw.flowMethod === 'cell-velocity' ? ('cell-velocity' as const) : undefined;
+    const measurements: FfnSampleMeasurements = {
+        ...(area !== undefined ? { area } : {}),
+        ...(areaWeightedMean !== undefined ? { areaWeightedMean } : {}),
+        ...(componentMeans !== undefined ? { componentMeans } : {}),
+        ...(volumetricFlow !== undefined ? { volumetricFlow } : {}),
+        ...(flowMethod !== undefined ? { flowMethod } : {}),
+        ...(fieldName !== undefined ? { fieldName } : {}),
+        ...(unit !== undefined ? { unit } : {}),
+        ...(normal !== undefined ? { normal } : {}),
+        ...(signConvention !== undefined ? { signConvention } : {})
+    };
+    return Object.keys(measurements).length > 0 ? measurements : undefined;
+}
+
+/** Normalize a line profile result and drop malformed station rows. */
+export function toFfnLineResult(raw: unknown, request: FfnRunLineRequest): FfnRunLineResult {
+    const record = isRecord(raw) ? raw : {};
+    const rows: FfnRunLineRow[] = [];
+    for (const value of Array.isArray(record.rows) ? record.rows.slice(0, 500) : []) {
+        if (!isRecord(value)) {
+            continue;
+        }
+        const distance = finiteNumber(value.distance);
+        const position = finiteVector(value.position);
+        const status = value.status;
+        if (
+            distance === undefined ||
+            distance < 0 ||
+            !position ||
+            (status !== 'sampled' && status !== 'outside-region' && status !== 'unavailable-field')
+        ) {
+            continue;
+        }
+        const values = finiteNumberArray(value.values);
+        const sampled = status === 'sampled' && values?.length === request.components;
+        rows.push({
+            distance,
+            position,
+            status: sampled ? 'sampled' : status === 'sampled' ? 'unavailable-field' : status,
+            ...(sampled && values ? { values } : {})
+        });
+    }
+    return {
+        success: record.success === true,
+        findings: toFindings(record.findings),
+        timeUnit: record.timeUnit === 'h' ? 'h' : 's',
+        timeId: typeof record.timeId === 'string' ? record.timeId : request.timeId,
+        time: finiteNumber(record.time) ?? 0,
+        unit: typeof record.unit === 'string' ? record.unit : '',
+        rows,
+        ...(typeof record.csv === 'string' ? { csv: record.csv } : {})
+    };
+}
+
+/** Normalize a named patch measurement result. */
+export function toFfnPatchMeasurementResult(raw: unknown, request: FfnRunPatchMeasurementRequest): FfnRunPatchMeasurementResult {
+    const record = isRecord(raw) ? raw : {};
+    const area = finiteNumber(record.area);
+    const areaWeightedMean = finiteNumber(record.areaWeightedMean);
+    const componentMeans = finiteNumberArray(record.componentMeans);
+    const flux = finiteNumber(record.flux);
+    const fluxMethod =
+        record.fluxMethod === 'solver-face-flux' || record.fluxMethod === 'velocity-estimate' ? record.fluxMethod : undefined;
+    const signConvention = typeof record.signConvention === 'string' ? record.signConvention : undefined;
+    const unit = typeof record.unit === 'string' ? record.unit : undefined;
+    return {
+        success: record.success === true,
+        findings: toFindings(record.findings),
+        timeUnit: record.timeUnit === 'h' ? 'h' : 's',
+        timeId: typeof record.timeId === 'string' ? record.timeId : request.timeId,
+        time: finiteNumber(record.time) ?? 0,
+        ...(area !== undefined ? { area } : {}),
+        ...(areaWeightedMean !== undefined ? { areaWeightedMean } : {}),
+        ...(componentMeans !== undefined ? { componentMeans } : {}),
+        ...(flux !== undefined ? { flux } : {}),
+        ...(fluxMethod !== undefined ? { fluxMethod } : {}),
+        ...(signConvention !== undefined ? { signConvention } : {}),
+        ...(unit !== undefined ? { unit } : {})
+    };
+}
+
 /**
  * Backend implementation for the OpenFOAM Studio contract.
  */
@@ -1084,6 +1202,10 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     async listSavedRuns(projectFile: string) {
         return listSavedRuns(projectFile, toFfnRunResult);
+    }
+
+    async updateRunDisplay(request: UpdateFfnRunDisplayRequest): Promise<FfnRunDisplayResult> {
+        return updateSavedRunDisplay(request);
     }
 
     async createSweep(request: CreateFfnSweepRequest) {
@@ -1451,6 +1573,167 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         return this.exportSavedVtk(request, 'exportRunFrame', { regions, timeId, name, components, dimensions });
     }
 
+    async sampleRun(request: FfnRunSampleRequest): Promise<FfnRunSampleResult> {
+        const failed = (message: string): FfnRunSampleResult => ({
+            success: false,
+            rows: [],
+            findings: [{ severity: 'error', code: 'openfoam.sampling-failed', message }]
+        });
+        try {
+            const { sample, mode, timeId } = request;
+            if (
+                !isOpenFOAMSample(sample) ||
+                !['history', 'preview', 'section'].includes(mode) ||
+                (mode !== 'history' && (typeof timeId !== 'string' || timeId.length > 64))
+            ) {
+                return failed('Select a valid point or plane and an exact written time for a preview.');
+            }
+            const { result, outputDirectory } = await this.runSavedFieldOperation<FfnRunSampleResult>(request, 'sampleRun', {
+                sample,
+                mode,
+                timeId
+            });
+            if (!result.success) {
+                return { success: false, rows: [], findings: toFindings(result.findings) };
+            }
+            const owned = (file: unknown, ext: 'vtk' | 'csv'): file is string =>
+                typeof file === 'string' &&
+                path.dirname(file) === outputDirectory &&
+                new RegExp(`^sample-[0-9a-f]{24}\\.${ext}$`).test(path.basename(file)) &&
+                fs.lstatSync(outputDirectory).isDirectory() &&
+                fs.lstatSync(file).isFile();
+            if ((mode !== 'history' && !owned(result.artifact, 'vtk')) || (mode !== 'preview' && !owned(result.csv, 'csv'))) {
+                return failed('The sampler did not return an export owned by this saved attempt.');
+            }
+            const measurements = mode === 'history' ? undefined : toFfnSampleMeasurements(result.measurements);
+            return {
+                success: true,
+                rows: Array.isArray(result.rows) ? result.rows.slice(0, 200) : [],
+                findings: toFindings(result.findings),
+                timeUnit: result.timeUnit === 'h' ? 'h' : 's',
+                artifact: mode === 'history' ? undefined : result.artifact,
+                csv: mode === 'preview' ? undefined : result.csv,
+                cellCount: finiteNumber(result.cellCount),
+                ...(measurements ? { measurements } : {})
+            };
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async profileRun(request: FfnRunLineRequest): Promise<FfnRunLineResult> {
+        const failed = (message: string): FfnRunLineResult => ({
+            success: false,
+            findings: [{ severity: 'error', code: 'openfoam.sampling-failed', message }],
+            timeUnit: 's',
+            timeId: typeof request?.timeId === 'string' ? request.timeId : '',
+            time: 0,
+            unit: '',
+            rows: []
+        });
+        try {
+            if (!request || typeof request !== 'object') {
+                return failed('Select a saved run and a line definition.');
+            }
+            const { region, timeId, name, components, dimensions, start, end } = request;
+            const stations = request.stations ?? 50;
+            if (
+                typeof region !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(region) ||
+                typeof timeId !== 'string' ||
+                timeId.length === 0 ||
+                timeId.length > 64 ||
+                typeof name !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(name) ||
+                (components !== 1 && components !== 3) ||
+                !Array.isArray(dimensions) ||
+                dimensions.length !== 7 ||
+                !dimensions.every(Number.isSafeInteger)
+            ) {
+                return failed('Select a saved cell field and an exact written time for the line profile.');
+            }
+            if (
+                !finiteVector(start) ||
+                !finiteVector(end) ||
+                start.length !== 3 ||
+                end.length !== 3 ||
+                start.some((value) => Math.abs(value) > 1e9) ||
+                end.some((value) => Math.abs(value) > 1e9) ||
+                (start[0] === end[0] && start[1] === end[1] && start[2] === end[2]) ||
+                !Number.isInteger(stations) ||
+                stations < 2 ||
+                stations > 500
+            ) {
+                return failed('Enter distinct finite line endpoints and between 2 and 500 stations.');
+            }
+            const { result, outputDirectory } = await this.runSavedFieldOperation<unknown>(request, 'profileRun', {
+                region,
+                timeId,
+                name,
+                components,
+                dimensions,
+                start,
+                end,
+                stations
+            });
+            const normalized = toFfnLineResult(result, { ...request, stations });
+            if (!normalized.success) {
+                return normalized;
+            }
+            const csv = normalized.csv;
+            if (
+                !csv ||
+                path.dirname(csv) !== outputDirectory ||
+                !/^sample-[0-9a-f]{24}\.csv$/.test(path.basename(csv)) ||
+                !fs.lstatSync(outputDirectory).isDirectory() ||
+                !fs.lstatSync(csv).isFile()
+            ) {
+                return failed('The sampler did not return a CSV owned by this saved attempt.');
+            }
+            return normalized;
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async measureRunPatch(request: FfnRunPatchMeasurementRequest): Promise<FfnRunPatchMeasurementResult> {
+        const failed = (message: string): FfnRunPatchMeasurementResult => ({
+            success: false,
+            findings: [{ severity: 'error', code: 'openfoam.patch-measurement-failed', message }],
+            timeUnit: 's',
+            timeId: typeof request?.timeId === 'string' ? request.timeId : '',
+            time: 0
+        });
+        try {
+            if (!request || typeof request !== 'object') {
+                return failed('Select a saved run and a named patch.');
+            }
+            const { region, patch, timeId, name } = request;
+            if (
+                typeof region !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(region) ||
+                typeof patch !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(patch) ||
+                typeof timeId !== 'string' ||
+                timeId.length === 0 ||
+                timeId.length > 64 ||
+                typeof name !== 'string' ||
+                !SAMPLE_IDENTIFIER.test(name)
+            ) {
+                return failed('Select a named patch, a cell field, and an exact written time.');
+            }
+            const { result } = await this.runSavedFieldOperation<unknown>(request, 'measureRunPatch', {
+                region,
+                patch,
+                timeId,
+                name
+            });
+            return toFfnPatchMeasurementResult(result, request);
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    }
+
     private async exportSavedVtk(
         request: FfnSavedRunRequest,
         operation: 'exportRunField' | 'exportRunFrame',
@@ -1517,12 +1800,18 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     private async runSavedFieldOperation<T>(
         request: FfnSavedRunRequest,
-        operation: 'listRunFields' | 'exportRunField' | 'exportRunFrame' | 'summarizeRunModel',
-        selection?: Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'> | Omit<FfnRunFrameRequest, keyof FfnSavedRunRequest>
+        operation:
+            'listRunFields' | 'exportRunField' | 'exportRunFrame' | 'summarizeRunModel' | 'sampleRun' | 'profileRun' | 'measureRunPatch',
+        selection?:
+            | Pick<FfnRunFieldRequest, 'region' | 'timeId' | 'name'>
+            | Omit<FfnRunFrameRequest, keyof FfnSavedRunRequest>
+            | Omit<FfnRunSampleRequest, keyof FfnSavedRunRequest>
+            | Omit<FfnRunLineRequest, keyof FfnSavedRunRequest>
+            | Omit<FfnRunPatchMeasurementRequest, keyof FfnSavedRunRequest>
     ): Promise<{ result: T; outputDirectory: string }> {
         const external = request.runId === 'external';
-        if (external && operation === 'exportRunFrame') {
-            throw new Error('Select an owned saved attempt for run playback.');
+        if (external && (operation === 'exportRunFrame' || operation === 'sampleRun' || operation === 'profileRun')) {
+            throw new Error('Select an owned saved attempt.');
         }
         const run = external ? undefined : (await this.listSavedRuns(request.projectFile)).runs.find((entry) => entry.id === request.runId);
         if (
@@ -1537,7 +1826,10 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         const caseDirectory = external ? this.externalCaseSource(request.projectFile) : run!.caseDirectory!;
         const outputDirectory = external
             ? fs.realpathSync(request.projectFile).slice(0, -'.nuke-openfoam'.length) + '.fields'
-            : path.join(path.dirname(caseDirectory), operation === 'exportRunFrame' ? 'frames' : 'fields');
+            : path.join(
+                  path.dirname(caseDirectory),
+                  operation === 'sampleRun' || operation === 'profileRun' ? 'samples' : operation === 'exportRunFrame' ? 'frames' : 'fields'
+              );
         const templateId = external ? 'external' : run?.templateId;
         const script = this.resolveScript();
         const python = request.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
@@ -1553,7 +1845,11 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 caseDirectory,
                 templateId,
                 ...(external ? { fieldOutputDirectory: outputDirectory } : {}),
-                processes: state?.run?.processes,
+                processes:
+                    operation === 'sampleRun' || operation === 'profileRun' || operation === 'measureRunPatch'
+                        ? (run?.processes ?? state?.run?.processes)
+                        : state?.run?.processes,
+                ...(operation === 'sampleRun' ? { runId: run?.id } : {}),
                 ...(operation === 'summarizeRunModel' && templateId === '2d-fftf'
                     ? { wedgeAngle: state?.mesh?.wedgeAngle, fullCorePower: state?.metadata?.templateParameters?.power }
                     : {}),

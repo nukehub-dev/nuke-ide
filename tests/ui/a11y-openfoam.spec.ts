@@ -172,6 +172,11 @@ async function auditTheme(page: Page, theme: 'dark' | 'light', projectFile: stri
     await expect(dashboard.locator('.openfoam-run-next-step')).toBeVisible();
     await scan(page, '.openfoam-run-next-step');
     await page.getByRole('tab', { name: 'Results', exact: true }).click();
+    const resultsViews = dashboard.getByRole('tablist', { name: 'Results views' });
+    await expect(resultsViews.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(resultsViews.getByRole('tab', { name: 'Fields', exact: true })).toBeDisabled();
+    await expect(resultsViews.getByRole('tab', { name: 'Sampling', exact: true })).toBeDisabled();
+    await scan(page, '.openfoam-results-views');
     await expect(dashboard.locator('.openfoam-report-card')).toBeVisible();
     await scan(page, '.openfoam-report-card');
     await expect(dashboard.getByRole('button', { name: 'Compare runs', exact: true })).toBeDisabled();

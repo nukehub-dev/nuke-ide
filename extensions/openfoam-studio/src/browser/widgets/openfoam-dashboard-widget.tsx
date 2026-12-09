@@ -47,6 +47,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 import { NativeSurfaceSelectionWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-surface-selection-widget';
 import { NativeFieldSeriesWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series-widget';
 import { alignSeriesComparison } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
+import type { NativeSeriesPlacementHit } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
 import { VisualizerComparisonContribution } from 'nuke-visualizer/lib/browser/contributions/visualizer-comparison-contribution';
 import { ConfirmDialog, SingleTextInputDialog } from '@theia/core/lib/browser/dialogs';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
@@ -70,6 +71,7 @@ import {
     NukeCheckbox,
     NukeEmptyState,
     NukeFormRow,
+    NukeSearchInput,
     NukeSection,
     NukeSelect,
     Tooltip
@@ -91,6 +93,8 @@ import type {
     SummarizeFfnResultsResult
 } from '../../common/openfoam-studio-protocol';
 import { createDefaultOpenFOAMState, OPENFOAM_PROJECT_SUFFIX } from '../../common/openfoam-state-schema';
+import { sameSampleQuantity } from '../../common/openfoam-sampling';
+import type { OpenFOAMSample } from '../../common/openfoam-sampling';
 import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { environmentForSolver, OpenFOAMToolchainStatusService } from '../openfoam-toolchain-status';
 import { OpenFOAMProjectOpenResult, OpenFOAMStateManager } from '../openfoam-state-manager';
@@ -189,10 +193,29 @@ import { OpenFOAMReadiness } from './openfoam-readiness';
 import { boundaryGeometryKey, boundaryKey, boundaryLabel, reconcileGmshBoundaries } from './openfoam-boundary-model';
 import { customReadiness, customReadinessReason, type ProbeState } from './openfoam-readiness-model';
 import { conjugateDefaults, OpenFOAMCustomCaseEditor } from './openfoam-custom-case';
-import { createRunViewerSource } from './openfoam-run-viewer-source';
+import { createRunViewerSource, runViewerQuantityId, runViewerSelection } from './openfoam-run-viewer-source';
+import {
+    OPENFOAM_RESULTS_VIEWS,
+    filterSavedRuns,
+    normalizeRunName,
+    pinnedRun,
+    preferredRun,
+    runCanPin,
+    runFieldCoverage,
+    runOrigin,
+    savedRunLabel
+} from './openfoam-results-model';
+import type { OpenFOAMResultsView } from './openfoam-results-model';
+import type { OpenFOAMResultsPreferences } from '../../common/openfoam-results';
+import { generateUuid } from '@theia/core/lib/common/uuid';
 import { OpenFOAMPatchHistory } from './openfoam-patch-history';
+import { OpenFOAMRunSampling } from './openfoam-run-sampling';
+import { OpenFOAMRunPatchMeasurement } from './openfoam-run-measurements';
+import { convertSampleVector, dominantAxisNormal, sampleTimes } from './openfoam-sampling-model';
+import type { SampleDraft } from './openfoam-sampling-model';
 import { OpenFOAMInterfaceHistory } from './openfoam-interface-history';
 import { OpenFOAMRemoteJobs } from './openfoam-remote-jobs';
+import type { OpenFOAMRemoteJobsHandle } from './openfoam-remote-jobs';
 import { OpenFOAMModelMetricsSection } from './openfoam-model-metrics-section';
 import { OpenFOAMOpenMcHandoffDialog } from './openfoam-openmc-handoff-dialog';
 import { openMcHandoffGate } from './openfoam-openmc-handoff-model';
@@ -416,6 +439,20 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected summarizeBusy = false;
     protected reportBusy = false;
 
+    /** Selected Results sub-view; independent of the top-level tab. */
+    protected resultsView: OpenFOAMResultsView = 'overview';
+    /** Unsaved sample placed on the mesh from Visualizer. */
+    protected placementDraft?: OpenFOAMSample;
+    /** Viewer currently armed for placement. */
+    private placementWidget?: NativeFieldSeriesWidget;
+    /** Project, attempt, mode and field revision a placement callback may edit. */
+    private placementScope?: { projectFile: string; runId: string; request: number; mode: 'point' | 'plane' };
+    /** Per-attempt notes editor; reset when the selected attempt changes. */
+    protected runNotesDraft?: { runId: string; value: string };
+    protected runDisplayBusy = false;
+    /** Attempt-list filter by display name, status, or solver. */
+    protected attemptFilter = '';
+
     protected sweepParameter?: OpenFOAMSweepParameter;
     protected sweepValues = '';
     protected sweepDraft?: { parameter: OpenFOAMSweepParameter; values: number[] };
@@ -441,6 +478,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** One scroll container for the active tab. */
     protected readonly tabContentRef = React.createRef<HTMLDivElement>();
+
+    /** Remote profile controls, reached from the readiness recovery row. */
+    private readonly remoteJobsRef = React.createRef<OpenFOAMRemoteJobsHandle>();
 
     /** Build case action focused by the quick start and next-step cards. */
     protected readonly buildCaseButtonRef = React.createRef<HTMLButtonElement>();
@@ -477,6 +517,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     }
                 });
                 this.resetRunArtifacts();
+                this.clearPlacement();
+                this.attemptFilter = '';
+                this.runNotesDraft = undefined;
+                this.resultsView = 'overview';
                 this.savedRunsRequest++;
                 this.savedRuns = [];
                 this.savedRunFindings = [];
@@ -1208,19 +1252,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
     }
 
-    protected async editProjectRuntime(): Promise<void> {
+    protected async editProjectRuntime(direct?: 'pythonPath' | 'bashrc'): Promise<void> {
         const projectFile = this.projectFile() ?? (await this.saveProject());
         if (!projectFile) {
             return;
         }
         const profile = await this.stateManager.getProjectRuntime(projectFile);
-        const selection = await this.quickPick.show(
-            [
-                { label: 'Python environment', description: profile?.pythonPath ?? 'Workspace default', field: 'pythonPath' as const },
-                { label: 'OpenFOAM bashrc', description: profile?.bashrc ?? 'Workspace default', field: 'bashrc' as const }
-            ],
-            { placeholder: 'Choose a project runtime setting' }
-        );
+        const selection =
+            direct === undefined
+                ? await this.quickPick.show(
+                      [
+                          {
+                              label: 'Python environment',
+                              description: profile?.pythonPath ?? 'Workspace default',
+                              field: 'pythonPath' as const
+                          },
+                          {
+                              label: 'OpenFOAM bashrc',
+                              description: profile?.bashrc ?? 'Workspace default',
+                              field: 'bashrc' as const
+                          }
+                      ],
+                      { placeholder: 'Choose a project runtime setting' }
+                  )
+                : { field: direct };
         if (!selection) {
             return;
         }
@@ -1246,6 +1301,24 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         } else {
             await this.checkEnvironment();
         }
+    }
+
+    protected chooseProjectPython(): void {
+        void this.editProjectRuntime('pythonPath');
+    }
+
+    protected reviewOpenFoamSource(): void {
+        void this.editProjectRuntime('bashrc');
+    }
+
+    protected recheckCustomRuntime(): void {
+        this.invalidateCustomRuntime();
+        void this.checkCustomTools();
+        this.refresh();
+    }
+
+    protected recheckSavedFields(): void {
+        void this.loadSavedFields(true);
     }
 
     protected async pickProjectPython(placeholder: string, current?: string): Promise<string | undefined> {
@@ -1797,6 +1870,347 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return selected === undefined ? this.caseDirectory() : selected.caseDirectory;
     }
 
+    protected resultsPreferences(): OpenFOAMResultsPreferences | undefined {
+        const current = this.stateManager.state;
+        if (!current || (isCustomProject(current) && current.kind === 'external')) {
+            return undefined;
+        }
+        return current.results;
+    }
+
+    protected pinnedReferenceId(): string | undefined {
+        return this.resultsPreferences()?.referenceRunId;
+    }
+
+    protected pinnedReferenceRun(): SavedFfnRun | undefined {
+        return pinnedRun(this.savedRuns, this.pinnedReferenceId());
+    }
+
+    protected activeResultsView(saved: SavedFfnRun | undefined): OpenFOAMResultsView {
+        if (this.resultsView === 'sampling' && !this.hasSavedFields(saved)) {
+            return 'overview';
+        }
+        if (this.resultsView === 'fields' && saved === undefined) {
+            return 'overview';
+        }
+        return this.resultsView;
+    }
+
+    protected resultsViewTabDomId(view: OpenFOAMResultsView): string {
+        return `${this.domIdPrefix()}-results-view-${view}`;
+    }
+
+    protected resultsViewPanelDomId(): string {
+        return `${this.domIdPrefix()}-results-view-panel`;
+    }
+
+    protected handleResultsViewKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+        const saved = this.selectedSavedRun();
+        const enabled = OPENFOAM_RESULTS_VIEWS.filter(
+            (view) =>
+                view.id === 'overview' ||
+                (view.id === 'fields' && saved !== undefined) ||
+                (view.id === 'sampling' && this.hasSavedFields(saved))
+        );
+        const current = this.activeResultsView(saved);
+        const index = enabled.findIndex(({ id }) => id === current);
+        const next =
+            event.key === 'ArrowRight'
+                ? (index + 1) % enabled.length
+                : event.key === 'ArrowLeft'
+                  ? (index - 1 + enabled.length) % enabled.length
+                  : event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? enabled.length - 1
+                      : undefined;
+        if (next === undefined || index < 0) {
+            return;
+        }
+        event.preventDefault();
+        this.resultsView = enabled[next].id;
+        this.refresh();
+        window.requestAnimationFrame(() => document.getElementById(this.resultsViewTabDomId(enabled[next].id))?.focus());
+    }
+
+    protected async togglePinnedReference(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        const current = this.stateManager.state;
+        if (
+            !projectFile ||
+            !current ||
+            (isCustomProject(current) && current.kind === 'external') ||
+            this.runDisplayBusy ||
+            !runCanPin(run)
+        ) {
+            return;
+        }
+        const isPinned = this.pinnedReferenceId() === run.id;
+        this.runDisplayBusy = true;
+        this.statusMessage = undefined;
+        try {
+            const results: OpenFOAMResultsPreferences = { ...(current.results ?? {}) };
+            if (isPinned) {
+                delete results.referenceRunId;
+            } else {
+                results.referenceRunId = run.id;
+            }
+            this.stateManager.setState({ ...current, results }, true);
+            if (!(await this.saveProject({ preserveContext: true }))) {
+                this.stateManager.setState(current);
+                this.statusMessage = { tone: 'error', text: 'Could not save the pinned reference.' };
+            } else {
+                this.statusMessage = {
+                    tone: 'info',
+                    text: isPinned ? 'Reference unpinned.' : `Pinned ${savedRunLabel(run)} as the project reference.`
+                };
+            }
+        } finally {
+            this.runDisplayBusy = false;
+            this.refresh();
+        }
+    }
+
+    protected async renameAttempt(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        if (!projectFile || this.runDisplayBusy) {
+            return;
+        }
+        const name = await new SingleTextInputDialog({
+            title: 'Name saved attempt',
+            initialValue: run.displayName ?? '',
+            placeholder: 'e.g. Heated channel, baseline',
+            validate: (input) =>
+                input.trim() === '' || normalizeRunName(input) !== undefined
+                    ? true
+                    : 'Use 1-80 characters: letters, numbers, spaces, or . _ -'
+        }).open();
+        if (name === undefined || this.projectFile() !== projectFile) {
+            return;
+        }
+        this.runDisplayBusy = true;
+        try {
+            const result = await this.frontendService.updateRunDisplay({ projectFile, runId: run.id, name });
+            if (!result.success) {
+                this.statusMessage = {
+                    tone: 'error',
+                    text: result.findings[0]?.message ?? 'Could not rename the saved attempt.'
+                };
+            } else {
+                this.statusMessage = {
+                    tone: 'info',
+                    text: name.trim() ? `Renamed the attempt to ${name.trim()}.` : 'Attempt name reset to its timestamp.'
+                };
+                await this.loadSavedRuns();
+            }
+        } catch (error) {
+            this.statusMessage = { tone: 'error', text: `Could not rename the saved attempt: ${this.errorMessage(error)}` };
+        } finally {
+            this.runDisplayBusy = false;
+            this.refresh();
+        }
+    }
+
+    protected updateRunNotes(run: SavedFfnRun, value: string): void {
+        this.runNotesDraft = { runId: run.id, value };
+        this.refresh();
+    }
+
+    protected async saveAttemptNotes(run: SavedFfnRun): Promise<void> {
+        const projectFile = this.projectFile();
+        if (!projectFile || this.runDisplayBusy) {
+            return;
+        }
+        const notes = this.runNotesDraft?.runId === run.id ? this.runNotesDraft.value : (run.notes ?? '');
+        this.runDisplayBusy = true;
+        try {
+            const result = await this.frontendService.updateRunDisplay({ projectFile, runId: run.id, notes });
+            if (!result.success) {
+                this.statusMessage = {
+                    tone: 'error',
+                    text: result.findings[0]?.message ?? 'Could not save the attempt notes.'
+                };
+            } else {
+                this.runNotesDraft = undefined;
+                this.statusMessage = { tone: 'info', text: notes.trim() ? 'Attempt notes saved.' : 'Attempt notes cleared.' };
+                await this.loadSavedRuns();
+            }
+        } catch (error) {
+            this.statusMessage = { tone: 'error', text: `Could not save the attempt notes: ${this.errorMessage(error)}` };
+        } finally {
+            this.runDisplayBusy = false;
+            this.refresh();
+        }
+    }
+
+    protected clearPlacement(): void {
+        this.placementWidget?.setPlacement(undefined);
+        this.placementWidget = undefined;
+        this.placementScope = undefined;
+        this.placementDraft = undefined;
+    }
+
+    protected async openPlacement(run: SavedFfnRun, mode: 'point' | 'plane', target?: SampleDraft): Promise<void> {
+        const projectFile = this.projectFile();
+        const inventory = this.fieldInventory;
+        const selection = this.fieldSelection;
+        if (!projectFile || !inventory?.success || run.id !== this.fieldRunId) {
+            this.statusMessage = {
+                tone: 'error',
+                text: 'Open the attempt in Fields and wait for its written fields before placing a sample.'
+            };
+            this.refresh();
+            return;
+        }
+        const region = inventory.regions.find(({ id }) => id === (target?.region ?? selection?.region));
+        const requested = target?.field;
+        const time = requested
+            ? (region?.times.find(
+                  ({ id, fields }) =>
+                      id === selection?.timeId &&
+                      fields.some(
+                          (field) =>
+                              field.name === requested.name &&
+                              field.unit === requested.unit &&
+                              field.components === requested.components &&
+                              field.dimensions.join(',') === requested.dimensions.join(',')
+                      )
+              ) ??
+              [...(region?.times ?? [])]
+                  .reverse()
+                  .find(({ fields }) =>
+                      fields.some(
+                          (field) =>
+                              field.name === requested.name &&
+                              field.unit === requested.unit &&
+                              field.components === requested.components &&
+                              field.dimensions.join(',') === requested.dimensions.join(',')
+                      )
+                  ))
+            : region?.times.find(({ id }) => id === selection?.timeId);
+        const field = requested
+            ? time?.fields.find(
+                  (candidate) =>
+                      candidate.name === requested.name &&
+                      candidate.unit === requested.unit &&
+                      candidate.components === requested.components &&
+                      candidate.dimensions.join(',') === requested.dimensions.join(',')
+              )
+            : time?.fields.find(({ name }) => name === selection?.name);
+        if (!region || !time || !field) {
+            this.statusMessage = {
+                tone: 'error',
+                text: 'The selected sample region or field has no written data in this attempt.'
+            };
+            this.refresh();
+            return;
+        }
+        this.fieldSelection = { region: region.id, timeId: time.id, name: field.name };
+        const request = this.fieldRequest;
+        try {
+            const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
+                id: `${NativeFieldSeriesWidget.ID}:${projectFile}:${run.id}`
+            });
+            if (this.isDisposed || request !== this.fieldRequest || this.projectFile() !== projectFile) {
+                return;
+            }
+            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), runViewerSelection(field, time.id, region.id));
+            if (!widget.isAttached) {
+                await this.shell.addWidget(widget, { area: 'main' });
+            }
+            await this.shell.activateWidget(widget.id);
+            if (widget.getProps().warpEnabled) {
+                widget.applyProps({ warpEnabled: false });
+                this.statusMessage = {
+                    tone: 'info',
+                    text: 'Warp deformation is off while placing so picks use unwarped mesh coordinates.'
+                };
+            }
+            this.placementWidget = widget;
+            this.placementScope = { projectFile, runId: run.id, request, mode };
+            widget.setPlacement({
+                mode,
+                regionId: region.id,
+                onPick: (hit) => this.applyPlacement(hit)
+            });
+        } catch (error) {
+            this.fieldExportFindings = [{ code: 'openfoam.placement-open-failed', severity: 'error', message: this.errorMessage(error) }];
+            this.refresh();
+        }
+    }
+
+    protected applyPlacement(hit: NativeSeriesPlacementHit): void {
+        const scope = this.placementScope;
+        const inventory = this.fieldInventory;
+        const projectFile = this.projectFile();
+        const run = this.selectedSavedRun();
+        if (
+            !scope ||
+            !inventory?.success ||
+            !projectFile ||
+            !run ||
+            this.projectFile() !== scope.projectFile ||
+            run.id !== scope.runId ||
+            this.fieldRequest !== scope.request
+        ) {
+            return;
+        }
+        const region = inventory.regions.find(({ id }) => id === hit.regionId);
+        const time = region?.times.find(({ id }) => id === hit.timeId);
+        const field =
+            time?.fields.find((candidate) => runViewerQuantityId(candidate) === hit.quantityId) ??
+            time?.fields.find(({ name }) => name === this.fieldSelection?.name);
+        if (!region || !time || !field) {
+            this.fieldExportFindings = [
+                {
+                    code: 'openfoam.placement-unavailable',
+                    severity: 'warning',
+                    message: 'That written time or field is no longer available in the selected region.'
+                }
+            ];
+            this.refresh();
+            return;
+        }
+        const existing = this.placementDraft;
+        const reusable =
+            existing !== undefined &&
+            existing.kind === scope.mode &&
+            existing.region === region.id &&
+            sameSampleQuantity(existing.field, field) &&
+            (scope.mode !== 'plane' || hit.reason === 'offset' || existing.kind === 'plane');
+        const units = reusable ? existing.units : 'm';
+        const position: [number, number, number] =
+            units === 'm'
+                ? [hit.position[0], hit.position[1], hit.position[2]]
+                : convertSampleVector([hit.position[0], hit.position[1], hit.position[2]], 'm', units);
+        const location = {
+            id: reusable ? existing.id : generateUuid(),
+            label: reusable ? existing.label : '',
+            region: region.id,
+            units,
+            position,
+            field: { name: field.name, unit: field.unit, components: field.components, dimensions: field.dimensions }
+        };
+        const sample: OpenFOAMSample =
+            scope.mode === 'plane'
+                ? {
+                      ...location,
+                      kind: 'plane',
+                      normal:
+                          reusable && hit.reason === 'offset'
+                              ? (existing as Extract<OpenFOAMSample, { kind: 'plane' }>).normal
+                              : dominantAxisNormal(hit.normal ?? [1, 0, 0])
+                  }
+                : { ...location, kind: 'point' };
+        this.placementDraft = sample;
+        this.resultsView = 'sampling';
+        this.statusMessage = {
+            tone: 'info',
+            text: `${reusable ? 'Placement updated' : 'Placement added'} in Sampling. Name the sample and save it in this project.`
+        };
+        this.refresh();
+    }
+
     protected async loadSavedRuns(selectLatest = false): Promise<void> {
         const projectFile = this.projectFile();
         if (projectFile === undefined) {
@@ -1820,8 +2234,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             }
             this.savedRuns = runs;
             this.savedRunFindings = findings;
-            if (!this.runBusy && (selectLatest || (this.selectedSavedRunId === undefined && this.summaryResult === undefined))) {
-                this.selectedSavedRunId = runs.find((run) => run.result && (!run.remote || run.caseDirectory))?.id;
+            if (
+                !this.runBusy &&
+                this.selectedSavedRunId !== '' &&
+                (selectLatest || this.selectedSavedRunId === undefined || !runs.some((run) => run.id === this.selectedSavedRunId))
+            ) {
+                const previous = this.selectedSavedRunId;
+                this.selectedSavedRunId = preferredRun(runs, this.pinnedReferenceId(), this.selectedSavedRunId)?.id;
+                if (previous !== this.selectedSavedRunId) {
+                    this.clearPlacement();
+                    this.runNotesDraft = undefined;
+                }
             }
             if (this.activeTab === 'results') {
                 void this.loadSavedFields();
@@ -1847,6 +2270,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected resetSavedFields(): void {
+        this.clearPlacement();
         this.fieldRequest++;
         this.fieldProbe = { state: 'unchecked' };
         this.fieldRunId = undefined;
@@ -1889,6 +2313,21 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             }
             this.fieldInventory = inventory;
             this.selectSavedField(previous?.region, previous?.timeId, previous?.name);
+            const current = this.fieldSelection;
+            if (
+                previous &&
+                (!current || current.region !== previous.region || current.timeId !== previous.timeId || current.name !== previous.name)
+            ) {
+                this.fieldExportFindings = [
+                    {
+                        code: 'openfoam.field-selection-unavailable',
+                        severity: 'warning',
+                        message: current
+                            ? `The previous selection (${previous.region} · ${previous.timeId} · ${previous.name}) is unavailable. Showing ${current.region} · ${current.timeId} · ${current.name}.`
+                            : `The previous selection (${previous.region} · ${previous.timeId} · ${previous.name}) is no longer available.`
+                    }
+                ];
+            }
         } catch (error) {
             if (request === this.fieldRequest && !this.isDisposed) {
                 this.fieldInventory = {
@@ -1914,12 +2353,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected async openSavedRunViewer(run: SavedFfnRun): Promise<void> {
         const projectFile = this.projectFile();
         const inventory = this.fieldInventory;
+        const selection = this.fieldSelection;
+        const region = inventory?.regions.find(({ id }) => id === selection?.region);
+        const time = region?.times.find(({ id }) => id === selection?.timeId);
+        const field = time?.fields.find(({ name }) => name === selection?.name);
         if (
             !projectFile ||
             !inventory?.success ||
-            !inventory.regions.some((region) => region.times.length) ||
+            !inventory.regions.some((entry) => entry.times.length) ||
             run.id !== this.fieldRunId ||
-            run.templateId === 'external'
+            run.templateId === 'external' ||
+            !region ||
+            !time ||
+            !field
         ) {
             return;
         }
@@ -1931,7 +2377,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             if (this.isDisposed || request !== this.fieldRequest) {
                 return;
             }
-            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory));
+            widget.setPlacement(undefined);
+            widget.setSource(this.savedRunViewerSource(projectFile, run, inventory), runViewerSelection(field, time.id, region.id));
             if (!widget.isAttached) {
                 await this.shell.addWidget(widget, { area: 'main' });
             }
@@ -1952,7 +2399,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return createRunViewerSource(
             projectFile,
             run.id,
-            `${new URI(projectFile).path.name} · ${run.id}`,
+            `${new URI(projectFile).path.name} · ${savedRunLabel(run)}`,
             run.templateId === 'generic-pwr' ? 'h' : 's',
             inventory.regions,
             (selection) => this.frontendService.exportRunFrame(selection)
@@ -1961,6 +2408,120 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     private comparisonCandidates(run: SavedFfnRun): SavedFfnRun[] {
         return this.savedRuns.filter((other) => other.id !== run.id && other.templateId !== 'external' && this.hasSavedFields(other));
+    }
+
+    private async openSavedPlane(
+        projectFile: string,
+        run: SavedFfnRun,
+        inventory: FfnRunFieldsResult,
+        sample: Extract<OpenFOAMSample, { kind: 'plane' }>,
+        timeId: string
+    ): Promise<void> {
+        const region = inventory.regions.find(({ id }) => id === sample.region);
+        if (!region) {
+            return;
+        }
+        const times = sampleTimes(region, sample.field).map((time) => ({
+            ...time,
+            fields: time.fields.filter((field) => sameSampleQuantity(field, sample.field))
+        }));
+        if (!times.some(({ id }) => id === timeId)) {
+            return;
+        }
+        const source = createRunViewerSource(
+            projectFile,
+            run.id,
+            `${sample.label} · ${region.label} · ${savedRunLabel(run)}`,
+            run.templateId === 'generic-pwr' ? 'h' : 's',
+            [{ ...region, times }],
+            (selection) => this.frontendService.sampleRun({ projectFile, runId: run.id, sample, mode: 'preview', timeId: selection.timeId })
+        );
+        const request = this.fieldRequest;
+        const widget = await this.widgetManager.getOrCreateWidget<NativeFieldSeriesWidget>(NativeFieldSeriesWidget.ID, {
+            id: `${NativeFieldSeriesWidget.ID}:plane:${projectFile}:${run.id}:${sample.id}`
+        });
+        if (this.isDisposed || request !== this.fieldRequest) {
+            return;
+        }
+        widget.setSource(source, { timeId });
+        if (!widget.isAttached) {
+            await this.shell.addWidget(widget, { area: 'main' });
+        }
+        await this.shell.activateWidget(widget.id);
+    }
+
+    private renderRunSampling(run: SavedFfnRun | undefined): React.ReactNode {
+        const projectFile = this.projectFile();
+        const inventory = this.fieldInventory;
+        const state = this.stateManager.state;
+        if (
+            !projectFile ||
+            !run ||
+            (isCustomProject(state) && state.kind === 'external') ||
+            run.templateId === 'external' ||
+            run.id !== this.fieldRunId ||
+            !inventory?.success ||
+            !inventory.regions.some(({ times }) => times.length) ||
+            (this.customProject && customReadiness({ action: 'fields', probe: this.fieldProbe, inventory }).state !== 'ready')
+        ) {
+            return null;
+        }
+        const selection = this.fieldSelection;
+        return (
+            <>
+                <OpenFOAMRunSampling
+                    key={projectFile + ':' + run.id}
+                    projectFile={projectFile}
+                    runId={run.id}
+                    runLabel={savedRunLabel(run)}
+                    definitions={state.sampling ?? []}
+                    regions={inventory.regions}
+                    candidates={this.comparisonCandidates(run)}
+                    service={this.frontendService}
+                    save={async (sampling) => {
+                        const current = this.stateManager.state;
+                        if (
+                            this.projectFile() !== projectFile ||
+                            (isCustomProject(current) && current.kind === 'external') ||
+                            !this.canSaveForm()
+                        ) {
+                            return false;
+                        }
+                        this.stateManager.setState({ ...current, sampling }, true);
+                        const saved = !!(await this.saveProject({ preserveContext: true }));
+                        if (saved) {
+                            this.clearPlacement();
+                            this.refresh();
+                        }
+                        return saved;
+                    }}
+                    open={(file) => this.openArtifact(file)}
+                    openPlane={(sample, time) => this.openSavedPlane(projectFile, run, inventory, sample, time)}
+                    placement={this.placementDraft}
+                    referenceId={this.pinnedReferenceId() === run.id ? undefined : this.pinnedReferenceId()}
+                    place={(draft) => {
+                        if (draft.kind === 'point' || draft.kind === 'plane') {
+                            void this.openPlacement(run, draft.kind, draft);
+                        }
+                    }}
+                    clearPlacement={() => {
+                        this.clearPlacement();
+                        this.refresh();
+                    }}
+                />
+                {selection !== undefined && (
+                    <OpenFOAMRunPatchMeasurement
+                        key={projectFile + ':' + run.id + ':patch'}
+                        projectFile={projectFile}
+                        runId={run.id}
+                        region={selection.region}
+                        timeId={selection.timeId}
+                        fieldName={selection.name}
+                        service={this.frontendService}
+                    />
+                )}
+            </>
+        );
     }
 
     private async compareSavedRun(run: SavedFfnRun): Promise<void> {
@@ -1975,11 +2536,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.fieldExportFindings = [];
         this.refresh();
         try {
+            const pinned = this.pinnedReferenceRun();
+            const candidates = this.comparisonCandidates(run);
+            const ordered =
+                pinned && pinned.id !== run.id && candidates.some(({ id }) => id === pinned.id)
+                    ? [pinned, ...candidates.filter(({ id }) => id !== pinned.id)]
+                    : candidates;
             const picked = await this.quickPick.show(
-                this.comparisonCandidates(run).map((candidate) => ({
-                    label: new Date(candidate.startedAt).toLocaleString(),
+                ordered.map((candidate) => ({
+                    label: savedRunLabel(candidate),
                     description: candidate.id,
-                    detail: candidate.status,
+                    detail: candidate.id === pinned?.id ? 'Pinned reference' : candidate.status,
                     run: candidate
                 })),
                 { title: 'Compare in Visualizer', placeholder: 'Choose the second saved attempt' }
@@ -2092,12 +2659,20 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.reportBusy = true;
         this.refresh();
         try {
+            const savedForReport = this.selectedSavedRun();
+            const pinnedForReport = this.pinnedReferenceRun();
             const content = buildResultsReport({
                 state: this.legacyState,
                 summary,
                 ...(run === undefined ? {} : { run }),
                 history: this.runHistory,
-                generatedAt: new Date().toISOString()
+                generatedAt: new Date().toISOString(),
+                ...(savedForReport === undefined || savedForReport.templateId === 'external'
+                    ? {}
+                    : { attempt: savedRunLabel(savedForReport) }),
+                ...(pinnedForReport === undefined || pinnedForReport.id === savedForReport?.id
+                    ? {}
+                    : { reference: savedRunLabel(pinnedForReport) })
             });
             await this.fileService.writeFile(new URI(target.reportPath), BinaryBuffer.fromString(content));
             this.statusMessage = { tone: 'info', text: `Results report written to ${target.displayPath}.` };
@@ -2753,6 +3328,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 apply={(changes) => this.editCustomCase(changes)}
                 busy={this.customBusy || this.runBusy}
                 readiness={customReadiness({ action: 'build', probe: this.customProbe, draft: state })}
+                readinessActions={{
+                    onChoosePython: () => this.chooseProjectPython(),
+                    onReviewSource: () => this.reviewOpenFoamSource(),
+                    onCheckAgain: () => this.recheckCustomRuntime()
+                }}
                 checking={this.customProbe.state === 'checking'}
                 build={this.customBuild}
                 boundaryPreview={this.boundaryPreview}
@@ -2792,7 +3372,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return (
             <div className="openfoam-tab-stack">
                 <NukeSection title="Run custom case" icon="play" className="openfoam-section">
-                    <OpenFOAMReadiness action="local" readiness={local} />
+                    <OpenFOAMReadiness
+                        action="local"
+                        readiness={local}
+                        actions={{
+                            onChoosePython: () => this.chooseProjectPython(),
+                            onReviewSource: () => this.reviewOpenFoamSource(),
+                            onCheckAgain: () => this.recheckCustomRuntime()
+                        }}
+                    />
                     {reason && local.state === 'ready' && <p className="openfoam-hint">{reason}</p>}
                     <div className="openfoam-form-footer">
                         <button
@@ -2827,6 +3415,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 {projectFile && draft ? (
                     <OpenFOAMRemoteJobs
                         key={projectFile}
+                        ref={this.remoteJobsRef}
                         projectFile={projectFile}
                         readiness={remote}
                         busy={this.customBusy || this.runBusy}
@@ -2836,12 +3425,24 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         service={this.frontendService}
                         stateManager={this.stateManager}
                         runs={this.savedRuns}
+                        onChoosePython={() => this.chooseProjectPython()}
+                        onReviewSource={() => this.reviewOpenFoamSource()}
+                        recheck={() => this.recheckCustomRuntime()}
                         save={() => this.saveProject()}
                         refresh={async (runId) => {
                             if (runId && this.projectFile() === projectFile) {
                                 this.selectedSavedRunId = runId;
+                                // A downloaded write invalidates the local field inventory even while Run is
+                                // active; the next Results visit must re-read the attempt.
+                                this.fieldRequest++;
+                                this.fieldRunId = undefined;
+                                this.fieldInventory = undefined;
+                                this.fieldSelection = undefined;
                             }
                             await this.loadSavedRuns();
+                            if (runId && this.activeTab === 'results' && this.projectFile() === projectFile) {
+                                await this.loadSavedFields(true);
+                            }
                         }}
                     />
                 ) : (
@@ -2868,60 +3469,135 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const saved = this.selectedSavedRun();
         const projectFile = this.projectFile();
         const external = this.customProject?.kind === 'external';
+        const activeView = this.activeResultsView(saved);
         return (
             <div className="openfoam-tab-stack">
                 {external ? (
-                    <NukeSection title="Case files" icon="folder-opened" className="openfoam-section">
-                        {!projectFile && <p className="openfoam-hint">Save the case reference to inspect its outputs.</p>}
-                        {projectFile && !this.externalInspection && <p role="status">Reading the case…</p>}
-                        {this.externalInspection?.caseDirectory && <p className="openfoam-hint">{this.externalInspection.caseDirectory}</p>}
-                        {this.externalInspection?.logs?.map((log) => (
-                            <button key={log} type="button" className="theia-button secondary" onClick={() => void this.openArtifact(log)}>
-                                {artifactDisplay(log).name}
-                            </button>
-                        ))}
-                        {this.renderFindings(this.savedRunFindings, 'External case findings')}
-                    </NukeSection>
+                    <>
+                        <NukeSection title="Case files" icon="folder-opened" className="openfoam-section">
+                            {!projectFile && <p className="openfoam-hint">Save the case reference to inspect its outputs.</p>}
+                            {projectFile && !this.externalInspection && <p role="status">Reading the case…</p>}
+                            {this.externalInspection?.caseDirectory && (
+                                <p className="openfoam-hint">{this.externalInspection.caseDirectory}</p>
+                            )}
+                            {this.externalInspection?.logs?.map((log) => (
+                                <button
+                                    key={log}
+                                    type="button"
+                                    className="theia-button secondary"
+                                    onClick={() => void this.openArtifact(log)}
+                                >
+                                    {artifactDisplay(log).name}
+                                </button>
+                            ))}
+                            {this.renderFindings(this.savedRunFindings, 'External case findings')}
+                        </NukeSection>
+                        {this.renderSavedRunFields(saved)}
+                        {this.renderRunSampling(saved)}
+                    </>
                 ) : (
-                    this.renderSavedRuns(saved, this.runBusy)
-                )}
-                {saved?.remote && !saved.caseDirectory && (
-                    <NukeSection title="View results" icon="layers" className="openfoam-section">
-                        <p className="openfoam-hint">
-                            {saved.status === 'running'
-                                ? `Follow the running attempt on ${saved.remote.host} in Run.`
-                                : `Download a written time from ${saved.remote.host} in Run to view its fields.`}
-                        </p>
-                        <button type="button" className="theia-button secondary" onClick={() => this.showTab('run')}>
-                            Open Run tab
-                        </button>
-                    </NukeSection>
-                )}
-                {this.renderSavedRunFields(saved)}
-                {saved?.solver === 'chtMultiRegionFoam' && saved.status === 'succeeded' && projectFile && (
-                    <OpenFOAMInterfaceHistory
-                        key={projectFile + saved.id}
-                        projectFile={projectFile}
-                        runId={saved.id}
-                        service={this.frontendService}
-                    />
-                )}
-                {saved && projectFile && this.fieldSelection && saved.status === 'succeeded' && (
-                    <OpenFOAMPatchHistory
-                        key={projectFile + saved.id + this.fieldSelection.region}
-                        projectFile={projectFile}
-                        runId={saved.id}
-                        region={this.fieldSelection.region}
-                        service={this.frontendService}
-                        open={(file) => void this.openArtifact(file)}
-                    />
+                    <>
+                        {this.renderResultsAttemptHeader(saved, this.runBusy)}
+                        {this.renderResultsViewTabs(saved)}
+                        <div
+                            className="openfoam-results-view-panel"
+                            id={this.resultsViewPanelDomId()}
+                            role="tabpanel"
+                            aria-labelledby={this.resultsViewTabDomId(activeView)}
+                        >
+                            {activeView === 'overview' && (
+                                <>
+                                    {saved !== undefined && this.renderAttemptNotes(saved)}
+                                    {saved?.solver === 'chtMultiRegionFoam' && saved.status === 'succeeded' && projectFile && (
+                                        <OpenFOAMInterfaceHistory
+                                            key={projectFile + saved.id}
+                                            projectFile={projectFile}
+                                            runId={saved.id}
+                                            service={this.frontendService}
+                                        />
+                                    )}
+                                    {saved && projectFile && this.fieldSelection && saved.status === 'succeeded' && (
+                                        <OpenFOAMPatchHistory
+                                            key={projectFile + saved.id + this.fieldSelection.region}
+                                            projectFile={projectFile}
+                                            runId={saved.id}
+                                            region={this.fieldSelection.region}
+                                            service={this.frontendService}
+                                            open={(file) => void this.openArtifact(file)}
+                                        />
+                                    )}
+                                    {this.savedRuns.length === 0 && (
+                                        <NukeEmptyState
+                                            icon="graph"
+                                            title="No saved attempts yet"
+                                            message="Run the authored case to save its fields, log, and metrics beside this project."
+                                            hint="Run locally or submit a remote attempt from the Run tab."
+                                        >
+                                            <button
+                                                type="button"
+                                                className="theia-button primary openfoam-action-button"
+                                                onClick={() => this.showTab('run')}
+                                            >
+                                                Go to Run
+                                            </button>
+                                        </NukeEmptyState>
+                                    )}
+                                </>
+                            )}
+                            {activeView === 'fields' && (
+                                <>
+                                    {this.renderSavedRunFields(saved)}
+                                    {saved !== undefined && !this.hasSavedFields(saved) && (
+                                        <NukeSection title="No local fields" icon="layers" className="openfoam-section">
+                                            <p className="openfoam-hint">
+                                                This attempt has no locally available written fields. Check its status, log and case in
+                                                Overview, or download a write from a remote attempt in Run.
+                                            </p>
+                                            <div className="openfoam-action-row">
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary"
+                                                    onClick={() => this.showTab('run')}
+                                                >
+                                                    Open Run tab
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary"
+                                                    onClick={() => {
+                                                        this.resultsView = 'overview';
+                                                        this.refresh();
+                                                    }}
+                                                >
+                                                    Review in Overview
+                                                </button>
+                                            </div>
+                                        </NukeSection>
+                                    )}
+                                    {saved?.remote !== undefined && saved.caseDirectory === undefined && (
+                                        <NukeSection title="View results" icon="layers" className="openfoam-section">
+                                            <p className="openfoam-hint">
+                                                {saved.status === 'running'
+                                                    ? `Follow the running attempt on ${saved.remote.host} in Run.`
+                                                    : `Download a written time from ${saved.remote.host} in Run to view its fields.`}
+                                            </p>
+                                            <button type="button" className="theia-button secondary" onClick={() => this.showTab('run')}>
+                                                Open Run tab
+                                            </button>
+                                        </NukeSection>
+                                    )}
+                                </>
+                            )}
+                            {activeView === 'sampling' && this.renderRunSampling(saved)}
+                        </div>
+                    </>
                 )}
             </div>
         );
     }
 
     /** Save to the current path, or prompt for one when the project is new. */
-    public async saveProject(): Promise<string | undefined> {
+    public async saveProject(options?: { preserveContext?: boolean }): Promise<string | undefined> {
         if (!this.canSaveForm()) {
             return undefined;
         }
@@ -2929,7 +3605,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return this.saveProjectAs();
         }
         this.commitActiveTemplateForSave();
-        const result = await this.stateManager.saveProject();
+        const result = await this.stateManager.saveProject(undefined, options);
         if (!result.ok) {
             this.statusMessage = { tone: 'error', text: result.error };
             this.refresh();
@@ -4867,7 +5543,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
                 <NukeSection title="Run history" icon="history" className="openfoam-section">
                     <p className="openfoam-hint">
-                        Select a row to inspect its captured log. Find earlier sessions under Saved runs in Results.
+                        Select a row to inspect its captured log. Find earlier sessions under Attempt in Results.
                     </p>
                     {this.runHistory.length === 0 ? (
                         <p className="openfoam-hint">No runs in this session.</p>
@@ -4924,57 +5600,257 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
     }
 
-    protected renderSavedRuns(saved: SavedFfnRun | undefined, running: boolean): React.ReactNode {
+    protected renderResultsAttemptHeader(saved: SavedFfnRun | undefined, running: boolean): React.ReactNode {
         if (this.savedRuns.length === 0 && this.savedRunFindings.length === 0) {
             return null;
         }
         const logFile = saved?.result?.logFile;
+        const pinned = this.pinnedReferenceRun();
+        const pinnedHere = saved !== undefined && pinned?.id === saved.id;
+        const coverage = runFieldCoverage(saved?.id === this.fieldRunId ? this.fieldInventory : undefined);
+        const coverageKnown = saved !== undefined && saved.id === this.fieldRunId && this.fieldInventory !== undefined;
+        const origin = saved === undefined ? undefined : runOrigin(saved);
+        const busy = running || this.summarizeBusy || this.fieldExportBusy || this.fieldComparisonBusy || this.runDisplayBusy;
+        const matches = filterSavedRuns(this.savedRuns, this.attemptFilter);
+        const optionRuns = saved !== undefined && !matches.some(({ id }) => id === saved.id) ? [saved, ...matches] : matches;
         return (
-            <NukeSection title="Saved runs" icon="history" className="openfoam-section">
+            <NukeSection title="Saved attempt" icon="history" className="openfoam-section openfoam-results-attempt">
+                {this.savedRuns.length > 4 && (
+                    <NukeFormRow label="Find attempt">
+                        <NukeSearchInput
+                            value={this.attemptFilter}
+                            onChange={(value) => {
+                                this.attemptFilter = value;
+                                this.refresh();
+                            }}
+                            placeholder="Name, status, or solver"
+                            ariaLabel="Search saved attempts"
+                            disabled={busy}
+                        />
+                    </NukeFormRow>
+                )}
                 {this.savedRuns.length > 0 && (
-                    <NukeFormRow label="Run">
+                    <NukeFormRow label="Attempt">
                         <NukeSelect
                             value={saved?.id ?? ''}
                             onChange={(id) => {
+                                this.clearPlacement();
+                                this.runNotesDraft = undefined;
                                 this.selectedSavedRunId = id;
                                 this.summaryResult = undefined;
+                                this.resultsView = this.hasSavedFields(this.savedRuns.find((run) => run.id === id))
+                                    ? this.resultsView
+                                    : 'overview';
                                 void this.loadSavedFields();
                                 this.refresh();
                             }}
-                            ariaLabel="Saved run"
-                            disabled={running || this.summarizeBusy || this.fieldExportBusy || this.fieldComparisonBusy}
+                            ariaLabel="Saved attempt"
+                            disabled={busy}
                             options={[
                                 { value: '', label: 'Current case' },
-                                ...this.savedRuns.map((run) => ({
+                                ...optionRuns.map((run) => ({
                                     value: run.id,
-                                    label: `${new Date(run.startedAt).toLocaleString()} · ${run.status}`
+                                    label: savedRunLabel(run) + (pinned?.id === run.id ? ' · Reference' : '')
                                 }))
                             ]}
                         />
                     </NukeFormRow>
                 )}
+                {this.attemptFilter.trim().length > 0 && matches.length === 0 && (
+                    <p className="openfoam-hint" role="status">
+                        No attempts match “{this.attemptFilter.trim()}”.
+                    </p>
+                )}
                 {saved !== undefined && (
-                    <div className="openfoam-action-row">
+                    <>
+                        <p className={`openfoam-result-title ${saved.status === 'succeeded' ? '' : 'is-error'}`} role="status">
+                            <NukeBadge
+                                className={
+                                    saved.status === 'succeeded'
+                                        ? 'openfoam-tone-ok'
+                                        : saved.status === 'running'
+                                          ? 'openfoam-tone-muted'
+                                          : 'openfoam-tone-warning'
+                                }
+                            >
+                                {saved.status}
+                            </NukeBadge>{' '}
+                            {saved.solver ?? saved.templateId ?? 'Saved run'}
+                            {origin && <> · {origin.label}</>}
+                            {saved.processes !== undefined && saved.processes > 1 && <> · {saved.processes} MPI ranks</>}
+                        </p>
+                        <p className="openfoam-hint">
+                            {!coverageKnown
+                                ? 'Reading written fields…'
+                                : coverage.writes > 0
+                                  ? `${coverage.writes} written times across ${coverage.regions} regions · ${coverage.fields} fields`
+                                  : 'No locally available written fields.'}
+                            {coverageKnown && coverage.firstWrite !== undefined && coverage.lastWrite !== undefined && (
+                                <>
+                                    {' '}
+                                    · {coverage.firstWrite}–{coverage.lastWrite} {coverage.timeUnit}
+                                </>
+                            )}
+                        </p>
+                    </>
+                )}
+                <div className="openfoam-action-row">
+                    {saved !== undefined && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void this.renameAttempt(saved)}
+                        >
+                            <i className="codicon codicon-edit" aria-hidden="true" /> Rename
+                        </button>
+                    )}
+                    {saved !== undefined && runCanPin(saved) && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={pinnedHere}
+                            onClick={() => void this.togglePinnedReference(saved)}
+                        >
+                            <i className={`codicon codicon-${pinnedHere ? 'pinned' : 'pin'}`} aria-hidden="true" />
+                            {pinnedHere ? 'Unpin reference' : 'Pin as reference'}
+                        </button>
+                    )}
+                    {saved !== undefined && (
                         <button className="theia-button secondary" type="button" onClick={() => void this.openArtifact(saved.snapshotFile)}>
                             Open input snapshot
                         </button>
-                        {saved.caseDirectory !== undefined && (
-                            <button
-                                className="theia-button secondary"
-                                type="button"
-                                onClick={() => void this.revealCaseDirectory(saved.caseDirectory)}
-                            >
-                                Reveal run case
-                            </button>
-                        )}
-                        {logFile !== undefined && (
-                            <button className="theia-button secondary" type="button" onClick={() => void this.openArtifact(logFile)}>
-                                Open solver log
-                            </button>
-                        )}
-                    </div>
+                    )}
+                    {saved?.caseDirectory !== undefined && (
+                        <button
+                            className="theia-button secondary"
+                            type="button"
+                            onClick={() => void this.revealCaseDirectory(saved.caseDirectory!)}
+                        >
+                            Reveal run case
+                        </button>
+                    )}
+                    {logFile !== undefined && (
+                        <button className="theia-button secondary" type="button" onClick={() => void this.openArtifact(logFile)}>
+                            Open solver log
+                        </button>
+                    )}
+                </div>
+                {pinned !== undefined && saved !== undefined && pinned.id !== saved.id && (
+                    <p className="openfoam-hint">Pinned reference · {savedRunLabel(pinned)}</p>
+                )}
+                {pinnedHere && <p className="openfoam-hint">This attempt is the project reference. Comparisons default to it.</p>}
+                {this.pinnedReferenceId() !== undefined && pinned === undefined && (
+                    <p className="openfoam-hint" role="status">
+                        The pinned reference {this.pinnedReferenceId()} is not in this project's saved attempts. Choose another attempt or
+                        pin this one.
+                    </p>
                 )}
                 {this.renderFindings(this.savedRunFindings, 'Saved run findings')}
+            </NukeSection>
+        );
+    }
+
+    protected renderResultsViewTabs(saved: SavedFfnRun | undefined): React.ReactNode {
+        const active = this.activeResultsView(saved);
+        return (
+            <div
+                className="openfoam-results-views"
+                role="tablist"
+                aria-label="Results views"
+                onKeyDown={(event) => this.handleResultsViewKeyDown(event)}
+            >
+                {OPENFOAM_RESULTS_VIEWS.map((view) => {
+                    const disabled =
+                        (view.id === 'fields' && saved === undefined) || (view.id === 'sampling' && !this.hasSavedFields(saved));
+                    return (
+                        <button
+                            key={view.id}
+                            type="button"
+                            role="tab"
+                            id={this.resultsViewTabDomId(view.id)}
+                            aria-selected={active === view.id}
+                            aria-controls={this.resultsViewPanelDomId()}
+                            tabIndex={active === view.id ? 0 : -1}
+                            className={`openfoam-results-view-tab${active === view.id ? ' is-active' : ''}`}
+                            disabled={disabled}
+                            onClick={() => {
+                                this.resultsView = view.id;
+                                this.refresh();
+                            }}
+                        >
+                            <i className={`codicon codicon-${view.icon}`} aria-hidden="true" /> {view.label}
+                        </button>
+                    );
+                })}
+            </div>
+        );
+    }
+
+    protected renderAttemptNotes(saved: SavedFfnRun): React.ReactNode {
+        const notes = this.runNotesDraft?.runId === saved.id ? this.runNotesDraft.value : (saved.notes ?? '');
+        const changed = notes !== (saved.notes ?? '');
+        return (
+            <NukeSection key={saved.id} title="Attempt notes" icon="note" className="openfoam-section">
+                <details className="openfoam-attempt-notes-disclosure">
+                    <summary>{notes.length > 0 ? 'Notes' : 'Add notes'}</summary>
+                    <NukeFormRow label="Notes">
+                        <textarea
+                            className="theia-input openfoam-attempt-notes"
+                            aria-label="Attempt notes"
+                            rows={2}
+                            maxLength={2000}
+                            disabled={this.runDisplayBusy}
+                            value={notes}
+                            onChange={(event) => this.updateRunNotes(saved, event.target.value)}
+                        />
+                    </NukeFormRow>
+                    <div className="openfoam-form-footer">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={this.runDisplayBusy || !changed}
+                            onClick={() => void this.saveAttemptNotes(saved)}
+                        >
+                            Save notes
+                        </button>
+                        <span className="openfoam-hint">
+                            Notes are display metadata. The attempt name, attempt ID, input snapshot, case and solver results stay
+                            unchanged.
+                        </span>
+                    </div>
+                </details>
+                <dl className="openfoam-summary-grid">
+                    <div className="openfoam-summary-row">
+                        <dt>Attempt ID</dt>
+                        <dd className="openfoam-path-value">{saved.id}</dd>
+                    </div>
+                    <div className="openfoam-summary-row">
+                        <dt>Started</dt>
+                        <dd>{new Date(saved.startedAt).toLocaleString()}</dd>
+                    </div>
+                    {saved.finishedAt !== undefined && (
+                        <div className="openfoam-summary-row">
+                            <dt>Finished</dt>
+                            <dd>{new Date(saved.finishedAt).toLocaleString()}</dd>
+                        </div>
+                    )}
+                    {saved.sweep !== undefined && (
+                        <div className="openfoam-summary-row">
+                            <dt>Lineage</dt>
+                            <dd>Sweep {saved.sweep.sweepId}</dd>
+                        </div>
+                    )}
+                    {saved.restart !== undefined && (
+                        <div className="openfoam-summary-row">
+                            <dt>Lineage</dt>
+                            <dd>
+                                Continued from {saved.restart.timeId} s in {saved.restart.runId}
+                            </dd>
+                        </div>
+                    )}
+                </dl>
             </NukeSection>
         );
     }
@@ -5040,6 +5916,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const busy = this.fieldExportBusy || this.fieldComparisonBusy;
         const reader = this.customProject ? customReadiness({ action: 'fields', probe: this.fieldProbe, inventory }) : undefined;
         const fieldsBlocked = reader !== undefined && reader.state !== 'ready';
+        const pinned = this.pinnedReferenceRun();
+        const pinnedHere = pinned?.id === run.id;
         const canSend =
             region?.id === 'default' &&
             Number(time?.id) > 0 &&
@@ -5053,7 +5931,22 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const restartReason = canContinue ? this.continuationReason(run) : undefined;
         return (
             <NukeSection title="Saved run fields" icon="layers" className="openfoam-section">
-                {reader && <OpenFOAMReadiness action="fields" readiness={reader} />}
+                {reader && (
+                    <OpenFOAMReadiness
+                        action="fields"
+                        readiness={reader}
+                        actions={{
+                            onChoosePython: () => this.chooseProjectPython(),
+                            onCheckAgain: () => this.recheckSavedFields()
+                        }}
+                    />
+                )}
+                <p className="openfoam-hint">
+                    Choose the exact region, written time and field before opening playback. Visualizer starts at that selection; its own
+                    time and region controls stay independent afterwards.
+                </p>
+                {pinnedHere && <p className="openfoam-hint">This attempt is the project reference.</p>}
+                {pinned && !pinnedHere && <p className="openfoam-hint">Project reference · {savedRunLabel(pinned)}</p>}
                 {run.restart && (
                     <p className="openfoam-hint">
                         Continued from {run.restart.timeId} s in attempt {run.restart.runId}.
@@ -5160,7 +6053,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 aria-busy={this.fieldComparisonBusy}
                                 onClick={() => void this.compareSavedRun(run)}
                             >
-                                Compare in Visualizer
+                                Compare with saved attempt
                             </button>
                         )}
                         {region && time && (
@@ -5192,6 +6085,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const residuals = formatResidualRows(summary?.residuals);
         const bars = residualBars(summary?.residuals);
         const running = this.runBusy || this.streamActive;
+        const activeView = this.activeResultsView(saved);
         const emptyState = describeResultsEmptyState({
             ...(this.projectFile() === undefined ? {} : { projectFile: this.projectFile() }),
             ...(this.builtTemplateId === undefined ? {} : { builtTemplateId: this.builtTemplateId }),
@@ -5215,216 +6109,285 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                   : undefined;
         return (
             <div className="openfoam-tab-stack">
-                {this.renderSavedRuns(saved, running)}
-                {this.renderSavedRunFields(saved)}
-                {projectFile !== undefined && this.hasSavedFields(saved) && (
-                    <OpenFOAMModelMetricsSection
-                        key={projectFile + ':' + saved.id}
-                        projectFile={projectFile}
-                        run={saved}
-                        runs={this.savedRuns}
-                        service={this.frontendService}
-                        renderFindings={(findings, label) => this.renderFindings(findings, label)}
-                    />
-                )}
-                {saved?.templateId === '2d-fftf' && projectFile && this.fieldSelection?.region === 'fluidRegion' && (
-                    <OpenFOAMPatchHistory
-                        key={projectFile + saved.id}
-                        projectFile={projectFile}
-                        runId={saved.id}
-                        region="fluidRegion"
-                        service={this.frontendService}
-                        open={(file) => void this.openArtifact(file)}
-                    />
-                )}
-                {this.summarizeBusy && (
-                    <p className="openfoam-hint" role="status">
-                        <i className="codicon codicon-sync codicon-spin" aria-hidden="true" /> Reading the case directory…
-                    </p>
-                )}
-                {!this.summarizeBusy && summary === undefined && (
-                    <NukeEmptyState
-                        icon="graph"
-                        title={emptyState.title}
-                        message={emptyState.message}
-                        hint="Results stay in this session until you export a Markdown report."
-                    >
-                        {emptyState.action === 'summarize' ? (
-                            <>
-                                <Tooltip
-                                    content={emptyState.summarizeDisabledReason ?? 'Read k-eff, power, residuals, and artifacts.'}
-                                    position="top"
+                {this.renderResultsAttemptHeader(saved, running)}
+                {this.renderResultsViewTabs(saved)}
+                <div
+                    className="openfoam-results-view-panel"
+                    id={this.resultsViewPanelDomId()}
+                    role="tabpanel"
+                    aria-labelledby={this.resultsViewTabDomId(activeView)}
+                >
+                    {activeView === 'overview' && (
+                        <>
+                            {saved !== undefined && this.renderAttemptNotes(saved)}
+                            {projectFile !== undefined && this.hasSavedFields(saved) && (
+                                <OpenFOAMModelMetricsSection
+                                    key={projectFile + ':' + saved.id}
+                                    projectFile={projectFile}
+                                    run={saved}
+                                    runs={this.savedRuns}
+                                    service={this.frontendService}
+                                    referenceId={this.pinnedReferenceId()}
+                                    renderFindings={(findings, label) => this.renderFindings(findings, label)}
+                                />
+                            )}
+                            {saved?.templateId === '2d-fftf' && projectFile && this.fieldSelection?.region === 'fluidRegion' && (
+                                <OpenFOAMPatchHistory
+                                    key={projectFile + saved.id}
+                                    projectFile={projectFile}
+                                    runId={saved.id}
+                                    region="fluidRegion"
+                                    service={this.frontendService}
+                                    open={(file) => void this.openArtifact(file)}
+                                />
+                            )}
+                            {this.summarizeBusy && (
+                                <p className="openfoam-hint" role="status">
+                                    <i className="codicon codicon-sync codicon-spin" aria-hidden="true" /> Reading the case directory…
+                                </p>
+                            )}
+                            {!this.summarizeBusy && summary === undefined && (
+                                <NukeEmptyState
+                                    icon="graph"
+                                    title={emptyState.title}
+                                    message={emptyState.message}
+                                    hint="Results stay in this session until you export a Markdown report."
                                 >
-                                    <button
-                                        type="button"
-                                        className="theia-button primary openfoam-action-button"
-                                        aria-label="Summarize results"
-                                        disabled={!emptyState.summarizeEnabled}
-                                        onClick={() => void this.summarizeAndShowResults()}
-                                    >
-                                        <i className="codicon codicon-graph" aria-hidden="true" />
-                                        {emptyState.actionLabel}
-                                    </button>
-                                </Tooltip>
-                                <Tooltip content={`Open the Run tab to start preprocessing and ${this.activeSolver}.`} position="top">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary openfoam-action-button"
-                                        aria-label="Go to Run"
-                                        onClick={() => this.showTab('run')}
-                                    >
-                                        <i className="codicon codicon-play" aria-hidden="true" />
-                                        Go to Run
-                                    </button>
-                                </Tooltip>
-                            </>
-                        ) : (
-                            <>
-                                <Tooltip
-                                    content={
-                                        emptyState.action === 'run-active'
-                                            ? 'Open the Run tab to watch or cancel the active run.'
-                                            : 'Open the Case tab and build the active template.'
-                                    }
-                                    position="top"
-                                >
-                                    <button
-                                        type="button"
-                                        className="theia-button primary openfoam-action-button"
-                                        aria-label={emptyState.actionLabel}
-                                        onClick={() => (emptyState.action === 'run-active' ? this.showTab('run') : this.showTab('case'))}
-                                    >
-                                        <i
-                                            className={`codicon codicon-${emptyState.action === 'run-active' ? 'play' : 'tools'}`}
-                                            aria-hidden="true"
-                                        />
-                                        {emptyState.actionLabel}
-                                    </button>
-                                </Tooltip>
-                                <Tooltip content={emptyState.summarizeDisabledReason ?? 'Summarize the built case.'} position="top">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary openfoam-action-button"
-                                        aria-label="Summarize results"
-                                        disabled={!emptyState.summarizeEnabled}
-                                        onClick={() => void this.summarizeAndShowResults()}
-                                    >
-                                        <i className="codicon codicon-graph" aria-hidden="true" />
-                                        Summarize results
-                                    </button>
-                                </Tooltip>
-                            </>
-                        )}
-                    </NukeEmptyState>
-                )}
-                {summary !== undefined && (
-                    <>
-                        <NukeSection
-                            title={saved === undefined ? 'Latest results' : 'Saved run results'}
-                            icon="graph"
-                            className="openfoam-section"
-                        >
-                            <p
-                                className={`openfoam-result-title ${summary.success ? '' : 'is-error'}`}
-                                role={summary.success ? 'status' : 'alert'}
-                            >
-                                <i className={`codicon codicon-${summary.success ? 'pass-filled' : 'error'}`} aria-hidden="true" />
-                                {summary.success
-                                    ? saved !== undefined
-                                        ? 'Saved solver result.'
-                                        : fromRun
-                                          ? this.streamActive
-                                              ? 'Live streamed run.'
-                                              : 'Latest run result.'
-                                          : 'Results summarized.'
-                                    : (summary.error ?? 'The results could not be summarized.')}
-                            </p>
-                            <div className="openfoam-metrics">
-                                {this.activeSolver === 'OFFBEAT' ? (
-                                    <div className="openfoam-metric">
-                                        <span className="openfoam-metric-label">Fission gas released</span>
-                                        <span className="openfoam-metric-value">
-                                            {formatFissionGasRelease(summary.fissionGasReleasePercent)}
-                                        </span>
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div className="openfoam-metric">
-                                            <span className="openfoam-metric-label">Latest k-eff</span>
-                                            <span className="openfoam-metric-value">{formatKeff(summary.keff)}</span>
-                                        </div>
-                                        <div className="openfoam-metric">
-                                            <span className="openfoam-metric-label">Latest power (reported)</span>
-                                            <span className="openfoam-metric-value">{formatPower(summary.power)}</span>
-                                        </div>
-                                    </>
-                                )}
-                                <div className="openfoam-metric">
-                                    <span className="openfoam-metric-label">Session runs</span>
-                                    <span className="openfoam-metric-value">{String(this.runHistory.length)}</span>
-                                </div>
-                                <div className="openfoam-metric">
-                                    <span className="openfoam-metric-label">Residual equations</span>
-                                    <span className="openfoam-metric-value">{String(residuals.length)}</span>
-                                </div>
-                            </div>
-                            <div className="openfoam-results-actions">
-                                <Tooltip content={disabledReason ?? 'Read the case directory again.'} position="bottom">
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary openfoam-action-button"
-                                        aria-label="Summarize results"
-                                        disabled={disabledReason !== undefined}
-                                        onClick={() => void this.summarizeResults()}
-                                    >
-                                        <i className="codicon codicon-refresh" aria-hidden="true" />
-                                        Summarize again
-                                    </button>
-                                </Tooltip>
-                            </div>
-                        </NukeSection>
-
-                        <NukeSection title="Residuals" icon="pulse" className="openfoam-section">
-                            {bars.length > 0 ? (
-                                <>
-                                    <p className="openfoam-hint">Latest initial residual per equation, scaled to the largest value.</p>
-                                    <ul className="openfoam-residual-chart" aria-label="Latest initial residual per equation">
-                                        {bars.map((bar) => (
-                                            <li key={bar.label}>
-                                                <span className="openfoam-residual-label">{bar.label}</span>
-                                                <span className="openfoam-residual-track" aria-hidden="true">
-                                                    <span
-                                                        className="openfoam-residual-bar"
-                                                        style={{ width: `${Math.max(2, Math.round(bar.ratio * 100))}%` }}
+                                    {emptyState.action === 'summarize' ? (
+                                        <>
+                                            <Tooltip
+                                                content={
+                                                    emptyState.summarizeDisabledReason ?? 'Read k-eff, power, residuals, and artifacts.'
+                                                }
+                                                position="top"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    className="theia-button primary openfoam-action-button"
+                                                    aria-label="Summarize results"
+                                                    disabled={!emptyState.summarizeEnabled}
+                                                    onClick={() => void this.summarizeAndShowResults()}
+                                                >
+                                                    <i className="codicon codicon-graph" aria-hidden="true" />
+                                                    {emptyState.actionLabel}
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip
+                                                content={`Open the Run tab to start preprocessing and ${this.activeSolver}.`}
+                                                position="top"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary openfoam-action-button"
+                                                    aria-label="Go to Run"
+                                                    onClick={() => this.showTab('run')}
+                                                >
+                                                    <i className="codicon codicon-play" aria-hidden="true" />
+                                                    Go to Run
+                                                </button>
+                                            </Tooltip>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Tooltip
+                                                content={
+                                                    emptyState.action === 'run-active'
+                                                        ? 'Open the Run tab to watch or cancel the active run.'
+                                                        : 'Open the Case tab and build the active template.'
+                                                }
+                                                position="top"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    className="theia-button primary openfoam-action-button"
+                                                    aria-label={emptyState.actionLabel}
+                                                    onClick={() =>
+                                                        emptyState.action === 'run-active' ? this.showTab('run') : this.showTab('case')
+                                                    }
+                                                >
+                                                    <i
+                                                        className={`codicon codicon-${emptyState.action === 'run-active' ? 'play' : 'tools'}`}
+                                                        aria-hidden="true"
                                                     />
-                                                </span>
-                                                <span className="openfoam-residual-value">{bar.value}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </>
-                            ) : (
-                                <p className="openfoam-hint">No residual lines were found in the solver log.</p>
+                                                    {emptyState.actionLabel}
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip
+                                                content={emptyState.summarizeDisabledReason ?? 'Summarize the built case.'}
+                                                position="top"
+                                            >
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary openfoam-action-button"
+                                                    aria-label="Summarize results"
+                                                    disabled={!emptyState.summarizeEnabled}
+                                                    onClick={() => void this.summarizeAndShowResults()}
+                                                >
+                                                    <i className="codicon codicon-graph" aria-hidden="true" />
+                                                    Summarize results
+                                                </button>
+                                            </Tooltip>
+                                        </>
+                                    )}
+                                </NukeEmptyState>
                             )}
-                        </NukeSection>
+                            {summary !== undefined && (
+                                <>
+                                    <NukeSection
+                                        title={saved === undefined ? 'Latest results' : 'Saved run results'}
+                                        icon="graph"
+                                        className="openfoam-section"
+                                    >
+                                        <p
+                                            className={`openfoam-result-title ${summary.success ? '' : 'is-error'}`}
+                                            role={summary.success ? 'status' : 'alert'}
+                                        >
+                                            <i
+                                                className={`codicon codicon-${summary.success ? 'pass-filled' : 'error'}`}
+                                                aria-hidden="true"
+                                            />
+                                            {summary.success
+                                                ? saved !== undefined
+                                                    ? 'Saved solver result.'
+                                                    : fromRun
+                                                      ? this.streamActive
+                                                          ? 'Live streamed run.'
+                                                          : 'Latest run result.'
+                                                      : 'Results summarized.'
+                                                : (summary.error ?? 'The results could not be summarized.')}
+                                        </p>
+                                        <div className="openfoam-metrics">
+                                            {this.activeSolver === 'OFFBEAT' ? (
+                                                <div className="openfoam-metric">
+                                                    <span className="openfoam-metric-label">Fission gas released</span>
+                                                    <span className="openfoam-metric-value">
+                                                        {formatFissionGasRelease(summary.fissionGasReleasePercent)}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <div className="openfoam-metric">
+                                                        <span className="openfoam-metric-label">Latest k-eff</span>
+                                                        <span className="openfoam-metric-value">{formatKeff(summary.keff)}</span>
+                                                    </div>
+                                                    <div className="openfoam-metric">
+                                                        <span className="openfoam-metric-label">Latest power (reported)</span>
+                                                        <span className="openfoam-metric-value">{formatPower(summary.power)}</span>
+                                                    </div>
+                                                </>
+                                            )}
+                                            <div className="openfoam-metric">
+                                                <span className="openfoam-metric-label">Session runs</span>
+                                                <span className="openfoam-metric-value">{String(this.runHistory.length)}</span>
+                                            </div>
+                                            <div className="openfoam-metric">
+                                                <span className="openfoam-metric-label">Residual equations</span>
+                                                <span className="openfoam-metric-value">{String(residuals.length)}</span>
+                                            </div>
+                                        </div>
+                                        <div className="openfoam-results-actions">
+                                            <Tooltip content={disabledReason ?? 'Read the case directory again.'} position="bottom">
+                                                <button
+                                                    type="button"
+                                                    className="theia-button secondary openfoam-action-button"
+                                                    aria-label="Summarize results"
+                                                    disabled={disabledReason !== undefined}
+                                                    onClick={() => void this.summarizeResults()}
+                                                >
+                                                    <i className="codicon codicon-refresh" aria-hidden="true" />
+                                                    Summarize again
+                                                </button>
+                                            </Tooltip>
+                                        </div>
+                                    </NukeSection>
 
-                        <NukeSection title="Artifacts" icon="files" className="openfoam-section">
-                            {groupArtifacts(summary.artifacts).length === 0 ? (
-                                <p className="openfoam-hint">No artifact files were found.</p>
-                            ) : (
-                                groupArtifacts(summary.artifacts).map((group) => (
-                                    <div className="openfoam-artifact-group" key={group.id}>
-                                        <h4 className="openfoam-artifact-group-title">{group.label}</h4>
-                                        {this.renderArtifacts(group.files, `${group.label} artifacts`)}
-                                    </div>
-                                ))
+                                    <NukeSection title="Residuals" icon="pulse" className="openfoam-section">
+                                        {bars.length > 0 ? (
+                                            <>
+                                                <p className="openfoam-hint">
+                                                    Latest initial residual per equation, scaled to the largest value.
+                                                </p>
+                                                <ul className="openfoam-residual-chart" aria-label="Latest initial residual per equation">
+                                                    {bars.map((bar) => (
+                                                        <li key={bar.label}>
+                                                            <span className="openfoam-residual-label">{bar.label}</span>
+                                                            <span className="openfoam-residual-track" aria-hidden="true">
+                                                                <span
+                                                                    className="openfoam-residual-bar"
+                                                                    style={{ width: `${Math.max(2, Math.round(bar.ratio * 100))}%` }}
+                                                                />
+                                                            </span>
+                                                            <span className="openfoam-residual-value">{bar.value}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </>
+                                        ) : (
+                                            <p className="openfoam-hint">No residual lines were found in the solver log.</p>
+                                        )}
+                                    </NukeSection>
+
+                                    <NukeSection title="Artifacts" icon="files" className="openfoam-section">
+                                        {groupArtifacts(summary.artifacts).length === 0 ? (
+                                            <p className="openfoam-hint">No artifact files were found.</p>
+                                        ) : (
+                                            groupArtifacts(summary.artifacts).map((group) => (
+                                                <div className="openfoam-artifact-group" key={group.id}>
+                                                    <h4 className="openfoam-artifact-group-title">{group.label}</h4>
+                                                    {this.renderArtifacts(group.files, `${group.label} artifacts`)}
+                                                </div>
+                                            ))
+                                        )}
+                                        {this.renderFindings(summary.findings, 'Result findings')}
+                                    </NukeSection>
+                                </>
                             )}
-                            {this.renderFindings(summary.findings, 'Result findings')}
-                        </NukeSection>
-                    </>
-                )}
-                {this.renderResultsHistory(compareGate, comparison, comparisonId)}
-                {this.renderResultsReportCard(reportTarget, reportDisabledReason)}
+                            {this.renderResultsHistory(compareGate, comparison, comparisonId)}
+                            {this.renderResultsReportCard(reportTarget, reportDisabledReason)}
+                        </>
+                    )}
+                    {activeView === 'fields' && (
+                        <>
+                            {this.renderSavedRunFields(saved)}
+                            {saved !== undefined && !this.hasSavedFields(saved) && (
+                                <NukeSection title="No local fields" icon="layers" className="openfoam-section">
+                                    <p className="openfoam-hint">
+                                        This attempt has no locally available written fields. Check its status, log and case in Overview, or
+                                        download a write from a remote attempt in Run.
+                                    </p>
+                                    <div className="openfoam-action-row">
+                                        <button type="button" className="theia-button secondary" onClick={() => this.showTab('run')}>
+                                            Open Run tab
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="theia-button secondary"
+                                            onClick={() => {
+                                                this.resultsView = 'overview';
+                                                this.refresh();
+                                            }}
+                                        >
+                                            Review in Overview
+                                        </button>
+                                    </div>
+                                </NukeSection>
+                            )}
+                            {saved?.remote !== undefined && saved.caseDirectory === undefined && (
+                                <NukeSection title="View results" icon="layers" className="openfoam-section">
+                                    <p className="openfoam-hint">
+                                        {saved.status === 'running'
+                                            ? `Follow the running attempt on ${saved.remote.host} in Run.`
+                                            : `Download a written time from ${saved.remote.host} in Run to view its fields.`}
+                                    </p>
+                                    <button type="button" className="theia-button secondary" onClick={() => this.showTab('run')}>
+                                        Open Run tab
+                                    </button>
+                                </NukeSection>
+                            )}
+                        </>
+                    )}
+                    {activeView === 'sampling' && this.renderRunSampling(saved)}
+                </div>
             </div>
         );
     }

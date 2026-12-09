@@ -406,8 +406,9 @@ export class OpenFOAMStateManager {
      * Without an argument the current project path is used; a new project has
      * no path and must pass one (Save As). Validation runs before the write so
      * an invalid state is never persisted.
+     * A same-path save can preserve the active Results selection.
      */
-    async saveProject(projectUri?: string | URI): Promise<OpenFOAMProjectSaveResult> {
+    async saveProject(projectUri?: string | URI, options?: { preserveContext?: boolean }): Promise<OpenFOAMProjectSaveResult> {
         const target = projectUri === undefined ? this.currentProjectPath : this.resolveProjectPath(projectUri);
         if (target === undefined || target.trim().length === 0) {
             return {
@@ -447,10 +448,13 @@ export class OpenFOAMStateManager {
                 ]
             };
         }
+        const pathChanged = this.currentProjectPath !== target;
         this.projectActive = true;
         this.currentProjectPath = target;
         this.setDirty(false);
-        this.onProjectPathChangeEmitter.fire(target);
+        if (pathChanged || !options?.preserveContext) {
+            this.onProjectPathChangeEmitter.fire(target);
+        }
         await this.addRecentProject(target);
         return { ok: true, projectPath: target };
     }

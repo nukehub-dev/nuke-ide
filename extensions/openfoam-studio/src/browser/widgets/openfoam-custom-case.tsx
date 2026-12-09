@@ -159,6 +159,7 @@ interface CaseProps {
     apply: (changes: Partial<OpenFOAMCustomCase>) => void;
     busy: boolean;
     readiness: CustomReadiness;
+    readinessActions?: React.ComponentProps<typeof OpenFOAMReadiness>['actions'];
     checking: boolean;
     build?: OpenFOAMCaseOperationResult;
     boundaryPreview?: OpenFOAMCaseOperationResult;
@@ -179,7 +180,7 @@ interface CaseProps {
 }
 
 export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
-    const { state, apply, busy, readiness, build, open } = props;
+    const { state, apply, busy, readiness, readinessActions, build, open } = props;
     const [revision, setRevision] = React.useState(0);
     const issues = customProjectFindings(state, true);
     const mesh = state.mesh;
@@ -631,7 +632,7 @@ export function OpenFOAMCustomCaseEditor(props: CaseProps): React.ReactElement {
                 </NukeSection>
             )}
             <NukeSection title="Build and check mesh" icon="tools" className="openfoam-section">
-                <OpenFOAMReadiness action="build" readiness={readiness} />
+                <OpenFOAMReadiness action="build" readiness={readiness} actions={readinessActions} />
                 {build?.success && (
                     <p role="status">
                         {conjugate ? 'Fluid and solid meshes checked' : 'Mesh checked'}

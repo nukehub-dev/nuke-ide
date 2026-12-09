@@ -27,7 +27,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FfnRunField, FfnRunFieldRegion } from '../../common/openfoam-studio-protocol';
-import { createRunViewerSource } from './openfoam-run-viewer-source';
+import { createRunViewerSource, runViewerQuantityId, runViewerSelection } from './openfoam-run-viewer-source';
 import { alignSeriesComparison, findSeriesTime } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
 
 const temperature: FfnRunField = {
@@ -116,6 +116,15 @@ describe('OpenFOAM run viewer source', () => {
             components: 1,
             dimensions: temperature.dimensions,
             regions: ['fluid', 'solid']
+        });
+    });
+
+    it('opens one exact Results selection with the field identity and region', () => {
+        expect(runViewerQuantityId(temperature)).toBe(JSON.stringify(['cell', 'T', [0, 0, 0, 1, 0, 0, 0], 1, 'K']));
+        expect(runViewerSelection(temperature, '1.0e-1', 'fluid')).toEqual({
+            timeId: '1.0e-1',
+            quantityId: runViewerQuantityId(temperature),
+            regionIds: ['fluid']
         });
     });
 });

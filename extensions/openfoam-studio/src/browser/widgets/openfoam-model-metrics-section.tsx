@@ -29,6 +29,7 @@ import * as React from '@theia/core/shared/react';
 import { NukeFormRow, NukeSection, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import type { FfnFinding, FfnModelMetricId, FfnModelRunMetrics, SavedFfnRun } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
+import { savedRunLabel } from './openfoam-results-model';
 
 const FFTF_METRICS = [
     { id: 'coolantInletTemperature', label: 'Coolant inlet temperature', unit: 'K' },
@@ -55,6 +56,8 @@ interface Props {
     runs: readonly SavedFfnRun[];
     service: MetricsService;
     renderFindings: (findings: FfnFinding[], label: string) => React.ReactNode;
+    /** Project reference to preselect when it is a compatible attempt. */
+    referenceId?: string;
 }
 
 function useRunMetrics(
@@ -101,10 +104,19 @@ function timeLabel(time: FfnModelRunMetrics['time']): string {
     return time ? time.id + ' ' + time.unit : '—';
 }
 
-export function OpenFOAMModelMetricsSection({ projectFile, run, runs, service, renderFindings }: Props): React.ReactElement {
+export function OpenFOAMModelMetricsSection({
+    projectFile,
+    run,
+    runs,
+    service,
+    renderFindings,
+    referenceId: pinnedReferenceId
+}: Props): React.ReactElement {
     const fftf = run.templateId === '2d-fftf';
     const definitions = fftf ? FFTF_METRICS : OFFBEAT_METRICS;
-    const [referenceId, setReferenceId] = React.useState('');
+    const [referenceId, setReferenceId] = React.useState(() =>
+        pinnedReferenceId !== undefined && pinnedReferenceId !== run.id ? pinnedReferenceId : ''
+    );
     const [revision, setRevision] = React.useState(0);
     const references = runs.filter(
         (entry) => entry.id !== run.id && entry.templateId === run.templateId && entry.status === 'succeeded' && entry.caseDirectory
@@ -121,6 +133,11 @@ export function OpenFOAMModelMetricsSection({ projectFile, run, runs, service, r
                     ? 'Coolant temperatures are inlet and outlet face-area averages. Fuel-pin power is reported by the solver for the modeled wedge.'
                     : 'Peak temperature uses fuel cells. Peak displacement is the largest vector magnitude across fuel and cladding cells.'}
             </p>
+            {reference && (
+                <p className="openfoam-hint">
+                    Selected · {savedRunLabel(run)} · Reference · {savedRunLabel(reference)}
+                </p>
+            )}
             {references.length > 0 && (
                 <NukeFormRow label="Reference run">
                     <NukeSelect
@@ -130,7 +147,7 @@ export function OpenFOAMModelMetricsSection({ projectFile, run, runs, service, r
                             { value: '', label: 'No reference' },
                             ...references.map((entry) => ({
                                 value: entry.id,
-                                label: new Date(entry.startedAt).toLocaleString() + ' · ' + entry.id.slice(-8)
+                                label: savedRunLabel(entry) + (entry.id === pinnedReferenceId ? ' · Pinned reference' : '')
                             }))
                         ]}
                         onChange={setReferenceId}

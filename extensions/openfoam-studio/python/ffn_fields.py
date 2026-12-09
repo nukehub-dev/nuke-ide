@@ -433,11 +433,28 @@ def cell_values(grid: Any, field: Field) -> Any:
     return values
 
 
-def _read_grid(
-    case: Path, shards: list[Path], region: str, time: float, field: Field, read_only: bool = False
+def _read_grid_fields(
+    case: Path,
+    shards: list[Path],
+    region: str,
+    time: float,
+    fields: list[Field],
+    read_only: bool = False,
+    *,
+    double_precision: bool = False,
 ) -> Any:
+    """Open one written region with a bounded set of compatible cell arrays."""
+    names = list(dict.fromkeys(field.name for field in fields))
     patch = "internalMesh" if region == "default" else f"/{region}/internalMesh"
-    blocks = read_case_blocks(case, shards, time, (patch,), (field.name,), read_only=read_only)
+    blocks = read_case_blocks(
+        case,
+        shards,
+        time,
+        (patch,),
+        tuple(names),
+        read_only=read_only,
+        double_precision=double_precision,
+    )
     try:
         grid = (blocks if region == "default" else blocks[region])["internalMesh"]
     except (KeyError, TypeError) as error:
@@ -445,12 +462,34 @@ def _read_grid(
     if grid is None:
         raise ValueError("The selected region has no readable volume mesh.")
 
-    cell_values(grid, field)
+    for field in fields:
+        cell_values(grid, field)
     grid.clear_point_data()
     for name in list(grid.cell_data):
-        if name != field.name:
+        if name not in names:
             del grid.cell_data[name]
     return grid
+
+
+def _read_grid(
+    case: Path,
+    shards: list[Path],
+    region: str,
+    time: float,
+    field: Field,
+    read_only: bool = False,
+    *,
+    double_precision: bool = False,
+) -> Any:
+    return _read_grid_fields(
+        case,
+        shards,
+        region,
+        time,
+        [field],
+        read_only=read_only,
+        double_precision=double_precision,
+    )
 
 
 def export_run_field(request: dict[str, Any]) -> dict[str, Any]:

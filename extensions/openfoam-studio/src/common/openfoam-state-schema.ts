@@ -35,6 +35,9 @@
  * @module openfoam-studio/common
  */
 
+import { validOpenFOAMSamples, type OpenFOAMSample } from './openfoam-sampling';
+import { isOpenFOAMResultsPreferences, type OpenFOAMResultsPreferences } from './openfoam-results';
+
 /** Current `.nuke-openfoam` state schema version. */
 export const OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0';
 
@@ -198,6 +201,9 @@ export interface OpenFOAMCaseMetadata {
 
 /** Complete `.nuke-openfoam` project state. */
 export interface OpenFOAMCaseState {
+    sampling?: OpenFOAMSample[];
+    /** Results preferences such as the pinned reference attempt. */
+    results?: OpenFOAMResultsPreferences;
     /** Project metadata. */
     metadata: OpenFOAMCaseMetadata;
     /** Neutronics or fuel-performance solver. */
@@ -378,6 +384,18 @@ export function validateOpenFOAMState(state: OpenFOAMCaseState): OpenFOAMFinding
     validateNuclearData((state as { nuclearData?: unknown }).nuclearData, findings);
     validateBoundaryConditions((state as { boundaryConditions?: unknown }).boundaryConditions, findings);
     validateRunSettings((state as { run?: unknown }).run, findings);
+    if (state.sampling !== undefined && !validOpenFOAMSamples(state.sampling)) {
+        push(findings, 'openfoam.invalid-sampling', 'Check the named point and plane definitions.', 'sampling');
+    }
+    if (state.results !== undefined && !isOpenFOAMResultsPreferences(state.results)) {
+        push(
+            findings,
+            'openfoam.invalid-results-preferences',
+            'The pinned reference run is not a valid saved run id.',
+            'results',
+            'Clear the reference or choose a saved run from the current Results list.'
+        );
+    }
 
     return findings;
 }

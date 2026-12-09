@@ -943,6 +943,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
         'openfoam-new-project',
         'openfoam-sweeps',
         'openfoam-results',
+        'openfoam-field-difference',
         'openfoam-nukeai'
     ].some((id) => wantsCapture(id));
     test.skip(!wanted, 'targeted docs capture does not include the OpenFOAM dashboard');
@@ -1106,7 +1107,8 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
 
 test('OpenFOAM Studio saved run fields', async ({ page }) => {
     test.skip(
-        !CAPTURE_ENABLED || (!wantsCapture('openfoam-fields') && !wantsCapture('openfoam-model-metrics')),
+        !CAPTURE_ENABLED ||
+            (!wantsCapture('openfoam-fields') && !wantsCapture('openfoam-model-metrics') && !wantsCapture('openfoam-field-difference')),
         'targeted docs capture does not include saved OpenFOAM results'
     );
     test.setTimeout(300_000);
@@ -1134,6 +1136,7 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
         await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
         await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
         await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
+        await dashboard.getByRole('tablist', { name: 'Results views' }).getByRole('tab', { name: 'Fields', exact: true }).click();
         const fields = dashboard
             .locator('.openfoam-section')
             .filter({ has: page.getByRole('heading', { name: 'Saved run fields', exact: true }) });
@@ -1144,7 +1147,7 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
         await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
         await page.mouse.move(10, 10);
         await capture(page, 'openfoam-fields', dashboard, { endAt: fields });
-        if (wantsCapture('openfoam-model-metrics')) {
+        if (wantsCapture('openfoam-model-metrics') || wantsCapture('openfoam-field-difference')) {
             await dashboard.getByRole('tab', { name: 'Case', exact: true }).click();
             await casePanel.getByLabel('Coolant inlet temperature (K)', { exact: true }).fill('643.15');
             await dashboard.getByRole('button', { name: 'Save project', exact: true }).click();
@@ -1153,6 +1156,7 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
             await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
             await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
             await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
+            await dashboard.getByRole('tablist', { name: 'Results views' }).getByRole('tab', { name: 'Overview', exact: true }).click();
             const metrics = dashboard
                 .locator('.openfoam-section')
                 .filter({ has: page.getByRole('heading', { name: 'FFTF coolant and power', exact: true }) });
@@ -1165,6 +1169,25 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
             await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
             await page.mouse.move(10, 10);
             await capture(page, 'openfoam-model-metrics', dashboard, { endAt: metrics });
+        }
+        if (wantsCapture('openfoam-field-difference')) {
+            await dashboard.getByRole('tablist', { name: 'Results views' }).getByRole('tab', { name: 'Fields', exact: true }).click();
+            const fieldsSection = dashboard
+                .locator('.openfoam-section')
+                .filter({ has: page.getByRole('heading', { name: 'Saved run fields', exact: true }) });
+            await fieldsSection.getByRole('button', { name: 'Compare with saved attempt' }).click();
+            const otherAttempt = page.locator('.quick-input-widget input');
+            await expect(otherAttempt).toBeVisible();
+            await otherAttempt.press('Enter');
+            const left = page
+                .locator('.nuke-native-field-series')
+                .filter({ has: page.locator('.nuke-viewer-comparison-badge').getByText('A', { exact: true }) });
+            await expect(left).toContainText('Exported mesh and cell order match.', { timeout: 60_000 });
+            await left.getByRole('button', { name: 'Show field difference (current minus reference)' }).click();
+            await expect(left.locator('.nuke-view-badge-text')).toContainText('Difference', { timeout: 60_000 });
+            await page.setViewportSize({ width: 1440, height: 1100 });
+            await page.mouse.move(10, 10);
+            await capture(page, 'openfoam-field-difference');
         }
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     } finally {
