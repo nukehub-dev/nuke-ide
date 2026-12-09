@@ -30,6 +30,12 @@ Use foamForNuclear and foamlib in the Python environment for guided nuclear temp
 
 Use **Project runtime** in Case when a project needs a different interpreter or OpenFOAM installation. Set **Python environment** and **OpenFOAM bashrc** independently. The IDE remembers these selections locally by saved project path. Choose **Use default environment** or clear the source path to use the workspace settings. The OpenMC heating preview can select its own interpreter with OpenMC installed. FESTIM uses the interpreter configured in FESTIM Studio.
 
+## Register the OpenFOAM toolchain
+
+After the source installation, open **Case → Environment → OpenFOAM toolchain** and select **Register existing…**. Choose the canonical `etc/bashrc`, then **Validate**. A ready toolchain can be pinned **Use for this project** or **Use globally**; project pins store only a logical id, never an absolute path. See [Toolchains](toolchains.md) for discovery, health states, updates, and cross-OS limits.
+
+The manual source script preference remains available for advanced and legacy setups. An explicit project runtime selection still wins over the toolchain resolver.
+
 ## Point NukeIDE at the OpenFOAM source script
 
 Set **OpenFOAM source script** (`openfoamStudio.bashrc`) in **Settings** to the absolute path of the ESI OpenFOAM `etc/bashrc`, for example `/opt/openfoam/OpenFOAM-v2606/etc/bashrc`. Toolchain probes and solver operations source the selected script in a login Bash shell so they can find OpenFOAM from a desktop launch.

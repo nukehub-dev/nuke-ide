@@ -43,7 +43,7 @@ A named view stores:
 - the saved Visualizer camera, display, and clip state plus the selected quantity and region visibility;
 - the artifact cache identity and measured geometry summary.
 
-Opening the view restores the exact write, region visibility, quantity and component, camera and clip, then regenerates or reuses the cached artifact. Cache entries live beside the attempt. A cache eviction only removes geometry: the saved definition remains and regenerates on open. Renaming a view changes only its label.
+Opening the view restores the exact write, region visibility, quantity and component, camera and clip, then regenerates or reuses the cached artifact. Cache entries live beside the attempt. Eviction removes the cached geometry and its metadata. The saved definition stays available and regenerates the geometry on open. Renaming a view changes only its label.
 
 Older projects without derived views and saved comparisons without derived layers continue to open. A view whose source write or field no longer exists reports an unavailable state instead of drawing stale geometry.
 

@@ -24,11 +24,11 @@ All four are cell-associated. Face metrics need an explicit tested mapping befor
 
 ## Select cells
 
-- Click one histogram bar to select exactly that bucket. Shift-click a second bar to extend the range.
+- Click one histogram bar to select exactly that bucket. Shift-click a second bar to extend the range. A value on a shared bucket edge belongs to the higher bucket.
 - Enter an inclusive lower and upper bound, then select **Apply range**. A bucket-aligned range counts locally; any other range asks the backend for the exact finite-cell count.
 - Named sets appear for a named Gmsh mesh when the exported mesh carries the source cell zone. Selecting a set uses its exact cell count.
 
-The selection summary names the metric or set and the selected range. **Show selected cells** thresholds the native mesh view on the selected array. **Fit selection** reframes that view without reloading the mesh, and **Clear selection** removes the threshold and the selection. The three actions appear only when they can apply.
+The selection summary names the metric or set and the selected range. **Show selected cells** uses the same bounds as the count and shows selected interior cells. **Fit selection** frames the visible cells without reloading the mesh. **Clear selection** removes the threshold and the selection.
 
 The native viewer opens in the editor and is reused for later selections in the same build. Switching metrics or regions updates the active array and threshold without reloading the mesh, so the camera is not reset. Cell selection, boundary-patch selection, and region visibility stay independent: mesh inspection changes only the cell threshold described here.
 

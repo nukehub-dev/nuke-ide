@@ -232,4 +232,18 @@ describe('validateOpenFOAMState', () => {
         } as unknown as OpenFOAMCustomState;
         expect(customProjectFindings(external).some((finding) => finding.code === 'openfoam.invalid-results-preferences')).toBe(false);
     });
+
+    it('accepts a logical toolchain pin and rejects path-like ids', () => {
+        const guided = createDefaultOpenFOAMState();
+        guided.toolchainId = 'openfoam-v2606-ffn-v2512';
+        expect(validateOpenFOAMState(guided)).toEqual([]);
+        guided.toolchainId = '../outside/bashrc';
+        expect(validateOpenFOAMState(guided).some((finding) => finding.code === 'openfoam.invalid-toolchain-id')).toBe(true);
+
+        const custom = newCustomCase('Custom case');
+        custom.toolchainId = 'openfoam-v2606';
+        expect(customProjectFindings(custom)).toEqual([]);
+        custom.toolchainId = '/absolute/path';
+        expect(customProjectFindings(custom).some((finding) => finding.code === 'openfoam.invalid-toolchain-id')).toBe(true);
+    });
 });

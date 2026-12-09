@@ -427,7 +427,7 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                                         <button
                                             type="button"
                                             className="theia-button secondary"
-                                            disabled={loading}
+                                            disabled={loading || view.selectedCount === 0}
                                             onClick={props.onShowSelected}
                                         >
                                             Show selected cells
@@ -437,14 +437,14 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                             )}
                             {view.showSelected && (
                                 <Tooltip
-                                    content="Reframe the native view without reloading the mesh or changing the active threshold."
+                                    content="Frame the cells visible in the native viewer under the active threshold."
                                     position="bottom"
                                 >
                                     <span tabIndex={0}>
                                         <button
                                             type="button"
                                             className="theia-button secondary"
-                                            disabled={loading}
+                                            disabled={loading || view.selectedCount === 0}
                                             onClick={props.onFitSelection}
                                         >
                                             Fit selection
@@ -874,7 +874,12 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
         }
         const props = meshInspectionViewerProps(evidence, view);
         const viewer = this.loadedViewer?.widget;
-        if (props === undefined || viewer === undefined || viewer.isDisposed) {
+        if (viewer === undefined || viewer.isDisposed) {
+            return;
+        }
+        if (props === undefined) {
+            this.view = setMeshInspectionShown(view, false);
+            this.clearViewerThreshold();
             return;
         }
         viewer.applyProps({
@@ -894,7 +899,10 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
     protected fitSelection(): void {
         const viewer = this.loadedViewer?.widget;
         if (viewer !== undefined && !viewer.isDisposed) {
-            viewer.fitView();
+            if (!viewer.fitThresholdSelection()) {
+                this.notice = { tone: 'info', text: 'No rendered cells match the selection.' };
+                this.refresh();
+            }
         }
     }
 
@@ -918,7 +926,7 @@ export class OpenFOAMMeshInspectionWidget extends ReactWidget {
             await this.shell.activateWidget(viewer.id);
             return viewer;
         }
-        await viewer.setVtkFile(FileUri.create(artifact));
+        await viewer.setVtkFile(FileUri.create(artifact), { retainVolumeCellFaces: true, keepNonFiniteThresholdValues: false });
         this.loadedViewer = { widget: viewer, artifact };
         await this.shell.activateWidget(viewer.id);
         return viewer;

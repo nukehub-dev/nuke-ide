@@ -216,7 +216,7 @@
       "id": "openfoam-dashboard",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-dashboard.png",
       "title": "OpenFOAM Studio Case tab",
-      "description": "The Case tab with the project header, dismissible Quick start guide, collapsed environment checklist, and guided case parameters."
+      "description": "The Case tab with the project header, dismissible Quick start guide, collapsed environment checklist, registered OpenFOAM toolchain panel, and guided case parameters."
     },
     {
       "id": "openfoam-new-project",
@@ -228,7 +228,7 @@
       "id": "openfoam-custom-draft",
       "file": "extensions/openfoam-studio/docs/user/images/openfoam-custom-draft.png",
       "title": "OpenFOAM Studio custom case setup",
-      "description": "The Case tab showing a heated flow case with the independent thermal verification action, a rectangular mesh, named thermal patch roles, inlet temperature profile, MPI controls, OpenMC heating, and the Inspect mesh action."
+      "description": "The Case tab showing a heated flow case with the independent thermal verification action, the OpenFOAM toolchain panel, a rectangular mesh, named thermal patch roles, inlet temperature profile, MPI controls, OpenMC heating, and the Inspect mesh action."
     },
     {
       "id": "openfoam-solid-cover",

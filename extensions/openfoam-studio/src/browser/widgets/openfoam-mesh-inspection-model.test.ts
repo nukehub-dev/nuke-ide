@@ -148,7 +148,7 @@ describe('mesh inspection view transitions', () => {
         expect(meshInspectionViewerProps(value, view)).toEqual({
             colorBy: 'Cell: nonOrthoAngle',
             thresholdEnabled: true,
-            thresholdRange: [0, 10]
+            thresholdRange: [0, 9.999999999999998]
         });
         expect(selectMeshInspectionRegion(value, view, 'fluid')).toBe(view);
         expect(selectMeshInspectionMetric(value, view, 'nonOrthoAngle')).toBe(view);

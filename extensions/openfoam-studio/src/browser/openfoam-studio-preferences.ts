@@ -43,6 +43,12 @@ export const OPENFOAM_MAX_RECENT_PROJECTS = 8;
 /** Preference id for the ESI OpenFOAM `etc/bashrc` sourced before Python spawns. */
 export const OPENFOAM_BASHRC_PREFERENCE = 'openfoamStudio.bashrc';
 
+/** Preference id for the globally selected logical toolchain. */
+export const OPENFOAM_TOOLCHAIN_PREFERENCE = 'openfoamStudio.toolchain';
+
+/** Sentinel selecting the managed current/detected toolchain automatically. */
+export const OPENFOAM_TOOLCHAIN_AUTO = 'auto';
+
 /** Preference schema for OpenFOAM Studio settings. */
 export const OpenFOAMPreferenceSchema: PreferenceSchema = {
     properties: {
@@ -58,6 +64,12 @@ export const OpenFOAMPreferenceSchema: PreferenceSchema = {
             default: '',
             description:
                 'Path to the ESI OpenFOAM etc/bashrc sourced before every OpenFOAM Studio Python spawn. Leave empty to inherit the IDE process environment.'
+        },
+        [OPENFOAM_TOOLCHAIN_PREFERENCE]: {
+            type: 'string',
+            default: OPENFOAM_TOOLCHAIN_AUTO,
+            description:
+                'Logical OpenFOAM toolchain id selected for this IDE, used when a project has no pin. Set `auto` to use the managed current selection.'
         }
     }
 };

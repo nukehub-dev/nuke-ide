@@ -11,6 +11,7 @@ The extension ships:
 - a dismissible **Quick start guide** for setup and saving, a Run **Next step** card, and Results report and comparison guidance;
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
+- a toolchain panel that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building;
 - buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
 - read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
 - an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
@@ -38,6 +39,7 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
 - SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported path is a local source install.
+- Toolchain registration only records an existing OpenFOAM v2606 tree. It does not clone, download, build, or update OpenFOAM/FFN, and Windows source scripts require WSL or a container.
 - Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or a rectangular `chtMultiRegionFoam` fluid–solid channel. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
 - Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.

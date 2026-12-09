@@ -902,6 +902,8 @@ CELL_TYPES 2
         expect(tets.triangleCells?.length).toBe(6);
         expect(new Set([...(tets.triangleCells ?? [])])).toEqual(new Set([0, 1]));
         expect(tets.segments?.length).toBe(36);
+        const inspected = parseLegacyVtkAscii(twoTets, true);
+        expect([...inspected.triangleCells!]).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
 
         const hexa = `# vtk DataFile Version 2.0
 hexa

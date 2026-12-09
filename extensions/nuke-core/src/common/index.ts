@@ -39,6 +39,7 @@ export * from './nuke-mesh-handoff-protocol';
 export * from './nuke-ai-command-protocol';
 export * from './nuke-plan-protocol';
 export * from './nuke-prompt-action-protocol';
+export * from './toolchain-protocol';
 
 // Re-export backend service interface
 export { NukeCoreBackendServiceInterface, NukeCoreBackendService } from './nuke-core-protocol';

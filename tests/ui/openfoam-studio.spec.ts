@@ -123,6 +123,7 @@ test.describe('openfoam studio', () => {
         // Five tabs are the only navigation after project creation; the header
         // keeps project identity, template/case/environment stats, and actions.
         await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
+        await expect(dashboard.locator('[data-openfoam-toolchain-panel]')).toBeVisible();
         for (const name of TABS) {
             await expect(page.getByRole('tab', { name, exact: true })).toBeVisible();
         }
@@ -1259,6 +1260,14 @@ test('runs the thermal conduction fixture and evaluates its analytic profile and
         const budget = section(page, 'Heat budget');
         await expect(budget).toContainText('Balanced', { timeout: 30_000 });
         await expect(budget).toContainText('22.222');
+        await budget.getByRole('combobox', { name: 'Heat budget evaluation' }).click();
+        await page.getByRole('option', { name: 'Instantaneous read' }).click();
+        await budget.getByRole('combobox', { name: 'Heat budget write', exact: true }).click();
+        await page.getByRole('option', { name: '400 (400 s)' }).click();
+        await expect(budget).not.toContainText('Balanced');
+        await budget.getByRole('button', { name: 'Evaluate heat budget' }).click();
+        await expect(budget).toContainText('Instantaneous read at write 400', { timeout: 60_000 });
+        await expect(budget).toContainText('Balanced');
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

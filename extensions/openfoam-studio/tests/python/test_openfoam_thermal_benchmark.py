@@ -41,7 +41,7 @@ from openfoam_thermal_benchmark import (
     _heat_rows_at,
     _property_constants,
     _reference_values,
-    _source_report,
+    _scalar_at,
     benchmark_spec,
     build_thermal_benchmark_case,
     measure_heat_budget,
@@ -124,7 +124,15 @@ def test_property_and_wall_heat_parsers_read_owned_files(tmp_path):
     source_report = case / "postProcessing/nukeHeatSource/0/volFieldValue.dat"
     source_report.parent.mkdir(parents=True)
     source_report.write_text("# Time volIntegrate(qDot)\n800 100\n")
-    assert _source_report(case, 800) == (100.0, "postProcessing/nukeHeatSource/0/volFieldValue.dat")
+    report_root = case / "postProcessing/nukeHeatSource"
+    assert _scalar_at(case, report_root, "volFieldValue.dat", 800) == (
+        100.0,
+        "postProcessing/nukeHeatSource/0/volFieldValue.dat",
+    )
+    other = report_root / "400/volFieldValue.dat"
+    other.parent.mkdir()
+    other.write_text("800 200\n")
+    assert _scalar_at(case, report_root, "volFieldValue.dat", 800) is None
 
 
 def test_measurement_rejects_a_missing_case(tmp_path):
@@ -132,9 +140,9 @@ def test_measurement_rejects_a_missing_case(tmp_path):
         measure_thermal_benchmark(tmp_path / "missing", {"timeId": "800"})
 
 
-def test_generic_patch_roles_infer_external_insulated_and_interface():
+def test_generic_patch_roles_require_evidence_for_insulation():
     assert _generic_patch_role("layerA", "hot", None) == ("external", None)
-    assert _generic_patch_role("layerA", "sides", None) == ("insulated", None)
+    assert _generic_patch_role("layerA", "sides", None) == ("external", None)
     assert _generic_patch_role("fluid", "fluid_to_solid", None) == ("interface", "fluid-solid")
     roles = {"fluid": {"hotWall": {"role": "external"}}}
     assert _generic_patch_role("fluid", "hotWall", roles) == ("external", None)

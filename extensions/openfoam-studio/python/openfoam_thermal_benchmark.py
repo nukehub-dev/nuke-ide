@@ -39,6 +39,7 @@ measurement is read-only.
 from __future__ import annotations
 
 import copy
+import gzip
 import math
 import re
 from pathlib import Path
@@ -372,7 +373,9 @@ def _region_ids(case: Path) -> list[str]:
 
 
 def _property_constants(case: Path, region: str) -> dict:
-    file = case / "constant" / region / "thermophysicalProperties"
+    from ffn_fields import _region_path
+
+    file = _region_path(case / "constant", region) / "thermophysicalProperties"
     if not file.is_file():
         raise ValueError(f"The {region} thermophysical properties are unavailable.")
     text = file.read_text(encoding="utf-8", errors="replace")
@@ -383,7 +386,8 @@ def _property_constants(case: Path, region: str) -> dict:
             values[name] = None
             continue
         try:
-            values[name] = float(match[1])
+            value = float(match[1])
+            values[name] = value if math.isfinite(value) and value > 0 else None
         except ValueError:
             values[name] = None
     return values
@@ -488,7 +492,9 @@ def _wall_heat_rows(case: Path) -> list[dict]:
     return rows
 
 
-def _heat_rows_at(case: Path, time: float, region: str | None = None) -> dict[str, dict]:
+def _heat_rows_at(
+    case: Path, time: float, region: str | None = None, *, allow_gaps=False
+) -> dict[str, dict]:
     try:
         known = set(_region_ids(case))
     except (OSError, ValueError):
@@ -511,9 +517,11 @@ def _heat_rows_at(case: Path, time: float, region: str | None = None) -> dict[st
     for (owner, patch), rows in grouped.items():
         values = sorted({round(row["watts"], 12) for row in rows})
         if len(values) != 1:
-            raise ValueError(
-                f"The {owner or 'unknown'}/{patch} wall heat report has ambiguous values."
-            )
+            detail = f"The {owner or 'unknown'}/{patch} wall heat report has ambiguous values."
+            if not allow_gaps:
+                raise ValueError(detail)
+            result[patch] = {"source": "wallHeatFlux", "detail": detail}
+            continue
         result[patch] = {
             "region": owner,
             "patch": patch,
@@ -523,8 +531,9 @@ def _heat_rows_at(case: Path, time: float, region: str | None = None) -> dict[st
     return result
 
 
-def _source_report(case: Path, time: float) -> tuple[float, str] | None:
-    for file in sorted((case / "postProcessing").glob("**/nukeHeatSource/*/volFieldValue.dat")):
+def _scalar_at(case: Path, directory: Path, filename: str, time: float) -> tuple[float, str] | None:
+    matches = {}
+    for file in sorted(directory.glob("*/" + filename)):
         if not file.is_file() or file.is_symlink():
             continue
         with file.open(encoding="utf-8", errors="replace") as source:
@@ -537,20 +546,24 @@ def _source_report(case: Path, time: float) -> tuple[float, str] | None:
                 except ValueError:
                     continue
                 if sample_time == time and math.isfinite(watts):
-                    return watts, str(file.relative_to(case))
-    return None
+                    matches[watts] = str(file.relative_to(case))
+    return next(iter(matches.items())) if len(matches) == 1 else None
 
 
 def _source_measurement(case: Path, region: str, time: float, time_id: str) -> dict:
     import numpy as np
-    from ffn_fields import _read_grid_fields, _shards, cell_values, discover_field
+    from ffn_fields import _read_grid_fields, _region_path, _shards, cell_values, discover_field
 
-    has_fv_options = (case / "constant" / region / "fvOptions").is_file() or (
-        region == "default" and (case / "system/fvOptions").is_file()
-    )
+    fv_options = [
+        directory / "fvOptions"
+        for folder in ("constant", "system")
+        if (directory := _region_path(case / folder, region)).is_dir()
+        and (directory / "fvOptions").is_file()
+    ]
     field = discover_field(case, region, time_id, "qDot")
     if field is None:
-        report = _source_report(case, time)
+        reports = _region_path(case / "postProcessing", region)
+        report = _scalar_at(case, reports / "nukeHeatSource", "volFieldValue.dat", time)
         if report is not None:
             return {
                 "region": region,
@@ -560,10 +573,44 @@ def _source_measurement(case: Path, region: str, time: float, time_id: str) -> d
                 "method": "solver volFieldValue integral of qDot",
                 "source": report[1],
             }
-        if has_fv_options:
+        if fv_options:
+            # The generated fluid–solid case uses one uniform enthalpy source.
+            # Require the complete known dictionary body before integrating it.
+            text = fv_options[0].read_text(encoding="utf-8", errors="replace")
+            uniform = re.fullmatch(
+                r"\s*FoamFile\s*\{[^{}]*\}\s*heatInput\s*\{\s*type\s+scalarSemiImplicitSource;\s*"
+                r"selectionMode\s+all;\s*volumeMode\s+specific;\s*sources\s*\{\s*h\s*\{\s*"
+                r"explicit\s+constant\s+([0-9.eE+-]+);\s*implicit\s+none;\s*\}\s*\}\s*\}\s*",
+                text,
+            )
+            if len(fv_options) == 1 and uniform is not None:
+                density = float(uniform[1])
+                if math.isfinite(density):
+                    watts = 0.0
+                    if density:
+                        temperature = discover_field(case, region, time_id, "T")
+                        if temperature is None:
+                            raise ValueError(
+                                f"The {region} mesh volume is unavailable at {time_id}."
+                            )
+                        grid = _read_grid_fields(
+                            case, _shards(case, None), region, time, [temperature], read_only=True
+                        )
+                        watts = density * float(grid.volume)
+                        if not math.isfinite(watts):
+                            raise ValueError(f"The {region} uniform source integral is non-finite.")
+                    return {
+                        "region": region,
+                        "state": "zero" if density == 0 else "available",
+                        "valueW": watts,
+                        "unit": "W",
+                        "method": "uniform enthalpy source density times written region volume",
+                        "source": str(fv_options[0].relative_to(case)),
+                    }
             return {
                 "region": region,
                 "state": "unavailable",
+                "unit": "W",
                 "detail": "A fvOptions source exists, but no readable qDot field or heat-source report was found.",
             }
         return {
@@ -577,6 +624,7 @@ def _source_measurement(case: Path, region: str, time: float, time_id: str) -> d
         return {
             "region": region,
             "state": "unavailable",
+            "unit": "W",
             "detail": f"The qDot dimensions {field.unit or field.dimensions} are not a volumetric power density.",
         }
     shards = _shards(case, None)
@@ -588,17 +636,22 @@ def _source_measurement(case: Path, region: str, time: float, time_id: str) -> d
         grid.compute_cell_sizes(length=False, area=False, volume=True).cell_data["Volume"],
         dtype=float,
     )
+    watts = float(np.sum(values * volumes))
+    if not math.isfinite(watts):
+        raise ValueError(f"The {region} qDot integral is non-finite.")
     return {
         "region": region,
         "state": "available",
-        "valueW": float(np.sum(values * volumes)),
+        "valueW": watts,
         "unit": "W",
         "method": "volume integral of qDot",
         "source": f"{time_id}/{region}/qDot",
     }
 
 
-def _inventory(case: Path, region: str, time: float, time_id: str) -> dict:
+def _inventory(
+    case: Path, region: str, time: float, time_id: str, reference_k: float = 0.0
+) -> dict:
     import numpy as np
     from ffn_fields import _read_grid_fields, _shards, cell_values, discover_field
 
@@ -634,9 +687,18 @@ def _inventory(case: Path, region: str, time: float, time_id: str) -> dict:
         rho = np.full_like(temperature, constants["rho"])
         cp = np.full_like(temperature, constants["Cp"])
         method = "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties)"
-    if not np.isfinite(rho).all() or not np.isfinite(cp).all():
+    if (
+        not all(np.isfinite(values).all() for values in (rho, cp, temperature, volumes))
+        or (rho <= 0).any()
+        or (cp <= 0).any()
+        or (volumes <= 0).any()
+    ):
         raise ValueError(f"The {region} material properties contain invalid values.")
-    energy = float(np.sum(rho * cp * temperature * volumes))
+    if reference_k:
+        method += f", relative to {reference_k:g} K"
+    energy = float(np.sum(rho * cp * (temperature - reference_k) * volumes))
+    if not math.isfinite(energy):
+        raise ValueError(f"The {region} sensible heat inventory is non-finite.")
     return {
         "region": region,
         "write": {"id": time_id, "value": time, "unit": "s"},
@@ -703,12 +765,102 @@ def _generic_patch_role(region: str, patch: str, roles: dict | None) -> tuple[st
                 return entry["role"], pair_id if isinstance(pair_id, str) else None
     if patch in (HOT_PATCH, COLD_PATCH):
         return "external", None
-    if patch == SIDES_PATCH:
-        return "insulated", None
     match = re.fullmatch(r"(.+)_to_(.+)", patch)
-    if match is not None:
+    if match is not None and match[1] == region:
         return "interface", "-".join(sorted(match.groups()))
     return "external", None
+
+
+def _temperature_boundary_types(
+    case: Path, region: str, time_id: str
+) -> tuple[dict[str, str], str]:
+    from ffn_fields import _field_path, _region_path
+
+    for folder in (time_id, "0"):
+        file = _field_path(_region_path(case / folder, region), "T")
+        if file is None:
+            continue
+        opener = gzip.open if file.suffix == ".gz" else open
+        with opener(file, "rt", encoding="utf-8", errors="replace") as reader:
+            text = reader.read(16 * 1024 * 1024)
+        _, header, boundary = text.partition("boundaryField")
+        if header:
+            types = dict(re.findall(r'([\w.-]+)"?\s*\{\s*type\s+([\w:]+)\s*;', boundary))
+            return types, str(file.relative_to(case))
+    return {}, "mesh patch type"
+
+
+def _generic_boundaries(
+    case: Path, region: str, write: dict, roles: dict | None, reference_k: float
+):
+    from ffn_fields import _region_path
+    from openfoam_custom import read_boundary
+
+    time = write["value"]
+    rows = _heat_rows_at(case, time, region, allow_gaps=True)
+    boundaries, conditions_file = _temperature_boundary_types(case, region, write["id"])
+    report_root = _region_path(case / "postProcessing", region)
+    cp = None
+    for entry in read_boundary(case, region):
+        patch = entry["name"]
+        role, pair_id = _generic_patch_role(region, patch, roles)
+        record = {
+            "region": region,
+            "patch": patch,
+            "role": role,
+            "unit": "W",
+            "write": write,
+            "pairId": pair_id,
+        }
+        row = rows.get(patch)
+        boundary_type = boundaries.get(patch)
+        if row is not None:
+            record.update(source=row["source"])
+            if "watts" in row:
+                record["valueW"] = row["watts"]
+            else:
+                record["detail"] = row["detail"]
+        elif role != "interface" and (
+            entry["type"] in ("symmetry", "symmetryPlane", "empty")
+            or (entry["type"] == "wall" and boundary_type in ("zeroGradient", "adiabatic"))
+        ):
+            record.update(
+                role="insulated",
+                valueW=0.0,
+                source=conditions_file,
+                detail="The boundary prescribes zero normal heat transfer.",
+            )
+        elif role != "interface" and entry["type"] == "patch":
+            mass = _scalar_at(
+                case, report_root / f"nukeMass_{patch}", "surfaceFieldValue.dat", time
+            )
+            flux = _scalar_at(
+                case, report_root / f"nukeTemperatureFlux_{patch}", "surfaceFieldValue.dat", time
+            )
+            if mass is not None and flux is not None:
+                if cp is None:
+                    try:
+                        cp = _property_constants(case, region)["Cp"]
+                    except (OSError, ValueError):
+                        pass
+                if cp is not None and math.isfinite(
+                    watts := -cp * (flux[0] - reference_k * mass[0])
+                ):
+                    record.update(
+                        valueW=watts,
+                        source=f"{flux[1]} · {mass[1]}",
+                        detail=f"Advected sensible heat from mass-weighted temperature flux and constant Cp, relative to {reference_k:g} K.",
+                    )
+            if "valueW" not in record:
+                record.update(
+                    source="Mass and mass-weighted temperature function-object reports",
+                    detail="No unambiguous flow and temperature flux with constant Cp were found at this write.",
+                )
+        else:
+            record.update(
+                source="wallHeatFlux", detail="No wall heat report was found at this write."
+            )
+        yield record
 
 
 def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
@@ -726,52 +878,62 @@ def measure_heat_budget(case: Path, request: dict | None = None) -> dict:
     if not isinstance(time_id, str) or not time_id:
         raise ValueError("Select the exact written time to evaluate.")
     time = _resolve_write(case, time_id)
+    write = {"id": time_id, "value": time, "unit": "s"}
     regions = _region_ids(case)
     selected = request.get("region")
     if isinstance(selected, str) and selected in regions:
         regions = [selected]
     roles = request.get("patchRoles") if isinstance(request.get("patchRoles"), dict) else None
+    reference = request.get("referenceTemperature")
+    reference = (
+        float(reference)
+        if isinstance(reference, (int, float)) and math.isfinite(reference)
+        else 0.0
+    )
+    reference_by_region = {
+        region: reference if region in ("default", "fluid") else 0.0 for region in regions
+    }
     boundaries = []
+    sources = []
     for region in regions:
-        rows = _heat_rows_at(case, time, region)
-        for patch, row in sorted(rows.items()):
-            role, pair_id = _generic_patch_role(region, patch, roles)
-            boundaries.append(
-                {
-                    "region": region,
-                    "patch": patch,
-                    "role": role,
-                    "valueW": row["watts"],
-                    "unit": "W",
-                    "signConvention": "positive into the region",
-                    "source": row["source"],
-                    "pairId": pair_id,
-                }
-            )
-    sources = [_source_measurement(case, region, time, time_id) for region in regions]
+        boundaries.extend(
+            _generic_boundaries(case, region, write, roles, reference_by_region[region])
+        )
+        try:
+            source = _source_measurement(case, region, time, time_id)
+        except (OSError, RuntimeError, KeyError, ValueError) as error:
+            source = {"region": region, "state": "unavailable", "unit": "W", "detail": str(error)}
+        sources.append({**source, "write": write})
     inventories = []
+    inventory_gaps = []
     from_id = request.get("fromTimeId")
     if isinstance(from_id, str) and from_id and from_id != time_id:
         from_time = _resolve_write(case, from_id)
         if not time > from_time:
             raise ValueError("The storage interval needs a later written time.")
         for region in regions:
-            inventories.append(
-                {
-                    "region": region,
-                    "from": _inventory(case, region, from_time, from_id),
-                    "to": _inventory(case, region, time, time_id),
-                    "intervalS": time - from_time,
-                }
-            )
+            try:
+                datum = reference_by_region[region]
+                inventories.append(
+                    {
+                        "region": region,
+                        "from": _inventory(case, region, from_time, from_id, datum),
+                        "to": _inventory(case, region, time, time_id, datum),
+                        "intervalS": time - from_time,
+                    }
+                )
+            except (OSError, RuntimeError, KeyError, ValueError) as error:
+                inventory_gaps.append({"region": region, "detail": str(error)})
     return {
         "success": True,
         "findings": [],
         "timeUnit": "s",
         "thermalBudget": {
+            "write": write,
             "boundaries": boundaries,
             "sources": sources,
             "inventories": inventories,
+            "inventoryGaps": inventory_gaps,
         },
     }
 
@@ -924,8 +1086,9 @@ def measure_thermal_benchmark(case: Path, request: dict | None = None) -> dict:
         "timeUnit": "s",
         "thermalBenchmark": measurement,
         "thermalBudget": {
-            "boundaries": boundaries,
-            "sources": sources,
+            "write": measurement["write"],
+            "boundaries": [{**row, "write": measurement["write"]} for row in boundaries],
+            "sources": [{**row, "write": measurement["write"]} for row in sources],
             "inventories": inventories,
             "reference": flux["reference"],
         },

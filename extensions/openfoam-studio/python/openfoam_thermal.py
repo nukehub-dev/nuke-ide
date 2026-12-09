@@ -34,6 +34,34 @@ SOLVER = "buoyantPimpleFoam"
 THERMAL_FIELDS = ("U", "p", "p_rgh", "T", "k", "omega", "nut", "alphat")
 
 
+def write_patch_flux_reports(control, patches, region=None) -> None:
+    for patch in patches:
+        for name, operation, field in (
+            ("Mass", "sum", "phi"),
+            ("AbsoluteMass", "sumMag", "phi"),
+            ("TemperatureFlux", "weightedSum", "T"),
+            ("Pressure", "areaAverage", "p"),
+        ):
+            weight = "weightField phi;" if operation == "weightedSum" else ""
+            region_entry = f"region {region};" if region else ""
+            control.write(f"""
+    nuke{name}_{patch}
+    {{
+        type surfaceFieldValue;
+        libs (fieldFunctionObjects);
+        {region_entry}
+        regionType patch;
+        name {patch};
+        operation {operation};
+        fields ({field});
+        {weight}
+        writeFields false;
+        log false;
+        writeControl writeTime;
+    }}
+""")
+
+
 def write_thermal_case(
     case: Path, state: dict, patches: dict[str, str], temperature_overrides=None
 ) -> None:
@@ -289,29 +317,7 @@ functions
         fields (qDot);
     }
 """)
-        for patch in patches:
-            for name, operation, field in (
-                ("Mass", "sum", "phi"),
-                ("AbsoluteMass", "sumMag", "phi"),
-                ("TemperatureFlux", "weightedSum", "T"),
-                ("Pressure", "areaAverage", "p"),
-            ):
-                weight = "weightField phi;" if operation == "weightedSum" else ""
-                control.write(f"""
-    nuke{name}_{patch}
-    {{
-        type surfaceFieldValue;
-        libs (fieldFunctionObjects);
-        regionType patch;
-        name {patch};
-        operation {operation};
-        fields ({field});
-        {weight}
-        writeFields false;
-        log false;
-        writeControl writeTime;
-    }}
-""")
+        write_patch_flux_reports(control, patches)
         if walls:
             control.write(f"""
     nukeWallHeat

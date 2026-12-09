@@ -177,6 +177,13 @@ function wantsCapture(id: string): boolean {
     return CAPTURE_ONLY.length === 0 || CAPTURE_ONLY.includes(id);
 }
 
+/** Wait until the Environment toolchain panel has finished its bounded discovery. */
+async function waitForToolchainPanel(dashboard: Locator): Promise<void> {
+    const panel = dashboard.locator('[data-openfoam-toolchain-panel]');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText(/REGISTERED|No OpenFOAM toolchains/)).toBeVisible({ timeout: 30_000 });
+}
+
 async function capture(page: Page, id: string, target?: Locator, options?: CaptureOptions): Promise<void> {
     if (CAPTURE_ONLY.length > 0 && !CAPTURE_ONLY.includes(id)) {
         return;
@@ -885,12 +892,13 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     const errors = collectErrors(page);
     await openWorkbench(page);
     await runCommand(page, 'Open OpenFOAM Studio');
-    await page.setViewportSize({ width: 1440, height: 1850 });
+    await page.setViewportSize({ width: 1440, height: 2300 });
     const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
     await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Heated-channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
+    await waitForToolchainPanel(dashboard);
     await dashboard.getByRole('button', { name: 'Use heated channel defaults' }).click();
     await expect(dashboard.getByRole('combobox', { name: 'Custom solver' })).toContainText('buoyantPimpleFoam');
     await expect(dashboard.getByText('Build and check mesh', { exact: true })).toBeVisible();
@@ -922,6 +930,7 @@ test('OpenFOAM Studio solid cover setup', async ({ page }) => {
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Fluid-Solid-Channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
+    await waitForToolchainPanel(dashboard);
     await dashboard.getByRole('combobox', { name: 'Custom solver' }).click();
     await page.getByRole('option', { name: /Conjugate fluid–solid heat transfer/ }).click();
     await dashboard.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
@@ -965,6 +974,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
     }
     await dashboard.locator('.openfoam-landing-gallery .openfoam-starter-card').filter({ hasText: 'Guided 1D reactor slab' }).click();
     await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
+    await waitForToolchainPanel(dashboard);
 
     const environmentStatus = dashboard.locator('.openfoam-stat', { hasText: 'Environment' }).locator('.openfoam-stat-value');
     await dashboard.getByRole('button', { name: 'Check again' }).click();
@@ -1006,7 +1016,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
     // form are the focus. The environment capture above keeps it open.
     await dashboard.locator('.openfoam-environment-checklist > summary').click();
     await page.getByRole('tab', { name: 'Case', exact: true }).click();
-    await page.setViewportSize({ width: 1440, height: 1600 });
+    await page.setViewportSize({ width: 1440, height: 2000 });
     await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
     if (wantsCapture('openfoam-dashboard')) {
         await dashboard.getByLabel('Output directory', { exact: true }).evaluate((input: HTMLInputElement) => {

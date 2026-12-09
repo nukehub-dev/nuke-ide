@@ -258,8 +258,18 @@ describe('thermalBudgetFromMeasurements', () => {
         expect(insulated?.state).toBe('zero');
         expect(budget.totals.contributionsW.zeroTermIds).toContain(insulated?.id);
         expect(budget.totals.contributionsW.missingTermIds).not.toContain(insulated?.id);
+        const missing = boundaries().map((entry) =>
+            entry.patch === 'sides' && entry.region === 'layerA' ? { ...entry, valueW: undefined } : entry
+        );
+        expect(thermalBudgetFromMeasurements(request({ boundaries: missing })).totals.residualW.state).toBe('unavailable');
     });
 
+    it('rejects relabeling measurements from a different exact write', () => {
+        const budget = thermalBudgetFromMeasurements(request({ measuredWrite: TO, evaluation: { mode: 'instant', write: FROM } }));
+        expect(budget.terms).toEqual([]);
+        expect(budget.gaps.map(({ id }) => id)).toContain('measurement-write');
+        expect(budget.totals.residualW.state).toBe('unavailable');
+    });
     it('produces deterministic evidence and a report section', () => {
         const budget = thermalBudgetFromMeasurements(request());
         expect(thermalBudgetEvidenceJson(budget)).toBe(thermalBudgetEvidenceJson(budget));

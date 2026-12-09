@@ -414,6 +414,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     protected readonly commands!: CommandRegistry;
 
     protected fileUri: URI | undefined;
+    private retainVolumeCellFaces = false;
+    private keepNonFiniteThresholdValues = true;
     protected model: NativeVtkModel | undefined;
     protected classified: ClassifiedNativeVtkArrays | undefined;
     /** Flat grid cells behind the rendered voxel instances (recolor mapping). */
@@ -2237,7 +2239,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Load a VTK file from disk through Theia's FileService (no HTTP fetch). */
-    async setVtkFile(uri: URI): Promise<void> {
+    async setVtkFile(uri: URI, options?: { retainVolumeCellFaces?: boolean; keepNonFiniteThresholdValues?: boolean }): Promise<void> {
+        const sameFile = this.fileUri?.toString() === uri.toString();
+        this.retainVolumeCellFaces = options?.retainVolumeCellFaces ?? (sameFile && this.retainVolumeCellFaces);
+        this.keepNonFiniteThresholdValues = options?.keepNonFiniteThresholdValues ?? (!sameFile || this.keepNonFiniteThresholdValues);
         this.fileUri = uri;
         this.ensureCameraLinkSubscription();
         this.id = `${NativeVtkViewerWidget.ID}:${uri.path.toString()}`;
@@ -2275,7 +2280,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         try {
             // Dispatcher (XML + legacy ASCII): the probe and this parse must
             // agree, or probed-OK legacy files fail here with an XML error.
-            const model = await parseNativeVtk(text, this.fileUri?.path.ext ?? '');
+            const model = await parseNativeVtk(text, this.fileUri?.path.ext ?? '', this.retainVolumeCellFaces);
             if (token !== this.loadToken) {
                 return;
             }
@@ -2538,11 +2543,56 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (underlay) {
             box.expandByObject(underlay);
         }
-        const center: [number, number, number] = [(box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2];
+        this.fitBox(box);
+    }
+
+    /** Frame only geometry visible under the active cell threshold. */
+    fitThresholdSelection(): boolean {
+        const model = this.model;
+        const threshold = this.activeThreshold();
+        if (!model || !threshold || threshold.array.association !== 'cell') {
+            return false;
+        }
+        const { array, min, max } = threshold;
+        const positions = this.scenePositions();
+        const box = new THREE.Box3();
+        const point = new THREE.Vector3();
+        const include = (indices: Uint32Array, tupleOfVertex: (vertex: number) => number): void => {
+            for (let vertex = 0; vertex < indices.length; vertex++) {
+                if (
+                    thresholdTupleVisible(
+                        array.values,
+                        array.components,
+                        tupleOfVertex(vertex),
+                        this.component,
+                        min,
+                        max,
+                        this.keepNonFiniteThresholdValues
+                    )
+                ) {
+                    const offset = indices[vertex] * 3;
+                    box.expandByPoint(point.set(positions[offset], positions[offset + 1], positions[offset + 2]));
+                }
+            }
+        };
+        if (model.triangles) {
+            include(model.triangles, this.meshTupleIndex(model, array, model.triangles));
+        }
+        if (model.segments) {
+            include(model.segments, this.lineTupleIndex(model, array, model.segments));
+        }
+        return this.fitBox(box);
+    }
+
+    private fitBox(box: THREE.Box3): boolean {
+        if (box.isEmpty() || !this.camera || !this.orbitControls) {
+            return false;
+        }
         this.orbitControls.fitBounds([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
         // Mirror the orbit target for link publishes (fit is the only
         // widget-driven target change; a local pan re-anchors on the next fit).
-        this.linkTarget = center;
+        this.linkTarget = box.getCenter(new THREE.Vector3()).toArray();
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -4703,7 +4753,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const active = this.activeThreshold();
         const min = active ? active.min : array.range[0];
         const max = active ? active.max : array.range[1];
-        const coverage = countThresholdVisible(array.values, array.components, this.component, min, max);
+        const coverage = countThresholdVisible(array.values, array.components, this.component, min, max, this.keepNonFiniteThresholdValues);
         return {
             enabled: this.thresholdEnabled,
             min,
@@ -4729,7 +4779,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         collapseTriangleSoup(
             soup,
             hiddenTriangles(triangles.length / 3, tupleOfVertex, (tuple) =>
-                thresholdTupleVisible(array.values, array.components, tuple, component, min, max)
+                thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues)
             )
         );
     }
@@ -4748,7 +4798,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         collapseSegmentSoup(
             soup,
             hiddenSegments(segments.length / 2, tupleOfVertex, (tuple) =>
-                thresholdTupleVisible(array.values, array.components, tuple, component, min, max)
+                thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues)
             )
         );
     }
@@ -4767,7 +4817,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         const component = this.component;
-        const tupleVisible = (tuple: number): boolean => thresholdTupleVisible(array.values, array.components, tuple, component, min, max);
+        const tupleVisible = (tuple: number): boolean =>
+            thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues);
         if (role === 'mesh-points' && model.triangles && soup.length === model.triangles.length * 3) {
             collapseTriangleSoup(
                 soup,
@@ -4802,7 +4853,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         const component = this.component;
-        return (instance) => !thresholdTupleVisible(array.values, array.components, layout.cells[instance] ?? -1, component, min, max);
+        return (instance) =>
+            !thresholdTupleVisible(
+                array.values,
+                array.components,
+                layout.cells[instance] ?? -1,
+                component,
+                min,
+                max,
+                this.keepNonFiniteThresholdValues
+            );
     }
 
     // ------------------------------------------------------------------
@@ -4854,7 +4914,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         if (array.association === 'point') {
-            return thresholdTupleVisible(array.values, array.components, point, this.component, min, max);
+            return thresholdTupleVisible(
+                array.values,
+                array.components,
+                point,
+                this.component,
+                min,
+                max,
+                this.keepNonFiniteThresholdValues
+            );
         }
         // Cell arrays test the first incident segment's cell (the track
         // polyline form); unmapped points stay visible (the nanColor rule).
@@ -4862,7 +4930,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (tuple === undefined) {
             return true;
         }
-        return thresholdTupleVisible(array.values, array.components, tuple, this.component, min, max);
+        return thresholdTupleVisible(array.values, array.components, tuple, this.component, min, max, this.keepNonFiniteThresholdValues);
     }
 
     /**

@@ -529,6 +529,17 @@ export function meshSelectionCount(region: OpenFOAMMeshRegion, selection: OpenFO
     return { count, exact: true };
 }
 
+/** Move one representable double so an inclusive native threshold can express an open edge. */
+function nextThresholdValue(value: number, direction: 1 | -1): number {
+    if (value === 0) {
+        return direction * Number.MIN_VALUE;
+    }
+    const bits = new DataView(new ArrayBuffer(8));
+    bits.setFloat64(0, value);
+    bits.setBigUint64(0, bits.getBigUint64(0) + BigInt(value > 0 === direction > 0 ? 1 : -1));
+    return bits.getFloat64(0);
+}
+
 /**
  * Project a selection onto the exported VTK arrays used by the native viewer.
  *
@@ -552,13 +563,15 @@ export function meshSelectionView(region: OpenFOAMMeshRegion, selection: OpenFOA
         if (bins === undefined || selection.to >= bins.length || selection.from > selection.to) {
             return undefined;
         }
-        return { arrayName: metric.arrayName, range: [bins[selection.from].lower, bins[selection.to].upper], set: false };
+        const upper = bins[selection.to].upper;
+        const inclusiveUpper = selection.to === bins.length - 1 ? upper : nextThresholdValue(upper, -1);
+        const lower = bins[selection.from].lower;
+        return lower <= inclusiveUpper ? { arrayName: metric.arrayName, range: [lower, inclusiveUpper], set: false } : undefined;
     }
-    return {
-        arrayName: metric.arrayName,
-        range: [selection.predicate.lower, selection.predicate.upper],
-        set: false
-    };
+    const { lower, upper, lowerInclusive, upperInclusive } = selection.predicate;
+    const start = lowerInclusive ? lower : nextThresholdValue(lower, 1);
+    const end = upperInclusive ? upper : nextThresholdValue(upper, -1);
+    return start <= end ? { arrayName: metric.arrayName, range: [start, end], set: false } : undefined;
 }
 
 /** Build a bucket selection from two inclusive bucket indexes. */

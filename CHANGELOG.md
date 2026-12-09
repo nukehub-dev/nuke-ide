@@ -145,6 +145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: Visualizer adds temperature isosurfaces and inlet-seeded streamlines at an exact saved write, with named views that reopen from the Results outline
 - openfoam-studio: a dedicated two-layer conduction fixture is compared against its analytic reference and reports a typed heat budget for heated and fluid–solid attempts
 - openfoam-studio: imported cases can be copied into a managed project and receive one reversible, token-precise `controlDict` end-time edit without changing the source
+- openfoam-studio: Environment registers an existing OpenFOAM v2606 tree, validates it, and pins it per project or globally without cloning or building
 - nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
@@ -187,6 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: the Tokamak with divertor example is now the 180° sector card beside the full 360° variant
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
 - nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
+- nuke-core: optional toolchain providers register machine-local descriptors and resolve logical project pins with no providers or probes in a bare build
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
 - openfoam-studio: the Case tab focuses on the active project with shortcuts to check the environment, save, and build
@@ -259,6 +261,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: start remote batches before any local download and detect incomplete checkpoints before marking them local
 - openfoam-studio: refresh patch measurements when a selection changes and show unusable cut-plane findings in Sampling
 - openfoam-studio: show OFFBEAT write coverage in hours and record the attempt, field, exact write, and units in line exports
+- openfoam-studio: save the first project toolchain pin and keep removed pins from attaching to another installation
+- openfoam-studio: tie heat budgets to the evaluated write and report measured heated and fluid–solid boundary heat and storage
+- openfoam-studio: block end-time edits when an unresolved include could override the value
+- openfoam-studio: show exactly the selected mesh cells and frame their bounds with Fit selection
+- openfoam-studio: keep the derived-view cache bounded by removing metadata with evicted geometry
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element

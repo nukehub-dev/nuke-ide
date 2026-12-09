@@ -10,6 +10,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Submit authored cases through SSH or Slurm, reconnect to attempts, and download a checkpoint for local viewing or continuation.
 - Open a written OpenFOAM case, plot patch metrics over time, and send a compatible snapshot to FESTIM.
 - On the landing page, select **Use template** for a default-named project or **New project** to choose a blank draft or template and set a name. Use **New project** in the header to open the picker from a project.
+- Register an existing OpenFOAM v2606 installation in **Case → Environment**, validate its source script and foamForNuclear stack, then pin it per project or globally.
 - Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.
 - Open, save, and reopen `.nuke-openfoam` projects with recent paths and unsaved-change protection.
 - Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
@@ -30,7 +31,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 
 - Generic geometry or raw OpenFOAM dictionary editing beyond the editable-copy `endTime` pilot.
 - Buildable SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, or TRISO templates.
-- A bundled FFN/OpenFOAM container.
+- A bundled FFN/OpenFOAM container or a managed OpenFOAM/FFN clone-and-build flow.
 - NukeAI-driven run control or raw-dictionary authoring.
 - Qualification of SSH/Slurm and live NukeAI providers without a configured target.
 
@@ -39,6 +40,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - [Getting Started](getting-started.md) — install the toolchain, check the environment, open a project, build, run, and review results.
 - [Run Review](run-review.md) — grouped findings, precise navigation targets, launch estimates, and saved-run assessments.
 - [Run Monitor and Outline](run-monitor.md) — dockable charts, pinned comparison, exact-write links, and Results navigation.
+- [Toolchains](toolchains.md) — register an existing OpenFOAM installation, validate it, and pin a logical toolchain per project or globally.
 - [Mesh Inspection](mesh-inspection.md) — checked-mesh quality distributions, exact cell counts, and thresholded selection in the native viewer.
 - [Derived Views](derived-views.md) — temperature isosurfaces, inlet-seeded velocity streamlines, named views, and exact-write restore.
 - [Benchmarks and Reports](benchmarks.md) — the laminar channel benchmark, three-grid GCI, and engineering report export.

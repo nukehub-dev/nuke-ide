@@ -165,6 +165,19 @@ import type { OpenFOAMEngineeringReportWriteRequest, OpenFOAMEngineeringReportWr
 import { writeEngineeringReport } from './openfoam-report-writer';
 import { readRunHistory as readSavedRunHistory } from './openfoam-run-history-store';
 import type { OpenFOAMHistoryReadRequest, OpenFOAMHistoryReadResult } from '../common/openfoam-history';
+import { OpenFOAMToolchainStore } from './openfoam-toolchain-store';
+import type {
+    OpenFOAMToolchainCurrentRequest,
+    OpenFOAMToolchainCurrentResult,
+    OpenFOAMToolchainIdRequest,
+    OpenFOAMToolchainListResult,
+    OpenFOAMToolchainOperationResult,
+    OpenFOAMToolchainRegisterRequest,
+    OpenFOAMToolchainRegisterResult,
+    OpenFOAMToolchainResolveOptions,
+    OpenFOAMToolchainResolveResult,
+    OpenFOAMToolchainValidateResult
+} from '../common/openfoam-toolchain';
 
 /** Maximum characters of captured stdout/stderr kept in memory. */
 export const MAX_CAPTURED_OUTPUT_CHARS = 1024 * 1024;
@@ -1274,6 +1287,9 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
     @inject(NukeCoreBackendService)
     protected readonly nukeCoreService: NukeCoreBackendServiceInterface;
 
+    /** Machine-local register-existing manifest store. */
+    protected readonly toolchainStore = new OpenFOAMToolchainStore();
+
     /** Resolve the bundled Python service; overridable for tests. */
     protected resolveScript(): string | undefined {
         return resolvePythonScript({ packageName: 'openfoam-studio', scriptName: 'ffn_service.py' });
@@ -1313,6 +1329,79 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         );
         const status = toFfnEnvironmentStatus(raw);
         return { ...status, pythonCommand: status.pythonCommand ?? pythonCommand, ...(request.bashrc ? { bashrc: request.bashrc } : {}) };
+    }
+
+    /** List registered manifests and bounded detected OpenFOAM trees. */
+    async listToolchains(): Promise<OpenFOAMToolchainListResult> {
+        const discovery = this.toolchainStore.discover();
+        const currentId = this.toolchainStore.currentId();
+        return {
+            success: discovery.success,
+            toolchains: discovery.candidates,
+            ...(currentId === undefined ? {} : { currentId }),
+            findings: discovery.findings,
+            ...(discovery.success ? {} : { error: 'The OpenFOAM toolchain root cannot be listed.' })
+        };
+    }
+
+    /** Register one existing canonical `etc/bashrc`; nothing is built or run. */
+    async registerToolchain(request: OpenFOAMToolchainRegisterRequest): Promise<OpenFOAMToolchainRegisterResult> {
+        const outcome = this.toolchainStore.registerExisting(request);
+        if (outcome.descriptor === undefined) {
+            return {
+                success: false,
+                created: false,
+                findings: outcome.findings,
+                error: outcome.findings.find((entry) => entry.severity === 'error')?.message ?? 'The OpenFOAM toolchain was not registered.'
+            };
+        }
+        return {
+            success: true,
+            created: outcome.created,
+            toolchain: {
+                descriptor: outcome.descriptor,
+                registered: true,
+                current: this.toolchainStore.currentId() === outcome.descriptor.id
+            },
+            findings: outcome.findings
+        };
+    }
+
+    /** Probe one registered tree and persist its versions, health, and time. */
+    async validateToolchain(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainValidateResult> {
+        const outcome = await this.toolchainStore.validate(request?.id, (probe) => this.checkEnvironment(probe));
+        if (outcome.descriptor === undefined || outcome.health === undefined) {
+            return {
+                success: false,
+                findings: outcome.findings,
+                error: outcome.findings.find((entry) => entry.severity === 'error')?.message ?? 'The OpenFOAM toolchain was not validated.'
+            };
+        }
+        return {
+            success: true,
+            toolchain: {
+                descriptor: outcome.descriptor,
+                registered: true,
+                current: this.toolchainStore.currentId() === outcome.descriptor.id
+            },
+            health: outcome.health,
+            findings: outcome.findings
+        };
+    }
+
+    /** Remove one registered manifest that the current pointer does not reference. */
+    async removeToolchain(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainOperationResult> {
+        return this.toolchainStore.remove(request?.id);
+    }
+
+    /** Set or clear the provider current pointer. */
+    async setCurrentToolchain(request: OpenFOAMToolchainCurrentRequest): Promise<OpenFOAMToolchainCurrentResult> {
+        return this.toolchainStore.setCurrent(request?.id);
+    }
+
+    /** Resolve explicit, project, preference, then current by opaque id. */
+    async resolveToolchain(request: OpenFOAMToolchainResolveOptions): Promise<OpenFOAMToolchainResolveResult> {
+        return this.toolchainStore.resolve(request ?? {});
     }
 
     /** List the fixed foamForNuclear solver catalog. */
@@ -2060,7 +2149,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                         payload.patch = request.patch;
                         payload.processes = run.processes;
                     }
-                    payload.region = request.region ?? 'default';
+                    payload.region = request.operation === 'measureHeatBudget' ? request.region : (request.region ?? 'default');
                     payload.timeId = request.timeId;
                     if (request.operation === 'measureThermalBenchmark' || request.operation === 'measureHeatBudget') {
                         payload.fromTimeId = request.fromTimeId;
@@ -2087,12 +2176,14 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                                 : {})
                         };
                     }
-                    if (request.operation === 'sampleCase' && run?.templateId === 'custom') {
+                    if ((request.operation === 'sampleCase' || request.operation === 'measureHeatBudget') && run?.templateId === 'custom') {
                         const state = JSON.parse(fs.readFileSync(run.snapshotFile, 'utf8')).state as OpenFOAMProjectState;
                         if (!isCustomProject(state) || state.kind !== 'custom') {
                             throw new Error('The saved run is missing its custom input snapshot.');
                         }
-                        if (state?.solver === 'buoyantPimpleFoam' && state.thermal) {
+                        if (request.operation === 'measureHeatBudget') {
+                            payload.referenceTemperature = state.thermal?.inletTemperature;
+                        } else if (state.solver === 'buoyantPimpleFoam' && state.thermal) {
                             const watts = state.heating?.watts;
                             payload.thermalBalance = {
                                 ...state.thermal,

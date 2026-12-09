@@ -37,6 +37,7 @@
 
 import { validOpenFOAMSamples, type OpenFOAMSample } from './openfoam-sampling';
 import { isOpenFOAMResultsPreferences, type OpenFOAMResultsPreferences } from './openfoam-results';
+import { normalizeNukeToolchainId } from 'nuke-core/lib/common/toolchain-protocol';
 
 /** Current `.nuke-openfoam` state schema version. */
 export const OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0';
@@ -204,6 +205,8 @@ export interface OpenFOAMCaseState {
     sampling?: OpenFOAMSample[];
     /** Results preferences such as the pinned reference attempt. */
     results?: OpenFOAMResultsPreferences;
+    /** Logical toolchain id resolved by the machine-local toolchain registry. */
+    toolchainId?: string;
     /** Project metadata. */
     metadata: OpenFOAMCaseMetadata;
     /** Neutronics or fuel-performance solver. */
@@ -394,6 +397,15 @@ export function validateOpenFOAMState(state: OpenFOAMCaseState): OpenFOAMFinding
             'Check the reference attempt and saved comparison.',
             'results',
             'Clear the reference or choose a saved run from the current Results list.'
+        );
+    }
+    if (state.toolchainId !== undefined && normalizeNukeToolchainId(state.toolchainId) === undefined) {
+        push(
+            findings,
+            'openfoam.invalid-toolchain-id',
+            'Choose a valid toolchain from the Environment card.',
+            'toolchainId',
+            'Clear the project toolchain pin to use the global or detected toolchain.'
         );
     }
 

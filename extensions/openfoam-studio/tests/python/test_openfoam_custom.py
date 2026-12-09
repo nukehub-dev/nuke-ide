@@ -177,6 +177,23 @@ def test_heated_channel_maps_power_balances_and_restarts(tmp_path):
     )["series"][-1]["values"]
     assert row["Added heat (W)"] == pytest.approx(100, rel=1e-6)
     assert row["drain outward mass flow (kg/s)"] > 0
+    from openfoam_thermal_benchmark import measure_heat_budget
+
+    budget = measure_heat_budget(
+        case,
+        {
+            "timeId": "0.1",
+            "fromTimeId": "0.05",
+            "referenceTemperature": thermal["inletTemperature"],
+        },
+    )["thermalBudget"]
+    boundaries = {entry["patch"]: entry for entry in budget["boundaries"]}
+    assert boundaries["feed"]["write"]["id"] == "0.1"
+    assert boundaries["drain"]["valueW"] == pytest.approx(-row["drain outward sensible heat (W)"])
+    assert boundaries["sides"]["role"] == "insulated"
+    assert boundaries["sides"]["valueW"] == 0
+    assert budget["inventoryGaps"] == []
+    assert len(budget["inventories"]) == 1
     assert result["cfdMetrics"]["time"] == 0.1
     assert result["cfdMetrics"]["peakTemperature"] > 300
     assert row["Bulk temperature rise (K)"] > 0
@@ -573,6 +590,28 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
     assert [row["time"] for row in series] == [0.05, 0.1]
     assert series[-1]["fluidWatts"] > 10
     assert series[-1]["fluidWatts"] == pytest.approx(-series[-1]["solidWatts"])
+    from openfoam_thermal_benchmark import measure_heat_budget
+
+    budget = measure_heat_budget(
+        case,
+        {
+            "timeId": "0.1",
+            "fromTimeId": "0.05",
+            "referenceTemperature": state["thermal"]["inletTemperature"],
+        },
+    )["thermalBudget"]
+    boundaries = {(entry["region"], entry["patch"]): entry for entry in budget["boundaries"]}
+    assert boundaries["solid", "solidExterior"]["valueW"] > 0
+    assert boundaries["fluid", "drain"]["valueW"] < 0
+    assert boundaries["fluid", "sides"]["valueW"] == 0
+    assert boundaries["fluid", "fluid_to_solid"]["valueW"] == pytest.approx(
+        series[-1]["fluidWatts"]
+    )
+    assert budget["inventoryGaps"] == []
+    assert {entry["region"] for entry in budget["inventories"]} == {"fluid", "solid"}
+    sources = {entry["region"]: entry for entry in budget["sources"]}
+    assert sources["fluid"]["valueW"] == pytest.approx(10)
+    assert sources["solid"]["state"] == "zero"
 
     # The remote download layout contains only the reconstructed selected write.
     checkpoint = tmp_path / "download" / "case"

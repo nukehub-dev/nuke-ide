@@ -88,10 +88,11 @@ export interface OpenFOAMThermalBoundaryMeasurement {
     patch: string;
     role: 'external' | 'interface' | 'insulated';
     /** Positive into the region. */
-    valueW: number;
+    valueW?: number;
     unit: 'W';
     write?: OpenFOAMExactWrite;
     source: string;
+    detail?: string;
     /** Required for interface terms so the two sides can be paired. */
     pairId?: string;
 }
@@ -117,9 +118,11 @@ export interface OpenFOAMThermalInventoryMeasurement {
 
 /** Raw attempt-owned measurements from which a budget can be built. */
 export interface OpenFOAMThermalBudgetMeasurement {
+    write?: OpenFOAMExactWrite;
     boundaries: readonly OpenFOAMThermalBoundaryMeasurement[];
     sources?: readonly OpenFOAMThermalSourceMeasurement[];
     inventories?: readonly OpenFOAMThermalInventoryMeasurement[];
+    inventoryGaps?: readonly { region: string; detail: string }[];
     reference?: Readonly<Record<string, number>>;
 }
 
@@ -135,8 +138,10 @@ export function thermalBudgetRequestFromMeasurement(
         scope,
         evaluation,
         boundaries: measurement.boundaries,
+        ...(measurement.write === undefined ? {} : { measuredWrite: measurement.write }),
         ...(measurement.sources === undefined ? {} : { sources: measurement.sources }),
         ...(measurement.inventories === undefined ? {} : { inventories: measurement.inventories }),
+        ...(measurement.inventoryGaps === undefined ? {} : { inventoryGaps: measurement.inventoryGaps }),
         ...(tolerance === undefined ? {} : { tolerance }),
         ...(source === undefined ? {} : { source })
     };
@@ -159,9 +164,11 @@ export type OpenFOAMThermalBudgetEvaluation =
 export interface OpenFOAMThermalBudgetRequest {
     scope: OpenFOAMThermalBudgetScope;
     evaluation: OpenFOAMThermalBudgetEvaluation;
+    measuredWrite?: OpenFOAMExactWrite;
     boundaries: readonly OpenFOAMThermalBoundaryMeasurement[];
     sources?: readonly OpenFOAMThermalSourceMeasurement[];
     inventories?: readonly OpenFOAMThermalInventoryMeasurement[];
+    inventoryGaps?: OpenFOAMThermalBudgetMeasurement['inventoryGaps'];
     tolerance?: { absoluteWatts?: number; relativeFraction?: number };
     /** Label of the reading path, such as `sampleCase` or `wallHeatFlux reports`. */
     source?: string;
@@ -305,7 +312,7 @@ function evaluationLabel(evaluation: OpenFOAMThermalBudgetEvaluation): string {
 function boundaryTerm(measurement: OpenFOAMThermalBoundaryMeasurement, index: number): OpenFOAMThermalBudgetTermSummary {
     const external = measurement.role === 'external';
     const insulated = measurement.role === 'insulated';
-    const value = insulated ? 0 : measurement.valueW;
+    const value = measurement.valueW;
     const usable = measurement.unit === 'W' && finite(value);
     return {
         id: 'boundary:' + measurement.region + ':' + measurement.patch + ':' + index,
@@ -328,8 +335,7 @@ function boundaryTerm(measurement: OpenFOAMThermalBoundaryMeasurement, index: nu
         ...(measurement.role === 'interface' && measurement.pairId === undefined
             ? { detail: 'The interface side has no pair id; a whole-case balance cannot count it once.' }
             : {}),
-        ...(insulated ? { detail: 'Adiabatic side; the reported zero is a measured/no-flux physical zero.' } : {}),
-        ...(!usable ? { detail: 'The measured value is not finite or is not in watts.' } : {}),
+        detail: measurement.detail ?? (!usable ? 'No finite heat rate in watts was supplied for this boundary.' : undefined),
         counted: true
     };
 }
@@ -364,6 +370,11 @@ function storageTerm(
         return {};
     }
     const { from, to } = request.evaluation;
+    for (const gap of request.inventoryGaps ?? []) {
+        if (inScope(request, gap.region)) {
+            gaps.push({ id: 'storage:' + gap.region, label: 'Storage in ' + gap.region, detail: gap.detail, blocksResidual: true });
+        }
+    }
     const inventories = (request.inventories ?? []).filter((entry) => inScope(request, entry.region));
     if (inventories.length === 0) {
         gaps.push({
@@ -509,7 +520,28 @@ export function thermalBudgetFromMeasurements(request: OpenFOAMThermalBudgetRequ
         });
     }
 
-    const boundaryTerms = request.boundaries.filter((measurement) => inScope(request, measurement.region)).map(boundaryTerm);
+    const write = request.evaluation.mode === 'window' ? request.evaluation.to : request.evaluation.write;
+    const atWrite = (measured: OpenFOAMExactWrite | undefined): boolean =>
+        measured === undefined || (measured.id === write.id && measured.value === write.value && measured.unit === write.unit);
+    const matchesWrite = atWrite(request.measuredWrite);
+    if (!matchesWrite) {
+        gaps.push({
+            id: 'measurement-write',
+            label: 'Measurement write',
+            detail: 'Read boundary and source measurements at the selected write before evaluating the budget.',
+            blocksResidual: true
+        });
+    }
+    const boundaryTerms = request.boundaries
+        .filter((measurement) => matchesWrite && inScope(request, measurement.region))
+        .map((measurement, index) =>
+            boundaryTerm(
+                atWrite(measurement.write)
+                    ? measurement
+                    : { ...measurement, valueW: undefined, detail: 'Boundary read at a different write.' },
+                index
+            )
+        );
     terms.push(...boundaryTerms);
 
     if (!boundaryTerms.some((term) => term.kind === 'external-boundary')) {
@@ -521,6 +553,14 @@ export function thermalBudgetFromMeasurements(request: OpenFOAMThermalBudgetRequ
         });
     }
     for (const term of boundaryTerms) {
+        if (term.state === 'unavailable') {
+            gaps.push({
+                id: term.id,
+                label: term.label,
+                detail: term.detail ?? 'The boundary heat rate is unavailable.',
+                blocksResidual: true
+            });
+        }
         if (scope.kind === 'whole-case' && term.kind === 'interface' && term.pairId === undefined) {
             gaps.push({
                 id: 'interface-pair:' + term.id,
@@ -572,7 +612,7 @@ export function thermalBudgetFromMeasurements(request: OpenFOAMThermalBudgetRequ
         }
     }
 
-    const sources = (request.sources ?? []).filter((source) => inScope(request, source.region));
+    const sources = (request.sources ?? []).filter((source) => matchesWrite && inScope(request, source.region));
     if (sources.length === 0) {
         gaps.push({
             id: 'volumetric-source',
@@ -591,11 +631,13 @@ export function thermalBudgetFromMeasurements(request: OpenFOAMThermalBudgetRequ
                 });
                 continue;
             }
-            if (source.state === 'unavailable') {
+            if (source.state === 'unavailable' || !atWrite(source.write)) {
                 gaps.push({
                     id: 'source-unavailable:' + index,
                     label: 'Volumetric source',
-                    detail: source.detail ?? 'The volumetric source could not be measured.',
+                    detail: atWrite(source.write)
+                        ? (source.detail ?? 'The volumetric source could not be measured.')
+                        : 'Source read at a different write.',
                     blocksResidual: true
                 });
                 continue;

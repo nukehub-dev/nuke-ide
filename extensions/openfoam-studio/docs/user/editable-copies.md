@@ -36,6 +36,8 @@ Only a direct, literal `endTime` entry in `system/controlDict` is supported by t
 
 Unrelated bytes, comments, encoding, and LF or CRLF line endings are preserved. Studio blocks the edit when the dictionary has duplicate or ambiguous `endTime` keys, a nested-only entry, an `endTime` defined by an include or macro, preprocessor conditionals that make the active entry ambiguous, an invalid numeric value, a binary or oversized file, an unsupported encoding, or a malformed structure. In each blocked case the copied dictionary and the source file keep their hashes.
 
+A top-level include that cannot be resolved inside the copy also blocks the edit. The external reference and copied text remain available for inspection.
+
 If the dictionary or copied project changes between preview and apply, the apply fails with **Refresh and prepare a new diff**. The approved revision stays readable in the copy; nothing is overwritten.
 
 ## Restore the previous value

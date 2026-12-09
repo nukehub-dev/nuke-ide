@@ -36,6 +36,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   the same scene as ordinary playback. Hosts own geometry generation and saved definitions; the shared overlay API only
   validates/publishes bounded VTP refs, preserves camera/clip/region state, and excludes overlay/seed objects from probe
   and measurement picking. See `docs/dev/output-viewers.md`.
+- Native VTK hosts can retain per-cell faces for legacy volume inspection and fit the active cell threshold through
+  `fitThresholdSelection()`. See `docs/dev/output-viewers.md`.
 - Grid volumes use `viewer-core/volume-transfer.ts` + `volume-raycast.ts` (editable opacity stops, MIP/composite, gradient
   shade); Viewer Settings `ViewerVolumeSettings` keeps the ramp and defaults to the legacy MIP look.
 - Orthoslices use `viewer-core/slice-view.ts`; `ViewerSettingsHost.getSlicePreview` returns RGBA for the Slice section,

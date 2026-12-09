@@ -195,7 +195,7 @@ describe('mesh selection counts', () => {
         const value = region();
         expect(meshSelectionView(value, meshBucketSelection('default', 'nonOrthoAngle', 0, 0)!)).toEqual({
             arrayName: 'nonOrthoAngle',
-            range: [0, 10],
+            range: [0, 9.999999999999998],
             set: false
         });
         expect(meshSelectionView(value, { kind: 'set', region: 'default', setId: 'zone:core' })).toEqual({
@@ -205,6 +205,18 @@ describe('mesh selection counts', () => {
         });
         expect(meshSelectionKey(undefined)).toBe('');
         expect(meshSelectionKey(meshBucketSelection('default', 'nonOrthoAngle', 0, 1))).toBe('buckets|default|nonOrthoAngle|0|1');
+    });
+
+    it('excludes open predicate endpoints and keeps the last histogram edge closed', () => {
+        const value = region();
+        expect(meshSelectionView(value, meshPredicateSelection('default', 'nonOrthoAngle', 0, 10, false, false)!)?.range).toEqual([
+            Number.MIN_VALUE,
+            9.999999999999998
+        ]);
+        expect(meshSelectionView(value, meshPredicateSelection('default', 'nonOrthoAngle', 10, 10, true, false)!)).toBeUndefined();
+        const bins = value.metrics[0].histogram!.bins;
+        const last = bins.length - 1;
+        expect(meshSelectionView(value, meshBucketSelection('default', 'nonOrthoAngle', last, last)!)?.range[1]).toBe(bins[last].upper);
     });
 });
 

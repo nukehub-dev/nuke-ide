@@ -1,0 +1,674 @@
+/* *****************************************************************************
+ * Copyright (C) 2026 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * OpenFOAM toolchain panel.
+ *
+ * Colors come from Theia theme variables, spacing and radii from the shared
+ * --nuke-* tokens. Container queries collapse the header and action rows in a
+ * narrow dock; the same rules work in light and dark themes because no color is
+ * hard-coded.
+ */
+
+.openfoam-toolchain-panel {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    min-width: 0;
+    padding: var(--nuke-space-4);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-lg);
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    box-sizing: border-box;
+    --openfoam-toolchain-muted: color-mix(in srgb, var(--theia-foreground) 72%, transparent);
+    --openfoam-toolchain-ok: color-mix(
+        in srgb,
+        var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 50%,
+        var(--theia-foreground)
+    );
+    --openfoam-toolchain-warning: color-mix(
+        in srgb,
+        var(--theia-editorWarning-foreground, var(--theia-focusBorder)) 55%,
+        var(--theia-foreground)
+    );
+    --openfoam-toolchain-error: color-mix(
+        in srgb,
+        var(--theia-editorError-foreground, var(--theia-errorForeground)) 65%,
+        var(--theia-foreground)
+    );
+    --openfoam-toolchain-info: color-mix(in srgb, var(--theia-focusBorder) 65%, var(--theia-foreground));
+}
+
+.openfoam-toolchain-panel *,
+.openfoam-toolchain-panel *::before,
+.openfoam-toolchain-panel *::after {
+    box-sizing: border-box;
+}
+
+/* Header ------------------------------------------------------------------ */
+
+.openfoam-toolchain-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.openfoam-toolchain-heading {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.openfoam-toolchain-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    color: var(--openfoam-toolchain-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}
+
+.openfoam-toolchain-eyebrow .codicon {
+    color: var(--theia-focusBorder);
+    font-size: 13px;
+}
+
+.openfoam-toolchain-title {
+    margin: 2px 0 0;
+    font-size: var(--theia-ui-font-size2);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-subtitle {
+    margin: var(--nuke-space-1) 0 0;
+    color: var(--openfoam-toolchain-muted);
+    font-size: 12px;
+    line-height: 1.45;
+    max-width: 68ch;
+}
+
+.openfoam-toolchain-header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    flex: 0 1 auto;
+}
+
+.openfoam-toolchain-button.theia-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--nuke-space-1);
+    min-height: 24px;
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.openfoam-toolchain-button.theia-button[aria-disabled='true'] {
+    opacity: 0.55;
+    cursor: default;
+    box-shadow: none;
+}
+
+.openfoam-toolchain-button.theia-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+/* Status messages --------------------------------------------------------- */
+
+.openfoam-toolchain-message {
+    margin: 0;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-message.is-error {
+    border-left-color: var(--openfoam-toolchain-error);
+    background: color-mix(in srgb, var(--theia-inputValidation-errorBackground) 60%, transparent);
+    color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-message.is-notice {
+    border-left-color: var(--openfoam-toolchain-ok);
+    background: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 10%, transparent);
+}
+
+.openfoam-toolchain-message.is-busy {
+    border-left-color: var(--openfoam-toolchain-info);
+    background: color-mix(in srgb, var(--theia-focusBorder) 9%, transparent);
+}
+
+/* Active toolchain -------------------------------------------------------- */
+
+.openfoam-toolchain-active {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-left-width: 4px;
+    border-left-color: var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-toolchain-active[data-health='ready'] {
+    border-left-color: var(--openfoam-toolchain-ok);
+}
+
+.openfoam-toolchain-active[data-health='incomplete'],
+.openfoam-toolchain-active[data-health='unknown'] {
+    border-left-color: var(--openfoam-toolchain-warning);
+}
+
+.openfoam-toolchain-active[data-health='broken'],
+.openfoam-toolchain-active[data-health='incompatible'],
+.openfoam-toolchain-active.is-missing {
+    border-left-color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-active-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-toolchain-active-heading {
+    min-width: 0;
+    flex: 1 1 220px;
+}
+
+.openfoam-toolchain-active-title {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+
+.openfoam-toolchain-active-label {
+    font-size: 14px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-active-empty {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--openfoam-toolchain-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-active-empty code {
+    color: var(--theia-foreground);
+}
+
+.openfoam-toolchain-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--nuke-space-2) var(--nuke-space-3);
+    margin: 0;
+}
+
+.openfoam-toolchain-summary-row {
+    min-width: 0;
+}
+
+.openfoam-toolchain-summary-row dt {
+    margin: 0;
+    color: var(--openfoam-toolchain-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.openfoam-toolchain-summary-row dd {
+    margin: 1px 0 0;
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-summary-row code,
+.openfoam-toolchain-row-meta code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+/* Warnings and findings --------------------------------------------------- */
+
+.openfoam-toolchain-section-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--openfoam-toolchain-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.openfoam-toolchain-warnings ul,
+.openfoam-toolchain-findings ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.openfoam-toolchain-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-1);
+    color: var(--openfoam-toolchain-warning);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-warning .codicon {
+    margin-top: 2px;
+    flex: 0 0 auto;
+}
+
+.openfoam-toolchain-finding {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--nuke-space-1) var(--nuke-space-2);
+    border-left: 2px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-finding.openfoam-toolchain-tone-error {
+    border-left-color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-finding.openfoam-toolchain-tone-warning {
+    border-left-color: var(--openfoam-toolchain-warning);
+}
+
+.openfoam-toolchain-finding.openfoam-toolchain-tone-info {
+    border-left-color: var(--openfoam-toolchain-info);
+}
+
+.openfoam-toolchain-finding-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-toolchain-finding-head code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    color: var(--theia-foreground);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-finding-path {
+    color: var(--openfoam-toolchain-muted);
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+}
+
+.openfoam-toolchain-hint {
+    margin: 0;
+    color: var(--openfoam-toolchain-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/* Candidate groups -------------------------------------------------------- */
+
+.openfoam-toolchain-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+}
+
+.openfoam-toolchain-group-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-toolchain-group-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-toolchain-muted);
+}
+
+.openfoam-toolchain-group-empty {
+    margin: 0;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px dashed var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    color: var(--openfoam-toolchain-muted);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.openfoam-toolchain-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.openfoam-toolchain-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid transparent;
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-toolchain-row.is-current {
+    border-left-color: var(--openfoam-toolchain-ok);
+}
+
+.openfoam-toolchain-row.is-selected {
+    border-color: var(--theia-focusBorder);
+}
+
+.openfoam-toolchain-row.is-detected {
+    border-left-color: var(--openfoam-toolchain-warning);
+}
+
+.openfoam-toolchain-row.is-invalid {
+    border-left-color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-select {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-toolchain-select:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+    border-radius: var(--nuke-radius-sm);
+}
+
+.openfoam-toolchain-row-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-1) var(--nuke-space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.openfoam-toolchain-row-label {
+    flex: 1 1 200px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-badges {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-toolchain-row-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0 var(--nuke-space-3);
+    color: var(--openfoam-toolchain-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.openfoam-toolchain-row-meta > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-row-detail {
+    color: var(--openfoam-toolchain-muted);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-row-note {
+    color: var(--openfoam-toolchain-warning);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-row-warning {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    color: var(--openfoam-toolchain-warning);
+    font-size: 11px;
+}
+
+.openfoam-toolchain-row-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-1);
+    padding-top: var(--nuke-space-1);
+    border-top: 1px solid color-mix(in srgb, var(--theia-panel-border) 65%, transparent);
+}
+
+.openfoam-toolchain-row-busy {
+    color: var(--openfoam-toolchain-muted);
+    font-size: 10px;
+}
+
+/* Shared badge tones ------------------------------------------------------ */
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-badge {
+    font-size: 9.5px;
+    padding: 0 5px;
+    line-height: 16px;
+}
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-tone-ok {
+    background: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 22%, transparent);
+    color: var(--openfoam-toolchain-ok);
+}
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-tone-warning {
+    background: color-mix(in srgb, var(--theia-editorWarning-foreground, var(--theia-focusBorder)) 20%, transparent);
+    color: var(--openfoam-toolchain-warning);
+}
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-tone-error {
+    background: color-mix(in srgb, var(--theia-editorError-foreground, var(--theia-errorForeground)) 20%, transparent);
+    color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-tone-info {
+    background: color-mix(in srgb, var(--theia-focusBorder) 20%, transparent);
+    color: var(--openfoam-toolchain-info);
+}
+
+.openfoam-toolchain-panel .nuke-badge.openfoam-toolchain-tone-muted {
+    background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+    color: var(--openfoam-toolchain-muted);
+}
+
+.openfoam-toolchain-tone-ok {
+    color: var(--openfoam-toolchain-ok);
+}
+
+.openfoam-toolchain-tone-warning {
+    color: var(--openfoam-toolchain-warning);
+}
+
+.openfoam-toolchain-tone-error {
+    color: var(--openfoam-toolchain-error);
+}
+
+.openfoam-toolchain-tone-info {
+    color: var(--openfoam-toolchain-info);
+}
+
+.openfoam-toolchain-tone-muted {
+    color: var(--openfoam-toolchain-muted);
+}
+
+/* Empty state and footer -------------------------------------------------- */
+
+.openfoam-toolchain-empty.nuke-empty-state {
+    margin: 0;
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+    border: 1px dashed var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+}
+
+.openfoam-toolchain-footer {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-1);
+    padding-top: var(--nuke-space-2);
+    border-top: 1px solid var(--theia-panel-border);
+    color: var(--openfoam-toolchain-muted);
+    font-size: 10.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-toolchain-footer .codicon {
+    margin-top: 1px;
+    flex: 0 0 auto;
+}
+
+.openfoam-toolchain-footer code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+}
+
+/* Narrow dock ------------------------------------------------------------- */
+
+@container (max-width: 520px) {
+    .openfoam-toolchain-header {
+        flex-direction: column;
+    }
+
+    .openfoam-toolchain-header-actions {
+        width: 100%;
+    }
+
+    .openfoam-toolchain-header-actions > span {
+        flex: 1 1 auto;
+    }
+
+    .openfoam-toolchain-header-actions .openfoam-toolchain-button {
+        width: 100%;
+    }
+
+    .openfoam-toolchain-summary-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-toolchain-row-head {
+        flex-direction: column;
+    }
+
+    .openfoam-toolchain-row-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .openfoam-toolchain-row-actions > span {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .openfoam-toolchain-row-actions .openfoam-toolchain-button {
+        width: 100%;
+        white-space: normal;
+        text-align: center;
+    }
+}
+
+@container (max-width: 360px) {
+    .openfoam-toolchain-row-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

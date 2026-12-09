@@ -83,6 +83,8 @@ test.describe('openfoam mesh inspection', () => {
             const viewer = page.locator('.openmc-output-viewer-container').last();
             await expect(viewer).toBeVisible({ timeout: 60_000 });
             await expect(page.locator('.lm-TabBar-tab', { hasText: 'VTK Viewer: mesh.vtk' })).toHaveCount(1);
+            await inspection.getByRole('button', { name: 'Fit selection' }).click();
+            await expect(inspection).not.toContainText('No rendered cells match the selection.');
 
             // Switching metric keeps the same viewer (camera) and clears the old
             // metric selection because its bounds do not apply to another array.

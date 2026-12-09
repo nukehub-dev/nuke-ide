@@ -70,6 +70,18 @@ import type {
     ListFfnSweepsResult,
     StartFfnSweepVariantRequest
 } from './openfoam-sweep';
+import type {
+    OpenFOAMToolchainCurrentRequest,
+    OpenFOAMToolchainCurrentResult,
+    OpenFOAMToolchainIdRequest,
+    OpenFOAMToolchainListResult,
+    OpenFOAMToolchainOperationResult,
+    OpenFOAMToolchainRegisterRequest,
+    OpenFOAMToolchainRegisterResult,
+    OpenFOAMToolchainResolveOptions,
+    OpenFOAMToolchainResolveResult,
+    OpenFOAMToolchainValidateResult
+} from './openfoam-toolchain';
 
 export { OPENFOAM_STATE_SCHEMA_VERSION };
 export type { OpenFOAMCaseState, OpenFOAMFinding };
@@ -1256,4 +1268,22 @@ export interface OpenFOAMStudioBackendService {
 
     /** Restore the one recoverable previous controlDict revision. */
     restoreCaseEdit?(request: OpenFOAMCaseEditRestoreRequest): Promise<OpenFOAMCaseEditRestoreResult>;
+
+    /** List registered manifests and bounded detected OpenFOAM trees. */
+    listToolchains?(): Promise<OpenFOAMToolchainListResult>;
+
+    /** Register an existing canonical `etc/bashrc`; never builds or runs it. */
+    registerToolchain?(request: OpenFOAMToolchainRegisterRequest): Promise<OpenFOAMToolchainRegisterResult>;
+
+    /** Probe one registered toolchain and persist versions, health, and time. */
+    validateToolchain?(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainValidateResult>;
+
+    /** Remove one registered manifest that is not current. */
+    removeToolchain?(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainOperationResult>;
+
+    /** Set or clear the provider current pointer. */
+    setCurrentToolchain?(request: OpenFOAMToolchainCurrentRequest): Promise<OpenFOAMToolchainCurrentResult>;
+
+    /** Resolve explicit, project, preference, then current by opaque id. */
+    resolveToolchain?(request: OpenFOAMToolchainResolveOptions): Promise<OpenFOAMToolchainResolveResult>;
 }

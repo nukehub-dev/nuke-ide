@@ -28,6 +28,7 @@
 import type { OpenFOAMArtifacts, OpenFOAMCaseMetadata, OpenFOAMCaseState, OpenFOAMFinding } from './openfoam-state-schema';
 import { validOpenFOAMSamples, type OpenFOAMSample } from './openfoam-sampling';
 import { isOpenFOAMResultsPreferences, type OpenFOAMResultsPreferences } from './openfoam-results';
+import { normalizeNukeToolchainId } from 'nuke-core/lib/common/toolchain-protocol';
 import { isOpenFOAMCaseCopyRecord, type OpenFOAMCaseCopyRecord } from './openfoam-case-copy';
 
 export type Vector3 = [number | null, number | null, number | null];
@@ -153,6 +154,8 @@ export interface OpenFOAMCustomCase {
     sampling?: OpenFOAMSample[];
     /** Results preferences such as the pinned reference attempt. */
     results?: OpenFOAMResultsPreferences;
+    /** Logical toolchain id resolved by the machine-local toolchain registry. */
+    toolchainId?: string;
     metadata: OpenFOAMCaseMetadata;
     solver?: CustomSolver;
     thermal?: ThermalFlowInputs;
@@ -259,6 +262,14 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
             severity: 'error',
             code: 'openfoam.invalid-results-preferences',
             message: 'Check the reference attempt and saved comparison.'
+        });
+    }
+    if (state.toolchainId !== undefined && normalizeNukeToolchainId(state.toolchainId) === undefined) {
+        findings.push({
+            severity: 'error',
+            code: 'openfoam.invalid-toolchain-id',
+            message: 'Choose a valid toolchain from the Environment card.',
+            path: 'toolchainId'
         });
     }
     if (state.sampling !== undefined && !validOpenFOAMSamples(state.sampling)) {

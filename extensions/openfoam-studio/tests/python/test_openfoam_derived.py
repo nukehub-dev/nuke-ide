@@ -267,35 +267,42 @@ def test_cache_validation_requires_owned_artifact_and_sidecar(tmp_path):
     directory = tmp_path / "derived"
     directory.mkdir()
     key = "c" * 24 + "-" + "d" * 12
-    artifact, _ = openfoam_derived._write_polydata(
-        directory,
-        key,
-        np.array([[0, 0, 0], [1, 0, 0]], dtype=float),
-        [[0, 1]],
-        None,
-        [("speed", np.array([1.0, 1.0]), 1)],
-        [],
-    )
+    artifact = directory / f"derived-{key}.vtp"
+    artifact.write_text('<VTKFile type="PolyData"><PolyData/></VTKFile>')
     assert openfoam_derived._valid_cached(directory, key, "c" * 24, "velocity-streamlines") is None
+    result = {"success": True, "kind": "velocity-streamlines"}
     openfoam_derived._stamp_cache(
-        directory,
-        artifact,
-        key,
-        "velocity-streamlines",
-        "c" * 24,
-        {"success": True, "kind": "velocity-streamlines"},
+        directory, artifact, key, "velocity-streamlines", "c" * 24, result
     )
-    assert openfoam_derived._valid_cached(directory, key, "c" * 24, "velocity-streamlines") == {
-        "success": True,
-        "kind": "velocity-streamlines",
-    }
+    assert (
+        openfoam_derived._valid_cached(directory, key, "c" * 24, "velocity-streamlines") == result
+    )
     assert openfoam_derived._valid_cached(directory, key, "e" * 24, "velocity-streamlines") is None
-    other = directory / ("derived-" + "f" * 24 + "-" + "a" * 12 + ".vtp")
+    other_key = "f" * 24 + "-" + "a" * 12
+    other = directory / f"derived-{other_key}.vtp"
+    openfoam_derived._stamp_cache(
+        directory, artifact, other_key, "velocity-streamlines", "c" * 24, result
+    )
     other.symlink_to(artifact)
     assert (
-        openfoam_derived._valid_cached(directory, other.stem[8:], "c" * 24, "velocity-streamlines")
+        openfoam_derived._valid_cached(directory, other_key, "c" * 24, "velocity-streamlines")
         is None
     )
+
+
+def test_cache_eviction_removes_sidecars_and_existing_orphans(tmp_path, monkeypatch):
+    monkeypatch.setattr(openfoam_derived, "_MAX_CACHE_ENTRIES", 2)
+    orphan = tmp_path / f"derived-{'f' * 24}-{'a' * 12}.json"
+    orphan.write_text("{}")
+    for index in range(4):
+        key = f"{index:024x}-{'a' * 12}"
+        artifact = tmp_path / f"derived-{key}.vtp"
+        artifact.write_text('<VTKFile type="PolyData">')
+        openfoam_derived._stamp_cache(tmp_path, artifact, key, "velocity-streamlines", "b" * 24, {})
+        openfoam_derived._prune(tmp_path, artifact)
+    retained = {file.stem for file in tmp_path.glob("*.vtp")}
+    assert len(retained) == 2
+    assert {file.stem for file in tmp_path.glob("*.json")} == retained
 
 
 def test_bridge_dispatches_the_derived_view_operation(monkeypatch):

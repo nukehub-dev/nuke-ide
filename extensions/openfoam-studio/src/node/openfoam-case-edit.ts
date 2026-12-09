@@ -401,7 +401,7 @@ function parseDictionary(text: string): ParsedDictionary {
             atLineStart = false;
             continue;
         }
-        if (character === '#' && atLineStart) {
+        if (character === '#' && (atLineStart || statementStart < 0)) {
             const newline = text.indexOf('\n', index + 1);
             const lineEnd = newline < 0 ? text.length : newline;
             const line = text.slice(index, lineEnd);
@@ -410,6 +410,13 @@ function parseDictionary(text: string): ParsedDictionary {
                 const name = directive[1];
                 if (['include', 'includeIfPresent', 'includeEtc', 'sinclude', 'includeFunc'].includes(name)) {
                     const target = /^(?:"([^"]+)"|<([^>]+)>|(\S+))/.exec(directive[2]);
+                    const rest = target === null ? '' : directive[2].slice(target[0].length).trim();
+                    if (depth === 0 && name !== 'includeFunc' && rest && !/^(?:\/\/.*|\/\*.*\*\/)$/.test(rest)) {
+                        throw new EditBlocked(
+                            'The dictionary has additional tokens after a top-level include. Studio cannot verify the active endTime.',
+                            'openfoam.edit-include-unresolved'
+                        );
+                    }
                     includes.push({
                         directive: name as ParsedInclude['directive'],
                         target: target === null ? '' : (target[1] ?? target[2] ?? target[3] ?? ''),
@@ -585,13 +592,9 @@ function findEndTime(copy: OwnedCopy, dictionary: DictionaryFile, findings: Open
         throw new EditBlocked(`${entry} must be positive and finite.`, 'openfoam.edit-invalid-value');
     }
     if (includes.unresolved) {
-        findings.push(
-            finding(
-                'warning',
-                'openfoam.edit-include-unresolved',
-                `${dictionary.relative} has an include that cannot be resolved; the literal ${entry} is used.`,
-                dictionary.relative
-            )
+        throw new EditBlocked(
+            `${dictionary.relative} has an include that cannot be resolved. Studio cannot verify the active ${entry}.`,
+            'openfoam.edit-include-unresolved'
         );
     }
     const startEntries = dictionary.parsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === 'startTime');

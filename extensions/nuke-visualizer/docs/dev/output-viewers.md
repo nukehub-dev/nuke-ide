@@ -70,6 +70,8 @@ raises one error notification; a shell without `MediaRecorder` refuses with a cl
 
 `NativeSurfaceSelectionWidget` consumes an owned native VTK surface, a scalar cell-tag array and a catalog. It maps clicks through the native triangle-to-cell table, respects clipping, and uses the selection overlay for the chosen group. The host owns the domain IDs, display labels, validation, and edits. Isolation uses native cell thresholding.
 
+Legacy volume inspection can pass `retainVolumeCellFaces` to `NativeVtkViewerWidget.setVtkFile` so the cell threshold can reveal interior cells. It can exclude non-finite tuples from the threshold with `keepNonFiniteThresholdValues: false`. `fitThresholdSelection()` uses the active scalar cell threshold and the displayed coordinates to frame the surviving geometry. Ordinary file opening retains the exterior-surface rendering behavior.
+
 ### Managed native field series
 
 `NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel.

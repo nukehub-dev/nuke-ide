@@ -70,9 +70,9 @@ python -m pytest extensions/openfoam-studio/tests/python/test_openfoam_thermal_b
 
 ## Heat budgets
 
-The **Heat budget** card evaluates a whole case or one region from attempt-owned measurements:
+The **Heat budget** card evaluates a whole case or one region from attempt-owned measurements. Changing the exact write, mode, or time window clears the result. Select **Evaluate heat budget** to read the new selection. The write pickers show common temperature writes for the case regions.
 
-- **External boundary** heat, positive into the region.
+- **External boundary** heat, positive into the region. The budget uses solver wall heat reports and the sensible heat carried through open patches. That flow term uses signed mass and mass-weighted temperature flux, constant heat capacity, and the saved inlet reference temperature.
 - **Paired interface** heat. A whole-case balance counts the pair once and cancels the internal transfer; a region balance counts its own interface side.
 - **Volumetric source** power, positive into the region.
 - **Storage release** rate, `−dU/dt`, from two compatible inventory writes. The inventory method is shown with the value; integrated energy is shown in joules only when that method is identified.
@@ -82,7 +82,7 @@ Two evaluation labels stay separate:
 - **Instantaneous read** uses boundary and source terms at one exact write and excludes storage.
 - **Time-window balance** adds the storage release rate between two exact writes. The interval must be positive and the inventory writes must be compatible.
 
-The residual is the sum of the counted signed terms in watts. It passes when its magnitude is within the absolute floor or the relative tolerance of the largest counted contribution. The card lists each term's state, signed value, unit, sign convention, exact write or window, source, and whether it is counted or contextual.
+The residual is the sum of the counted signed terms in watts. It passes when its magnitude is within the absolute floor or the relative tolerance of the largest counted contribution. The card lists each term's state, signed value, unit, sign convention, exact write or window, source, and whether it is counted or contextual. Standalone heated cases read their material properties from the case's root `constant/` directory. Fluid–solid cases read them per region.
 
 Unavailable coverage is explicit. A missing external boundary, unknown source, one-sided interface pair, ambiguous write alias, duplicate inventory, incompatible unit, non-positive interval, or unidentified integration method produces a named gap and an **Incomplete** residual. A measured physical zero is retained as a zero term and is not reported as missing.
 
@@ -93,6 +93,6 @@ Unavailable coverage is explicit. A missing external boundary, unknown source, o
 ## Scope and limits
 
 - The thermal benchmark supports the committed two-layer solid fixture only. A different geometry, a fluid layer, radiation, contact resistance, temperature-dependent conductivity, or a coarser interface mesh is reported as unavailable rather than silently rescaled.
-- The budget is limited to terms the backend can measure from the attempt. It does not infer an absent boundary or source.
+- The sensible-heat budget includes advective transport at open patches and conduction at reported walls and interfaces. Older fluid–solid attempts may lack exterior wall and open-patch reports. Their available terms remain visible with named gaps.
 - A time-window balance compares instantaneous boundary rates with a finite-difference storage rate. It closes for the steady fixture; a strongly transient case needs its own time-resolved interpretation.
 - These checks are independent evidence. They do not replace mesh convergence, solver convergence, or a configured-service qualification run.

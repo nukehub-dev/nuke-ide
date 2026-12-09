@@ -406,6 +406,19 @@ describe('managed editable case copy', () => {
         expect(fs.readFileSync(controlDict).equals(before)).toBe(true);
     });
 
+    it.each(['', '/* override */ '])('blocks an edit when an external include can override the literal end time (%j)', (prefix) => {
+        const fixture = setup();
+        const external = path.join(fixture.base, 'override');
+        fs.writeFileSync(external, 'endTime 99;\n');
+        write(fixture.sourceRoot, 'system/controlDict', CONTROL_DICT + `${prefix}#include "${external}"\n`);
+        const { created, controlDict } = copiedCase(fixture);
+        const before = fs.readFileSync(controlDict);
+        const preview = previewOpenFOAMCaseEdit({ copyId: created.copyId!, file: 'system/controlDict', entry: 'endTime', replacement: 2 });
+        expect(preview.success).toBe(false);
+        expect(preview.findings.some(({ code }) => code === 'openfoam.edit-include-unresolved')).toBe(true);
+        expect(fs.readFileSync(controlDict)).toEqual(before);
+    });
+
     it('blocks unsupported encodings, binary files, oversized files, and malformed dictionaries', () => {
         const fixture = setup();
         const { created, controlDict } = copiedCase(fixture);

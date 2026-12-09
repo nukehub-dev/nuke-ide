@@ -27,8 +27,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { PreferenceService } from '@theia/core/lib/common/preferences';
+import type { NukeToolchainDescriptor } from 'nuke-core/lib/common';
 import type { OpenFOAMStudioBackendService } from '../common/openfoam-studio-protocol';
 import { OpenFOAMFrontendService } from './openfoam-studio-frontend-service';
+import type { OpenFOAMToolchainResolution, OpenFOAMToolchainService } from './openfoam-toolchain-service';
 
 vi.mock('./openfoam-state-manager', () => ({ OpenFOAMStateManager: class {} }));
 
@@ -212,5 +214,128 @@ describe('OpenFOAMFrontendService source-script forwarding', () => {
 
         await service.runCase(RUN_REQUEST);
         expect(proxy.runCase).toHaveBeenLastCalledWith(RUN_REQUEST);
+    });
+});
+
+describe('OpenFOAMFrontendService toolchain resolution', () => {
+    const DESCRIPTOR = { id: 'openfoam-v2606' } as NukeToolchainDescriptor;
+
+    function withToolchain(
+        proxy: Partial<OpenFOAMStudioBackendService>,
+        resolution: OpenFOAMToolchainResolution | Error,
+        preference: unknown = undefined
+    ): { service: OpenFOAMFrontendService; resolve: ReturnType<typeof vi.fn> } {
+        const service = serviceWith(proxy, preferencesWith(preference));
+        const resolve = vi.fn(async () => {
+            if (resolution instanceof Error) {
+                throw resolution;
+            }
+            return resolution;
+        });
+        Object.assign(service, { toolchainService: { resolve } as unknown as OpenFOAMToolchainService });
+        return { service, resolve };
+    }
+
+    it('applies a project-pinned runtime to every spawn', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service, resolve } = withToolchain(
+            { runCase },
+            {
+                runtime: {
+                    descriptor: DESCRIPTOR,
+                    bashrc: '/opt/openfoam-v2606/etc/bashrc',
+                    pythonCommand: '/opt/ffn/bin/python',
+                    provenance: 'project',
+                    warnings: []
+                },
+                findings: []
+            }
+        );
+
+        await service.runCase(RUN_REQUEST);
+
+        expect(resolve).toHaveBeenCalledWith(RUN_REQUEST.projectFile);
+        expect(runCase).toHaveBeenCalledWith({
+            ...RUN_REQUEST,
+            bashrc: '/opt/openfoam-v2606/etc/bashrc',
+            pythonCommand: '/opt/ffn/bin/python'
+        });
+    });
+
+    it('throws instead of substituting another toolchain for an unresolved pin', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service } = withToolchain(
+            { runCase },
+            { blockedReason: 'The pinned OpenFOAM toolchain openfoam-v2606 is unavailable on this machine.', findings: [] }
+        );
+
+        await expect(service.runCase(RUN_REQUEST)).rejects.toThrow('openfoam-v2606');
+        expect(runCase).not.toHaveBeenCalled();
+    });
+
+    it('fails a spawn instead of inheriting the environment when resolution errors', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service } = withToolchain({ runCase }, new Error('Toolchain messaging is unavailable.'));
+
+        await expect(service.runCase(RUN_REQUEST)).rejects.toThrow('Toolchain messaging is unavailable.');
+        expect(runCase).not.toHaveBeenCalled();
+    });
+
+    it('keeps an explicit project runtime usable when the pin is unresolved', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service } = withToolchain({ runCase }, { blockedReason: 'The pinned toolchain is unavailable.', findings: [] });
+        Object.assign(service, { stateManager: { getProjectRuntime: async () => ({ bashrc: '/project/bashrc' }) } });
+
+        await service.runCase(RUN_REQUEST);
+
+        expect(runCase).toHaveBeenCalledWith({ ...RUN_REQUEST, bashrc: '/project/bashrc' });
+    });
+
+    it('keeps the legacy source-script preference from mixing with a resolved interpreter', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service } = withToolchain(
+            { runCase },
+            {
+                runtime: {
+                    descriptor: DESCRIPTOR,
+                    bashrc: '/managed/etc/bashrc',
+                    pythonCommand: '/managed/bin/python',
+                    provenance: 'setting',
+                    warnings: []
+                },
+                findings: []
+            },
+            '/legacy/etc/bashrc'
+        );
+
+        await service.runCase(RUN_REQUEST);
+
+        expect(runCase).toHaveBeenCalledWith({ ...RUN_REQUEST, bashrc: '/legacy/etc/bashrc' });
+    });
+
+    it('uses the managed current runtime when no source script is configured', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const { service } = withToolchain(
+            { runCase },
+            {
+                runtime: {
+                    descriptor: DESCRIPTOR,
+                    bashrc: '/managed/etc/bashrc',
+                    pythonCommand: '/managed/bin/python',
+                    provenance: 'managed',
+                    warnings: []
+                },
+                findings: []
+            },
+            '   '
+        );
+
+        await service.runCase(RUN_REQUEST);
+
+        expect(runCase).toHaveBeenCalledWith({
+            ...RUN_REQUEST,
+            bashrc: '/managed/etc/bashrc',
+            pythonCommand: '/managed/bin/python'
+        });
     });
 });

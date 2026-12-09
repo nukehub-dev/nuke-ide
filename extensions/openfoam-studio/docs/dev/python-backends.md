@@ -192,7 +192,7 @@ The real-profile test is gated by `NUKE_E2E_FFN=1` plus `NUKE_E2E_FFN_OPENMC_STA
 
 ## Thermal fixture and budget
 
-`openfoam_thermal_benchmark.py` has two readers. `measureThermalBenchmark` requires the committed `layerA`/`layerB` two-solid geometry, reads cell-centre `T`, paired interface patch values, and `wallHeatFlux`, and returns the benchmark measurement plus raw budget terms. `measureHeatBudget` reads attempt-owned wall heat flux, source reports or `qDot`, and two compatible inventories for a generic heated/CHT budget. The browser-only evaluator owns the frozen series-resistance reference and the typed term/scope/window logic. Missing reports, incompatible units, one-sided interfaces, and invalid intervals return named gaps rather than inferred values. The real-solver test is gated by `NUKE_E2E_OPENFOAM_THERMAL=1`.
+`openfoam_thermal_benchmark.py` has two readers. `measureThermalBenchmark` reads cell-centre `T`, paired interface patch values, and `wallHeatFlux` from the bundled two-solid geometry. `measureHeatBudget` enumerates the saved case boundaries, reads regional wall and advective patch reports at the exact write, and ties sources and compatible inventories to the same selection. The fluid sensible heat datum comes from the attempt snapshot. A generated uniform CHT enthalpy source is integrated over the written region volume. A boundary or inventory can be unavailable while the other terms remain usable. The shared evaluator checks measurement provenance before building the residual. Real solver tests use the thermal, heated, and CHT gates.
 
 ## Why no raw dictionaries
 

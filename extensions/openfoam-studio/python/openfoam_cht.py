@@ -111,7 +111,7 @@ def build_cht_case(
         read_boundary,
     )
     from openfoam_regional import prepare_regional_mesh
-    from openfoam_thermal import write_thermal_case
+    from openfoam_thermal import write_patch_flux_reports, write_thermal_case
 
     mesh = state["mesh"]
     layer = state.get("solidLayer")
@@ -279,14 +279,27 @@ PIMPLE { nNonOrthogonalCorrectors 1; }
         solution.write("\nPIMPLE { nOuterCorrectors 5; }\n")
     with (case / "system/controlDict").open("a", encoding="utf-8") as control:
         control.write("\nfunctions\n{\n")
-        for region, patch in zip((FLUID, SOLID), INTERFACE, strict=True):
+        write_patch_flux_reports(
+            control, (name for name, role in patches.items() if role in ("inlet", "outlet")), FLUID
+        )
+        heated_walls = [
+            patch["name"]
+            for patch in state["patches"]
+            if patch["role"] == "wall" and patch.get("thermal")
+        ]
+        # wallHeatFlux registers one field per region. Keep interface and
+        # exterior patches in the same object so its existing history stays readable.
+        for region, thermal_patches in (
+            (FLUID, [INTERFACE[0], *heated_walls]),
+            (SOLID, [INTERFACE[1], *exterior_patches]),
+        ):
             control.write(f"""
     interfaceHeat_{region}
     {{
         type wallHeatFlux;
         libs (fieldFunctionObjects);
         region {region};
-        patches ({patch});
+        patches ({" ".join(thermal_patches)});
         executeControl writeTime;
         writeControl writeTime;
         log false;

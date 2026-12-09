@@ -57,8 +57,11 @@ import { NukeCapabilityContribution, NukeCapabilityContextContribution } from 'n
 import { NukePromptActionContribution } from 'nuke-core/lib/common/nuke-prompt-action-protocol';
 import { NUKE_AI_PROMPT_COMMAND } from 'nuke-core/lib/common/nuke-ai-command-protocol';
 import { NukeToolsContribution, NukeToolsRegistry } from 'nuke-core/lib/common/nuke-tools-protocol';
+import { NukeToolchainContribution } from 'nuke-core/lib/common';
 import { OPENFOAM_STUDIO_BACKEND_PATH, OpenFOAMStudioBackendService } from '../common/openfoam-studio-protocol';
 import { OpenFOAMFrontendService } from './openfoam-studio-frontend-service';
+import { OpenFOAMToolchainProvider } from './openfoam-toolchain-provider';
+import { OpenFOAMToolchainService } from './openfoam-toolchain-service';
 import { OpenFOAMStateManager } from './openfoam-state-manager';
 import { createOpenFOAMPreferenceContribution, OpenFOAMPreferenceContribution } from './openfoam-studio-preferences';
 import { OpenFOAMCommands, OpenFOAMCommandsHandler, OpenFOAMProjectCommands } from './commands/openfoam-commands';
@@ -251,6 +254,10 @@ export default new ContainerModule((bind) => {
     bind(OpenFOAMStateManager).toSelf().inSingletonScope();
     bind(OpenFOAMToolchainStatusService).toSelf().inSingletonScope();
     bind(OpenFOAMUiContextService).toSelf().inSingletonScope();
+
+    bind(OpenFOAMToolchainService).toSelf().inSingletonScope();
+    bind(OpenFOAMToolchainProvider).toSelf().inSingletonScope();
+    bind(NukeToolchainContribution).toService(OpenFOAMToolchainProvider);
 
     bind(OpenFOAMCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(OpenFOAMCapabilities);

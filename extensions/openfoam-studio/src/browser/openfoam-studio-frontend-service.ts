@@ -105,7 +105,21 @@ import type {
 } from '../common/openfoam-case-copy';
 import { OPENFOAM_BASHRC_PREFERENCE } from './openfoam-studio-preferences';
 import { OpenFOAMStateManager } from './openfoam-state-manager';
+import { OpenFOAMToolchainService } from './openfoam-toolchain-service';
 import { createHistoryParserContext } from '../common/openfoam-history';
+import type {
+    OpenFOAMToolchainCurrentRequest,
+    OpenFOAMToolchainCurrentResult,
+    OpenFOAMToolchainIdRequest,
+    OpenFOAMToolchainListResult,
+    OpenFOAMToolchainOperationResult,
+    OpenFOAMToolchainRegisterRequest,
+    OpenFOAMToolchainRegisterResult,
+    OpenFOAMToolchainResolveOptions,
+    OpenFOAMToolchainResolveResult,
+    OpenFOAMToolchainValidateResult
+} from '../common/openfoam-toolchain';
+import type { NukeToolchainFinding } from 'nuke-core/lib/common';
 
 /** Finding returned when a newer backend capability is unavailable. */
 function unsupportedCapability(message: string): { severity: 'error'; code: string; message: string; suggestion: string } {
@@ -115,6 +129,11 @@ function unsupportedCapability(message: string): { severity: 'error'; code: stri
         message,
         suggestion: 'Restart the IDE with a matching OpenFOAM Studio backend.'
     };
+}
+
+/** Toolchain finding for an older backend without the provider methods. */
+function unsupportedToolchainCapability(message: string): NukeToolchainFinding {
+    return { severity: 'error', code: 'openfoam.unsupported-backend-capability', message };
 }
 
 import type {
@@ -136,13 +155,43 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
     @inject(OpenFOAMStateManager)
     protected readonly stateManager: OpenFOAMStateManager;
 
-    /** Resolve a spawn's explicit overrides, project runtime and workspace defaults. */
+    @inject(OpenFOAMToolchainService)
+    protected readonly toolchainService?: OpenFOAMToolchainService;
+
+    /**
+     * Resolve a spawn's explicit overrides, project runtime, project toolchain
+     * pin, global bashrc, then the managed current toolchain.
+     *
+     * An unresolved project pin must not fall through to another toolchain.
+     */
     protected async withRuntime<T extends FfnProbeRequest & { projectFile?: string }>(request?: T): Promise<T | undefined> {
         const runtime = await this.stateManager?.getProjectRuntime(request?.projectFile);
-        const raw = this.preferences.get(OPENFOAM_BASHRC_PREFERENCE);
-        const configured = typeof raw === 'string' ? raw.trim() : '';
-        const bashrc = request?.bashrc ?? runtime?.bashrc ?? configured;
-        const pythonCommand = request?.pythonCommand ?? runtime?.pythonPath;
+        // A failed resolution must fail the spawn; inheriting the ambient
+        // OpenFOAM after a lost pin would silently substitute another install.
+        const resolution = await this.toolchainService?.resolve(request?.projectFile);
+        const resolvedToolchain = resolution?.runtime;
+        let bashrc = request?.bashrc ?? runtime?.bashrc;
+        let pythonCommand = request?.pythonCommand ?? runtime?.pythonPath;
+        const explicitRuntime = bashrc !== undefined || pythonCommand !== undefined;
+        if (!explicitRuntime && resolution?.blockedReason !== undefined) {
+            throw new Error(resolution.blockedReason);
+        }
+        if (!explicitRuntime && resolvedToolchain?.provenance === 'project') {
+            bashrc = resolvedToolchain.bashrc;
+            pythonCommand = resolvedToolchain.pythonCommand;
+        }
+        if (!bashrc && !pythonCommand) {
+            const raw = this.preferences.get(OPENFOAM_BASHRC_PREFERENCE);
+            const configured = typeof raw === 'string' ? raw.trim() : '';
+            if (configured) {
+                // The legacy source-script preference is one explicit override;
+                // never mix it with an interpreter from a different toolchain.
+                bashrc = configured;
+            } else {
+                bashrc = resolvedToolchain?.bashrc;
+                pythonCommand = resolvedToolchain?.pythonCommand;
+            }
+        }
         if (!bashrc && !pythonCommand) {
             return request;
         }
@@ -551,5 +600,90 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      */
     async applyOpenMcNuclearData(request: FfnOpenMcHandoffRequest): Promise<FfnOpenMcApplyResult> {
         return this.proxy.applyOpenMcNuclearData((await this.withRuntime(request))!);
+    }
+
+    /**
+     * List registered manifests and bounded detected OpenFOAM trees.
+     * @returns Descriptors with registered/current flags and structured findings.
+     */
+    async listToolchains(): Promise<OpenFOAMToolchainListResult> {
+        return (
+            (await this.proxy.listToolchains?.()) ?? {
+                success: false,
+                toolchains: [],
+                findings: [unsupportedToolchainCapability('OpenFOAM toolchain discovery requires an updated backend.')]
+            }
+        );
+    }
+
+    /**
+     * Register one existing OpenFOAM tree by its canonical `etc/bashrc`.
+     * @param request - Absolute bashrc selected by the user and optional detail.
+     * @returns The stored descriptor; nothing is built or run.
+     */
+    async registerToolchain(request: OpenFOAMToolchainRegisterRequest): Promise<OpenFOAMToolchainRegisterResult> {
+        return (
+            (await this.proxy.registerToolchain?.(request)) ?? {
+                success: false,
+                created: false,
+                findings: [unsupportedToolchainCapability('OpenFOAM toolchain registration requires an updated backend.')]
+            }
+        );
+    }
+
+    /**
+     * Validate one registered toolchain through the existing environment probe.
+     * @param request - Opaque registered id.
+     * @returns Health, updated versions, and structured findings.
+     */
+    async validateToolchain(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainValidateResult> {
+        return (
+            (await this.proxy.validateToolchain?.(request)) ?? {
+                success: false,
+                findings: [unsupportedToolchainCapability('OpenFOAM toolchain validation requires an updated backend.')]
+            }
+        );
+    }
+
+    /**
+     * Remove one registered toolchain that is not current.
+     * @param request - Opaque registered id.
+     * @returns Whether the manifest was removed.
+     */
+    async removeToolchain(request: OpenFOAMToolchainIdRequest): Promise<OpenFOAMToolchainOperationResult> {
+        return (
+            (await this.proxy.removeToolchain?.(request)) ?? {
+                success: false,
+                findings: [unsupportedToolchainCapability('OpenFOAM toolchain removal requires an updated backend.')]
+            }
+        );
+    }
+
+    /**
+     * Set or clear the provider current pointer.
+     * @param request - Opaque registered id, or null/empty to clear.
+     * @returns The new current id, if any.
+     */
+    async setCurrentToolchain(request: OpenFOAMToolchainCurrentRequest): Promise<OpenFOAMToolchainCurrentResult> {
+        return (
+            (await this.proxy.setCurrentToolchain?.(request)) ?? {
+                success: false,
+                findings: [unsupportedToolchainCapability('Selecting a current OpenFOAM toolchain requires an updated backend.')]
+            }
+        );
+    }
+
+    /**
+     * Resolve explicit, project, preference, then current by opaque id.
+     * @param request - Logical ids only; never a path.
+     * @returns The selected descriptor and provenance.
+     */
+    async resolveToolchain(request: OpenFOAMToolchainResolveOptions): Promise<OpenFOAMToolchainResolveResult> {
+        return (
+            (await this.proxy.resolveToolchain?.(request)) ?? {
+                success: false,
+                findings: [unsupportedToolchainCapability('Resolving an OpenFOAM toolchain requires an updated backend.')]
+            }
+        );
     }
 }

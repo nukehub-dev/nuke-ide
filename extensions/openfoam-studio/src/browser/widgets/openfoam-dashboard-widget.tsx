@@ -51,7 +51,7 @@ import type { NativeSeriesPlacementHit } from 'nuke-visualizer/lib/browser/outpu
 import { VisualizerComparisonContribution } from 'nuke-visualizer/lib/browser/contributions/visualizer-comparison-contribution';
 import { ConfirmDialog, SingleTextInputDialog } from '@theia/core/lib/browser/dialogs';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
-import { PreferenceService } from '@theia/core/lib/common/preferences';
+import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
 import { QuickPickService } from '@theia/core/lib/browser/quick-input';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { CommandRegistry } from '@theia/core/lib/common/command';
@@ -236,6 +236,11 @@ import {
 } from '../../common/openfoam-results';
 import { upsertOpenFOAMDerivedView, type OpenFOAMDerivedViewDescriptor } from '../../common/openfoam-derived-view';
 import { OpenFOAMDerivedViewWidget } from './openfoam-derived-view-widget';
+import { OpenFOAMToolchainPanel } from './openfoam-toolchain-panel';
+import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
+import type { NukeToolchainHealthResult } from 'nuke-core/lib/common';
+import { OPENFOAM_TOOLCHAIN_AUTO, OPENFOAM_TOOLCHAIN_PREFERENCE } from '../openfoam-studio-preferences';
+import { OpenFOAMToolchainService } from '../openfoam-toolchain-service';
 import { normalizeViewerState } from 'nuke-visualizer/lib/browser/viewer-core/viewer-state';
 import { generateUuid } from '@theia/core/lib/common/uuid';
 import { OpenFOAMPatchHistory } from './openfoam-patch-history';
@@ -333,6 +338,11 @@ function firstFinite(...values: readonly (number | undefined)[]): number | undef
     return values.find((value): value is number => typeof value === 'number' && Number.isFinite(value));
 }
 
+/** Bound a startup RPC so a disconnected proxy cannot leave the toolchain card spinning forever. */
+function withToolchainTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T | undefined> {
+    return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), milliseconds))]);
+}
+
 /** Coherent single codicon per buildable template family. */
 function starterTemplateIcon(kind: OpenFOAMTemplateCard['kind']): string {
     switch (kind) {
@@ -389,6 +399,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     @inject(PreferenceService)
     protected readonly preferences!: PreferenceService;
+
+    @inject(OpenFOAMToolchainService)
+    protected readonly toolchainService!: OpenFOAMToolchainService;
 
     @inject(QuickPickService)
     protected readonly quickPick: QuickPickService;
@@ -563,6 +576,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     private benchmark?: { owner: string; busy: boolean; evaluation?: OpenFOAMBenchmarkEvaluation; error?: string };
     private derivedViewSubscriptions = new Set<string>();
+    private toolchainList?: OpenFOAMToolchainListResult;
+    private toolchainResolution?: { runtime?: import('../openfoam-toolchain-service').OpenFOAMToolchainRuntime; blockedReason?: string };
+    private toolchainSelectedId?: string;
+    private readonly toolchainHealth = new Map<string, NukeToolchainHealthResult>();
+    private toolchainBusy = false;
+    private toolchainError?: string;
+    private toolchainNotice?: string;
+    private toolchainLoadRevision = 0;
     private thermal?: {
         owner: string;
         busy: boolean;
@@ -640,11 +661,15 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 }
                 this.updateTitle();
                 this.syncDerivedViewWidgets();
+                void this.refreshToolchainResolution();
                 this.refresh();
             })
         );
         this.toDispose.push(
             this.stateManager.onProjectPathChange(() => {
+                this.toolchainSelectedId = undefined;
+                this.toolchainHealth.clear();
+                void this.loadToolchains();
                 this.runConservationLoader?.clear();
                 this.invalidateCustomRuntime();
                 this.clearBoundaryPreview();
@@ -728,6 +753,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.publishUiContext();
         void this.resolveAskAiActions();
         this.toolchainStatus.setDashboardVisible(true);
+        void this.loadToolchains();
         this.statusBarVisibilityHandle?.dispose();
         this.statusBarVisibilityHandle = this.statusBarVisibility.requestVisibility('openfoam-studio');
         if (this.form.outputDirectory.trim().length === 0) {
@@ -4448,6 +4474,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </p>
                     )}
                 </NukeSection>
+                {this.renderToolchainPanel()}
                 <OpenFOAMCustomCaseEditor
                     key={state.metadata.created}
                     state={state}
@@ -6031,139 +6058,400 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     /** Inline environment checklist at the top of the Case tab. */
+    /** Logical toolchain pin for the active project. */
+    protected projectToolchainId(): string | undefined {
+        if (!this.stateManager.hasProject) {
+            return undefined;
+        }
+        const state = this.stateManager.getState();
+        return state && 'toolchainId' in state ? state.toolchainId : undefined;
+    }
+
+    /** Read registered manifests and bounded discovered OpenFOAM trees. */
+    protected async loadToolchains(): Promise<void> {
+        if (this.isDisposed) {
+            return;
+        }
+        const revision = ++this.toolchainLoadRevision;
+        this.toolchainBusy = true;
+        this.toolchainError = undefined;
+        // Start resolution in parallel; both calls may wait for the initial RPC
+        // connection after app startup.
+        void this.refreshToolchainResolution();
+        try {
+            const list = await withToolchainTimeout(this.toolchainService.list(), 20000);
+            if (this.isDisposed || revision !== this.toolchainLoadRevision) {
+                return;
+            }
+            if (list === undefined) {
+                this.toolchainError = 'Toolchain discovery is taking longer than expected. Select Refresh to retry.';
+                return;
+            }
+            this.toolchainList = list;
+            if (!list.success) {
+                this.toolchainError =
+                    list.findings.find(({ severity }) => severity === 'error')?.message ?? 'OpenFOAM toolchain discovery failed.';
+            }
+            if (this.toolchainSelectedId === undefined) {
+                this.toolchainSelectedId = this.projectToolchainId() ?? list.currentId ?? list.toolchains[0]?.descriptor.id;
+            }
+            this.refresh();
+            if (this.toolchainResolution === undefined) {
+                void this.refreshToolchainResolution();
+            }
+        } catch (error) {
+            if (revision === this.toolchainLoadRevision) {
+                this.toolchainError = this.errorMessage(error);
+            }
+        } finally {
+            if (revision === this.toolchainLoadRevision) {
+                this.toolchainBusy = false;
+                this.refresh();
+            }
+        }
+    }
+
+    /** Resolve the active runtime without probing or writing anything. */
+    protected async refreshToolchainResolution(): Promise<void> {
+        if (this.isDisposed) {
+            return;
+        }
+        const revision = this.toolchainLoadRevision;
+        try {
+            const resolution = await withToolchainTimeout(this.toolchainService.resolve(this.projectFile()), 20000);
+            if (this.isDisposed || revision !== this.toolchainLoadRevision) {
+                return;
+            }
+            if (resolution === undefined) {
+                this.toolchainResolution = undefined;
+                this.toolchainError = 'Toolchain resolution is taking longer than expected. Select Refresh to retry.';
+            } else {
+                this.toolchainResolution = resolution;
+                const listError =
+                    this.toolchainList?.success === false
+                        ? this.toolchainList.findings.find(({ severity }) => severity === 'error')?.message
+                        : undefined;
+                this.toolchainError = resolution.blockedReason ?? listError;
+            }
+        } catch (error) {
+            this.toolchainError = this.errorMessage(error);
+        }
+        this.refresh();
+    }
+
+    /** Select a row for inspection without changing the project or global pin. */
+    protected selectToolchain(id: string): void {
+        this.toolchainSelectedId = id;
+        this.toolchainNotice = undefined;
+        this.refresh();
+    }
+
+    /** Register the selected detected tree or open the canonical bashrc picker. */
+    protected async registerToolchain(): Promise<void> {
+        const selected = this.toolchainSelectedId;
+        const detected = this.toolchainList?.toolchains.find(
+            (entry) => entry.descriptor.id === selected && !entry.registered && entry.descriptor.paths.bashrc !== undefined
+        );
+        let bashrc = detected?.descriptor.paths.bashrc;
+        if (bashrc === undefined) {
+            const file = await this.fileDialogService.showOpenDialog({
+                title: 'Register an existing OpenFOAM toolchain',
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: {
+                    'OpenFOAM source script': ['bashrc'],
+                    'All files': ['*']
+                }
+            });
+            bashrc = file?.path.toString();
+        }
+        if (bashrc === undefined || this.isDisposed) {
+            return;
+        }
+        this.toolchainBusy = true;
+        this.toolchainError = undefined;
+        this.toolchainNotice = undefined;
+        try {
+            const result = await this.toolchainService.register({ bashrc });
+            if (!result.success || result.toolchain === undefined) {
+                throw new Error(
+                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain was not registered.'
+                );
+            }
+            this.toolchainSelectedId = result.toolchain.descriptor.id;
+            this.toolchainNotice = `${result.created ? 'Registered' : 'Updated'} ${result.toolchain.descriptor.label}.`;
+            await this.loadToolchains();
+        } catch (error) {
+            this.toolchainError = this.errorMessage(error);
+        } finally {
+            this.toolchainBusy = false;
+            this.refresh();
+        }
+    }
+
+    /** Explicitly run the provider probe for one registered toolchain. */
+    protected async validateToolchain(id = this.toolchainSelectedId): Promise<void> {
+        if (id === undefined) {
+            return;
+        }
+        this.toolchainBusy = true;
+        this.toolchainError = undefined;
+        this.toolchainNotice = undefined;
+        try {
+            const result = await this.toolchainService.validate(id);
+            if (!result.success || result.health === undefined) {
+                throw new Error(
+                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain was not validated.'
+                );
+            }
+            this.toolchainHealth.set(id, result.health);
+            if (result.toolchain && this.toolchainList) {
+                this.toolchainList = {
+                    ...this.toolchainList,
+                    toolchains: this.toolchainList.toolchains.map((entry) =>
+                        entry.descriptor.id === id ? { ...entry, descriptor: result.toolchain!.descriptor } : entry
+                    )
+                };
+            }
+            this.toolchainSelectedId = id;
+            this.toolchainNotice = `${result.toolchain?.descriptor.label ?? id}: ${result.health.state}.`;
+            await this.refreshToolchainResolution();
+        } catch (error) {
+            this.toolchainError = this.errorMessage(error);
+        } finally {
+            this.toolchainBusy = false;
+            this.refresh();
+        }
+    }
+
+    /** Pin one logical toolchain id to the active project. */
+    protected useToolchainForProject(id: string): void {
+        const state = this.stateManager.getState();
+        if (isCustomProject(state) && state.kind === 'external') {
+            return;
+        }
+        this.stateManager.setState({ ...state, toolchainId: id });
+        this.toolchainSelectedId = id;
+        this.toolchainNotice = `Pinned ${id} for this project.`;
+        this.toolchainError = undefined;
+        void this.refreshToolchainResolution();
+        this.refresh();
+    }
+
+    /** Save one logical toolchain id as this IDE's global selection. */
+    protected async useToolchainGlobally(id: string): Promise<void> {
+        await this.preferences.set(OPENFOAM_TOOLCHAIN_PREFERENCE, id, PreferenceScope.User);
+        this.toolchainSelectedId = id;
+        this.toolchainNotice = `Using ${id} globally.`;
+        this.toolchainError = undefined;
+        await this.refreshToolchainResolution();
+        this.refresh();
+    }
+
+    /** Remove one registered record after confirmation; never deletes the source tree. */
+    protected async removeToolchain(id: string): Promise<void> {
+        const clearsGlobal = this.toolchainService.preferenceToolchainId() === id;
+        const confirmed = await new ConfirmDialog({
+            title: 'Remove OpenFOAM toolchain record?',
+            msg: `Remove the registered toolchain record ${id}? The OpenFOAM installation itself is not deleted.${
+                clearsGlobal ? ' This IDE also selects it globally, so the global selection returns to Automatic.' : ''
+            }`,
+            ok: 'Remove record',
+            cancel: 'Cancel'
+        }).open();
+        if (confirmed !== true) {
+            return;
+        }
+        this.toolchainBusy = true;
+        this.toolchainError = undefined;
+        try {
+            if (clearsGlobal) {
+                await this.preferences.set(OPENFOAM_TOOLCHAIN_PREFERENCE, OPENFOAM_TOOLCHAIN_AUTO, PreferenceScope.User);
+            }
+            const result = await this.toolchainService.remove(id);
+            if (!result.success) {
+                throw new Error(
+                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain record was not removed.'
+                );
+            }
+            this.toolchainHealth.delete(id);
+            if (this.toolchainSelectedId === id) {
+                this.toolchainSelectedId = undefined;
+            }
+            this.toolchainNotice = `Removed the toolchain record ${id}.`;
+            await this.loadToolchains();
+        } catch (error) {
+            this.toolchainError = this.errorMessage(error);
+        } finally {
+            this.toolchainBusy = false;
+            this.refresh();
+        }
+    }
+
+    /** Toolchain section shown beside the environment checklist. */
+    protected renderToolchainPanel(): React.ReactNode {
+        const selected = this.toolchainSelectedId ?? this.projectToolchainId() ?? this.toolchainResolution?.runtime?.descriptor.id;
+        return (
+            <OpenFOAMToolchainPanel
+                toolchains={this.toolchainList?.toolchains.map(({ descriptor }) => descriptor) ?? []}
+                currentId={this.toolchainResolution?.runtime?.descriptor.id}
+                selectedId={selected}
+                projectToolchainId={this.projectToolchainId()}
+                health={selected === undefined ? undefined : this.toolchainHealth.get(selected)}
+                provenance={this.toolchainResolution?.runtime?.provenance}
+                busy={this.toolchainBusy}
+                error={this.toolchainError}
+                notice={this.toolchainNotice}
+                onSelect={(id) => this.selectToolchain(id)}
+                onRegister={() => void this.registerToolchain()}
+                onValidate={(id) => void this.validateToolchain(id)}
+                {...(this.stateManager.hasProject && this.customProject?.kind !== 'external'
+                    ? { onUseForProject: (id: string) => this.useToolchainForProject(id) }
+                    : {})}
+                onUseGlobally={(id) => void this.useToolchainGlobally(id)}
+                onRemove={(id) => void this.removeToolchain(id)}
+                onRefresh={() => void this.loadToolchains()}
+            />
+        );
+    }
+
     protected renderEnvironmentCard(): React.ReactNode {
         const status = this.activeEnvironment;
         const rows = environmentChecklist(status, this.activeSolver);
         const tone = environmentTone(status);
         return (
-            <NukeSection title="Environment" icon="pulse" className="openfoam-section">
-                <div className="openfoam-section-head">
-                    <p className="openfoam-hint">
-                        <NukeBadge className={`openfoam-tone-${tone}`}>{environmentLabel(status)}</NukeBadge>{' '}
-                        {environmentMissingSummary(status)}
-                    </p>
-                    <div className="openfoam-action-row">
-                        <Tooltip content="Probe the selected Python environment again." position="bottom">
+            <>
+                <NukeSection title="Environment" icon="pulse" className="openfoam-section">
+                    <div className="openfoam-section-head">
+                        <p className="openfoam-hint">
+                            <NukeBadge className={`openfoam-tone-${tone}`}>{environmentLabel(status)}</NukeBadge>{' '}
+                            {environmentMissingSummary(status)}
+                        </p>
+                        <div className="openfoam-action-row">
+                            <Tooltip content="Probe the selected Python environment again." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary openfoam-action-button"
+                                    aria-label="Check again"
+                                    aria-busy={this.environmentBusy}
+                                    onClick={() => void this.checkEnvironment()}
+                                >
+                                    <i
+                                        className={`codicon ${this.environmentBusy ? 'codicon-sync codicon-spin' : 'codicon-refresh'}`}
+                                        aria-hidden="true"
+                                    />
+                                    <span className="openfoam-action-label">Check again</span>
+                                </button>
+                            </Tooltip>
+                            <Tooltip content="Choose the Nuke Utils Python environment used by the probe." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary openfoam-action-button"
+                                    aria-label="Select environment"
+                                    onClick={() => void this.selectEnvironment()}
+                                >
+                                    <i className="codicon codicon-settings-gear" aria-hidden="true" />
+                                    <span className="openfoam-action-label">Select environment</span>
+                                </button>
+                            </Tooltip>
                             <button
                                 type="button"
                                 className="theia-button secondary openfoam-action-button"
-                                aria-label="Check again"
-                                aria-busy={this.environmentBusy}
-                                onClick={() => void this.checkEnvironment()}
-                            >
-                                <i
-                                    className={`codicon ${this.environmentBusy ? 'codicon-sync codicon-spin' : 'codicon-refresh'}`}
-                                    aria-hidden="true"
-                                />
-                                <span className="openfoam-action-label">Check again</span>
-                            </button>
-                        </Tooltip>
-                        <Tooltip content="Choose the Nuke Utils Python environment used by the probe." position="bottom">
-                            <button
-                                type="button"
-                                className="theia-button secondary openfoam-action-button"
-                                aria-label="Select environment"
-                                onClick={() => void this.selectEnvironment()}
+                                aria-label="Project runtime"
+                                disabled={this.runBusy || this.buildBusy}
+                                onClick={() => void this.editProjectRuntime()}
                             >
                                 <i className="codicon codicon-settings-gear" aria-hidden="true" />
-                                <span className="openfoam-action-label">Select environment</span>
+                                <span className="openfoam-action-label">Project runtime</span>
                             </button>
-                        </Tooltip>
-                        <button
-                            type="button"
-                            className="theia-button secondary openfoam-action-button"
-                            aria-label="Project runtime"
-                            disabled={this.runBusy || this.buildBusy}
-                            onClick={() => void this.editProjectRuntime()}
-                        >
-                            <i className="codicon codicon-settings-gear" aria-hidden="true" />
-                            <span className="openfoam-action-label">Project runtime</span>
-                        </button>
-                        <Tooltip content="Copy the foamForNuclear source-install commands." position="bottom">
-                            <button
-                                type="button"
-                                className="theia-button secondary openfoam-action-button"
-                                aria-label="Copy install command"
-                                onClick={() => void this.copyInstallCommand()}
-                            >
-                                <i className="codicon codicon-copy" aria-hidden="true" />
-                                <span className="openfoam-action-label">Copy install command</span>
-                            </button>
-                        </Tooltip>
-                        <Tooltip content="Open the guided installation page." position="bottom">
-                            <button
-                                type="button"
-                                className="theia-button secondary openfoam-action-button"
-                                aria-label="Open installation docs"
-                                onClick={() => void this.openInstallationDocs()}
-                            >
-                                <i className="codicon codicon-book" aria-hidden="true" />
-                                <span className="openfoam-action-label">Open installation docs</span>
-                            </button>
-                        </Tooltip>
+                            <Tooltip content="Copy the foamForNuclear source-install commands." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary openfoam-action-button"
+                                    aria-label="Copy install command"
+                                    onClick={() => void this.copyInstallCommand()}
+                                >
+                                    <i className="codicon codicon-copy" aria-hidden="true" />
+                                    <span className="openfoam-action-label">Copy install command</span>
+                                </button>
+                            </Tooltip>
+                            <Tooltip content="Open the guided installation page." position="bottom">
+                                <button
+                                    type="button"
+                                    className="theia-button secondary openfoam-action-button"
+                                    aria-label="Open installation docs"
+                                    onClick={() => void this.openInstallationDocs()}
+                                >
+                                    <i className="codicon codicon-book" aria-hidden="true" />
+                                    <span className="openfoam-action-label">Open installation docs</span>
+                                </button>
+                            </Tooltip>
+                        </div>
                     </div>
-                </div>
-                {status && (
-                    <p className="openfoam-hint">
-                        Project Python <code>{status.pythonCommand ?? 'No interpreter selected'}</code>
-                        {' · '}OpenFOAM source <code>{status.bashrc ?? 'Inherited backend environment'}</code>
-                        {status.openfoamVersion && <> · OpenFOAM {status.openfoamVersion}</>}
-                    </p>
-                )}
-                {this.environmentBusy && (
-                    <p className="openfoam-hint" role="status">
-                        Probing the selected Python environment…
-                    </p>
-                )}
-                {this.environmentError !== undefined && (
-                    <p className="openfoam-error" role="alert">
-                        {this.environmentError}
-                    </p>
-                )}
-                <details
-                    className="openfoam-details openfoam-environment-checklist"
-                    open={this.environmentExpanded}
-                    onToggle={(event) => {
-                        if (this.environmentToggleLock > 0) {
-                            return;
-                        }
-                        this.environmentExpanded = event.currentTarget.open;
-                    }}
-                >
-                    <summary>Setup checklist</summary>
-                    <ul className="openfoam-env-checklist" aria-label="foamForNuclear setup checklist">
-                        {rows.map((row) => this.renderEnvironmentRow(row))}
-                    </ul>
-                    <details className="openfoam-details openfoam-environment-details">
-                        <summary>Probe details and raw findings</summary>
-                        {status === undefined ? (
-                            <p className="openfoam-hint">Run the environment check to populate the raw findings.</p>
-                        ) : (
-                            <div className="openfoam-details-body">
-                                {status.pythonCommand !== undefined && status.pythonCommand.trim().length > 0 && (
-                                    <p className="openfoam-hint openfoam-interpreter">
-                                        Interpreter: <code>{status.pythonCommand}</code>
-                                    </p>
-                                )}
-                                <dl className="openfoam-env-grid">
-                                    {describeEnvironment(status).map((row) => (
-                                        <div className="openfoam-env-item" key={row.id}>
-                                            <dt>{row.label}</dt>
-                                            <dd className={`openfoam-tone-${row.tone}`}>{row.value}</dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                                {this.renderFindings(status.findings, 'Environment findings')}
-                                {status.error !== undefined && status.error.trim().length > 0 && (
-                                    <p className="openfoam-error" role="alert">
-                                        {status.error}
-                                    </p>
-                                )}
-                            </div>
-                        )}
+                    {status && (
+                        <p className="openfoam-hint">
+                            Project Python <code>{status.pythonCommand ?? 'No interpreter selected'}</code>
+                            {' · '}OpenFOAM source <code>{status.bashrc ?? 'Inherited backend environment'}</code>
+                            {status.openfoamVersion && <> · OpenFOAM {status.openfoamVersion}</>}
+                        </p>
+                    )}
+                    {this.environmentBusy && (
+                        <p className="openfoam-hint" role="status">
+                            Probing the selected Python environment…
+                        </p>
+                    )}
+                    {this.environmentError !== undefined && (
+                        <p className="openfoam-error" role="alert">
+                            {this.environmentError}
+                        </p>
+                    )}
+                    <details
+                        className="openfoam-details openfoam-environment-checklist"
+                        open={this.environmentExpanded}
+                        onToggle={(event) => {
+                            if (this.environmentToggleLock > 0) {
+                                return;
+                            }
+                            this.environmentExpanded = event.currentTarget.open;
+                        }}
+                    >
+                        <summary>Setup checklist</summary>
+                        <ul className="openfoam-env-checklist" aria-label="foamForNuclear setup checklist">
+                            {rows.map((row) => this.renderEnvironmentRow(row))}
+                        </ul>
+                        <details className="openfoam-details openfoam-environment-details">
+                            <summary>Probe details and raw findings</summary>
+                            {status === undefined ? (
+                                <p className="openfoam-hint">Run the environment check to populate the raw findings.</p>
+                            ) : (
+                                <div className="openfoam-details-body">
+                                    {status.pythonCommand !== undefined && status.pythonCommand.trim().length > 0 && (
+                                        <p className="openfoam-hint openfoam-interpreter">
+                                            Interpreter: <code>{status.pythonCommand}</code>
+                                        </p>
+                                    )}
+                                    <dl className="openfoam-env-grid">
+                                        {describeEnvironment(status).map((row) => (
+                                            <div className="openfoam-env-item" key={row.id}>
+                                                <dt>{row.label}</dt>
+                                                <dd className={`openfoam-tone-${row.tone}`}>{row.value}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                    {this.renderFindings(status.findings, 'Environment findings')}
+                                    {status.error !== undefined && status.error.trim().length > 0 && (
+                                        <p className="openfoam-error" role="alert">
+                                            {status.error}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </details>
                     </details>
-                </details>
-            </NukeSection>
+                </NukeSection>
+                {this.renderToolchainPanel()}
+            </>
         );
     }
 
@@ -8502,49 +8790,39 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return undefined;
     }
 
-    /** Exact writes shared by the attempt inventory, ordered by physical time. */
-    protected thermalWrites(regions: FfnRunFieldsResult['regions']): OpenFOAMExactWrite[] {
-        const writes = new Map<string, OpenFOAMExactWrite>();
-        for (const region of regions) {
-            for (const time of region.times) {
-                if (Number.isFinite(time.value) && time.fields.length > 0) {
-                    writes.set(time.id, {
-                        id: time.id,
-                        value: time.value,
-                        unit: (this.fieldInventory?.timeUnit ?? 's') as OpenFOAMExactWrite['unit']
-                    });
-                }
-            }
-        }
-        return [...writes.values()].sort((left, right) => left.value - right.value || left.id.localeCompare(right.id));
-    }
-
-    protected thermalRegion(regions: FfnRunFieldsResult['regions'], preferred?: string): FfnRunFieldsResult['regions'][number] | undefined {
-        return (
-            regions.find(({ id }) => id === preferred) ??
-            regions.find(({ id }) => id === 'layerA') ??
-            regions.find(({ id }) => id === this.fieldSelection?.region) ??
-            regions.find(({ times }) => times.length > 0) ??
-            regions[0]
+    /** Exact temperature writes shared by every region in the attempt. */
+    protected thermalWrites(inventory: FfnRunFieldsResult): OpenFOAMExactWrite[] {
+        const byRegion = inventory.regions.map(
+            ({ times }) =>
+                new Map(
+                    times
+                        .filter(({ fields }) => fields.some(({ name, unit }) => name === 'T' && unit === 'K'))
+                        .map((time) => [time.id, time.value])
+                )
         );
+        return [...(byRegion[0] ?? [])]
+            .filter(([id, value]) => Number.isFinite(value) && byRegion.every((region) => region.get(id) === value))
+            .map(([id, value]) => ({ id, value, unit: inventory.timeUnit ?? 's' }))
+            .sort((left, right) => left.value - right.value || left.id.localeCompare(right.id));
     }
 
-    /** Rebuild the typed budget from the last raw measurement and the current controls. */
+    protected selectedThermalEvaluation(
+        thermal: NonNullable<OpenFOAMDashboardWidget['thermal']>
+    ): OpenFOAMThermalBudgetEvaluation | undefined {
+        const from = thermal.writes.find(({ id }) => id === thermal.fromWriteId);
+        const to = thermal.writes.find(({ id }) => id === thermal.toWriteId);
+        if (thermal.mode === 'window') {
+            return from && to && from.value < to.value ? { mode: 'window', from, to } : undefined;
+        }
+        const write = thermal.writes.find(({ id }) => id === thermal.writeId);
+        return write && { mode: 'instant', write };
+    }
+
+    /** Rebuild the result for a different scope only, using evidence at the measured write. */
     protected rebuildThermalBudget(thermal: NonNullable<OpenFOAMDashboardWidget['thermal']>): void {
         const measurement = thermal.budgetMeasurement;
-        if (measurement === undefined) {
-            return;
-        }
-        const from = thermal.writes.find(({ id }) => id === thermal.fromWriteId);
-        const to = thermal.writes.find(({ id }) => id === thermal.toWriteId) ?? thermal.writes.find(({ id }) => id === thermal.writeId);
-        const write = thermal.writes.find(({ id }) => id === thermal.writeId) ?? to;
-        const evaluation: OpenFOAMThermalBudgetEvaluation | undefined =
-            thermal.mode === 'window' && from !== undefined && to !== undefined && from.value < to.value
-                ? { mode: 'window', from, to }
-                : write === undefined
-                  ? undefined
-                  : { mode: 'instant', write };
-        if (evaluation === undefined) {
+        const evaluation = this.selectedThermalEvaluation(thermal);
+        if (!measurement || !evaluation) {
             thermal.budget = undefined;
             return;
         }
@@ -8560,7 +8838,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 scope,
                 evaluation,
                 { absoluteWatts: 1e-6 },
-                'wallHeatFlux and inventory measurements'
+                'Saved boundary flux, source, and inventory evidence'
             )
         );
     }
@@ -8572,54 +8850,64 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         if (projectFile === undefined || saved === undefined || this.thermalDisabledReason(kind) !== undefined) {
             return;
         }
-        const owner = this.attemptEvidenceKey(saved);
-        const state: NonNullable<typeof this.thermal> = {
-            owner,
-            busy: true,
-            regions: [],
-            writes: [],
-            scope: { kind: 'whole-case', regions: [] },
-            mode: 'instant'
-        };
+        const previous = this.activeThermal;
+        if (previous?.busy) {
+            return;
+        }
+        const remeasure = kind === 'budget' && previous !== undefined && previous.writes.length > 0;
+        const state: NonNullable<typeof this.thermal> = remeasure
+            ? previous
+            : {
+                  owner: this.attemptEvidenceKey(saved),
+                  busy: false,
+                  regions: [],
+                  writes: [],
+                  scope: { kind: 'whole-case', regions: [] },
+                  mode: 'instant'
+              };
         this.thermal = state;
+        state.busy = true;
+        state.error = undefined;
+        state.budget = undefined;
+        state.budgetMeasurement = undefined;
         this.refresh();
         try {
-            const request = { projectFile, runId: saved.id };
-            const inventory = await this.frontendService.listRunFields(request);
-            if (!inventory.success) {
-                throw new Error(inventory.findings[0]?.message ?? 'The saved field inventory is unavailable.');
+            if (!remeasure) {
+                const inventory = await this.frontendService.listRunFields({ projectFile, runId: saved.id });
+                if (!inventory.success) {
+                    throw new Error(inventory.findings[0]?.message ?? 'The saved field inventory is unavailable.');
+                }
+                const writes = this.thermalWrites(inventory);
+                if (writes.length === 0) {
+                    throw new Error('The selected attempt has no common exact temperature write.');
+                }
+                const selectedWrite = this.fieldRunId === saved.id ? this.fieldSelection?.timeId : undefined;
+                const { from: lower, to: upper } = OPENFOAM_THERMAL_BENCHMARK.evaluation.window;
+                const inWindow = kind === 'benchmark' ? writes.filter(({ value }) => value >= lower && value <= upper) : writes;
+                const ordered = inWindow.length > 0 ? inWindow : writes;
+                const to = ordered.find(({ id }) => id === selectedWrite) ?? ordered[ordered.length - 1];
+                const from = [...ordered].reverse().find(({ value }) => value < to.value);
+                state.regions = inventory.regions.map(({ id }) => id);
+                state.writes = writes;
+                state.writeId = to.id;
+                state.toWriteId = to.id;
+                state.fromWriteId = from?.id;
+                state.mode = from === undefined ? 'instant' : 'window';
+                state.scope = { kind: 'whole-case', regions: state.regions };
             }
-            const region = this.thermalRegion(inventory.regions, kind === 'benchmark' ? 'layerA' : undefined);
-            if (region === undefined) {
-                throw new Error('The selected attempt has no readable region.');
+            if (this.activeThermal !== state) {
+                return;
             }
-            const writes = this.thermalWrites(inventory.regions);
-            if (writes.length === 0) {
-                throw new Error('The selected attempt has no exact written fields.');
+            const evaluation = this.selectedThermalEvaluation(state);
+            if (!evaluation) {
+                throw new Error('Select a written temperature, or a window with a later end write.');
             }
-            const selectedWrite = this.fieldRunId === saved.id ? this.fieldSelection?.timeId : undefined;
-            const upper = kind === 'benchmark' ? OPENFOAM_THERMAL_BENCHMARK.evaluation.window.to : undefined;
-            const lower = kind === 'benchmark' ? OPENFOAM_THERMAL_BENCHMARK.evaluation.window.from : undefined;
-            const inWindow = writes.filter(
-                (write) => (lower === undefined || write.value >= lower) && (upper === undefined || write.value <= upper)
-            );
-            const ordered = inWindow.length > 0 ? inWindow : writes;
-            const to = ordered.find(({ id }) => id === selectedWrite) ?? ordered[ordered.length - 1];
-            const from = [...ordered].reverse().find(({ value }) => value < to.value);
-            const regions = [...new Set(inventory.regions.map(({ id }) => id))];
-            state.regions = regions;
-            state.writes = writes;
-            state.writeId = to.id;
-            state.toWriteId = to.id;
-            state.fromWriteId = from?.id;
-            state.mode = from === undefined ? 'instant' : 'window';
-            state.scope = { kind: 'whole-case', regions };
             const result = await this.frontendService.customCase({
                 operation: kind === 'benchmark' ? 'measureThermalBenchmark' : 'measureHeatBudget',
                 projectFile,
                 runId: saved.id,
-                timeId: to.id,
-                ...(from === undefined ? {} : { fromTimeId: from.id })
+                timeId: evaluation.mode === 'window' ? evaluation.to.id : evaluation.write.id,
+                ...(evaluation.mode === 'window' ? { fromTimeId: evaluation.from.id } : {})
             });
             if (!this.activeThermal || this.activeThermal !== state) {
                 return;
@@ -8638,9 +8926,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     throw new Error('The saved attempt did not return a heat-budget measurement.');
                 }
                 state.budgetMeasurement = result.thermalBudget;
-                if (!state.regions.includes(region.id)) {
-                    state.regions = [...state.regions, region.id];
-                }
             }
             this.rebuildThermalBudget(state);
         } catch (error) {
@@ -8659,7 +8944,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         if (current === undefined) {
             return;
         }
+        const before = this.selectedThermalEvaluation(current);
         Object.assign(current, changes);
+        const after = this.selectedThermalEvaluation(current);
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+            current.budgetMeasurement = undefined;
+            current.error = undefined;
+        }
         this.rebuildThermalBudget(current);
         this.refresh();
     }

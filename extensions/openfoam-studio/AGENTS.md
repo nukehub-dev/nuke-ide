@@ -19,12 +19,17 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
   `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `profileRun`,
   `measureRunPatch`, `measureSurfaceHistory`, `readRunEngineeringInputs`, `compareRunInputs`, `verifySweep`, `createSweep`, `listSweeps`, `startSweepVariant`, `exportSweep`, `writeEngineeringReport`, `readRunHistory`, `summarizeResults`,
-  `exportRunDerivedView`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, `applyOpenMcNuclearData`, `customCase` (`inspectMesh`, `measureThermalBenchmark`, `measureHeatBudget`), `previewCaseCopy`, `createCaseCopy`, `previewCaseEdit`, `applyCaseEdit`, `restoreCaseEdit`, `remoteJob`, and `listRemoteCheckpoints`.
+  `exportRunDerivedView`, `discoverOpenMcDomains`, `previewOpenMcNuclearData`, `applyOpenMcNuclearData`, `customCase` (`inspectMesh`, `measureThermalBenchmark`, `measureHeatBudget`), `previewCaseCopy`, `createCaseCopy`, `previewCaseEdit`, `applyCaseEdit`, `restoreCaseEdit`, `listToolchains`, `registerToolchain`, `validateToolchain`, `removeToolchain`, `setCurrentToolchain`, `resolveToolchain`, `remoteJob`, and `listRemoteCheckpoints`.
   Every result carries `success`, `findings`, and an optional `error`.
+- Toolchain provider (`src/common/openfoam-toolchain.ts`, `src/node/openfoam-toolchain-store.ts`,
+  `src/browser/openfoam-toolchain-provider.ts`, `src/browser/openfoam-toolchain-service.ts`): version-1 nuke-core
+  descriptors for existing `etc/bashrc` trees, bounded discovery, explicit validation through `checkEnvironment`, and
+  project/global/current resolution used by every RPC spawn. A logical `toolchainId` lives in project state.
+  Unresolved pins block spawns, and removed registrations reserve their ids. See `docs/user/toolchains.md` and `docs/dev/architecture.md`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
   suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
-  data, boundary conditions, run settings, and artifacts. `createDefaultOpenFOAMState()` returns
-  the guided `slab-1d-1g` slab; `validateOpenFOAMState()` returns `openfoam.*` findings.
+  data, boundary conditions, run settings, artifacts, and an optional logical `toolchainId`. `createDefaultOpenFOAMState()`
+  returns the guided `slab-1d-1g` slab; `validateOpenFOAMState()` returns `openfoam.*` findings.
 - Project lifecycle (`src/browser/openfoam-state-manager.ts`): owns state, path, dirty flag, recent
   paths, open/save/new, and validation through Theia `FileService`. The frontend registers a
   `.nuke-openfoam` and `.foam` open handler, project commands, a recent-projects preference, and the hidden
@@ -67,9 +72,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   self-contained HTML report plus matching JSON evidence through `writeEngineeringReport`. Engineering evidence uses frozen attempt inputs,
   retained mesh logs, and exact writes. See `docs/user/benchmarks.md`.
 - Mesh inspection retains versioned quality evidence beside the checked `mesh.vtk`: per-array unit, association, finite
-  count, bounds, exact histogram bins, and named Gmsh zones. `inspectMesh` re-reads the owned artifact; the dockable
-  `openfoam-mesh-inspection` widget thresholds the native viewer. CHT exports the fluid region only; failures keep
-  their log and any independently readable evidence. See `docs/user/mesh-inspection.md`.
+  counts, bounds, histogram bins, and named Gmsh zones. The dock thresholds and fits the same selection in Visualizer.
+  CHT exports the fluid region. Failed checks retain the log and readable evidence. See `docs/user/mesh-inspection.md`.
 - `exportRunDerivedView` generates one bounded temperature isosurface or inlet-seeded streamline VTP under the
   attempt-owned `derived/` cache. `openfoam-derived-view-widget` extends the shared native field series with an
   overlay, exact seed/speed/range evidence, and named views stored additively in Results preferences; the outline
@@ -77,10 +81,12 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - The dedicated two-layer conduction fixture is selected by the additive `thermalBenchmark` custom-state field.
   `measureThermalBenchmark` evaluates cell-centre temperatures, paired interface values, flux, and rate against the
   frozen analytic reference; `measureHeatBudget` returns raw boundary, interface, source, and inventory terms for the
-  deterministic budget model. Missing coverage stays a named gap. See `docs/user/thermal-validation.md`.
+  deterministic budget model. Rates belong to the exact evaluated write, and missing coverage stays a named gap.
+  See `docs/user/thermal-validation.md`.
 - Editable copies are additive `editableCopy` records on an external project. A Node helper stages a bounded serial
   input set and publishes atomically; the edit helper tokenizes `system/controlDict`, previews one direct `endTime`
-  span, applies against expected hashes, and restores one previous revision. The imported source is never written.
+  span, blocks unresolved top-level includes, applies against expected hashes, and restores one previous revision.
+  The imported source stays read-only.
   See `docs/user/editable-copies.md`.
 - The dockable `openfoam-run-monitor` widget charts residual and Courant history from attempt-owned logs through the
   bounded `readRunHistory` RPC, links a written sample to the exact Visualizer frame, and tracks the displayed

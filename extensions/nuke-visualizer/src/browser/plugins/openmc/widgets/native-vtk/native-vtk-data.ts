@@ -1651,7 +1651,7 @@ function makeLegacyArray(name: string, association: 'point' | 'cell', components
  * Produces the same `NativeVtkModel` shape the classifier consumes. Binary
  * files are rejected with an ASCII-only error.
  */
-export function parseLegacyVtkAscii(text: string): NativeVtkModel {
+export function parseLegacyVtkAscii(text: string, retainVolumeCellFaces = false): NativeVtkModel {
     const lines = text.split(/\r?\n/);
     if (lines.length === 0 || !/^#\s*vtk DataFile/i.test(lines[0].trim())) {
         throw new Error('Not a legacy VTK file: missing "# vtk DataFile" header');
@@ -1987,6 +1987,11 @@ export function parseLegacyVtkAscii(text: string): NativeVtkModel {
         segments.push(tri[0], tri[1], tri[1], tri[2], tri[2], tri[0]);
         segmentCells.push(cell, cell, cell);
     };
+    const pushFace = (ids: number[], cell: number): void => {
+        for (let k = 1; k + 1 < ids.length; k++) {
+            pushTriangle([ids[0], ids[k], ids[k + 1]], cell);
+        }
+    };
 
     if (dataset === 'STRUCTURED_GRID') {
         // Regular-grid datasets (OpenMC mesh exports): average the 8
@@ -2139,6 +2144,10 @@ export function parseLegacyVtkAscii(text: string): NativeVtkModel {
                 // every face, then emit only faces that no neighboring cell
                 // shares. Internal faces never reach the surface mesh.
                 for (const face of faces) {
+                    if (retainVolumeCellFaces) {
+                        pushFace(face, cell);
+                        continue;
+                    }
                     const key = [...face].sort((a, b) => a - b).join(',');
                     const existing = volumeFaceCounts.get(key);
                     if (existing) {
@@ -2177,13 +2186,7 @@ export function parseLegacyVtkAscii(text: string): NativeVtkModel {
             if (face.count !== 1) {
                 continue;
             }
-            if (face.ids.length === 3) {
-                pushTriangle(face.ids, face.cell);
-            } else {
-                for (let k = 1; k + 1 < face.ids.length; k++) {
-                    pushTriangle([face.ids[0], face.ids[k], face.ids[k + 1]], face.cell);
-                }
-            }
+            pushFace(face.ids, face.cell);
         }
         if (cellDataCount >= 0 && cellDataCount !== ugCells.length) {
             throw new Error(`Legacy VTK CELL_DATA (${cellDataCount}) does not match the cell count (${ugCells.length})`);
@@ -2226,16 +2229,16 @@ export function sniffVtkDatasetType(text: string): string | undefined {
  * generic visualizer probe accepts converted DAGMC/STEP/FEM outputs
  * without an extension gate. Binary legacy files throw an ASCII-only error.
  */
-export async function parseNativeVtk(text: string, fileExtension = ''): Promise<NativeVtkModel> {
+export async function parseNativeVtk(text: string, fileExtension = '', retainVolumeCellFaces = false): Promise<NativeVtkModel> {
     const trimmed = text.replace(/^\s+/, '');
     if (trimmed.includes('<VTKFile')) {
         return parseNativeVtkXml(text);
     }
     if (/^#\s*vtk DataFile/i.test(trimmed.slice(0, 256))) {
-        return parseLegacyVtkAscii(text);
+        return parseLegacyVtkAscii(text, retainVolumeCellFaces);
     }
     if (fileExtension.toLowerCase() === '.vtk') {
-        return parseLegacyVtkAscii(text);
+        return parseLegacyVtkAscii(text, retainVolumeCellFaces);
     }
     throw new Error('Not a VTK dataset: missing <VTKFile> root element or legacy "# vtk DataFile" header');
 }

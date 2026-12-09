@@ -814,21 +814,25 @@ def _prune(directory: Path, current: Path) -> None:
             continue
         if artifact.is_symlink() or not artifact.is_file():
             continue
-        sidecar = artifact.with_suffix(".vtp.json")
+        sidecar = artifact.with_suffix(".json")
         size = info.st_size
         if sidecar.is_file() and not sidecar.is_symlink():
             size += sidecar.stat().st_size
         entries.append((info.st_mtime_ns, artifact, size))
     total = current.stat().st_size
-    sidecar = current.with_suffix(".vtp.json")
+    sidecar = current.with_suffix(".json")
     if sidecar.is_file():
         total += sidecar.stat().st_size
     for index, (_, artifact, size) in enumerate(sorted(entries, reverse=True), start=1):
         if index >= _MAX_CACHE_ENTRIES or total + size > _MAX_CACHE_BYTES:
             artifact.unlink(missing_ok=True)
-            artifact.with_suffix(".vtp.json").unlink(missing_ok=True)
+            artifact.with_suffix(".json").unlink(missing_ok=True)
         else:
             total += size
+    for sidecar in directory.glob("derived-*.json"):
+        artifact = sidecar.with_suffix(".vtp")
+        if _CACHE_NAME.fullmatch(artifact.name) and not artifact.exists():
+            sidecar.unlink(missing_ok=True)
 
 
 def _output_directory(case: Path, request: dict[str, Any]) -> Path:
