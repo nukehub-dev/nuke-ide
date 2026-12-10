@@ -84,6 +84,15 @@ function health(state: NukeToolchainHealthState, findings: NukeToolchainHealthRe
 }
 
 describe('OpenFOAM toolchain model', () => {
+    it('marks provider-managed trees so identical labels remain distinguishable', () => {
+        const model = buildOpenFOAMToolchainModel({
+            toolchains: [descriptor({ payload: { openfoamManaged: true } }), detected({ payload: { detected: true } })]
+        });
+        expect(model.registered[0].managed).toBe(true);
+        expect(model.detected[0].managed).toBe(false);
+        expect(model.registered[0].rootLabel).toBe('/opt/OpenFOAM-v2606');
+    });
+
     it('normalizes registered and detected groups with the active and pinned entries first', () => {
         const model = buildOpenFOAMToolchainModel({
             toolchains: [

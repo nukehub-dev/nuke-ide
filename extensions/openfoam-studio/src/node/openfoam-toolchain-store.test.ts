@@ -370,6 +370,26 @@ describe('OpenFOAM toolchain current pointer', () => {
         expect(discovered.findings.some(({ code }) => code === 'openfoam.toolchain-manifest-invalid')).toBe(false);
     });
 
+    it('detects a managed OpenFOAM tree under the toolchain src root', () => {
+        const space = fixture();
+        const managed = tree(path.join(space.root, 'src'), 'OpenFOAM-v2606');
+        const discovered = space.store.discover();
+        const candidate = discovered.candidates.find(({ descriptor }) => descriptor.paths.bashrc === managed.bashrc);
+        expect(candidate?.registered).toBe(false);
+        expect(candidate?.descriptor.payload?.openfoamDetected).toBe(true);
+        expect(candidate?.descriptor.payload?.openfoamManaged).toBe(true);
+    });
+
+    it('marks a registered tree under the managed root without marking an external tree', () => {
+        const space = fixture();
+        const managed = tree(path.join(space.root, 'src'), 'OpenFOAM-v2606');
+        const external = tree(space.base, 'OpenFOAM-v2406');
+        const registered = space.store.registerExisting({ bashrc: managed.bashrc }).descriptor!;
+        const other = space.store.registerExisting({ bashrc: external.bashrc }).descriptor!;
+        expect(registered.payload?.openfoamManaged).toBe(true);
+        expect(other.payload?.openfoamManaged).toBeUndefined();
+    });
+
     it('does not recreate a registration removed during validation', async () => {
         const space = fixture();
         const id = space.store.registerExisting({ bashrc: tree(space.base).bashrc }).descriptor!.id;

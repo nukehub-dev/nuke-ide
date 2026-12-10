@@ -337,6 +337,12 @@ export class OpenFOAMToolchainStore {
         return fs.realpathSync(this.root);
     }
 
+    /** True when an OpenFOAM tree lives under this store's managed root. */
+    protected isManagedRoot(root: string): boolean {
+        const relative = path.relative(this.root, path.resolve(root));
+        return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+    }
+
     /** Existing real root, if any. */
     protected existingRoot(): string | undefined {
         try {
@@ -605,6 +611,8 @@ export class OpenFOAMToolchainStore {
         }
         scans.push({ directory: path.join(this.homeDirectory, 'openfoam'), prefixes: ['openfoam-'] });
         scans.push({ directory: path.join(this.homeDirectory, 'OpenFOAM'), prefixes: ['openfoam-'] });
+        // Managed source trees installed by the copyable setup command.
+        scans.push({ directory: path.join(this.root, 'src'), prefixes: ['openfoam'] });
         scans.push({ directory: this.optRoot, prefixes: ['openfoam'] });
         scans.push({ directory: this.usrLibRoot, prefixes: ['openfoam'] });
         return scans;
@@ -698,7 +706,11 @@ export class OpenFOAMToolchainStore {
                 bashrc,
                 platform: { os: this.platform === 'darwin' ? 'darwin' : this.platform === 'win32' ? 'win32' : 'linux', arch: this.arch }
             });
-            descriptor.payload = { ...descriptor.payload, openfoamDetected: true };
+            descriptor.payload = {
+                ...descriptor.payload,
+                openfoamDetected: true,
+                ...(this.isManagedRoot(rootPath) ? { openfoamManaged: true } : {})
+            };
             candidates.push({ descriptor, registered: false, current: false });
         }
         return { success, candidates, findings };
@@ -772,6 +784,9 @@ export class OpenFOAMToolchainStore {
                     platform: existing.platform,
                     installedAt: existing.installedAt
                 });
+                if (this.isManagedRoot(tree.root)) {
+                    updated.payload = { ...updated.payload, openfoamManaged: true };
+                }
                 this.saveManifest(updated);
                 return {
                     descriptor: updated,
@@ -794,6 +809,9 @@ export class OpenFOAMToolchainStore {
                 ...(pythonCommand ? { pythonCommand } : {}),
                 platform: { os: this.platform === 'darwin' ? 'darwin' : this.platform === 'win32' ? 'win32' : 'linux', arch: this.arch }
             });
+            if (this.isManagedRoot(tree.root)) {
+                descriptor.payload = { ...descriptor.payload, openfoamManaged: true };
+            }
             this.saveManifest(descriptor);
             return { descriptor, created: true, findings: [] };
         } catch (error) {

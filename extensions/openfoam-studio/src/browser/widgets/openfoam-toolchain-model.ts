@@ -51,6 +51,7 @@ import {
     type NukeToolchainPlatform,
     type NukeToolchainResolution
 } from 'nuke-core/lib/common';
+import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
 
 /** Provider id owned by OpenFOAM Studio. */
 export const OPENFOAM_TOOLCHAIN_PROVIDER = 'openfoam-studio';
@@ -203,6 +204,8 @@ export interface OpenFOAMToolchainView {
     label: string;
     valid: boolean;
     detected: boolean;
+    /** True when the tree belongs to the provider-managed toolchain root. */
+    managed: boolean;
     group: OpenFOAMToolchainGroupId;
     current: boolean;
     selected: boolean;
@@ -765,6 +768,7 @@ function buildView(
         label: displayLabel(descriptor, valid),
         valid,
         detected,
+        managed: isManagedOpenFOAMToolchain(descriptor),
         group: detected ? 'detected' : 'registered',
         current,
         selected,

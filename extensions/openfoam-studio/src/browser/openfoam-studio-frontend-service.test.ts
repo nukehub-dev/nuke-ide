@@ -101,6 +101,30 @@ describe('OpenFOAMFrontendService streaming pass-throughs', () => {
     });
 });
 
+describe('OpenFOAMFrontendService installer lookup', () => {
+    it('forwards the probe-free installer lookup', async () => {
+        const getToolchainInstaller = vi.fn(async () => ({
+            scriptPath: '/opt/nuke/install_openfoam_toolchain.sh',
+            pythonCommand: '/env/bin/python'
+        }));
+        const service = serviceWith({ getToolchainInstaller });
+        await expect(service.getToolchainInstaller()).resolves.toEqual({
+            scriptPath: '/opt/nuke/install_openfoam_toolchain.sh',
+            pythonCommand: '/env/bin/python'
+        });
+    });
+
+    it('returns an empty lookup for an older backend or a failed call', async () => {
+        await expect(serviceWith({}).getToolchainInstaller()).resolves.toEqual({});
+        const failing = serviceWith({
+            getToolchainInstaller: vi.fn(async () => {
+                throw new Error('unavailable');
+            })
+        });
+        await expect(failing.getToolchainInstaller()).resolves.toEqual({});
+    });
+});
+
 describe('OpenFOAMFrontendService capability fallback', () => {
     it('returns structured errors when the proxy lacks streaming', async () => {
         const service = serviceWith({});

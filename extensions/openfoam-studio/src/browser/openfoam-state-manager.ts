@@ -466,6 +466,27 @@ export class OpenFOAMStateManager {
         this.onRecentProjectsChangeEmitter.fire(next);
     }
 
+    /** Drop recent entries whose project files no longer exist. */
+    async pruneRecentProjects(): Promise<string[]> {
+        const recent = this.recentProjects;
+        const existing: string[] = [];
+        for (const candidate of recent) {
+            try {
+                const stat = await this.fileService.resolve(new URI(candidate));
+                if (stat.isFile) {
+                    existing.push(candidate);
+                }
+            } catch {
+                // A removed or moved project must not stay in the history menu.
+            }
+        }
+        if (existing.length !== recent.length) {
+            await this.preferences.set('openfoamStudio.recentProjects', existing, PreferenceScope.User);
+            this.onRecentProjectsChangeEmitter.fire(existing);
+        }
+        return existing;
+    }
+
     /** Clear the persisted recent-project list. */
     async clearRecentProjects(): Promise<void> {
         await this.preferences.set('openfoamStudio.recentProjects', [], PreferenceScope.User);

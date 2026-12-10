@@ -78,6 +78,8 @@ export interface OpenFOAMToolchainPayload {
     pythonCommand?: string;
     /** True only on in-memory discovery candidates that have no manifest. */
     openfoamDetected?: boolean;
+    /** True when the tree lives under the managed toolchain root. */
+    openfoamManaged?: boolean;
 }
 
 /** One registered or detected toolchain. */
@@ -263,7 +265,15 @@ export function openFOAMToolchainPayload(descriptor: NukeToolchainDescriptor): O
     if (payload.openfoamDetected === true) {
         result.openfoamDetected = true;
     }
+    if (payload.openfoamManaged === true) {
+        result.openfoamManaged = true;
+    }
     return result;
+}
+
+/** True when the descriptor belongs to the managed toolchain root. */
+export function isManagedOpenFOAMToolchain(descriptor: NukeToolchainDescriptor): boolean {
+    return openFOAMToolchainPayload(descriptor).openfoamManaged === true;
 }
 
 /** Source root recorded on a descriptor, falling back to its `root`. */

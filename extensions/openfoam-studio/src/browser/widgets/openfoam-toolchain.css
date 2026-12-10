@@ -501,6 +501,27 @@
     overflow-wrap: anywhere;
 }
 
+.openfoam-toolchain-row-root {
+    display: flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    color: var(--openfoam-toolchain-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.openfoam-toolchain-row-root .codicon {
+    flex: 0 0 auto;
+}
+
+.openfoam-toolchain-row-root code {
+    min-width: 0;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
 .openfoam-toolchain-row-detail {
     color: var(--openfoam-toolchain-muted);
     font-size: 11px;
@@ -521,6 +542,12 @@
     gap: var(--nuke-space-1);
     color: var(--openfoam-toolchain-warning);
     font-size: 11px;
+}
+
+.openfoam-toolchain-row-findings {
+    margin-top: var(--nuke-space-1);
+    padding-top: var(--nuke-space-2);
+    border-top: 1px solid color-mix(in srgb, var(--theia-panel-border) 65%, transparent);
 }
 
 .openfoam-toolchain-row-actions {

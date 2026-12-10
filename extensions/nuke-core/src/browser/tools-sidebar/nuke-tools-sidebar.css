@@ -221,13 +221,31 @@
     overflow-wrap: anywhere;
 }
 
+.nuke-tools-category-items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 0 4px;
+}
+
+.nuke-tools-category-items > .nuke-tools-category {
+    margin: 4px 0 2px 8px;
+    padding: 2px 4px 4px 8px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.nuke-tools-category-items > .nuke-tools-category > .nuke-tools-category-header {
+    min-height: 28px;
+    background: transparent;
+}
+
 .nuke-tools-category-items .nuke-tools-category:not(.nuke-tools-category-open) {
     border-bottom: 0;
-    padding-inline-start: 10px;
 }
 
 .nuke-tools-category-open .nuke-tools-category-open {
-    padding-inline-start: 10px;
+    padding-inline-start: 0;
 }
 
 .nuke-tools-row {

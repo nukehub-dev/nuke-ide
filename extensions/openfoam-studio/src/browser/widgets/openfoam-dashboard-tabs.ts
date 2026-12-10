@@ -40,10 +40,13 @@ import type {
     FfnEnvironmentStatus,
     FfnResidual,
     FfnTemplateDescriptor,
+    OpenFOAMToolchainInstaller,
     RunFfnCaseResult,
     SummarizeFfnResultsResult
 } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMCaseState, OpenFOAMNuclearDataProvenance, OpenFOAMSolver } from '../../common/openfoam-state-schema';
+import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
+import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
 import {
     formatFfnVersion,
     formatFissionGasRelease,
@@ -158,7 +161,7 @@ export function environmentChecklist(
             value: formatFfnVersion(status),
             tone: ffnTone,
             blocking: 'build',
-            fix: 'Clone foamForNuclear v2512 and run pip install ./pythonapi in the selected environment.'
+            fix: 'Use Manage toolchains to install the Python API into the selected environment.'
         },
         {
             id: 'foamlib',
@@ -174,7 +177,7 @@ export function environmentChecklist(
             value: formatOpenfoamVersion(status),
             tone: unchecked ? 'muted' : status.openfoamAvailable && status.blockMeshAvailable !== false ? 'ok' : 'error',
             blocking: 'run',
-            fix: 'Source the ESI OpenFOAM v2606 environment and make sure blockMesh is on PATH.'
+            fix: 'Register the OpenFOAM tree in Manage toolchains, or install it under the managed toolchain root.'
         },
         {
             id: 'solver',
@@ -235,16 +238,37 @@ export function firstUnreadyEnvironmentRow(rows: readonly EnvironmentChecklistRo
     return rows.find((row) => row.tone !== 'ok' && row.blocking !== 'optional') ?? rows.find((row) => row.tone !== 'ok') ?? rows[0];
 }
 
+/** Raw installer URL used when a packaged build cannot expose its bundled script. */
+export const OPENFOAM_INSTALLER_URL =
+    'https://raw.githubusercontent.com/nukehub-dev/nuke-ide/main/extensions/openfoam-studio/python/install_openfoam_toolchain.sh';
+
 /** Copyable source-install command for the selected environment. */
-export function openfoamInstallCommand(status: FfnEnvironmentStatus | undefined): string {
-    const python = status?.pythonCommand?.trim();
-    const pip = python !== undefined && python.length > 0 ? `"${python}" -m pip install ./pythonapi` : 'python -m pip install ./pythonapi';
+export function openfoamInstallCommand(
+    status: FfnEnvironmentStatus | undefined,
+    installer?: Pick<OpenFOAMToolchainInstaller, 'scriptPath' | 'pythonCommand'>
+): string {
+    const python = status?.pythonCommand?.trim() || installer?.pythonCommand?.trim();
+    const args = python !== undefined && python.length > 0 ? ` --python "${python}"` : '';
+    const script = status?.installerScriptPath?.trim() || installer?.scriptPath?.trim();
     return [
-        '# Source ESI OpenFOAM v2606 first in the shell that installs the Python API.',
-        'git clone https://gitlab.com/foamForNuclear/foamForNuclear.git',
-        'cd foamForNuclear',
-        pip
+        '# Installs OpenFOAM and FFN under ~/.nuke-ide/toolchains/openfoam-studio',
+        '# (override with NUKE_OPENFOAM_TOOLCHAIN_ROOT). Run from anywhere.',
+        script !== undefined && script.length > 0 ? `bash "${script}"${args}` : `curl -fsSL "${OPENFOAM_INSTALLER_URL}" | bash -s --${args}`
     ].join('\n');
+}
+
+/**
+ * Whether the Environment card should offer the managed installer.
+ *
+ * A registered toolchain or an active runtime means setup already exists; hide
+ * the source-install actions so they do not read as a permanent environment
+ * requirement.
+ */
+export function needsManagedToolchainInstall(list: OpenFOAMToolchainListResult | undefined): boolean {
+    if (list === undefined) {
+        return false;
+    }
+    return !list.toolchains.some(({ registered, descriptor }) => registered && isManagedOpenFOAMToolchain(descriptor));
 }
 
 /** Compact case summary derived from the guided form. */

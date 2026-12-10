@@ -63,12 +63,14 @@ import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@th
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService, NukeEnvironment } from 'nuke-core/lib/common';
+import { EnvironmentActionsHelper } from 'nuke-core/lib/browser/services';
 import type { NukeContextRunState } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
     NukeAskAiButton,
     NukeAskAiMenu,
     NukeBadge,
     NukeCheckbox,
+    NukeDialog,
     NukeEmptyState,
     NukeFormRow,
     NukeSearchInput,
@@ -161,6 +163,7 @@ import {
     firstUnreadyEnvironmentRow,
     formatRunDuration,
     groupArtifacts,
+    needsManagedToolchainInstall,
     nuclearSourceCards,
     OPENFOAM_DASHBOARD_TABS,
     openfoamInstallCommand,
@@ -246,6 +249,8 @@ import {
 import { upsertOpenFOAMDerivedView, type OpenFOAMDerivedViewDescriptor } from '../../common/openfoam-derived-view';
 import { OpenFOAMDerivedViewWidget } from './openfoam-derived-view-widget';
 import { OpenFOAMToolchainPanel } from './openfoam-toolchain-panel';
+import { OpenFOAMGuide } from './openfoam-guide';
+import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
 import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
 import type { NukeToolchainHealthResult } from 'nuke-core/lib/common';
 import { OPENFOAM_TOOLCHAIN_AUTO, OPENFOAM_TOOLCHAIN_PREFERENCE } from '../openfoam-studio-preferences';
@@ -425,6 +430,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     @inject(MessageService)
     protected readonly messageService: MessageService;
 
+    @inject(EnvironmentActionsHelper)
+    protected readonly environmentActions!: EnvironmentActionsHelper;
+
     @inject(ClipboardService)
     protected readonly clipboard: ClipboardService;
 
@@ -596,6 +604,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected sweepError?: string;
     protected sweepBusy = false;
     private aiLinkRequest = 0;
+    private recentProjects: string[] = [];
+    private recentProjectsRevision = 0;
+    private recentMenuDismiss?: {
+        details: HTMLDetailsElement;
+        pointer: (event: PointerEvent) => void;
+        keydown: (event: KeyboardEvent) => void;
+        focus: (event: FocusEvent) => void;
+    };
     private aiRunPlan?: {
         project: string;
         revision: string;
@@ -618,6 +634,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     private toolchainError?: string;
     private toolchainNotice?: string;
     private toolchainLoadRevision = 0;
+    private toolchainDialogOpen = false;
     private thermal?: {
         owner: string;
         busy: boolean;
@@ -766,7 +783,22 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 }
             })
         );
-        this.toDispose.push(this.stateManager.onRecentProjectsChange(() => this.refresh()));
+        this.recentProjects = this.stateManager.recentProjects;
+        this.toDispose.push(
+            this.stateManager.onRecentProjectsChange(() => {
+                this.recentProjects = this.stateManager.recentProjects;
+                void this.refreshRecentProjects();
+            })
+        );
+        this.toDispose.push(
+            this.preferences.onPreferenceChanged((event) => {
+                if (event.preferenceName === 'openfoamStudio.recentProjects') {
+                    this.recentProjects = this.stateManager.recentProjects;
+                    void this.refreshRecentProjects();
+                }
+            })
+        );
+        void this.refreshRecentProjects();
         this.toDispose.push(
             this.uiContext.onSessionReset((openCase) => {
                 this.resetProjectScopedState();
@@ -845,6 +877,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.stopRunTimer();
         this.stopStreamPolling();
         this.resetSweeps();
+        this.detachRecentMenuDismiss();
         super.dispose();
     }
 
@@ -1889,15 +1922,69 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return selected?.entry;
     }
 
+    /** Open toolchain registration, validation, and pinning in one focused dialog. */
+    protected openToolchainDialog(): void {
+        this.toolchainDialogOpen = true;
+        this.toolchainError = undefined;
+        if (this.toolchainList === undefined) {
+            void this.loadToolchains();
+        }
+        this.refresh();
+    }
+
+    /** Close the toolchain dialog without changing the active selection. */
+    protected closeToolchainDialog(): void {
+        this.toolchainDialogOpen = false;
+        this.refresh();
+    }
+
     /** Copy the source-install command for the selected environment. */
     protected async copyInstallCommand(): Promise<void> {
         try {
-            await this.clipboard.writeText(openfoamInstallCommand(this.environment));
-            this.statusMessage = { tone: 'info', text: 'Copied the foamForNuclear source-install commands.' };
+            const installer = await this.frontendService.getToolchainInstaller();
+            await this.clipboard.writeText(openfoamInstallCommand(this.environment, installer));
+            await this.messageService.info('Copied the foamForNuclear source-install commands.', { timeout: 4000 });
         } catch (error) {
-            this.statusMessage = { tone: 'error', text: `Could not copy the install command: ${this.errorMessage(error)}` };
+            await this.messageService.error(`Could not copy the install command: ${this.errorMessage(error)}`, { timeout: 6000 });
         }
-        this.refresh();
+    }
+
+    /** Run the managed installer in a live terminal, matching the OpenMC install flow. */
+    protected async installToolchainInTerminal(): Promise<void> {
+        try {
+            const installer = await this.frontendService.getToolchainInstaller();
+            const script = installer.scriptPath?.trim();
+            if (script === undefined || script.length === 0) {
+                await this.messageService.error('The OpenFOAM installer script is not available in this build.');
+                return;
+            }
+            const repair = this.toolchainRepairOffered();
+            const action = repair ? 'Repair in terminal' : 'Install in terminal';
+            this.closeToolchainDialog();
+            const confirmed = await this.messageService.warn(
+                `${repair ? 'Repair' : 'Install'} ESI OpenFOAM v2606 and foamForNuclear under ~/.nuke-ide/toolchains/openfoam-studio? The source build can take 30+ minutes and several GB.`,
+                action
+            );
+            if (confirmed !== action) {
+                return;
+            }
+            const python = installer.pythonCommand?.trim();
+            const args = ['bash', script, ...(python !== undefined && python.length > 0 ? ['--python', python] : [])];
+            void this.environmentActions
+                .runCommandInTerminal({
+                    title: 'Install OpenFOAM Toolchain',
+                    cwd: this.workspaceRoot() ?? '.',
+                    args
+                })
+                .catch((error: unknown) =>
+                    this.messageService.error(`Could not start the OpenFOAM installer: ${this.errorMessage(error)}`)
+                );
+            await this.messageService.info(
+                'Installer started in a terminal. When it finishes, reopen Manage toolchains, select Refresh, then Validate.'
+            );
+        } catch (error) {
+            await this.messageService.error(`Could not start the OpenFOAM installer: ${this.errorMessage(error)}`);
+        }
     }
 
     /** Open the guided installation page in the in-IDE docs widget. */
@@ -4528,6 +4615,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
         return (
             <div className="openfoam-tab-stack">
+                {this.renderToolchainSummary()}
                 <NukeSection title="Independent verification" icon="beaker" className="openfoam-section">
                     <p className="openfoam-hint">
                         The two-layer conduction fixture runs as a dedicated serial chtMultiRegionFoam case and is evaluated against a
@@ -4558,7 +4646,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </p>
                     )}
                 </NukeSection>
-                {this.renderToolchainPanel()}
+                <OpenFOAMGuide
+                    icon="symbol-structure"
+                    title="How to build and check the case"
+                    steps={[
+                        'Check the selected Python and OpenFOAM toolchain; register or pin the tree in Environment.',
+                        'Choose the solver and mesh, then assign every named patch role.',
+                        'Set materials, boundary conditions, heating, and run controls.',
+                        'Build case to write and check the case, then run it from the Run tab.'
+                    ]}
+                >
+                    The case is the geometric and physics contract: solver, mesh, patches, materials, and boundary conditions must agree
+                    before Build writes the case directory.
+                </OpenFOAMGuide>
                 <OpenFOAMCustomCaseEditor
                     key={state.metadata.created}
                     state={state}
@@ -5366,8 +5466,77 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return result.projectPath;
     }
 
+    /** Refresh the history menu and drop entries whose files were removed. */
+    protected async refreshRecentProjects(): Promise<void> {
+        const revision = ++this.recentProjectsRevision;
+        const existing = await this.stateManager.pruneRecentProjects();
+        if (this.isDisposed || revision !== this.recentProjectsRevision) {
+            return;
+        }
+        this.recentProjects = existing;
+        this.refresh();
+    }
+
+    /** Keep the history popover from staying open behind another header menu. */
+    protected handleRecentMenuToggle(event: React.SyntheticEvent<HTMLDetailsElement>): void {
+        const details = event.currentTarget;
+        if (!details.open) {
+            this.detachRecentMenuDismiss();
+            return;
+        }
+        this.attachRecentMenuDismiss(details);
+        void this.refreshRecentProjects();
+    }
+
+    protected attachRecentMenuDismiss(details: HTMLDetailsElement): void {
+        this.detachRecentMenuDismiss();
+        const pointer = (event: PointerEvent): void => {
+            if (!details.contains(event.target as Node)) {
+                details.open = false;
+                this.detachRecentMenuDismiss();
+            }
+        };
+        const keydown = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape') {
+                details.open = false;
+                this.detachRecentMenuDismiss();
+                details.querySelector<HTMLElement>('summary')?.focus();
+            }
+        };
+        const focus = (event: FocusEvent): void => {
+            if (event.target instanceof Node && !details.contains(event.target)) {
+                details.open = false;
+                this.detachRecentMenuDismiss();
+            }
+        };
+        document.addEventListener('pointerdown', pointer, true);
+        document.addEventListener('keydown', keydown, true);
+        document.addEventListener('focusin', focus, true);
+        this.recentMenuDismiss = { details, pointer, keydown, focus };
+    }
+
+    protected detachRecentMenuDismiss(): void {
+        if (this.recentMenuDismiss === undefined) {
+            return;
+        }
+        document.removeEventListener('pointerdown', this.recentMenuDismiss.pointer, true);
+        document.removeEventListener('keydown', this.recentMenuDismiss.keydown, true);
+        document.removeEventListener('focusin', this.recentMenuDismiss.focus, true);
+        this.recentMenuDismiss = undefined;
+    }
+
+    /** Close the history popover after picking an entry. */
+    protected closeRecentMenu(): void {
+        const details = this.recentMenuDismiss?.details;
+        if (details !== undefined) {
+            details.open = false;
+        }
+        this.detachRecentMenuDismiss();
+    }
+
     /** Open one entry from the recent-project list. */
     protected async openRecentProject(projectPath: string): Promise<void> {
+        this.closeRecentMenu();
         if (!(await this.confirmDiscard('open a recent project'))) {
             return;
         }
@@ -5708,6 +5877,46 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         discoverDomains={(request) => this.frontendService.discoverOpenMcDomains(request)}
                     />
                 )}
+                {this.toolchainDialogOpen && (
+                    <NukeDialog
+                        title="OpenFOAM toolchains"
+                        maxWidth={1080}
+                        className="openfoam-toolchain-dialog"
+                        onClose={() => this.closeToolchainDialog()}
+                        footer={
+                            <>
+                                <button
+                                    type="button"
+                                    className="theia-button secondary"
+                                    onClick={() => {
+                                        this.closeToolchainDialog();
+                                        void this.openInstallationDocs();
+                                    }}
+                                >
+                                    Installation guide
+                                </button>
+                                <button type="button" className="theia-button secondary" onClick={() => void this.copyInstallCommand()}>
+                                    Copy install command
+                                </button>
+                                {this.toolchainSetupOffered() && (
+                                    <button
+                                        type="button"
+                                        className="theia-button primary"
+                                        onClick={() => void this.installToolchainInTerminal()}
+                                    >
+                                        <i className="codicon codicon-cloud-download" aria-hidden="true" />{' '}
+                                        {this.toolchainTerminalActionLabel()}
+                                    </button>
+                                )}
+                                <button type="button" className="theia-button secondary" onClick={() => this.closeToolchainDialog()}>
+                                    Close
+                                </button>
+                            </>
+                        }
+                    >
+                        {this.renderToolchainPanel()}
+                    </NukeDialog>
+                )}
             </div>
         );
     }
@@ -5760,6 +5969,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 }
             });
         });
+    }
+
+    /** Open the toolchain dialog for register, validate, and pin actions. */
+    public openToolchainPanel(): void {
+        if (!this.stateManager.hasProject) {
+            this.landingShowEnvironment = true;
+        }
+        this.openToolchainDialog();
     }
 
     /** Re-probe the selected environment from a command, status item, or card. */
@@ -5869,7 +6086,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected renderHeader(tone: ReadinessTone, projectFile: string | undefined): React.ReactNode {
-        const recent = this.stateManager.recentProjects;
+        const recent = this.recentProjects;
         const caseLabel =
             this.customProject?.kind === 'external'
                 ? 'External'
@@ -6052,26 +6269,28 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </Tooltip>
                     </div>
                     <span className="openfoam-header-action-divider" aria-hidden="true" />
-                    <details className="openfoam-recent">
+                    <details className="openfoam-recent" onToggle={(event) => this.handleRecentMenuToggle(event)}>
                         <summary aria-label="Recent projects">
                             <i className="codicon codicon-history" aria-hidden="true" />
                         </summary>
-                        {recent.length === 0 ? (
-                            <p className="openfoam-hint">No recent projects.</p>
-                        ) : (
-                            <ul>
-                                {recent.map((path) => (
-                                    <li key={path}>
-                                        <Tooltip content={path} position="bottom">
-                                            <button type="button" onClick={() => void this.openRecentProject(path)}>
-                                                <i className="codicon codicon-file" aria-hidden="true" />
-                                                <span>{artifactDisplay(path).name}</span>
-                                            </button>
-                                        </Tooltip>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
+                        <div className="openfoam-recent-popup">
+                            {recent.length === 0 ? (
+                                <p className="openfoam-recent-empty">No recent projects.</p>
+                            ) : (
+                                <ul>
+                                    {recent.map((path) => (
+                                        <li key={path}>
+                                            <Tooltip content={path} position="bottom">
+                                                <button type="button" onClick={() => void this.openRecentProject(path)}>
+                                                    <i className="codicon codicon-file" aria-hidden="true" />
+                                                    <span>{artifactDisplay(path).name}</span>
+                                                </button>
+                                            </Tooltip>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
                     </details>
                     <NukeAskAiMenu
                         actions={this.askAiActions.flatMap((action) => {
@@ -6301,6 +6520,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const detected = this.toolchainList?.toolchains.find(
             (entry) => entry.descriptor.id === selected && !entry.registered && entry.descriptor.paths.bashrc !== undefined
         );
+        const fromDetected = detected !== undefined;
         let bashrc = detected?.descriptor.paths.bashrc;
         if (bashrc === undefined) {
             const file = await this.fileDialogService.showOpenDialog({
@@ -6328,9 +6548,18 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain was not registered.'
                 );
             }
-            this.toolchainSelectedId = result.toolchain.descriptor.id;
+            const registeredId = result.toolchain.descriptor.id;
+            this.toolchainSelectedId = registeredId;
             this.toolchainNotice = `${result.created ? 'Registered' : 'Updated'} ${result.toolchain.descriptor.label}.`;
             await this.loadToolchains();
+            // Detected rows become selectable only after a ready validation.
+            // Validate in the same action so registration does not leave the
+            // user with a registered row whose pin actions are still blocked.
+            if (fromDetected) {
+                await this.validateToolchain(registeredId);
+                this.toolchainNotice = `Registered ${result.toolchain.descriptor.label}.`;
+                this.refresh();
+            }
         } catch (error) {
             this.toolchainError = this.errorMessage(error);
         } finally {
@@ -6364,7 +6593,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 };
             }
             this.toolchainSelectedId = id;
-            this.toolchainNotice = `${result.toolchain?.descriptor.label ?? id}: ${result.health.state}.`;
+            // The row already carries the health badge and findings; do not
+            // restate a normal validation result in the green notice slot.
+            this.toolchainNotice = undefined;
             await this.refreshToolchainResolution();
         } catch (error) {
             this.toolchainError = this.errorMessage(error);
@@ -6438,7 +6669,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         }
     }
 
-    /** Toolchain section shown beside the environment checklist. */
+    /** Toolchain panel rendered inside the management dialog. */
     protected renderToolchainPanel(): React.ReactNode {
         const selected = this.toolchainSelectedId ?? this.projectToolchainId() ?? this.toolchainResolution?.runtime?.descriptor.id;
         return (
@@ -6449,6 +6680,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 projectToolchainId={this.projectToolchainId()}
                 health={selected === undefined ? undefined : this.toolchainHealth.get(selected)}
                 provenance={this.toolchainResolution?.runtime?.provenance}
+                compactHeader
                 busy={this.toolchainBusy}
                 error={this.toolchainError}
                 notice={this.toolchainNotice}
@@ -6465,19 +6697,124 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
     }
 
+    /** Whether no managed toolchain has been registered yet. */
+    protected toolchainInstallOffered(): boolean {
+        return needsManagedToolchainInstall(this.toolchainList);
+    }
+
+    /** A registered managed toolchain that exists but is not ready needs a rebuild. */
+    protected toolchainRepairOffered(): boolean {
+        const managed = this.toolchainList?.toolchains.filter((entry) => entry.registered && isManagedOpenFOAMToolchain(entry.descriptor));
+        return (managed ?? []).some((entry) => {
+            const health = this.toolchainHealth.get(entry.descriptor.id)?.state ?? entry.descriptor.health;
+            return health !== 'ready';
+        });
+    }
+
+    /** The managed setup action is available for a fresh install or a managed repair. */
+    protected toolchainSetupOffered(): boolean {
+        return this.toolchainInstallOffered() || this.toolchainRepairOffered();
+    }
+
+    /** Label the managed setup action for the current toolchain state. */
+    protected toolchainSetupLabel(): string {
+        return this.toolchainRepairOffered() ? 'Repair toolchain' : 'Install managed toolchain';
+    }
+
+    /** Label the terminal action for a fresh install or a managed repair. */
+    protected toolchainTerminalActionLabel(): string {
+        return this.toolchainRepairOffered() ? 'Repair in terminal' : 'Install in terminal';
+    }
+
+    /** Current toolchain health and provenance in one compact status line. */
+    protected toolchainSummary(): { label: string; detail: string; tone: 'ok' | 'warning' | 'error' | 'muted' } {
+        if (this.toolchainList === undefined) {
+            return { label: 'Checking', detail: 'Looking for registered and detected installations…', tone: 'muted' };
+        }
+        const runtime = this.toolchainResolution?.runtime;
+        if (runtime !== undefined) {
+            return {
+                label: 'In use',
+                detail: `${runtime.descriptor.label} · ${runtime.provenance}`,
+                tone: 'ok'
+            };
+        }
+        if (this.toolchainResolution?.blockedReason !== undefined) {
+            return { label: 'Needs attention', detail: this.toolchainResolution.blockedReason, tone: 'warning' };
+        }
+        if (this.toolchainList?.success === false) {
+            return { label: 'Unavailable', detail: 'Toolchain discovery could not run.', tone: 'warning' };
+        }
+        if (this.toolchainList !== undefined && this.toolchainList.toolchains.length === 0) {
+            return { label: 'None registered', detail: 'Register an existing ESI OpenFOAM installation.', tone: 'muted' };
+        }
+        return { label: 'Not selected', detail: 'Choose a registered or detected installation.', tone: 'muted' };
+    }
+
+    /** Enter the focused toolchain dialog from the Environment card. */
+    protected renderToolchainSummary(): React.ReactNode {
+        const summary = this.toolchainSummary();
+        return (
+            <div
+                className="openfoam-toolchain-summary"
+                data-openfoam-toolchain-summary="true"
+                aria-busy={this.toolchainList === undefined || this.toolchainBusy}
+            >
+                <div className="openfoam-toolchain-summary-text">
+                    <span className="openfoam-runtime-label">OpenFOAM toolchain</span>
+                    <span className="openfoam-toolchain-summary-value">
+                        <NukeBadge className={`openfoam-tone-${summary.tone}`}>{summary.label}</NukeBadge>
+                        <span>{summary.detail}</span>
+                    </span>
+                </div>
+                <div className="openfoam-toolchain-summary-actions">
+                    {this.toolchainSetupOffered() && (
+                        <Tooltip
+                            content="Download, build, or repair the managed OpenFOAM and foamForNuclear tree in a terminal."
+                            position="bottom"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button primary openfoam-action-button"
+                                aria-label={this.toolchainSetupLabel()}
+                                onClick={() => void this.installToolchainInTerminal()}
+                            >
+                                <i className="codicon codicon-cloud-download" aria-hidden="true" />
+                                <span className="openfoam-action-label">{this.toolchainSetupLabel()}</span>
+                            </button>
+                        </Tooltip>
+                    )}
+                    <button
+                        type="button"
+                        className="theia-button secondary openfoam-action-button"
+                        aria-label="Manage toolchains"
+                        onClick={() => this.openToolchainDialog()}
+                    >
+                        <i className="codicon codicon-tools" aria-hidden="true" />
+                        <span className="openfoam-action-label">Manage toolchains</span>
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     protected renderEnvironmentCard(): React.ReactNode {
         const status = this.activeEnvironment;
         const rows = environmentChecklist(status, this.activeSolver);
         const tone = environmentTone(status);
         return (
             <>
-                <NukeSection title="Environment" icon="pulse" className="openfoam-section">
+                <NukeSection title="Environment" icon="pulse" className="openfoam-section openfoam-environment-card">
                     <div className="openfoam-section-head">
-                        <p className="openfoam-hint">
-                            <NukeBadge className={`openfoam-tone-${tone}`}>{environmentLabel(status)}</NukeBadge>{' '}
-                            {environmentMissingSummary(status)}
-                        </p>
-                        <div className="openfoam-action-row">
+                        <div className="openfoam-environment-status">
+                            <NukeBadge className={`openfoam-tone-${tone}`}>{environmentLabel(status)}</NukeBadge>
+                            <span className="openfoam-hint">
+                                {status === undefined
+                                    ? 'Run a check to detect the selected Python environment and OpenFOAM installation.'
+                                    : environmentMissingSummary(status)}
+                            </span>
+                        </div>
+                        <div className="openfoam-action-row openfoam-environment-actions">
                             <Tooltip content="Probe the selected Python environment again." position="bottom">
                                 <button
                                     type="button"
@@ -6514,37 +6851,23 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 <i className="codicon codicon-settings-gear" aria-hidden="true" />
                                 <span className="openfoam-action-label">Project runtime</span>
                             </button>
-                            <Tooltip content="Copy the foamForNuclear source-install commands." position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary openfoam-action-button"
-                                    aria-label="Copy install command"
-                                    onClick={() => void this.copyInstallCommand()}
-                                >
-                                    <i className="codicon codicon-copy" aria-hidden="true" />
-                                    <span className="openfoam-action-label">Copy install command</span>
-                                </button>
-                            </Tooltip>
-                            <Tooltip content="Open the guided installation page." position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary openfoam-action-button"
-                                    aria-label="Open installation docs"
-                                    onClick={() => void this.openInstallationDocs()}
-                                >
-                                    <i className="codicon codicon-book" aria-hidden="true" />
-                                    <span className="openfoam-action-label">Open installation docs</span>
-                                </button>
-                            </Tooltip>
                         </div>
                     </div>
-                    {status && (
-                        <p className="openfoam-hint">
-                            Project Python <code>{status.pythonCommand ?? 'No interpreter selected'}</code>
-                            {' · '}OpenFOAM source <code>{status.bashrc ?? 'Inherited backend environment'}</code>
-                            {status.openfoamVersion && <> · OpenFOAM {status.openfoamVersion}</>}
-                        </p>
-                    )}
+                    <div className="openfoam-runtime-facts" aria-label="Project runtime">
+                        <div className="openfoam-runtime-fact">
+                            <span className="openfoam-runtime-label">Project Python</span>
+                            <code>{status?.pythonCommand ?? 'Not selected'}</code>
+                        </div>
+                        <div className="openfoam-runtime-fact">
+                            <span className="openfoam-runtime-label">OpenFOAM source</span>
+                            <code>{status?.bashrc ?? (status === undefined ? 'Not checked' : 'Inherited backend environment')}</code>
+                        </div>
+                        <div className="openfoam-runtime-fact">
+                            <span className="openfoam-runtime-label">OpenFOAM version</span>
+                            <span className="openfoam-runtime-value">{status?.openfoamVersion ?? 'Not detected'}</span>
+                        </div>
+                    </div>
+                    {this.renderToolchainSummary()}
                     {this.environmentBusy && (
                         <p className="openfoam-hint" role="status">
                             Probing the selected Python environment…
@@ -6599,7 +6922,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         </details>
                     </details>
                 </NukeSection>
-                {this.renderToolchainPanel()}
             </>
         );
     }

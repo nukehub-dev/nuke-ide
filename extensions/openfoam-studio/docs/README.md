@@ -11,7 +11,7 @@ The extension ships:
 - a dismissible **Quick start guide** for setup and saving, a Run **Next step** card, and Results report and comparison guidance;
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
-- a toolchain panel that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building;
+- a toolchain manager dialog that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building;
 - attempt-owned runtime evidence for saved runs, recording the solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison;
 - buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
 - read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;

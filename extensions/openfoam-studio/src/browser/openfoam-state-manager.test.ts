@@ -57,6 +57,13 @@ class FakeFileService {
         return {} as FileStatWithMetadata;
     });
 
+    readonly resolve = vi.fn(async (uri: URI): Promise<FileStatWithMetadata> => {
+        if (!this.files.has(uri.path.toString())) {
+            throw new Error(`File not found: ${uri.path.toString()}`);
+        }
+        return { isFile: true, isDirectory: false } as FileStatWithMetadata;
+    });
+
     asService(): FileService {
         return this as unknown as FileService;
     }
@@ -166,7 +173,16 @@ describe('OpenFOAMStateManager lifecycle', () => {
 
         const reopened = createManager();
         reopened.fileService.files.set(PROJECT_PATH, fileService.files.get(PROJECT_PATH)!);
-        expect(await reopened.manager.openProject(PROJECT_PATH)).toMatchObject({ ok: true, state: draft });
+        const result = await reopened.manager.openProject(PROJECT_PATH);
+        expect(result.ok).toBe(true);
+        if (!result.ok) {
+            return;
+        }
+        // Reopening refreshes metadata.modified; only the authored fields are stable.
+        expect(result.state).toMatchObject({
+            ...draft,
+            metadata: { ...draft.metadata, created: expect.any(String), modified: expect.any(String) }
+        });
     });
 
     it('saves as a new path without changing the state and records both paths', async () => {
@@ -326,6 +342,19 @@ describe('recent project list', () => {
         await manager.clearRecentProjects();
         expect(manager.recentProjects).toEqual([]);
         expect(preferences.set).toHaveBeenLastCalledWith('openfoamStudio.recentProjects', [], expect.anything());
+    });
+
+    it('drops entries whose project files no longer exist', async () => {
+        const { manager, fileService, preferences } = createManager();
+        preferences.value = ['/workspace/gone.nuke-openfoam', '/workspace/kept.nuke-openfoam'];
+        fileService.files.set('/workspace/kept.nuke-openfoam', '{}');
+        await expect(manager.pruneRecentProjects()).resolves.toEqual(['/workspace/kept.nuke-openfoam']);
+        expect(preferences.value).toEqual(['/workspace/kept.nuke-openfoam']);
+        expect(preferences.set).toHaveBeenLastCalledWith(
+            'openfoamStudio.recentProjects',
+            ['/workspace/kept.nuke-openfoam'],
+            expect.anything()
+        );
     });
 
     it('normalizes malformed stored values', () => {

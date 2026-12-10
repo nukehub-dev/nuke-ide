@@ -111,7 +111,8 @@ import type {
     OpenFOAMCaseOperationResult,
     OpenFOAMRemoteRequest,
     OpenFOAMRemoteResult,
-    OpenFOAMCheckpointInventory
+    OpenFOAMCheckpointInventory,
+    OpenFOAMToolchainInstaller
 } from '../common/openfoam-studio-protocol';
 import type {
     OpenFOAMCaseCopyPreviewRequest,
@@ -1329,28 +1330,66 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
         return resolvePythonScript({ packageName: 'openfoam-studio', scriptName: 'ffn_service.py' });
     }
 
+    /** Resolve the managed-toolchain installer shipped with this extension. */
+    protected resolveInstallerScript(): string | undefined {
+        const bundled = resolvePythonScript({ packageName: 'openfoam-studio', scriptName: 'install_openfoam_toolchain.sh' });
+        if (bundled !== undefined) {
+            return bundled;
+        }
+        // The browser app's backend is bundled at applications/browser/lib/backend,
+        // so resolve the source checkout from the Theia app project root first.
+        const appProjectPath = process.env.THEIA_APP_PROJECT_PATH || process.cwd();
+        const devRoot = path.resolve(appProjectPath, '..', '..');
+        const candidates = [
+            path.resolve(appProjectPath, 'extensions', 'openfoam-studio', 'python', 'install_openfoam_toolchain.sh'),
+            path.resolve(appProjectPath, 'node_modules', 'openfoam-studio', 'python', 'install_openfoam_toolchain.sh'),
+            path.resolve(devRoot, 'extensions', 'openfoam-studio', 'python', 'install_openfoam_toolchain.sh')
+        ];
+        return candidates.find((candidate) => fs.existsSync(candidate));
+    }
+
     /** Validate the fixed source script for one spawn request. */
     protected bashrcError(request: { bashrc?: string } | undefined): string | undefined {
         const bashrc = request?.bashrc?.trim();
         return bashrc ? validateBashrcPath(bashrc).error : undefined;
     }
 
+    /** Resolve the installer and selected interpreter without spawning Python. */
+    async getToolchainInstaller(): Promise<OpenFOAMToolchainInstaller> {
+        const scriptPath = this.resolveInstallerScript();
+        let pythonCommand: string | undefined;
+        try {
+            pythonCommand = await this.nukeCoreService.getPythonCommand();
+        } catch {
+            // The installer can still run against its default interpreter.
+        }
+        return {
+            ...(scriptPath !== undefined ? { scriptPath } : {}),
+            ...(pythonCommand ? { pythonCommand } : {})
+        };
+    }
+
     /** Probe the complete FFN toolchain. */
     async checkEnvironment(request: FfnProbeRequest = {}): Promise<FfnEnvironmentStatus> {
+        const installerScriptPath = this.resolveInstallerScript();
+        const withInstaller = (status: FfnEnvironmentStatus): FfnEnvironmentStatus =>
+            installerScriptPath === undefined ? status : { ...status, installerScriptPath };
         const scriptPath = this.resolveScript();
         if (!scriptPath) {
-            return environmentFailure('OpenFOAM service script not found.', 'openfoam.missing-service');
+            return withInstaller(environmentFailure('OpenFOAM service script not found.', 'openfoam.missing-service'));
         }
         const pythonCommand = request?.pythonCommand ?? (await this.nukeCoreService.getPythonCommand());
         if (!pythonCommand) {
-            return environmentFailure(
-                'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.',
-                'openfoam.missing-python'
+            return withInstaller(
+                environmentFailure(
+                    'No Python interpreter configured. Set a Python environment in Settings → Nuke Utils.',
+                    'openfoam.missing-python'
+                )
             );
         }
         const bashrcError = this.bashrcError(request);
         if (bashrcError !== undefined) {
-            return { ...invalidBashrcEnvironmentFailure(bashrcError), pythonCommand, bashrc: request.bashrc };
+            return withInstaller({ ...invalidBashrcEnvironmentFailure(bashrcError), pythonCommand, bashrc: request.bashrc });
         }
         const payload = this.buildPayload(request, 'checkEnvironment');
         const raw = await this.runRequestFile<unknown>(
@@ -1362,7 +1401,11 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             request.bashrc
         );
         const status = toFfnEnvironmentStatus(raw);
-        return { ...status, pythonCommand: status.pythonCommand ?? pythonCommand, ...(request.bashrc ? { bashrc: request.bashrc } : {}) };
+        return withInstaller({
+            ...status,
+            pythonCommand: status.pythonCommand ?? pythonCommand,
+            ...(request.bashrc ? { bashrc: request.bashrc } : {})
+        });
     }
 
     /** List registered manifests and bounded detected OpenFOAM trees. */

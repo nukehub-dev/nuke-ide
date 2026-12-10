@@ -21,7 +21,10 @@ All files under `extensions/nuke-core/` except generated artifacts (`lib/`, `nod
   - `nuke-tools-sidebar-contribution.ts` registers the left-area view at rank 400 and its native header layout menu.
   - `nuke-core-tools-contribution.ts` registers Nuke Core's own Environment and Health & Diagnostics commands.
   - CSS is copied to `lib/` by the `copy-css` build step.
-- Items are grouped by their `category` path. The first element becomes a top-level section (e.g., `Environment`, `OpenMC Studio`, `Visualizer`). Use `sectionOrder` (`0`, `a`–`e`) to order top-level sections and `categoryOrder` for nested categories; without a hint, sections sort by label. See `docs/dev/tools-sidebar.md` for the canonical order.
+- Items are grouped by their `category` path. The first element becomes a top-level section. Top-level browsing uses the fixed
+  workflow order NukeAI, CAD, Visualizer, OpenMC Studio, FESTIM Studio, OpenFOAM Studio, Environment, then Health &
+  Diagnostics. Unknown sections follow by `sectionOrder` then label; `categoryOrder` handles nested categories. See
+  `docs/dev/tools-sidebar.md` for the canonical order.
 - Items may declare `enabled`, `disabledReason`, and `onDidChangeEnabled` for context-sensitive rows. The sidebar also uses
   command-registry enablement. Contributions provide workbench shortcuts through `getWorkbenchContext`. See `docs/dev/tools-sidebar.md`.
 - Items may declare `visible` to omit rows whose owning extension is not installed; hidden rows are excluded from search too. Use `enabled` when the row should stay discoverable but dimmed.

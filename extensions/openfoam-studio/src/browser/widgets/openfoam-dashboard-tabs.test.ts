@@ -27,6 +27,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { FfnEnvironmentStatus, FfnTemplateDescriptor } from '../../common/openfoam-studio-protocol';
+import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
 import { createDefaultOpenFOAMState } from '../../common/openfoam-state-schema';
 import { createDefaultOpenFOAMForm } from './openfoam-dashboard-model';
 import {
@@ -40,8 +41,10 @@ import {
     firstUnreadyEnvironmentRow,
     formatRunDuration,
     groupArtifacts,
+    needsManagedToolchainInstall,
     nuclearSourceCards,
     OPENFOAM_DASHBOARD_TABS,
+    OPENFOAM_INSTALLER_URL,
     openfoamInstallCommand,
     referenceCardReason,
     residualBars,
@@ -142,10 +145,63 @@ describe('environmentChecklist', () => {
         expect(rows.find((row) => row.id === 'ffn')?.tone).toBe('error');
     });
 
-    it('builds a copyable install command for the selected interpreter', () => {
+    it('copies the shipped installer with the selected interpreter', () => {
+        const command = openfoamInstallCommand(status({ installerScriptPath: '/opt/nuke/install_openfoam_toolchain.sh' }));
+        expect(command).toContain('bash "/opt/nuke/install_openfoam_toolchain.sh"');
+        expect(command).toContain('--python "/opt/envs/nuke/bin/python"');
+        expect(command).toContain('~/.nuke-ide/toolchains/openfoam-studio');
+        expect(command).not.toContain('https://dl.openfoam.com');
+        expect(command).not.toContain('/path/to/OpenFOAM');
+    });
+
+    it('uses the probe-free installer lookup before the first environment check', () => {
+        const command = openfoamInstallCommand(undefined, {
+            scriptPath: '/home/me/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
+            pythonCommand: '/home/me/.conda/envs/nuke/bin/python'
+        });
+        expect(command).toContain('bash "/home/me/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh"');
+        expect(command).toContain('--python "/home/me/.conda/envs/nuke/bin/python"');
+        expect(command).not.toContain('raw.githubusercontent.com');
+    });
+
+    it('prefers the probed runtime over the probe-free lookup', () => {
+        const command = openfoamInstallCommand(status({ installerScriptPath: '/probe/install.sh' }), {
+            scriptPath: '/fallback/install.sh',
+            pythonCommand: '/fallback/python'
+        });
+        expect(command).toContain('bash "/probe/install.sh"');
+        expect(command).toContain('--python "/opt/envs/nuke/bin/python"');
+    });
+
+    it('falls back to the repository installer URL when the backend cannot resolve a local script', () => {
         const command = openfoamInstallCommand(status());
-        expect(command).toContain('git clone https://gitlab.com/foamForNuclear/foamForNuclear.git');
-        expect(command).toContain('"/opt/envs/nuke/bin/python" -m pip install ./pythonapi');
+        expect(command).toContain('curl -fsSL');
+        expect(command).toContain(OPENFOAM_INSTALLER_URL);
+        expect(command).toContain('| bash -s -- --python "/opt/envs/nuke/bin/python"');
+        expect(command).not.toContain('bash "scripts/');
+    });
+});
+
+describe('needsManagedToolchainInstall', () => {
+    function toolchains(registered: boolean, managed: boolean): OpenFOAMToolchainListResult {
+        return {
+            success: true,
+            findings: [],
+            toolchains: [
+                {
+                    descriptor: { id: 'openfoam-v2606', payload: { openfoamManaged: managed } } as never,
+                    registered,
+                    current: false
+                }
+            ]
+        };
+    }
+
+    it('offers the managed installer until a managed toolchain is registered', () => {
+        expect(needsManagedToolchainInstall(undefined)).toBe(false);
+        expect(needsManagedToolchainInstall(toolchains(false, true))).toBe(true);
+        expect(needsManagedToolchainInstall(toolchains(true, false))).toBe(true);
+        expect(needsManagedToolchainInstall(toolchains(true, true))).toBe(false);
     });
 });
 

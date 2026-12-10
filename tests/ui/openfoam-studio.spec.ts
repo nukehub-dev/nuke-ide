@@ -123,7 +123,23 @@ test.describe('openfoam studio', () => {
         // Five tabs are the only navigation after project creation; the header
         // keeps project identity, template/case/environment stats, and actions.
         await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
-        await expect(dashboard.locator('[data-openfoam-toolchain-panel]')).toBeVisible();
+        await expect(dashboard.locator('[data-openfoam-toolchain-summary]')).toBeVisible();
+        await expect(dashboard.locator('[data-openfoam-toolchain-panel]')).toHaveCount(0);
+        await dashboard.getByRole('button', { name: 'Manage toolchains' }).click();
+        const toolchainDialog = dashboard.locator('.openfoam-toolchain-dialog');
+        await expect(toolchainDialog).toBeVisible();
+        await expect(toolchainDialog.locator('[data-openfoam-toolchain-panel]')).toBeVisible();
+        await expect(toolchainDialog.getByRole('button', { name: 'Installation guide' })).toBeVisible();
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.evaluate(() => navigator.clipboard.writeText(''));
+        await toolchainDialog.getByRole('button', { name: 'Copy install command' }).click();
+        await expect
+            .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+            .toContain('/extensions/openfoam-studio/python/install_openfoam_toolchain.sh');
+        const copiedInstallCommand = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copiedInstallCommand).not.toContain('raw.githubusercontent.com');
+        await toolchainDialog.getByRole('button', { name: 'Close' }).first().click();
+        await expect(toolchainDialog).toBeHidden();
         for (const name of TABS) {
             await expect(page.getByRole('tab', { name, exact: true })).toBeVisible();
         }
@@ -157,7 +173,11 @@ test.describe('openfoam studio', () => {
         await quickStart.getByRole('button', { name: /^Save project/ }).click();
         const saveDialogTitle = page.getByText('Save OpenFOAM Studio Project', { exact: true });
         await expect(saveDialogTitle).toBeVisible();
-        await page.keyboard.press('Escape');
+        await page
+            .locator('.dialogBlock')
+            .filter({ hasText: 'Save OpenFOAM Studio Project' })
+            .getByRole('button', { name: 'Cancel', exact: true })
+            .click();
         await expect(saveDialogTitle).toBeHidden();
 
         // Quick start → Review environment expands the checklist and focuses
@@ -222,6 +242,8 @@ test.describe('openfoam studio', () => {
         ]) {
             await expect(casePanel.locator('.openfoam-env-row-label', { hasText: label })).toHaveCount(1);
         }
+        await expect(casePanel.getByRole('button', { name: 'Copy install command' })).toHaveCount(0);
+        await expect(casePanel.getByRole('button', { name: 'Open installation docs' })).toHaveCount(0);
         await casePanel.getByRole('button', { name: 'Check again' }).click();
         const environmentValue = dashboard.locator('.openfoam-stat', { hasText: 'Environment' }).locator('.openfoam-stat-value');
         await expect(environmentValue).not.toHaveText('Not checked', { timeout: 120_000 });
@@ -229,8 +251,7 @@ test.describe('openfoam studio', () => {
         if (status !== 'Ready') {
             expect(['Incomplete', 'Check failed']).toContain(status);
         }
-        await expect(casePanel.getByRole('button', { name: 'Copy install command' })).toBeVisible();
-        await expect(casePanel.getByRole('button', { name: 'Open installation docs' })).toBeVisible();
+        await expect(casePanel.getByRole('button', { name: 'Manage toolchains' })).toBeVisible();
 
         // The Case tab stays focused on the active project. New project in the
         // header opens the picker without embedding a gallery beside the form.
@@ -508,7 +529,11 @@ test.describe('openfoam studio', () => {
         test.skip(!available, 'NukeAI is not part of this build; the Ask AI menu is absent.');
         await expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
 
+        const recentMenu = dashboard.locator('.openfoam-recent');
+        await recentMenu.locator('summary').click();
+        await expect(recentMenu).toHaveAttribute('open', '');
         await trigger.click();
+        await expect(recentMenu).not.toHaveAttribute('open', '');
         const menu = page.getByRole('menu', { name: 'Ask AI about this case' });
         await expect(menu).toBeVisible();
         await expect(menu.getByRole('menuitem')).toHaveCount(6);

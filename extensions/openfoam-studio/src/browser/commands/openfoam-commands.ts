@@ -71,6 +71,13 @@ export namespace OpenFOAMCommands {
         label: 'Check OpenFOAM Environment'
     };
 
+    /** Open the Environment toolchain panel for register, validate, and pin actions. */
+    export const MANAGE_TOOLCHAINS: Command = {
+        id: 'nuke.openfoam.manageToolchains',
+        category: ENVIRONMENT_CATEGORY,
+        label: 'Manage OpenFOAM Toolchains'
+    };
+
     /** Reveal one saved attempt in Results at a requested view. */
     export const OPEN_RESULTS: Command = {
         id: 'nuke.openfoam.openResults',
@@ -158,6 +165,12 @@ export class OpenFOAMCommandsHandler implements CommandContribution {
             execute: async () => {
                 const widget = await this.openDashboard();
                 await widget.checkEnvironmentNow();
+            }
+        });
+        registry.registerCommand(OpenFOAMCommands.MANAGE_TOOLCHAINS, {
+            execute: async () => {
+                const widget = await this.openDashboard();
+                widget.openToolchainPanel();
             }
         });
         registry.registerCommand(OpenFOAMCommands.OPEN_RESULTS, {

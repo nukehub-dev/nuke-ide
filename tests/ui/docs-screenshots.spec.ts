@@ -177,11 +177,11 @@ function wantsCapture(id: string): boolean {
     return CAPTURE_ONLY.length === 0 || CAPTURE_ONLY.includes(id);
 }
 
-/** Wait until the Environment toolchain panel has finished its bounded discovery. */
-async function waitForToolchainPanel(dashboard: Locator): Promise<void> {
-    const panel = dashboard.locator('[data-openfoam-toolchain-panel]');
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText(/Registered|Detected|No OpenFOAM toolchains/, { timeout: 30_000 });
+/** Wait until the Environment toolchain summary has finished its bounded discovery. */
+async function waitForToolchainSummary(dashboard: Locator): Promise<void> {
+    const summary = dashboard.locator('[data-openfoam-toolchain-summary]');
+    await expect(summary).toBeVisible();
+    await expect(summary).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
 }
 
 async function capture(page: Page, id: string, target?: Locator, options?: CaptureOptions): Promise<void> {
@@ -892,13 +892,13 @@ test('OpenFOAM Studio custom case setup', async ({ page }) => {
     const errors = collectErrors(page);
     await openWorkbench(page);
     await runCommand(page, 'Open OpenFOAM Studio');
-    await page.setViewportSize({ width: 1440, height: 2300 });
+    await page.setViewportSize({ width: 1440, height: 2600 });
     const dashboard = page.locator('.openfoam-widget.openfoam-dashboard');
     await dashboard.locator('.openfoam-landing').getByRole('button', { name: 'New project', exact: true }).click();
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Heated-channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
-    await waitForToolchainPanel(dashboard);
+    await waitForToolchainSummary(dashboard);
     await dashboard.getByRole('button', { name: 'Use heated channel defaults' }).click();
     await expect(dashboard.getByRole('combobox', { name: 'Custom solver' })).toContainText('buoyantPimpleFoam');
     await expect(dashboard.getByText('Build and check mesh', { exact: true })).toBeVisible();
@@ -930,7 +930,7 @@ test('OpenFOAM Studio solid cover setup', async ({ page }) => {
     const picker = dashboard.locator('.openfoam-new-project-dialog');
     await picker.getByLabel('Project name', { exact: true }).fill('Fluid-Solid-Channel');
     await picker.getByRole('button', { name: 'Create Project' }).click();
-    await waitForToolchainPanel(dashboard);
+    await waitForToolchainSummary(dashboard);
     await dashboard.getByRole('combobox', { name: 'Custom solver' }).click();
     await page.getByRole('option', { name: /Conjugate fluid–solid heat transfer/ }).click();
     await dashboard.getByRole('button', { name: 'Use fluid–solid channel defaults' }).click();
@@ -974,7 +974,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
     }
     await dashboard.locator('.openfoam-landing-gallery .openfoam-starter-card').filter({ hasText: 'Guided 1D reactor slab' }).click();
     await expect(dashboard.locator('.openfoam-tab-bar')).toBeVisible();
-    await waitForToolchainPanel(dashboard);
+    await waitForToolchainSummary(dashboard);
 
     const environmentStatus = dashboard.locator('.openfoam-stat', { hasText: 'Environment' }).locator('.openfoam-stat-value');
     await dashboard.getByRole('button', { name: 'Check again' }).click();
@@ -993,18 +993,19 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
         .locator('.openfoam-env-row-value')
         .evaluate((element) => (element.textContent = 'nuke (selected)'));
     await dashboard
-        .locator('.openfoam-hint')
-        .filter({ hasText: 'OpenFOAM source' })
+        .locator('.openfoam-runtime-fact', { hasText: 'Project Python' })
         .locator('code')
-        .evaluateAll((paths) => {
-            for (const element of paths) {
-                const value = element.textContent ?? '';
-                if (value.startsWith('/')) {
-                    element.textContent = '…/' + value.split('/').slice(-3).join('/');
-                }
+        .evaluate((element) => (element.textContent = 'nuke (selected)'));
+    await dashboard
+        .locator('.openfoam-runtime-fact', { hasText: 'OpenFOAM source' })
+        .locator('code')
+        .evaluate((element) => {
+            const value = element.textContent ?? '';
+            if (value.startsWith('/')) {
+                element.textContent = '…/' + value.split('/').slice(-3).join('/');
             }
         });
-    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.setViewportSize({ width: 1440, height: 1400 });
     const checklist = dashboard.locator('.openfoam-environment-checklist');
     if ((await checklist.getAttribute('open')) === null) {
         await checklist.locator('summary').first().click();

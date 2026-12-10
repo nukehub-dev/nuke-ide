@@ -142,6 +142,16 @@ export interface FfnEnvironmentStatus {
     findings: FfnFinding[];
     /** Error message when the probe itself failed. */
     error?: string;
+    /** Absolute path to the managed-toolchain installer shipped with the extension. */
+    installerScriptPath?: string;
+}
+
+/** Installer details available without probing the Python environment. */
+export interface OpenFOAMToolchainInstaller {
+    /** Absolute path to the managed-toolchain installer shipped with the extension. */
+    scriptPath?: string;
+    /** Python interpreter selected in Nuke Utils. */
+    pythonCommand?: string;
 }
 
 /** Solver catalog entry. */
@@ -1206,6 +1216,8 @@ export interface OpenFOAMStudioBackendService {
     customCase?(request: OpenFOAMCaseOperation): Promise<OpenFOAMCaseOperationResult>;
     /** Probe foamForNuclear, OpenFOAM, GeN-Foam, foamlib, MPI, and OpenMC. */
     checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus>;
+    /** Resolve the installer and selected interpreter without spawning Python. */
+    getToolchainInstaller?(): Promise<OpenFOAMToolchainInstaller>;
     readRunEngineeringInputs?(request: FfnSavedRunRequest): Promise<FfnRunEngineeringInputs>;
     compareRunInputs?(request: FfnSavedRunRequest & { referenceId: string }): Promise<FfnRunInputComparison>;
     listSavedRuns?(projectFile: string): Promise<ListSavedFfnRunsResult>;

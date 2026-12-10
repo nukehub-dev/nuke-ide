@@ -1,20 +1,22 @@
 # Toolchains
 
-OpenFOAM Studio resolves one machine-local OpenFOAM toolchain for each project. A project stores a logical toolchain id, never an absolute install path. The toolchain panel in **Case → Environment** registers an existing installation, validates it, and selects it for the project or for this IDE.
+OpenFOAM Studio resolves one machine-local OpenFOAM toolchain for each project. A project stores a logical toolchain id, never an absolute install path. The **Manage toolchains** dialog opens from **Case → Environment → OpenFOAM toolchain** and from **Nuke Tools → Environment → OpenFOAM Toolchains**. It registers an existing installation, validates it, and selects it for the project or for this IDE.
 
-The panel never clones, downloads, or builds OpenFOAM. Registration only records an installation that already exists on the machine. For the manual source install, see [Getting Started](getting-started.md).
+Registration only records an installation that already exists on the machine. The Environment card names the active toolchain or says **Not selected**; **Manage toolchains** opens the dialog. When no registered toolchain exists, the dialog offers **Install in terminal**, which runs the managed source installer in a live terminal, plus **Copy install command** and an **Installation guide** link. See [Getting Started](getting-started.md).
 
 ## Register an existing installation
 
-1. Open **Case → Environment** and find **OpenFOAM toolchain**.
-2. Select **Register existing…**. The action stays available when the list is empty.
-3. Choose the ESI OpenFOAM `v2606` `etc/bashrc`, for example `/opt/openfoam/OpenFOAM-v2606/etc/bashrc`.
-4. Select **Validate** on the new row and review its status, versions, platform, and findings.
+1. Open **Case → Environment**, find **OpenFOAM toolchain**, and select **Manage toolchains**.
+2. Select **Register** on a detected row, or **Register existing…** to choose a tree. Registration validates the new row.
+3. Choose the ESI OpenFOAM `v2606` `etc/bashrc`, for example `/opt/openfoam/OpenFOAM-v2606/etc/bashrc`, when no detected row matches.
+4. Review the status, versions, platform, and findings. If the managed tree is incomplete, choose **Repair in terminal**, then **Refresh** and **Validate** when the build exits.
 5. When health is **Ready**, choose **Use for this project** or **Use globally**.
 
-Registration writes a machine-local manifest under `~/.nuke-ide/toolchains/openfoam-studio`. It does not move or modify the installation. A descriptor that is invalid, belongs to another provider, omits its `etc/bashrc`, or targets an incompatible platform cannot be validated or selected; each disabled action names the reason in its tooltip.
+Registration writes a machine-local manifest under `~/.nuke-ide/toolchains/openfoam-studio`. It does not move or modify the installation. That directory stores NukeIDE manifests and the managed source trees installed by **Install in terminal** or **Copy install command** under `src/` (OpenFOAM and foamForNuclear). Removing the toolchain root removes those managed sources; remove the Nuke Utils Python environment separately if you also want to remove the Python packages. A descriptor that is invalid, belongs to another provider, omits its `etc/bashrc`, or targets an incompatible platform cannot be validated or selected; each disabled action names the reason in its tooltip.
 
 The active toolchain card shows the resolved id, label, provenance, health, OpenFOAM and foamForNuclear versions, `foamlib`, platform and backend, root, source script, license, warnings, and the latest validation findings. **Refresh** detects installations again. Detection is read-only.
+
+Each candidate row also names its source root and, for a tree under `~/.nuke-ide/toolchains/openfoam-studio`, a **Managed** badge. This distinguishes it from a detected `~/openfoam` build with the same display name. Registering a detected tree validates it in the same action. If the managed tree is incomplete, the selected row lists the missing utilities and **Repair in terminal** reruns the installer to finish the build; after it exits, choose **Refresh**, then **Validate**.
 
 ## Discovery and the managed root
 

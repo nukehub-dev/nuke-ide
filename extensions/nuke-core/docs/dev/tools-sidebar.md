@@ -8,19 +8,20 @@ Extensions contribute items to the sidebar through the `NukeToolsContribution` p
 
 ### Section order
 
-`sectionOrder` sorts top-level sections lexicographically; sections without one sort by label after the ordered ones. The shipped order is:
+Top-level browsing uses one fixed workflow order:
 
-| Section              | `sectionOrder` |
-| -------------------- | -------------- |
-| NukeAI               | `0`            |
-| CAD                  | `a`            |
-| OpenMC Studio        | `b`            |
-| FESTIM Studio        | `c`            |
-| Visualizer           | `c`            |
-| Environment          | `d`            |
-| Health & Diagnostics | `e`            |
+| Order | Section              |
+| ----- | -------------------- |
+| 1     | NukeAI               |
+| 2     | CAD                  |
+| 3     | Visualizer           |
+| 4     | OpenMC Studio        |
+| 5     | FESTIM Studio        |
+| 6     | OpenFOAM Studio      |
+| 7     | Environment          |
+| 8     | Health & Diagnostics |
 
-Sections with the same hint sort by label. `categoryOrder` orders nested categories.
+Unknown top-level sections follow these, ordered by `sectionOrder` and then label. `categoryOrder` orders nested categories; it does not change the top-level workflow.
 
 ### Example
 

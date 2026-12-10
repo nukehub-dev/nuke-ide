@@ -68,7 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: uploaded vector velocity checkpoints are read on the model mesh for an AdvectionTerm
 - festim-studio: Materials adds an optional h_transport_materials browser with explicit picks and citations
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
+- openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
+- openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused Manage toolchains dialog
+- openfoam-studio: toolchain rows name their root and Managed state, validate detected trees on registration, and offer Repair in terminal
 - openfoam-studio: an environment checklist and registered toolchains select foamForNuclear, OpenFOAM, GeN-Foam, OFFBEAT, MPI, and OpenMC
+- openfoam-studio: Nuke Tools lists OpenFOAM Toolchains to open the register, validate, pin, and remove panel
 - openfoam-studio: a Sweeps tab runs up to five values for one guided-slab or FFTF parameter, resumes variants, and exports the comparison
 - openfoam-studio: streamed runs report phase, time, k-eff, power, residuals, and logs with cancellation and saved attempt snapshots
 - openfoam-studio: custom laminar, heated, and fluid–solid cases use block or named Gmsh meshes, MPI, named boundaries, and OpenMC heating
@@ -130,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: the Tokamak with divertor example is now the 180° sector card beside the full 360° variant
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
 - nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
+- nuke-core: Nuke Tools browse order puts NukeAI, CAD, and Visualizer before the studio workspaces, with nested compact-list groups visually separated
 - nuke-core: optional toolchain providers register machine-local descriptors and resolve logical project pins with no providers or probes in a bare build
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
@@ -176,6 +181,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the TS generator registers boundary surfaces in the hydrogen problem, fixing a TDS run divergence
 - festim-studio: heat-only runs no longer emit a hydrogen model or require a species
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
+- nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
 - nuke-cad: 2D microstructure facet XDMF uses line topology that DOLFINx/FESTIM read
 - nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
@@ -187,12 +193,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: saved-field differences preserve solver precision and compare the same selected vector component
 - nuke-visualizer: sample placement waits for the selected frame and offsets along the stored plane normal
 - openfoam-studio: benchmarks, reports, sweeps, and heat budgets follow the selected attempt inputs and exact write
+- openfoam-studio: the installer builds OpenFOAM and FFN under the managed root; the environment card links to toolchain selection
 - openfoam-studio: remote batches start before downloads and incomplete checkpoints stay scoped to the affected write
 - openfoam-studio: toolchain pins, removed records, and editable-copy includes fail closed instead of attaching elsewhere
 - openfoam-studio: Results, the monitor, and the outline keep exact field, patch, log, and write selections across reloads
 - openfoam-studio: mesh selection, derived-view cache eviction, OFFBEAT hour labels, and line exports stay consistent
 - openfoam-studio: Run readiness reports missing utilities, parallel templates partition correctly, and OFFBEAT shows fission gas release
 - openfoam-studio: streamed runs preserve pending progress and cancellation, and starter actions stay readable in both themes
+- openfoam-studio: the recent-project popover drops removed files, keeps its empty state inside the popover, and closes when another header menu opens
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element

@@ -83,6 +83,7 @@ import type {
     UpdateFfnRunDisplayRequest
 } from '../common/openfoam-studio-protocol';
 import { OpenFOAMStudioBackendService as OpenFOAMStudioBackendServiceToken } from '../common/openfoam-studio-protocol';
+import type { OpenFOAMToolchainInstaller } from '../common/openfoam-studio-protocol';
 import type {
     CreateFfnSweepRequest,
     FfnSweepExportRequest,
@@ -300,6 +301,15 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
      */
     async checkEnvironment(request?: FfnProbeRequest): Promise<FfnEnvironmentStatus> {
         return this.proxy.checkEnvironment(await this.withRuntime(request));
+    }
+
+    /** Resolve the installer without requiring a successful environment probe. */
+    async getToolchainInstaller(): Promise<OpenFOAMToolchainInstaller> {
+        try {
+            return (await this.proxy.getToolchainInstaller?.()) ?? {};
+        } catch {
+            return {};
+        }
     }
 
     /**

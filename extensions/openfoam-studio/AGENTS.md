@@ -15,7 +15,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 ## Local Contracts
 
 - RPC (`src/common/openfoam-studio-protocol.ts`): `OpenFOAMStudioBackendService` (Symbol) at
-  `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`,
+  `OPENFOAM_STUDIO_BACKEND_PATH = '/services/openfoam-studio'` with `checkEnvironment`, `getToolchainInstaller`,
   `listSolvers`, `listTutorials`, `buildCase`, `runCase`, `runCaseStream`, `runCaseStreamEvents`,
   `cancelRun`, `listSavedRuns`, `listRunFields`, `exportRunField`, `exportRunFrame`, `summarizeRunModel`, `profileRun`,
   `measureRunPatch`, `measureSurfaceHistory`, `readRunEngineeringInputs`, `compareRunInputs`, `verifySweep`, `createSweep`, `listSweeps`, `startSweepVariant`, `exportSweep`, `writeEngineeringReport`, `readRunHistory`, `summarizeResults`,
@@ -25,20 +25,27 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `src/browser/openfoam-toolchain-provider.ts`, `src/browser/openfoam-toolchain-service.ts`): version-1 nuke-core
   descriptors for existing `etc/bashrc` trees, bounded discovery, explicit validation through `checkEnvironment`, and
   project/global/current resolution used by every RPC spawn. A logical `toolchainId` lives in project state.
-  Unresolved pins block spawns, and removed registrations reserve their ids. See `docs/user/toolchains.md` and `docs/dev/architecture.md`.
+  Unresolved pins block spawns, and removed registrations reserve their ids. The Environment card shows a compact
+  summary and **Manage toolchains** opens the panel in a `NukeDialog`; the same dialog serves Nuke Tools. Rows name
+  their root, managed trees carry `payload.openfoamManaged` plus a badge, detected trees validate on registration, and
+  incomplete managed trees offer **Repair in terminal**. See `docs/user/toolchains.md` and `docs/dev/architecture.md`.
 - State (`src/common/openfoam-state-schema.ts`): `OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0'`,
   suffix `.nuke-openfoam`, a structured custom draft, an external case reference, or a template solver and id, mesh, nuclear
   data, boundary conditions, run settings, artifacts, and an optional logical `toolchainId`. `createDefaultOpenFOAMState()`
   returns the guided `slab-1d-1g` slab; `validateOpenFOAMState()` returns `openfoam.*` findings.
 - Project lifecycle (`src/browser/openfoam-state-manager.ts`): owns state, path, dirty flag, recent
-  paths, open/save/new, and validation through Theia `FileService`. The frontend registers a
-  `.nuke-openfoam` and `.foam` open handler, project commands, a recent-projects preference, and the hidden
-  `nuke.openfoam.openHandoff` receiver. Saved documents are `{ version, state }`.
+  paths, open/save/new, and validation through Theia `FileService`. Recent entries are pruned against
+  `FileService` and follow preference changes across tabs. The frontend registers a `.nuke-openfoam` and
+  `.foam` open handler, project commands, a recent-projects preference, and the hidden `nuke.openfoam.openHandoff`
+  receiver. Saved documents are `{ version, state }`.
 - Backend (`src/node/`): spawns `python/ffn_service.py` in the configured interpreter with one
   temporary request JSON, reads one stdout result, and kills process groups. `--stream` reads bounded
   NDJSON run events; `openfoamStudio.bashrc` wraps spawns in a validated `/bin/bash -lc` source script
   that isolates the bridge argv from OpenFOAM's positional-parameter handling.
   Invalid paths return `openfoam.invalid-bashrc`; the bridge imports foamForNuclear lazily.
+- Managed setup (`python/install_openfoam_toolchain.sh`): installs OpenFOAM and FFN under
+  `~/.nuke-ide/toolchains/openfoam-studio/src`; Electron unpacks it through `extensions/*/python/**/*`.
+  `getToolchainInstaller` resolves the absolute script and selected interpreter without a Python probe.
 - Frontend (`src/browser/`): `OpenFOAMFrontendService` is a pass-through proxy with no physics; it
   resolves project runtime settings and workspace defaults for spawn requests. Pure models own form
   defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
@@ -164,8 +171,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   evidence for a specific saved attempt. AI tools stay within declared case fields and never launch solver processes.
   `OpenFOAMUiContextService` publishes the bounded dashboard snapshot and the context contribution omits
   OpenFOAM actions when the dashboard is closed. Commands use the `nuke.openfoam.*` namespace; the dashboard
-  is `openfoam-dashboard`, and Nuke Tools ids include `openfoam.workspace.open` and `openfoam.environment.check`.
-  See `docs/` for the surfaces.
+  is `openfoam-dashboard`, and Nuke Tools ids include `openfoam.workspace.open`, `openfoam.environment.check`, and
+  `openfoam.toolchain.manage` under the shared Environment section. See `docs/` for the surfaces.
 - `readEngineeringEvidence` accepts one opaque id for a selected mesh finding or thermal term/gap. Mesh payloads
   revalidate build, region fingerprint, and verified membership; thermal payloads revalidate attempt revision and
   audited writes. Contextual **Explain with AI** and its **Open evidence** link share the same resolver; without

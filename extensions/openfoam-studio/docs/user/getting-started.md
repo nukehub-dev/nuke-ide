@@ -14,17 +14,17 @@ OpenFOAM Studio targets the foamForNuclear `v2512` Python API on **ESI OpenFOAM 
 
 foamForNuclear, GeN-Foam, OFFBEAT, and OpenFOAM are GPL-3.0. Review the upstream license before redistributing a bundled runtime.
 
-## Install foamForNuclear
+## Install the managed toolchain
 
-Clone the pinned foamForNuclear source and install its Python API into the NukeIDE environment:
+The toolchain dialog's **Install in terminal** action runs the checked installer shipped with the OpenFOAM Studio extension in a live terminal; **Copy install command** copies the same command for a manual shell. It installs ESI OpenFOAM v2606, foamForNuclear, GeN-Foam, and OFFBEAT under NukeIDE's machine-local toolchain root. Nothing is cloned into your home root or the workspace, and `pip install` writes into the selected Python environment.
 
 ```bash
-git clone https://gitlab.com/foamForNuclear/foamForNuclear.git
-cd foamForNuclear
-source ~/openfoam/OpenFOAM-v2606/etc/bashrc
-python -m pip install ./pythonapi
-./Allwmake -j"$(nproc)" --apps all
+bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --python "/path/to/nuke/bin/python"
 ```
+
+The copied command uses the extension-shipped installer's absolute path and the selected interpreter, so it works from any directory and before the first environment probe. If a build cannot resolve that path, it copies the repository's raw installer URL instead. Run the script with `git`, `curl`, `tar`, a C++ compiler, and `make` available. The script supports Linux, macOS, and WSL; native Windows is not supported because OpenFOAM source trees require a POSIX shell. Use `bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --help` for `--root`, `--openfoam-root`, `--jobs`, and skip flags.
+
+Everything installed by this flow lives under `~/.nuke-ide/toolchains/openfoam-studio` (or `NUKE_OPENFOAM_TOOLCHAIN_ROOT`). Removing that directory removes the managed OpenFOAM and foamForNuclear source trees; remove the Nuke Utils conda environment separately if you want to remove the Python packages too. Upstream currently declares `v2512` in `pythonapi/pyproject.toml` but publishes no Git release tags, so the FFN clone follows the default branch; record the commit if you need a reproducible install.
 
 Use foamForNuclear and foamlib in the Python environment for guided nuclear templates. Use PyVista for saved field viewing, patch sampling and building a case with a spatial heat map. Build GeN-Foam and OFFBEAT against the same OpenFOAM installation. The source script makes its executables available to the selected Python process.
 
@@ -32,13 +32,13 @@ Use **Project runtime** in Case when a project needs a different interpreter or 
 
 ## Register the OpenFOAM toolchain
 
-After the source installation, open **Case → Environment → OpenFOAM toolchain** and select **Register existing…**. Choose the canonical `etc/bashrc`, then **Validate**. A ready toolchain can be pinned **Use for this project** or **Use globally**; project pins store only a logical id, never an absolute path. See [Toolchains](toolchains.md) for discovery, health states, updates, and cross-OS limits.
+After the managed install, the tree under `~/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606` is detected. Open **Case → Environment → OpenFOAM toolchain → Manage toolchains** or **Nuke Tools → Environment → OpenFOAM Toolchains**, then select **Register** on the detected managed row (or **Register existing…** and choose its `etc/bashrc`). Registration validates the tree. Discovery also scans `~/openfoam` and `~/OpenFOAM`, so an older build can appear as a separate row; each row names its root and the managed tree carries a **Managed** badge. A ready toolchain can be pinned **Use for this project** or **Use globally**; project pins store only a logical id, never an absolute path. See [Toolchains](toolchains.md) for discovery, health states, updates, and cross-OS limits.
 
 The manual source script preference remains available for advanced and legacy setups. An explicit project runtime selection still wins over the toolchain resolver.
 
 ## Point NukeIDE at the OpenFOAM source script
 
-Set **OpenFOAM source script** (`openfoamStudio.bashrc`) in **Settings** to the absolute path of the ESI OpenFOAM `etc/bashrc`, for example `/opt/openfoam/OpenFOAM-v2606/etc/bashrc`. Toolchain probes and solver operations source the selected script in a login Bash shell so they can find OpenFOAM from a desktop launch.
+Set **OpenFOAM source script** (`openfoamStudio.bashrc`) in **Settings** to the absolute path of the ESI OpenFOAM `etc/bashrc`, for example `~/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606/etc/bashrc`. Toolchain probes and solver operations source the selected script in a login Bash shell so they can find OpenFOAM from a desktop launch.
 
 Leave the setting empty to inherit the IDE process environment. In that case, start NukeIDE from a shell that has sourced the OpenFOAM `etc/bashrc`, or make sure the IDE process inherits `WM_PROJECT_DIR` and `WM_PROJECT_VERSION`; a desktop launch without that environment reports OpenFOAM as missing.
 
@@ -63,7 +63,7 @@ The path must be an existing, non-empty file. A bad path is reported as an `open
 
 The setup checklist reports the selected interpreter, foamForNuclear, foamlib, ESI OpenFOAM `v2606`, the active template's solver, MPI, and OpenMC. Each row carries a status, the detected version or path, and a one-sentence fix. **Required to build**, **Required to run**, and **Optional** badges explain the checks. Run requires MPI for cases with more than one process. OpenMC is used for the nuclear-data handoff.
 
-Use **Select environment** to switch the NukeIDE Python environment, **Copy install command** to copy the source-install commands, and **Open installation docs** to return to this page. While the dashboard is open, the Nuke Core status bar keeps the selected Python environment visible; select it to switch interpreters. OpenFOAM Studio adds its own status-bar item beside it: **OpenFOAM: Ready** or **OpenFOAM: Missing <component>**. Select that item to open the Case environment card, or run **Check Environment** under **OpenFOAM Studio → Environment** in Nuke Tools to re-probe the same snapshot. Raw probe findings stay under the collapsed **Probe details and raw findings** disclosure.
+Use **Select environment** to switch the NukeIDE Python environment and **Manage toolchains** to install, register, validate, and pin an OpenFOAM tree. The toolchain dialog also offers **Copy install command** and an **Installation guide** link back to this page. While the dashboard is open, the Nuke Core status bar keeps the selected Python environment visible; select it to switch interpreters. OpenFOAM Studio adds its own status-bar item beside it: **OpenFOAM: Ready** or **OpenFOAM: Missing <component>**. Select that item to open the Case environment card, or run **Check Environment** under **OpenFOAM Studio → Environment** in Nuke Tools to re-probe the same snapshot. Raw probe findings stay under the collapsed **Probe details and raw findings** disclosure.
 
 ![OpenFOAM Studio environment checklist](images/openfoam-environment.png)
 
@@ -96,7 +96,7 @@ Opening a project restores its completed run records in **Results → Attempt**.
 1. Select **New project** on the landing page or in the header, keep the blank draft selected, name the project, and select **Create Project**.
 2. Select **Save draft** at any point. A saved draft can reopen with incomplete inputs, including before a solver is selected.
 3. In **Case**, choose **Laminar incompressible flow (icoFoam)**, **Turbulent heated flow (buoyantPimpleFoam)**, or **Conjugate fluid–solid heat transfer (chtMultiRegionFoam)**. Choose a rectangular block or **Gmsh / CAD mesh**. Set the patch roles, fluid inputs and time controls. **Use channel defaults** and **Use heated channel defaults** fill editable examples.
-4. In **Case requirements**, expand a group marked **to review** and select a finding to jump to its input or group. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Open mesh quality fields** opens the checked mesh with per-cell non-orthogonality, skewness, volume, and volume ratio. **Run → Run case** builds and streams a new attempt and displays the peak Courant number as the solver reports it.
+4. In **Case requirements**, expand a group marked **to review** and select a finding to jump to its input or group. A numbered **How to build and check the case** card summarizes the toolchain, mesh and patch roles, physics, and the Build/Run sequence. **Check custom tools** reports the solver, mesher and mesh checker needed by the selected case. **Build case** saves the case and runs the mesher and `checkMesh`. **Open mesh quality fields** opens the checked mesh with per-cell non-orthogonality, skewness, volume, and volume ratio. **Run → Run case** builds and streams a new attempt and displays the peak Courant number as the solver reports it.
 5. Open **Results → Fields** to inspect the fields at a written time. Move the project with its `.runs` folder to preserve attempts.
 
 For a single-region CAD mesh, choose a first-order Gmsh volume mesh with named physical surfaces, set **Mesh coordinate units**, and select **Read patches**. Assign every nonempty patch. The selected Python environment needs the Gmsh package for 4.x, binary, or coordinates supplied in centimetres or millimetres. ASCII Gmsh 2.2 in metres can go directly through `gmshToFoam`. The mesh is copied into each saved attempt.

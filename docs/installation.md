@@ -93,26 +93,39 @@ OpenFOAM Studio targets the **foamForNuclear (FFN) `v2512`** Python API on
 is not published on PyPI, and the Docker image does not bundle the
 FFN/OpenFOAM runtime yet.
 
-1. Install ESI OpenFOAM `v2606`.
-2. Register the installation in **Case → Environment → OpenFOAM toolchain**:
-   choose its canonical `etc/bashrc`, then **Validate** and pin it per project
-   or globally. Registration records a machine-local manifest and does not
-   build or run the tree. If you prefer the inherited-shell path, source
-   `etc/bashrc` before starting NukeIDE instead. Another OpenFOAM line is
-   reported as a blocking mismatch.
-3. Clone foamForNuclear recursively, then install its Python API into the
-   environment selected in **Settings → Nuke Utils**:
+1. Open **Case → Environment → OpenFOAM toolchain → Manage toolchains** and
+   choose **Install in terminal** (or **Copy install command** for a manual
+   shell), with the Python environment selected in **Settings → Nuke Utils**. It
+   installs ESI OpenFOAM `v2606`, foamForNuclear, GeN-Foam, and OFFBEAT under
+   NukeIDE's machine-local root and needs `git`, `curl`, `tar`, a C++ compiler,
+   and `make`:
 
    ```bash
-   git clone --recursive https://gitlab.com/foamForNuclear/foamForNuclear.git
-   cd foamForNuclear
-   python -m pip install -e ./pythonapi
+   bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --python "/path/to/nuke/bin/python"
    ```
 
-4. Build GeN-Foam against ESI OpenFOAM `v2606` following the foamForNuclear
-   build instructions, and put the resulting `GeN-Foam` executable on `PATH`.
-   The environment probe does not discover a build tree by itself.
-5. `mpirun` is optional. Without MPI, keep **MPI processes** at 1; the
+   The toolchain dialog's **Copy install command** copies the extension's
+   absolute installer path, so it works without a source-checkout working
+   directory.
+   Everything lives under `~/.nuke-ide/toolchains/openfoam-studio`; removing
+   that directory removes the managed OpenFOAM and FFN source trees. Upstream
+   declares `v2512` in `pythonapi/pyproject.toml` but publishes no Git release
+   tags, so the FFN clone follows the default branch; record the commit if you
+   need reproducibility. The script supports Linux, macOS, and WSL; native
+   Windows is not supported.
+
+2. Register the managed tree in **Case → Environment → OpenFOAM toolchain →
+   Manage toolchains** or **Nuke Tools → Environment → OpenFOAM Toolchains**: choose
+   `$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606/etc/bashrc`,
+   then **Validate** and pin it per project or globally. Another OpenFOAM line
+   is reported as a blocking mismatch.
+
+3. To use an OpenFOAM tree you already built, pass
+   `--openfoam-root /path/to/OpenFOAM-v2606` to the installer; the download and
+   OpenFOAM build steps are skipped. Registration still points at that tree's
+   `etc/bashrc`.
+
+4. `mpirun` is optional. Without MPI, keep **MPI processes** at 1; the
    dashboard disables parallel process counts and reports serial-only runs.
 
 **OpenFOAM Studio → Check environment** reports the interpreter,

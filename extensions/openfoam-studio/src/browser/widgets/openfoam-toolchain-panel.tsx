@@ -68,6 +68,8 @@ export interface OpenFOAMToolchainPanelProps {
     health?: NukeToolchainHealthResult;
     /** Why the resolver chose {@link currentId}. */
     provenance?: NukeToolchainResolution['provenance'];
+    /** Hide the panel title when the host already supplies one, as in a dialog. */
+    compactHeader?: boolean;
     busy?: boolean;
     error?: string;
     notice?: string;
@@ -358,6 +360,7 @@ function ToolchainRow({
                         {view.projectPinned && (
                             <Badge tone={OPENFOAM_TOOLCHAIN_STATUS_TONES.project}>{OPENFOAM_TOOLCHAIN_STATUS_LABELS.project}</Badge>
                         )}
+                        {view.managed && <Badge tone="muted">Managed</Badge>}
                         {view.detected && (
                             <Badge tone={OPENFOAM_TOOLCHAIN_STATUS_TONES.detected}>{OPENFOAM_TOOLCHAIN_STATUS_LABELS.detected}</Badge>
                         )}
@@ -367,6 +370,10 @@ function ToolchainRow({
                 <span className="openfoam-toolchain-row-meta">
                     <span>{view.versionsLabel}</span>
                     <span>{view.platformBackendLabel}</span>
+                </span>
+                <span className="openfoam-toolchain-row-root">
+                    <i className="codicon codicon-folder" aria-hidden="true" />
+                    <code>{view.rootLabel}</code>
                 </span>
                 <span className="openfoam-toolchain-row-detail">{view.healthDetail}</span>
                 {view.detected && (
@@ -381,6 +388,11 @@ function ToolchainRow({
                     </span>
                 )}
             </button>
+            {view.selected && !view.current && view.findings.length > 0 && (
+                <div className="openfoam-toolchain-row-findings">
+                    <FindingList findings={view.findings} />
+                </div>
+            )}
             <div className="openfoam-toolchain-row-actions">{actionButtons}</div>
             {busy && <span className="openfoam-toolchain-row-busy">Working…</span>}
         </li>
@@ -610,15 +622,20 @@ export function OpenFOAMToolchainPanel(props: OpenFOAMToolchainPanelProps): Reac
             className={`openfoam-toolchain-panel${props.busy === true ? ' is-busy' : ''}`}
             aria-label="OpenFOAM toolchain"
             aria-busy={props.busy === true || undefined}
+            tabIndex={-1}
             data-openfoam-toolchain-panel="true"
         >
-            <header className="openfoam-toolchain-header">
+            <header className={`openfoam-toolchain-header${props.compactHeader === true ? ' is-compact' : ''}`}>
                 <div className="openfoam-toolchain-heading">
-                    <span className="openfoam-toolchain-eyebrow">
-                        <i className="codicon codicon-tools" aria-hidden="true" />
-                        Environment
-                    </span>
-                    <h3 className="openfoam-toolchain-title">OpenFOAM toolchain</h3>
+                    {props.compactHeader !== true && (
+                        <>
+                            <span className="openfoam-toolchain-eyebrow">
+                                <i className="codicon codicon-tools" aria-hidden="true" />
+                                Environment
+                            </span>
+                            <h3 className="openfoam-toolchain-title">OpenFOAM toolchain</h3>
+                        </>
+                    )}
                     <p className="openfoam-toolchain-subtitle">
                         Register an existing ESI OpenFOAM v2606 installation. Detection only suggests candidates; NukeIDE does not clone or
                         build a toolchain automatically.

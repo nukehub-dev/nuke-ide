@@ -12,7 +12,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - On the landing page, select **Use template** for a default-named project or **New project** to choose a blank draft or template and set a name. Use **New project** in the header to open the picker from a project.
 - Register an existing OpenFOAM v2606 installation in **Case → Environment**, validate its source script and foamForNuclear stack, then pin it per project or globally.
 - Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.
-- Open, save, and reopen `.nuke-openfoam` projects with recent paths and unsaved-change protection.
+- Open, save, and reopen `.nuke-openfoam` projects with recent paths that are checked against the filesystem and unsaved-change protection.
 - Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
 - Review the reactor and fuel references under the Case tab disclosure (SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
 - Import OpenMC nuclear data from a statepoint, auto-detect domains, preview ranges, then apply to a patched project copy.

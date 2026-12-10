@@ -95,6 +95,18 @@ class ResolvedScriptService extends OpenFOAMBackendServiceImpl {
     }
 }
 
+class InstallerLookupService extends OpenFOAMBackendServiceImpl {
+    protected override resolveInstallerScript(): string | undefined {
+        return '/repo/extensions/openfoam-studio/python/install_openfoam_toolchain.sh';
+    }
+}
+
+function installerLookupService(getPythonCommand: () => Promise<string | undefined>): OpenFOAMBackendServiceImpl {
+    const service = new InstallerLookupService();
+    (service as unknown as { nukeCoreService: { getPythonCommand: typeof getPythonCommand } }).nukeCoreService = { getPythonCommand };
+    return service;
+}
+
 function resolvedScriptService(): OpenFOAMBackendServiceImpl {
     const service = new ResolvedScriptService();
     (service as unknown as { nukeCoreService: { getPythonCommand: () => Promise<string> } }).nukeCoreService = {
@@ -667,6 +679,25 @@ describe('toFfnOpenMcDomainsResult', () => {
         expect(result.source).toBe('/workspace/openmc/model.xml');
         expect(result.domains).toHaveLength(2);
         expect(result.domains[0]).toMatchObject({ domain: 'Fuel Pellet', domainType: 'cell', fissile: true, volume: 1.5 });
+    });
+});
+
+describe('getToolchainInstaller', () => {
+    it('returns the shipped installer and selected interpreter without probing Python', async () => {
+        const service = installerLookupService(async () => '/env/bin/python');
+        await expect(service.getToolchainInstaller()).resolves.toEqual({
+            scriptPath: '/repo/extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
+            pythonCommand: '/env/bin/python'
+        });
+    });
+
+    it('keeps the installer path when the interpreter lookup fails', async () => {
+        const service = installerLookupService(async () => {
+            throw new Error('no environment');
+        });
+        await expect(service.getToolchainInstaller()).resolves.toEqual({
+            scriptPath: '/repo/extensions/openfoam-studio/python/install_openfoam_toolchain.sh'
+        });
     });
 });
 

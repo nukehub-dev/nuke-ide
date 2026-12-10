@@ -198,6 +198,16 @@ export class OpenFOAMToolsContribution implements NukeToolsContribution {
             icon: 'save',
             description: 'Save the active OpenFOAM Studio project.'
         });
+        registry.registerItem({
+            id: 'openfoam.toolchain.manage',
+            label: 'OpenFOAM Toolchains',
+            commandId: OpenFOAMCommands.MANAGE_TOOLCHAINS.id,
+            category: ['Environment'],
+            sectionOrder: 'd',
+            order: 'f',
+            icon: 'tools',
+            description: 'Register, validate, pin, or remove an existing OpenFOAM toolchain.'
+        });
         const hasNukeAi = (): boolean => this.commands.getCommand(NUKE_AI_PROMPT_COMMAND) !== undefined;
         registry.registerItem({
             id: 'openfoam.ai.validate',
