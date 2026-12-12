@@ -79,6 +79,8 @@ Toolchain ids are immutable and versioned, for example `openfoam-v2606-ffn-v2512
 
 Registration and validation work on existing trees. When no registered toolchain exists, the panel also offers **Install in terminal** (plus **Copy install command**), which runs the managed source installer: it downloads ESI OpenFOAM `v2606`, clones and builds foamForNuclear for the supported `v2512` line under `~/.nuke-ide/toolchains/openfoam-studio/src`, and pip-installs the foamForNuclear Python API into the selected interpreter. An incomplete managed tree offers **Repair in terminal**, which reruns the same installer to finish the build. No network operation starts automatically when a project opens; installation is explicit and runs in a terminal you can watch. See [Getting Started](getting-started.md#install-the-managed-toolchain).
 
+**Install** and **Repair** execute the provider's install plan in a terminal; there is no background installer. **Update** registers a new tree and re-pins the project or global selection to it; **rollback** re-pins the previous registered toolchain.
+
 ## Cross-platform and backend limits
 
 | Host or backend | Policy                                                                                                                                      |

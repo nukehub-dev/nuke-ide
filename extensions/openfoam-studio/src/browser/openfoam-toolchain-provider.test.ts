@@ -132,4 +132,57 @@ describe('OpenFOAMToolchainProvider', () => {
         expect(await provider.remove('openfoam-v2606')).toEqual({ success: true, findings: [] });
         expect(removeToolchain).toHaveBeenCalledWith({ id: 'openfoam-v2606' });
     });
+
+    it('plans the managed installer script with the selected interpreter', async () => {
+        const getToolchainInstaller = vi.fn(async () => ({
+            scriptPath: '/home/tester/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
+            pythonCommand: '/home/tester/.conda/envs/nuke/bin/python'
+        }));
+        const provider = providerWith({ getToolchainInstaller });
+        const plan = await provider.planInstall();
+        expect(plan.provider).toBe('openfoam-studio');
+        expect(planInstallStep(plan)).toEqual({
+            kind: 'script',
+            script: '/home/tester/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
+            args: ['--python', '/home/tester/.conda/envs/nuke/bin/python']
+        });
+        expect(plan.steps[1].kind).toBe('manual');
+    });
+
+    it('adds --allow-macos to the installer args on macOS', async () => {
+        const provider = providerWith({
+            getToolchainInstaller: async () => ({
+                scriptPath: '/opt/nuke/install_openfoam_toolchain.sh',
+                pythonCommand: '/opt/envs/nuke/bin/python'
+            })
+        });
+        (provider as unknown as { isMacOS: () => boolean }).isMacOS = () => true;
+        const plan = await provider.planInstall();
+        expect(planInstallStep(plan).args).toEqual(['--python', '/opt/envs/nuke/bin/python', '--allow-macos']);
+    });
+
+    it('falls back to a manual step naming the stable installer location when no script resolves', async () => {
+        const provider = providerWith({ getToolchainInstaller: async () => ({}) });
+        const plan = await provider.planInstall();
+        expect(plan.provider).toBe('openfoam-studio');
+        expect(plan.steps).toHaveLength(1);
+        const step = plan.steps[0];
+        expect(step.kind).toBe('manual');
+        if (step.kind === 'manual') {
+            expect(step.instructions).toContain('Manage toolchains > Install in terminal');
+            expect(step.instructions).toContain('extensions/openfoam-studio/python/install_openfoam_toolchain.sh');
+        }
+    });
 });
+
+function planInstallStep(plan: Awaited<ReturnType<OpenFOAMToolchainProvider['planInstall']>>): {
+    kind: 'script';
+    script: string;
+    args: string[];
+} {
+    const step = plan.steps.find((entry) => entry.kind === 'script');
+    if (step === undefined || step.kind !== 'script') {
+        throw new Error('plan has no script step');
+    }
+    return { kind: step.kind, script: step.script, args: step.args };
+}

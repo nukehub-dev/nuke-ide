@@ -147,6 +147,59 @@ export interface NukeToolchainOperationResult {
 }
 
 /**
+ * One script step of an install plan.
+ *
+ * Data only: producing a plan never executes it. A host may launch a script
+ * step in a terminal only on explicit user action; there is no background
+ * executor in v1.
+ */
+export interface NukeToolchainScriptInstallStep {
+    kind: 'script';
+    description: string;
+    /** Script to run, normally an absolute path resolved by the provider. */
+    script: string;
+    args: string[];
+}
+
+/** One manual step of an install plan, shown to the user as instructions. */
+export interface NukeToolchainManualInstallStep {
+    kind: 'manual';
+    description: string;
+    instructions: string;
+}
+
+/** One ordered, data-only install-plan step. */
+export type NukeToolchainInstallStep = NukeToolchainScriptInstallStep | NukeToolchainManualInstallStep;
+
+/** Context for one install-plan request. Providers may ignore fields they do not use. */
+export interface NukeToolchainInstallRequest {
+    /** Desired toolchain kind, when a provider offers more than one shape. */
+    kind?: NukeToolchainKind;
+    /** Bounded provider-private options. */
+    options?: Record<string, unknown>;
+}
+
+/** An ordered, pure install plan for one provider. Returning it executes nothing. */
+export interface NukeToolchainInstallPlan {
+    provider: string;
+    steps: NukeToolchainInstallStep[];
+    findings?: NukeToolchainFinding[];
+}
+
+/**
+ * Result of asking the registry for an install plan.
+ *
+ * Fail-closed: an unknown provider, a provider without a plan hook, an empty
+ * plan, or a throwing hook is `success: false` with a structured finding —
+ * never an empty success.
+ */
+export interface NukeToolchainInstallPlanResult {
+    success: boolean;
+    plan?: NukeToolchainInstallPlan;
+    findings: NukeToolchainFinding[];
+}
+
+/**
  * One extension-owned toolchain provider.
  *
  * Providers must be side-effect free until the user explicitly asks to
@@ -166,6 +219,13 @@ export interface NukeToolchainProvider {
     currentId?(): Promise<string | undefined>;
     /** Optional removal of a managed descriptor. */
     remove?(id: string): Promise<NukeToolchainOperationResult>;
+    /**
+     * Optional pure install plan.
+     *
+     * Must return data-only steps and must not execute, download, or build
+     * anything; the host decides how a confirmed plan is launched.
+     */
+    planInstall?(request?: NukeToolchainInstallRequest): Promise<NukeToolchainInstallPlan>;
 }
 
 /** Contribution point for optional extensions to register a provider. */
@@ -196,6 +256,8 @@ export interface NukeToolchainRegistry {
     resolve(request: NukeToolchainResolveRequest): Promise<NukeToolchainResolution | undefined>;
     /** Remove a provider-owned managed descriptor. */
     remove(provider: string, id: string): Promise<NukeToolchainOperationResult>;
+    /** Ask one provider for its pure, fail-closed install plan. Executes nothing. */
+    planToolchainInstall(provider: string, request?: NukeToolchainInstallRequest): Promise<NukeToolchainInstallPlanResult>;
 }
 
 /** Valid provider/descriptor ids are stable and path-free. */

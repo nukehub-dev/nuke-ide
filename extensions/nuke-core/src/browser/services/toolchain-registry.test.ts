@@ -37,6 +37,7 @@ import type {
     NukeToolchainContribution,
     NukeToolchainDescriptor,
     NukeToolchainHealthResult,
+    NukeToolchainInstallPlan,
     NukeToolchainProvider
 } from '../../common/toolchain-protocol';
 
@@ -195,5 +196,88 @@ describe('NukeToolchainRegistry', () => {
         expect((await service.validate('missing', descriptor('tool-a'))).findings[0].code).toBe('nuke.toolchain-provider-unavailable');
         expect((await service.remove('test-provider', 'tool-a')).success).toBe(true);
         expect(remove).toHaveBeenCalledWith('tool-a');
+    });
+
+    it('fails closed for an install plan when no providers are registered', async () => {
+        const service = registry();
+        await service.ready;
+        const result = await service.planToolchainInstall('missing', { kind: 'native' });
+        expect(result.success).toBe(false);
+        expect(result.plan).toBeUndefined();
+        expect(result.findings[0].code).toBe('nuke.toolchain-provider-unavailable');
+    });
+
+    it('reports no install plan for a provider without the hook', async () => {
+        const service = registry([
+            {
+                registerToolchains(registry) {
+                    registry.register(provider());
+                }
+            }
+        ]);
+        await service.ready;
+        const result = await service.planToolchainInstall('test-provider');
+        expect(result.success).toBe(false);
+        expect(result.plan).toBeUndefined();
+        expect(result.findings[0].code).toBe('nuke.toolchain-install-plan-unsupported');
+        expect(result.findings[0].message).toContain('no install plan');
+    });
+
+    it('returns the provider install plan and forwards the request', async () => {
+        const plan: NukeToolchainInstallPlan = {
+            provider: 'test-provider',
+            steps: [
+                { kind: 'script', description: 'Install it', script: '/opt/tools/install.sh', args: ['--fast'] },
+                { kind: 'manual', description: 'Then validate', instructions: 'Run Validate.' }
+            ]
+        };
+        const planInstall = vi.fn(async () => plan);
+        const service = registry([
+            {
+                registerToolchains(registry) {
+                    registry.register(provider({ planInstall }));
+                }
+            }
+        ]);
+        await service.ready;
+        const result = await service.planToolchainInstall('test-provider', { kind: 'native' });
+        expect(result.success).toBe(true);
+        expect(result.plan).toEqual(plan);
+        expect(result.findings).toEqual([]);
+        expect(planInstall).toHaveBeenCalledWith({ kind: 'native' });
+    });
+
+    it('fails closed when the plan hook throws or returns no steps', async () => {
+        const throwing = registry([
+            {
+                registerToolchains(registry) {
+                    registry.register(
+                        provider({
+                            planInstall: async () => {
+                                throw new Error('boom');
+                            }
+                        })
+                    );
+                }
+            }
+        ]);
+        await throwing.ready;
+        const thrown = await throwing.planToolchainInstall('test-provider');
+        expect(thrown.success).toBe(false);
+        expect(thrown.plan).toBeUndefined();
+        expect(thrown.findings[0].code).toBe('nuke.toolchain-install-plan-failed');
+        expect(thrown.findings[0].message).toContain('boom');
+
+        const empty = registry([
+            {
+                registerToolchains(registry) {
+                    registry.register(provider({ planInstall: async () => ({ provider: 'test-provider', steps: [] }) }));
+                }
+            }
+        ]);
+        await empty.ready;
+        const emptyResult = await empty.planToolchainInstall('test-provider');
+        expect(emptyResult.success).toBe(false);
+        expect(emptyResult.findings[0].code).toBe('nuke.toolchain-install-plan-unsupported');
     });
 });

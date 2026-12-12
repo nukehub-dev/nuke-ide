@@ -24,6 +24,7 @@ interface NukeToolchainProvider {
   resolve?(request: Omit<NukeToolchainResolveRequest, 'provider'>): Promise<NukeToolchainResolution | undefined>;
   currentId?(): Promise<string | undefined>;
   remove?(id: string): Promise<NukeToolchainOperationResult>;
+  planInstall?(request?: NukeToolchainInstallRequest): Promise<NukeToolchainInstallPlan>;
 }
 ```
 
@@ -42,6 +43,18 @@ class ExampleToolchainContribution implements NukeToolchainContribution {
 
 `NukeToolchainRegistry` resolves explicit → project → setting → provider `current` → (provider-specific) detected. A pin that matches no descriptor is terminal and never falls through to another toolchain, even when the provider supplies no `resolve`. A provider error or malformed descriptor is isolated and logged; it must not break other providers or IDE startup.
 
+## Install plans
+
+`planInstall` is a pure, fail-closed plan: given a `NukeToolchainInstallRequest` (`{ kind?, options? }`) it returns ordered, data-only JSON steps and executes nothing — no download, clone, build, or script run. Steps are discriminated by `kind`: a `script` step carries `script` + `args` + `description`; a `manual` step carries `instructions` (+ `description`).
+
+Ask through `NukeToolchainRegistry.planToolchainInstall(providerId, request?)`, which returns `{ success, plan?, findings }`:
+
+- unknown provider (including zero providers registered) → `success: false`, `nuke.toolchain-provider-unavailable`;
+- provider without `planInstall`, or a hook returning no steps → `success: false`, `nuke.toolchain-install-plan-unsupported` (“no install plan”) — never an empty success;
+- hook throws → caught, `success: false`, `nuke.toolchain-install-plan-failed`.
+
+**v1 execution boundary:** there is no background job executor. A host may launch a confirmed script step in a terminal only on explicit user action (for example OpenFOAM Studio's **Install in terminal** / **Repair in terminal**); manual steps are shown as instructions. **Update** in v1 means registering a new side-by-side toolchain, validating it, then re-pinning (project, global selection, or `current`); **rollback** means re-pinning the previous registered toolchain. No migration preview, in-place patching, or cleanup of the superseded tree is claimed.
+
 ## Optional-build rule
 
 - The registry boots with zero providers.
@@ -53,6 +66,7 @@ class ExampleToolchainContribution implements NukeToolchainContribution {
 
 - `discover()` is bounded, cancellable, and side-effect free.
 - `validate()` is the only probe path and runs only on explicit user action or a clearly labeled health check.
+- `planInstall()` is pure: it returns data-only steps and executes nothing; a host launches a confirmed plan only on explicit user action.
 - No network, clone, build, or script execution at startup.
 - Paths are canonicalized and contained; symlink escapes and unexpected replacements are rejected.
 - Manifest writes are atomic, bounded, private, and versioned.
@@ -63,10 +77,10 @@ class ExampleToolchainContribution implements NukeToolchainContribution {
 
 ## First provider
 
-`openfoam-studio` registers `openfoam-studio` and stores manifests for existing OpenFOAM v2606 installations. Managed clone/build is deliberately out of scope for the first pass; see the OpenFOAM user toolchain guide.
+`openfoam-studio` registers `openfoam-studio` and stores manifests for existing OpenFOAM v2606 installations. Its `planInstall` returns the managed source installer (absolute script resolved probe-free, `--python` for the selected interpreter, `--allow-macos` on macOS) as a script step for the terminal-launched **Install in terminal** / **Repair in terminal** actions, or a manual step naming the stable in-repo installer location when no script resolves; see the OpenFOAM user toolchain guide.
 
 ## Verification
 
-- Unit-test descriptor validation, contribution isolation, resolution precedence, malformed/foreign descriptor filtering, and zero-provider behavior.
+- Unit-test descriptor validation, contribution isolation, resolution precedence, malformed/foreign descriptor filtering, zero-provider behavior, and the fail-closed install-plan cases (no providers, no hook, hook throws).
 - Build with an optional provider excluded and verify boot plus absence of its commands/settings.
 - Browser-test detection, register-existing, validation, project pin, global pin, and the unavailable state.

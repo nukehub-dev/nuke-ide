@@ -52,6 +52,8 @@ import {
     NukeToolchainDescriptor,
     NukeToolchainFinding,
     NukeToolchainHealthResult,
+    NukeToolchainInstallPlanResult,
+    NukeToolchainInstallRequest,
     NukeToolchainOperationResult,
     NukeToolchainProvider,
     NukeToolchainRegistry,
@@ -270,6 +272,37 @@ export class NukeToolchainRegistryImpl implements NukeToolchainRegistry {
             return await entry.remove(id);
         } catch (error) {
             return { success: false, findings: [finding(String(error), 'nuke.toolchain-remove-failed')] };
+        }
+    }
+
+    async planToolchainInstall(provider: string, request?: NukeToolchainInstallRequest): Promise<NukeToolchainInstallPlanResult> {
+        await this.ready;
+        const entry = this.provider(provider);
+        if (entry === undefined) {
+            return {
+                success: false,
+                findings: [finding(`Toolchain provider ${provider} is not installed.`, 'nuke.toolchain-provider-unavailable')]
+            };
+        }
+        if (entry.planInstall === undefined) {
+            return {
+                success: false,
+                findings: [finding(`Toolchain provider ${provider} has no install plan.`, 'nuke.toolchain-install-plan-unsupported')]
+            };
+        }
+        try {
+            const plan = await entry.planInstall(request);
+            if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) {
+                return {
+                    success: false,
+                    findings: [
+                        finding(`Toolchain provider ${provider} returned no install plan.`, 'nuke.toolchain-install-plan-unsupported')
+                    ]
+                };
+            }
+            return { success: true, plan, findings: plan.findings ?? [] };
+        } catch (error) {
+            return { success: false, findings: [finding(String(error), 'nuke.toolchain-install-plan-failed')] };
         }
     }
 }

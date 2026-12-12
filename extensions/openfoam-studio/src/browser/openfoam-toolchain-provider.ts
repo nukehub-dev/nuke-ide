@@ -40,10 +40,12 @@
  */
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { OS } from '@theia/core/lib/common/os';
 import type {
     NukeToolchainDescriptor,
     NukeToolchainFinding,
     NukeToolchainHealthResult,
+    NukeToolchainInstallPlan,
     NukeToolchainOperationResult,
     NukeToolchainProvider,
     NukeToolchainResolution,
@@ -106,5 +108,63 @@ export class OpenFOAMToolchainProvider implements NukeToolchainProvider {
     /** Remove one registered manifest that the current pointer does not reference. */
     async remove(id: string): Promise<NukeToolchainOperationResult> {
         return this.openfoam.removeToolchain({ id });
+    }
+
+    /**
+     * Pure install/repair plan for the managed OpenFOAM source installer.
+     *
+     * The absolute script path and selected interpreter come from the
+     * probe-free `getToolchainInstaller` lookup the dashboard already uses;
+     * resolving them runs nothing. When no script resolves in this build the
+     * plan is a manual step naming the stable in-repo installer location and
+     * the **Manage toolchains** terminal action, never a fabricated path.
+     * Returning the plan executes nothing.
+     */
+    async planInstall(): Promise<NukeToolchainInstallPlan> {
+        const installer = await this.openfoam.getToolchainInstaller();
+        const script = installer.scriptPath?.trim();
+        if (script === undefined || script.length === 0) {
+            return {
+                provider: this.id,
+                steps: [
+                    {
+                        kind: 'manual',
+                        description: 'Install the managed OpenFOAM toolchain',
+                        instructions:
+                            'Use Manage toolchains > Install in terminal from a build that bundles the managed installer, ' +
+                            'or run extensions/openfoam-studio/python/install_openfoam_toolchain.sh from a NukeIDE checkout ' +
+                            'in a terminal. When it finishes, reopen Manage toolchains, select Refresh, then Validate.'
+                    }
+                ]
+            };
+        }
+        const python = installer.pythonCommand?.trim();
+        const args = [
+            ...(python !== undefined && python.length > 0 ? ['--python', python] : []),
+            ...(this.isMacOS() ? ['--allow-macos'] : [])
+        ];
+        return {
+            provider: this.id,
+            steps: [
+                {
+                    kind: 'script',
+                    description: 'Install or repair ESI OpenFOAM v2606 and foamForNuclear under ~/.nuke-ide/toolchains/openfoam-studio/src',
+                    script,
+                    args
+                },
+                {
+                    kind: 'manual',
+                    description: 'Register and validate the installed tree',
+                    instructions:
+                        'When the terminal installer exits, reopen Manage toolchains, select Refresh, then Validate, ' +
+                        'and choose Use for this project or Use globally.'
+                }
+            ]
+        };
+    }
+
+    /** macOS check matching the dashboard installer launch; overridable in tests. */
+    protected isMacOS(): boolean {
+        return OS.type() === OS.Type.OSX;
     }
 }
