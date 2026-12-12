@@ -160,7 +160,15 @@ describe('FestimEnvironmentService', () => {
 
         expect(installed).toBe(true);
         expect(environmentActions.ensurePackages).toHaveBeenCalledWith({
-            requiredPackages: [expect.objectContaining({ name: 'foam2dolfinx', required: true, pipSpec: 'foam2dolfinx>=1.1,<1.2' })],
+            requiredPackages: [
+                expect.objectContaining({ name: 'pyvista', required: true, condaSpec: 'pyvista' }),
+                expect.objectContaining({
+                    name: 'foam2dolfinx',
+                    required: true,
+                    pipSpec: 'foam2dolfinx>=1.1,<1.2',
+                    pipArgs: ['--no-deps']
+                })
+            ],
             title: 'Install foam2dolfinx'
         });
     });

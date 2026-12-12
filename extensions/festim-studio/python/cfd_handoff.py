@@ -108,6 +108,12 @@ BOLTZMANN_EV_PER_K = 8.6173303e-05
 SUPPORTED_CELL_TYPES = {12: "hexahedron", 10: "tetrahedron"}
 DEFAULT_CELL_TYPE_ID = 12
 MESH_ORDER_ATTEMPTS = 4
+# Dof-coordinate identity check for the index-copy fallback in
+# ``_interpolate_to``: coordinates are compared dof-by-dof, so a tolerance far
+# below any mesh spacing (rtol 1e-9, atol 1e-12 m) accepts only a true
+# same-ordering copy.
+DOF_COORDINATE_RTOL = 1e-9
+DOF_COORDINATE_ATOL = 1e-12
 VELOCITY_CHECKPOINT_NAME = "U"
 TEMPERATURE_CHECKPOINT_NAME = "T"
 NUT_CHECKPOINT_NAME = "nut"
@@ -2023,6 +2029,81 @@ def _stable_model_mesh(
     )
 
 
+def _dof_coordinates(space: Any) -> Any:
+    """Coordinates of every dof in ``space``, one row per dof."""
+    return np.asarray(space.tabulate_dof_coordinates(), dtype=np.float64)
+
+
+def _dof_coordinates_match(source: Any, target: Any) -> bool:
+    """Whether two dof-coordinate tables agree dof-by-dof within tolerance."""
+    if np is None:
+        return False
+    source_array = np.asarray(source, dtype=np.float64)
+    target_array = np.asarray(target, dtype=np.float64)
+    if source_array.shape != target_array.shape:
+        return False
+    return bool(
+        np.allclose(
+            source_array,
+            target_array,
+            rtol=DOF_COORDINATE_RTOL,
+            atol=DOF_COORDINATE_ATOL,
+        )
+    )
+
+
+def _dof_copy_refusal(cause: Exception, detail: str) -> CfdFailure:
+    return CfdFailure(
+        [
+            _finding(
+                "cfd.interpolation-failed",
+                "error",
+                f"Could not interpolate a CFD field onto the model mesh ({cause}), "
+                f"and {detail} Copying values by dof index would scramble the field.",
+                "Retry the import; report the case if it persists.",
+                path="fields",
+            )
+        ]
+    )
+
+
+def _copy_dofs_if_identical(function: Any, space: Any, cause: Exception) -> Any:
+    """Copy dof values by index, but only after verifying dof identity.
+
+    The index copy is valid only when the source and target spaces order
+    their dofs identically; verifying that order means comparing the dof
+    coordinates dof-by-dof. Any mismatch (different dof counts, reordered
+    dofs, or unavailable coordinates) fails closed with a structured
+    finding instead of silently scrambling the field.
+    """
+    try:
+        target = fem.Function(space)
+    except Exception as copy_exc:  # noqa: BLE001 - reported as the refusal below
+        raise _dof_copy_refusal(
+            cause, f"the target function could not be built ({copy_exc})."
+        ) from cause
+    source_values = np.asarray(function.x.array)
+    if source_values.size != np.asarray(target.x.array).size:
+        raise _dof_copy_refusal(
+            cause,
+            f"the source has {source_values.size} dofs but the target has "
+            f"{np.asarray(target.x.array).size}.",
+        ) from cause
+    try:
+        source_coordinates = _dof_coordinates(function.function_space)
+        target_coordinates = _dof_coordinates(space)
+    except Exception as coords_exc:  # noqa: BLE001 - identity cannot be verified
+        raise _dof_copy_refusal(
+            cause, f"the dof coordinates are unavailable ({coords_exc})."
+        ) from cause
+    if not _dof_coordinates_match(source_coordinates, target_coordinates):
+        raise _dof_copy_refusal(
+            cause, "the source and target dofs are not in the same order."
+        ) from cause
+    target.x.array[:] = source_values
+    return target
+
+
 def _interpolate_to(function: Any, space: Any) -> Any:
     mesh = space.mesh
     num_cells = mesh.topology.index_map(mesh.topology.dim).size_local
@@ -2034,9 +2115,8 @@ def _interpolate_to(function: Any, space: Any) -> Any:
         )
         target = fem.Function(space)
         target.interpolate_nonmatching(function, cells, interpolation)
-    except Exception:  # noqa: BLE001 - same ordering fast path
-        target = fem.Function(space)
-        target.x.array[:] = function.x.array
+    except Exception as exc:  # noqa: BLE001 - verified copy or fail closed
+        return _copy_dofs_if_identical(function, space, exc)
     return target
 
 

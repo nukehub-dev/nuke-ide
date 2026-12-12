@@ -266,15 +266,20 @@ export class FestimEnvironmentService {
 
     /**
      * Offer to install the optional OpenFOAM reader used by the CFD field
-     * import. Optional entries are skipped by the generic required-package
-     * installer, so this call promotes the reader to a required install target
-     * without blocking the ordinary FESTIM readiness check.
+     * import, together with its pyvista dependency. Optional entries are
+     * skipped by the generic required-package installer, so this call promotes
+     * them to required install targets without blocking the ordinary FESTIM
+     * readiness check. The reader entry carries `pipArgs: ['--no-deps']` so
+     * pip never replaces the conda-provided pyvista/dolfinx/scipy stack (the
+     * nuke-core planner groups pip installs by that signature).
      */
     async ensureCfdPackages(): Promise<boolean> {
-        const cfdPackages = FESTIM_HEALTH_PACKAGES.filter((entry) => entry.name === 'foam2dolfinx').map((entry) => ({
-            ...entry,
-            required: true
-        }));
+        const cfdPackages = FESTIM_HEALTH_PACKAGES.filter((entry) => entry.name === 'foam2dolfinx' || entry.name === 'pyvista').map(
+            (entry) => ({
+                ...entry,
+                required: true
+            })
+        );
         if (cfdPackages.length === 0) {
             return false;
         }

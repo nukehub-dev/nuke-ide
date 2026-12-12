@@ -573,8 +573,10 @@ function buildArcBlanket(parameters: FestimProjectTemplateParameters): FestimSta
 
 /**
  * ARC V3A blanket sector: the Paramak 10-degree FLiBe blanket mesh with a
- * transient tritium source and a zero-concentration exterior. This is the 3D
- * geometry starter; the 1D cylindrical `arc-blanket` remains the fast screen.
+ * transient tritium source and zero concentration on the plasma-facing and
+ * outer surfaces. The two wedge cut planes are sector symmetry planes and
+ * carry no condition (no-flux). This is the 3D geometry starter; the 1D
+ * cylindrical `arc-blanket` remains the fast screen.
  */
 function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): FestimState {
     const temperature = numericParameter(parameters, 'temperatureK', 900, 300, 1500);
@@ -582,7 +584,7 @@ function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): Fes
     const sourceScale = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
     const state = baseState('ARC blanket sector — 3D');
     state.metadata.description =
-        'ARC V3A 10-degree FLiBe blanket sector: bundled 3D mesh, transient tritium source, zero-concentration exterior, and VTKHDF time-series output.';
+        'ARC V3A 10-degree FLiBe blanket sector: bundled 3D mesh, transient tritium source, zero concentration on the plasma-facing and outer surfaces (wedge cuts no-flux), and VTKHDF time-series output.';
     state.mesh = [
         {
             id: 1,
@@ -608,7 +610,9 @@ function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): Fes
     ];
     state.subdomains = [
         { id: 1, kind: 'volume', name: 'FLiBe blanket', materialId: 1 },
-        { id: 1, kind: 'surface', name: 'exterior' }
+        { id: 1, kind: 'surface', name: 'plasma-facing' },
+        { id: 2, kind: 'surface', name: 'wedge cuts' },
+        { id: 3, kind: 'surface', name: 'outer' }
     ];
     state.species = [{ id: 1, name: 'T', mobile: true }];
     state.initialConditions = [{ id: 1, kind: 'concentration', volumeId: 1, speciesId: 1, value: 0 }];
@@ -623,11 +627,17 @@ function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): Fes
         targetNbIterations: 4,
         maxStepsize: 30
     };
-    state.boundaryConditions = [{ id: 1, kind: 'fixed-concentration', subdomainId: 1, speciesId: 1, value: 0 }];
+    // Zero concentration on the plasma-facing and outer surfaces only: the
+    // wedge cuts (surface 2) are sector symmetry planes and stay no-flux.
+    state.boundaryConditions = [
+        { id: 1, kind: 'fixed-concentration', subdomainId: 1, speciesId: 1, value: 0 },
+        { id: 2, kind: 'fixed-concentration', subdomainId: 3, speciesId: 1, value: 0 }
+    ];
     state.exports = [
         { id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'tritium.vtkhdf', format: 'vtkhdf' },
         { id: 2, kind: 'TotalVolume', speciesId: 1, volumeId: 1, filename: 'inventory.csv' },
-        { id: 3, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'exterior_flux.csv' }
+        { id: 3, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'plasma_flux.csv' },
+        { id: 4, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 3, filename: 'outer_flux.csv' }
     ];
     return state;
 }
@@ -1381,13 +1391,14 @@ export const FESTIM_PROJECT_TEMPLATE_DEFINITIONS: ReadonlyArray<Omit<FestimProje
     {
         id: 'arc-blanket-sector',
         name: 'ARC blanket sector (3D)',
-        description: 'ARC V3A 10° FLiBe blanket sector with a transient tritium source and a zero-concentration exterior.',
+        description:
+            'ARC V3A 10° FLiBe blanket sector with a transient tritium source; zero concentration on the plasma-facing and outer surfaces, wedge cuts no-flux.',
         icon: 'codicon codicon-globe',
         badge: '3D',
         whatYouGet: [
             'Bundled 10° ARC V3A FLiBe blanket mesh',
             'Transient tritium generation source',
-            'VTKHDF time series, inventory, and exterior flux'
+            'VTKHDF time series, inventory, and plasma-facing/outer surface fluxes'
         ],
         parameters: [
             { key: 'temperatureK', label: 'Temperature', unit: 'K', default: 900, min: 300, max: 1500, step: 10 },

@@ -148,6 +148,142 @@ def test_supported_dolfinx_line_passes_the_gate(monkeypatch: pytest.MonkeyPatch)
     cfd_handoff._require_cfd_deps()
 
 
+class _FakeIndexMap:
+    def __init__(self, size_local: int) -> None:
+        self.size_local = size_local
+
+
+class _FakeTopology:
+    dim = 3
+
+    def index_map(self, _dim: int) -> _FakeIndexMap:
+        return _FakeIndexMap(1)
+
+
+class _FakeGeometry:
+    def __init__(self, np: object) -> None:
+        self.x = np.zeros((2, 3))  # type: ignore[attr-defined]
+
+
+class _FakeMesh:
+    def __init__(self, np: object) -> None:
+        self.topology = _FakeTopology()
+        self.geometry = _FakeGeometry(np)
+
+
+class _FakeSpace:
+    """A scalar space stand-in carrying explicit dof coordinates."""
+
+    def __init__(self, np: object, coordinates: object) -> None:
+        self.mesh = _FakeMesh(np)
+        self._coordinates = coordinates
+
+    def tabulate_dof_coordinates(self) -> object:
+        return self._coordinates
+
+
+class _FakeFunction:
+    def __init__(self, function_space: _FakeSpace, values: object) -> None:
+        self.function_space = function_space
+        self.x = type("X", (), {"array": values})()
+
+
+class _FakeFem:
+    """``dolfinx.fem`` stand-in whose interpolation machinery always fails."""
+
+    def __init__(self, np: object) -> None:
+        self._np = np
+        self.targets: list[_FakeFunction] = []
+
+    def create_interpolation_data(self, *_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("interpolation data unavailable")
+
+    def Function(self, space: _FakeSpace) -> _FakeFunction:  # noqa: N802 - dolfinx name
+        coordinates = space.tabulate_dof_coordinates()
+        target = _FakeFunction(space, self._np.zeros(len(coordinates)))  # type: ignore[attr-defined]
+        self.targets.append(target)
+        return target
+
+
+def _fake_interpolation_spaces(np: object, monkeypatch: pytest.MonkeyPatch) -> _FakeFem:
+    fem = _FakeFem(np)
+    monkeypatch.setattr(cfd_handoff, "fem", fem, raising=False)
+    return fem
+
+
+def test_dof_coordinate_match_uses_tolerance() -> None:
+    """Dof identity is coordinate equality within a sub-mesh-spacing tolerance."""
+    np = pytest.importorskip("numpy")
+    coordinates = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    assert cfd_handoff._dof_coordinates_match(coordinates, coordinates.copy())
+    jittered = coordinates.copy()
+    jittered[1, 0] += 1e-12
+    assert cfd_handoff._dof_coordinates_match(coordinates, jittered)
+    moved = coordinates.copy()
+    moved[1, 0] += 1e-6
+    assert not cfd_handoff._dof_coordinates_match(coordinates, moved)
+    reordered = coordinates[[1, 0, 2]]
+    assert not cfd_handoff._dof_coordinates_match(coordinates, reordered)
+    assert not cfd_handoff._dof_coordinates_match(coordinates, coordinates[:2])
+
+
+def test_interpolation_failure_with_identical_dofs_copies_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When interpolation fails but dof order is verified identical, copy is allowed."""
+    np = pytest.importorskip("numpy")
+    _fake_interpolation_spaces(np, monkeypatch)
+    coordinates = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    source_space = _FakeSpace(np, coordinates)
+    target_space = _FakeSpace(np, coordinates.copy())
+    source = _FakeFunction(source_space, np.array([10.0, 20.0, 30.0]))
+
+    result = cfd_handoff._interpolate_to(source, target_space)
+
+    assert list(result.x.array) == [10.0, 20.0, 30.0]
+
+
+def test_interpolation_failure_with_reordered_dofs_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reordered dofs must refuse the index copy instead of scrambling values."""
+    np = pytest.importorskip("numpy")
+    fem = _fake_interpolation_spaces(np, monkeypatch)
+    coordinates = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    source_space = _FakeSpace(np, coordinates)
+    target_space = _FakeSpace(np, coordinates[[1, 0, 2]])
+    source = _FakeFunction(source_space, np.array([10.0, 20.0, 30.0]))
+
+    with pytest.raises(cfd_handoff.CfdFailure) as failure:
+        cfd_handoff._interpolate_to(source, target_space)
+
+    finding = failure.value.findings[0]
+    assert finding["code"] == "cfd.interpolation-failed"
+    assert finding["severity"] == "error"
+    assert "same order" in finding["message"]
+    # No scrambled field was written into the would-be target.
+    assert fem.targets
+    assert list(fem.targets[-1].x.array) == [0.0, 0.0, 0.0]
+
+
+def test_interpolation_failure_with_dof_count_mismatch_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Different dof counts also refuse the copy: there is nothing to align."""
+    np = pytest.importorskip("numpy")
+    _fake_interpolation_spaces(np, monkeypatch)
+    coordinates = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    source_space = _FakeSpace(np, coordinates)
+    target_space = _FakeSpace(np, coordinates[:2])
+    source = _FakeFunction(source_space, np.array([10.0, 20.0, 30.0]))
+
+    with pytest.raises(cfd_handoff.CfdFailure) as failure:
+        cfd_handoff._interpolate_to(source, target_space)
+
+    assert failure.value.findings[0]["code"] == "cfd.interpolation-failed"
+    assert "dofs" in failure.value.findings[0]["message"]
+
+
 def test_missing_state_is_a_cheap_error() -> None:
     """A missing state fails before any dependency gate."""
     result = cfd_handoff.preview_cfd_handoff({})

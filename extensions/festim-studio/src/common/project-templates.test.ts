@@ -397,8 +397,21 @@ describe('FESTIM project templates', () => {
             maxStepsize: 30
         });
         expect(state.sources).toEqual([expect.objectContaining({ kind: 'particle', value: 2e18, volumeId: 1 })]);
-        expect(state.boundaryConditions).toEqual([expect.objectContaining({ kind: 'fixed-concentration', subdomainId: 1, value: 0 })]);
-        expect(state.exports.map((entry) => entry.kind)).toEqual(['SpeciesExport', 'TotalVolume', 'SurfaceFlux']);
+        expect(state.subdomains).toEqual([
+            expect.objectContaining({ id: 1, kind: 'volume', name: 'FLiBe blanket' }),
+            expect.objectContaining({ id: 1, kind: 'surface', name: 'plasma-facing' }),
+            expect.objectContaining({ id: 2, kind: 'surface', name: 'wedge cuts' }),
+            expect.objectContaining({ id: 3, kind: 'surface', name: 'outer' })
+        ]);
+        // Zero concentration on plasma-facing (1) and outer (3) only; the wedge
+        // cuts (2) are sector symmetry planes and carry no condition (no-flux).
+        expect(state.boundaryConditions).toEqual([
+            expect.objectContaining({ kind: 'fixed-concentration', subdomainId: 1, value: 0 }),
+            expect.objectContaining({ kind: 'fixed-concentration', subdomainId: 3, value: 0 })
+        ]);
+        expect(state.boundaryConditions.some((entry) => entry.subdomainId === 2)).toBe(false);
+        expect(state.exports.map((entry) => entry.kind)).toEqual(['SpeciesExport', 'TotalVolume', 'SurfaceFlux', 'SurfaceFlux']);
+        expect(state.exports.filter((entry) => entry.kind === 'SurfaceFlux').map((entry) => entry.surfaceId)).toEqual([1, 3]);
         expect(validateFestimState(state).valid).toBe(true);
         expect(previewFestimProjectTemplate('arc-blanket-sector', { finalTimeS: 745 })).toContain('745 s transient');
     });
