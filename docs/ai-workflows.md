@@ -1,19 +1,20 @@
 # AI Workflows
 
-NukeAI is an optional layer over the same domain tools you use by hand. CAD, OpenMC Studio, FESTIM Studio, the visualizer, and the documentation widget publish read-only context and typed capabilities; NukeAI turns them into chat tools and, where the domain hosts it, Ask AI menus and reviewable edits. Without NukeAI those product surfaces keep working; only the AI controls disappear.
+NukeAI is an optional layer over the same domain tools you use by hand. CAD, OpenMC Studio, FESTIM Studio, OpenFOAM Studio, the visualizer, and the documentation widget publish read-only context and typed capabilities; NukeAI turns them into chat tools and, where the domain hosts it, Ask AI menus and reviewable edits. Without NukeAI those product surfaces keep working; only the AI controls disappear.
 
 ## Where AI appears
 
-| Surface         | Entry points                                                                                                                              | Details                                                                                            |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Nuke CAD        | **NukeAI actions** beside viewport **Search**, **CAD Edit Review**                                                                        | [CAD AI actions](../extensions/nuke-cad/docs/user/gui-modeler.md#ask-ai-and-context)               |
-| OpenMC Studio   | Dashboard **Ask AI about this project** and **Create with AI**, **AI review**, Explain/Fix with AI on validation, CSG, DAGMC, and tallies | [OpenMC dashboard](../extensions/openmc-studio/docs/user/simulation-dashboard.md#simulation-tab)   |
-| FESTIM Studio   | Header **Create with AI**, Results **Ask AI about this case**, **Explain** and **Fix with AI**, **NukeAI changes**, run/sweep plans       | [FESTIM dashboard](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) |
-| Nuke Visualizer | DAGMC and statepoint **NukeAI actions**, **Apply Visualizer Recipe...**, active-view context                                              | [AI context and view recipes](../extensions/nuke-visualizer/docs/user/ai-and-recipes.md)           |
-| Documentation   | Help → **Documentation**, docs-aware chat answers with page citations                                                                     | [Documentation help](../extensions/nuke-docs/docs/user/docs-help.md)                               |
-| Nuke Tools      | **NukeAI** and **Diagnostics** sections with actions for every installed domain                                                           | [NukeAI actions](../extensions/nuke-ai/docs/user/actions.md)                                       |
+| Surface         | Entry points                                                                                                                                            | Details                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Nuke CAD        | **NukeAI actions** beside viewport **Search**, **CAD Edit Review**                                                                                      | [CAD AI actions](../extensions/nuke-cad/docs/user/gui-modeler.md#ask-ai-and-context)               |
+| OpenMC Studio   | Dashboard **Ask AI about this project** and **Create with AI**, **AI review**, Explain/Fix with AI on validation, CSG, DAGMC, and tallies               | [OpenMC dashboard](../extensions/openmc-studio/docs/user/simulation-dashboard.md#simulation-tab)   |
+| FESTIM Studio   | Header **Create with AI**, Results **Ask AI about this case**, **Explain** and **Fix with AI**, **NukeAI changes**, run/sweep plans                     | [FESTIM dashboard](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) |
+| OpenFOAM Studio | Dashboard **Ask AI about this case** menu and **Create with AI**, **Explain this finding** / **this study** / **this evidence**, run and view proposals | [NukeAI in OpenFOAM Studio](../extensions/openfoam-studio/docs/user/nukeai.md#ask-ai-menu)         |
+| Nuke Visualizer | DAGMC and statepoint **NukeAI actions**, **Apply Visualizer Recipe...**, active-view context                                                            | [AI context and view recipes](../extensions/nuke-visualizer/docs/user/ai-and-recipes.md)           |
+| Documentation   | Help → **Documentation**, docs-aware chat answers with page citations                                                                                   | [Documentation help](../extensions/nuke-docs/docs/user/docs-help.md)                               |
+| Nuke Tools      | **NukeAI** and **Diagnostics** sections with actions for every installed domain                                                                         | [NukeAI actions](../extensions/nuke-ai/docs/user/actions.md)                                       |
 
-Every domain action checks its prerequisite first. If no CAD document, OpenMC project, FESTIM case, run, or statepoint is active, the action names what is missing instead of starting a model request.
+Every domain action checks its prerequisite first. If no CAD document, OpenMC project, FESTIM case, OpenFOAM case, run, or statepoint is active, the action names what is missing instead of starting a model request.
 
 ## Active context
 
