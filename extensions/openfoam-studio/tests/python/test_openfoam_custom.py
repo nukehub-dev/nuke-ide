@@ -41,6 +41,7 @@ from ffn_service import run_case, run_case_stream
 from openfoam_analysis import measure_run_patch, measure_surface_history
 from openfoam_cht import interface_history
 from openfoam_custom import (
+    _prepare_festim_overlay,
     build_custom_case,
     build_preview,
     inspect_external,
@@ -212,6 +213,39 @@ def test_heated_channel_maps_power_balances_and_restarts(tmp_path):
     assert result["success"], result
     assert (restarted_case / "0.2/T").is_file()
     assert not (case / "0.2").exists()
+
+
+def test_festim_overlay_is_refreshed_without_accumulating(tmp_path):
+    """One named overlay is refreshed in place; stale links and leaks are gone."""
+    case = tmp_path / "case"
+    (case / "constant").mkdir(parents=True)
+    (case / "0").mkdir()
+    (case / "stray.txt").write_text("not a directory", encoding="utf-8")
+    directory = tmp_path / "fields"
+    directory.mkdir()
+
+    marker = _prepare_festim_overlay(case, directory)
+    overlay = directory / "festim-overlay"
+    assert marker == overlay / "source.foam"
+    assert marker.is_file()
+    assert (overlay / "constant").is_symlink()
+    assert (overlay / "constant").resolve() == case / "constant"
+    assert not (overlay / "stray.txt").exists()
+
+    (case / "0").rmdir()
+    (case / "system").mkdir()
+    refreshed = _prepare_festim_overlay(case, directory)
+    assert refreshed == marker
+    assert [entry.name for entry in directory.iterdir()] == ["festim-overlay"]
+    assert not (overlay / "0").is_symlink()
+    assert (overlay / "system").resolve() == case / "system"
+
+    # Unexpected real content is refused before anything is unlinked.
+    unexpected = overlay / "unexpected.txt"
+    unexpected.write_text("keep me", encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected files"):
+        _prepare_festim_overlay(case, directory)
+    assert unexpected.read_text(encoding="utf-8") == "keep me"
 
 
 def test_external_export_never_writes_a_case_marker(tmp_path):

@@ -44,6 +44,7 @@ import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { FileUri } from '@theia/core/lib/common/file-uri';
+import { OS } from '@theia/core/lib/common/os';
 import { NativeSurfaceSelectionWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-surface-selection-widget';
 import { NativeFieldSeriesWidget } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series-widget';
 import { alignSeriesComparison } from 'nuke-visualizer/lib/browser/output-viewer/native-field-series';
@@ -1987,7 +1988,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 return;
             }
             const python = installer.pythonCommand?.trim();
-            const args = ['bash', script, ...(python !== undefined && python.length > 0 ? ['--python', python] : [])];
+            const args = [
+                'bash',
+                script,
+                ...(python !== undefined && python.length > 0 ? ['--python', python] : []),
+                ...(OS.type() === OS.Type.OSX ? ['--allow-macos'] : [])
+            ];
             void this.environmentActions
                 .runCommandInTerminal({
                     title: 'Install OpenFOAM Toolchain',

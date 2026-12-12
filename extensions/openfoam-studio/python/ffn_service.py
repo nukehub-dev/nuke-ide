@@ -93,6 +93,13 @@ GUIDED_APPLICATION = "GeN-Foam"
 GUIDED_LOG_NAME = "log.GeN-Foam"
 OFFBEAT_LOG_NAME = "log.offbeat"
 MAX_ARTIFACTS = 250
+MAX_GUIDED_CELLS = 2_000_000
+MAX_GUIDED_PROCESSES = 64
+MAX_LOG_TAIL_BYTES = 256 * 1024
+MAX_LOG_METRICS_BYTES = 1024 * 1024
+MAX_XML_BYTES = 64 * 1024 * 1024
+MAX_ARTIFACT_SCAN_DEPTH = 4
+MAX_ARTIFACT_SCAN_ENTRIES = 10_000
 OPENMC_DEFAULT_STATE_NAME = "openmc"
 OPENMC_DOMAIN_TYPES = ("cell", "material", "universe")
 MAX_SCATTERING_ORDER = 6
@@ -240,7 +247,7 @@ GUIDED_PARAMETERS = [
     _parameter(
         "fuelFraction", "Fuel fraction", "number", 0.4, minimum=0.000001, maximum=1, step=0.05
     ),
-    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=64),
 ]
 
 FFTF_PARAMETERS = [
@@ -276,7 +283,7 @@ FFTF_PARAMETERS = [
     ),
     _parameter("endTime", "End time", "number", 1.0, unit="s", minimum=1e-6, maximum=1e6, step=1),
     _parameter("deltaT", "Time step", "number", 1.0, unit="s", minimum=1e-9, maximum=1e4, step=0.1),
-    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=64),
 ]
 
 GENERIC_PWR_PARAMETERS = [
@@ -351,7 +358,7 @@ GENERIC_PWR_PARAMETERS = [
         step=100,
     ),
     _parameter("axialSlices", "Axial slices", "integer", 30, minimum=4, maximum=200),
-    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=256),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=64),
 ]
 
 TUTORIAL_CATALOG = [
@@ -919,24 +926,32 @@ def _validate_parameters(parameters: Any) -> list[dict[str, Any]]:
                 )
             )
     cells = parameters.get("cells")
-    if cells is not None and (not isinstance(cells, int) or isinstance(cells, bool) or cells <= 0):
-        findings.append(
-            _finding(
-                "error",
-                "openfoam.invalid-parameters",
-                "cells must be a positive integer.",
-                path="parameters.cells",
-            )
-        )
-    processes = parameters.get("processes")
-    if processes is not None and (
-        not isinstance(processes, int) or isinstance(processes, bool) or processes <= 0
+    if cells is not None and (
+        not isinstance(cells, int)
+        or isinstance(cells, bool)
+        or cells <= 0
+        or cells > MAX_GUIDED_CELLS
     ):
         findings.append(
             _finding(
                 "error",
                 "openfoam.invalid-parameters",
-                "processes must be a positive integer.",
+                f"cells must be an integer from 1 to {MAX_GUIDED_CELLS}.",
+                path="parameters.cells",
+            )
+        )
+    processes = parameters.get("processes")
+    if processes is not None and (
+        not isinstance(processes, int)
+        or isinstance(processes, bool)
+        or processes <= 0
+        or processes > MAX_GUIDED_PROCESSES
+    ):
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                f"processes must be an integer from 1 to {MAX_GUIDED_PROCESSES}.",
                 path="parameters.processes",
             )
         )
@@ -1074,7 +1089,7 @@ def _validate_fftf_parameters(parameters: dict[str, Any]) -> list[dict[str, Any]
     _validate_positive_parameter(parameters, "massFlowRate", findings, minimum=1, maximum=1e6)
     _validate_positive_parameter(parameters, "endTime", findings, minimum=1e-6, maximum=1e6)
     _validate_positive_parameter(parameters, "deltaT", findings, minimum=1e-9, maximum=1e4)
-    _validate_integer_parameter(parameters, "processes", findings)
+    _validate_integer_parameter(parameters, "processes", findings, maximum=MAX_GUIDED_PROCESSES)
     transient = parameters.get("transient")
     if transient is not None and not isinstance(transient, bool):
         findings.append(
@@ -1101,7 +1116,7 @@ def _validate_generic_pwr_parameters(parameters: dict[str, Any]) -> list[dict[st
     )
     _validate_positive_parameter(parameters, "endTime", findings, minimum=1, maximum=200000)
     _validate_integer_parameter(parameters, "axialSlices", findings, minimum=4, maximum=200)
-    _validate_integer_parameter(parameters, "processes", findings)
+    _validate_integer_parameter(parameters, "processes", findings, maximum=MAX_GUIDED_PROCESSES)
     return findings
 
 
@@ -1256,12 +1271,17 @@ def _validate_state(state: Any) -> list[dict[str, Any]]:
                 )
             )
         cells = mesh.get("cells")
-        if not isinstance(cells, int) or isinstance(cells, bool) or cells <= 0:
+        if (
+            not isinstance(cells, int)
+            or isinstance(cells, bool)
+            or cells <= 0
+            or cells > MAX_GUIDED_CELLS
+        ):
             findings.append(
                 _finding(
                     "error",
                     "openfoam.invalid-mesh-cells",
-                    "Mesh cells must be a positive integer.",
+                    f"Mesh cells must be a positive integer up to {MAX_GUIDED_CELLS}.",
                     path="mesh.cells",
                 )
             )
@@ -1444,12 +1464,17 @@ def _validate_state(state: Any) -> list[dict[str, Any]]:
                 )
             )
         processes = run.get("processes")
-        if not isinstance(processes, int) or isinstance(processes, bool) or processes <= 0:
+        if (
+            not isinstance(processes, int)
+            or isinstance(processes, bool)
+            or processes <= 0
+            or processes > MAX_GUIDED_PROCESSES
+        ):
             findings.append(
                 _finding(
                     "error",
                     "openfoam.invalid-run-processes",
-                    "Processes must be a positive integer.",
+                    f"Choose an integer process count between 1 and {MAX_GUIDED_PROCESSES}.",
                     path="run.processes",
                 )
             )
@@ -1457,20 +1482,24 @@ def _validate_state(state: Any) -> list[dict[str, Any]]:
 
 
 def _resolve_output_directory(output: str, working_directory: str | None) -> Path:
-    """Resolve the output directory and enforce the workspace boundary."""
+    """Resolve the output directory and enforce the workspace boundary.
+
+    Containment is unconditional: a build without a working directory is
+    refused rather than resolved against the bridge process's own cwd.
+    """
+    if not isinstance(working_directory, str) or not working_directory.strip():
+        raise ValueError(
+            "Output directory must stay inside the workspace: a working directory is required."
+        )
+    workspace = Path(working_directory).expanduser().resolve()
     output_path = Path(output).expanduser()
     if not output_path.is_absolute():
-        base = Path(working_directory).expanduser() if working_directory else Path.cwd()
-        output_path = base / output_path
+        output_path = workspace / output_path
     output_path = output_path.resolve()
-    if working_directory:
-        workspace = Path(working_directory).expanduser().resolve()
-        try:
-            output_path.relative_to(workspace)
-        except ValueError:
-            raise ValueError(
-                f"Output directory must stay inside the workspace: {workspace}"
-            ) from None
+    try:
+        output_path.relative_to(workspace)
+    except ValueError:
+        raise ValueError(f"Output directory must stay inside the workspace: {workspace}") from None
     return output_path
 
 
@@ -2704,14 +2733,18 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
     findings = _validate_state(state)
     processes = request.get("processes")
     if processes is not None:
-        if isinstance(processes, int) and not isinstance(processes, bool) and processes > 0:
+        if (
+            isinstance(processes, int)
+            and not isinstance(processes, bool)
+            and 1 <= processes <= MAX_GUIDED_PROCESSES
+        ):
             state.setdefault("run", {})["processes"] = processes
         else:
             findings.append(
                 _finding(
                     "error",
                     "openfoam.invalid-run-processes",
-                    "Processes must be a positive integer.",
+                    f"Choose an integer process count between 1 and {MAX_GUIDED_PROCESSES}.",
                     path="processes",
                 )
             )
@@ -2817,9 +2850,7 @@ def _run_case(request: dict[str, Any], emit: Any | None = None) -> dict[str, Any
                     stderr=subprocess.STDOUT,
                     check=True,
                 )
-        log_text = (
-            log_file.read_text(encoding="utf-8", errors="ignore") if log_file.is_file() else ""
-        )
+        log_text = _read_bounded_tail(log_file, MAX_LOG_METRICS_BYTES)
         if not log_text.strip():
             raise RuntimeError(f"{solver} did not write its solver log.")
     except Exception as exc:
@@ -2920,10 +2951,23 @@ def summarize_results(request: dict[str, Any]) -> dict[str, Any]:
     if not log_file.is_absolute():
         log_file = case_directory / log_file
     log_file = log_file.resolve()
+    if not _looks_like_openfoam_case(case_directory, log_file):
+        finding = _finding(
+            "error",
+            "openfoam.missing-case",
+            f"Case directory does not look like an OpenFOAM case: {case_directory}",
+            path=str(case_directory),
+        )
+        return {
+            "success": False,
+            "artifacts": [],
+            "findings": [finding],
+            "error": finding["message"],
+        }
     findings: list[dict[str, Any]] = []
     log_text = ""
     if log_file.is_file():
-        log_text = log_file.read_text(encoding="utf-8", errors="ignore")
+        log_text = _read_bounded_tail(log_file, MAX_LOG_METRICS_BYTES)
     else:
         findings.append(
             _finding(
@@ -3962,14 +4006,34 @@ def _parse_residuals(text: str) -> list[dict[str, Any]]:
     return [{"label": label, "value": value} for label, value in latest.items()]
 
 
-def _log_tail(path: Path, max_lines: int = 80) -> str:
-    """Read the trailing solver log lines."""
-    if not path.is_file():
-        return ""
+def _read_bounded_tail(path: Path, max_bytes: int) -> str:
+    """Read at most the trailing ``max_bytes`` of a text file.
+
+    A partially severed first line is dropped when the read starts inside the
+    file. Metric extraction uses last-match semantics, so a bounded tail
+    preserves results without loading an arbitrarily large solver log.
+    """
     try:
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if size > max_bytes:
+                handle.seek(size - max_bytes)
+                text = handle.read(max_bytes).decode("utf-8", errors="ignore")
+                newline = text.find("\n")
+                if newline != -1:
+                    text = text[newline + 1 :]
+            else:
+                text = handle.read().decode("utf-8", errors="ignore")
     except OSError:
         return ""
+    return text
+
+
+def _log_tail(path: Path, max_lines: int = 80) -> str:
+    """Read the trailing solver log lines from a bounded tail read."""
+    if max_lines <= 0 or not path.is_file():
+        return ""
+    lines = _read_bounded_tail(path, MAX_LOG_TAIL_BYTES).splitlines()
     return "\n".join(lines[-max_lines:])
 
 
@@ -4005,6 +4069,35 @@ def _collect_files(case_directory: Path) -> list[str]:
     return files
 
 
+def _bounded_case_files(case_directory: Path) -> list[Path]:
+    """Collect regular case files within a bounded depth and entry count.
+
+    Symlinked directories are not followed and symlinked files are skipped, so
+    listing an arbitrary tree stays cheap and local to the case directory.
+    """
+    files: list[Path] = []
+    visited = 0
+    for root, dirs, names in os.walk(case_directory):
+        relative = Path(root).relative_to(case_directory)
+        depth = 0 if str(relative) == "." else len(relative.parts)
+        if depth >= MAX_ARTIFACT_SCAN_DEPTH:
+            dirs[:] = []
+            continue
+        visited += len(dirs) + len(names)
+        if visited > MAX_ARTIFACT_SCAN_ENTRIES:
+            break
+        dirs[:] = [
+            name
+            for name in dirs
+            if not Path(root, name).is_symlink() and depth + 1 < MAX_ARTIFACT_SCAN_DEPTH
+        ]
+        for name in names:
+            candidate = Path(root, name)
+            if not candidate.is_symlink():
+                files.append(candidate)
+    return files
+
+
 def _collect_artifacts(case_directory: Path) -> list[str]:
     """Collect case, log, reactor-state, VTK, and CSV artifacts."""
     if not case_directory.is_dir():
@@ -4014,13 +4107,16 @@ def _collect_artifacts(case_directory: Path) -> list[str]:
         candidate = case_directory / name
         if candidate.exists():
             artifacts.append(str(candidate))
-    for candidate in sorted(case_directory.rglob("uniform/reactorState")):
-        if candidate.is_file():
-            artifacts.append(str(candidate))
-    for pattern in ("*.vtk", "*.csv"):
-        for candidate in sorted(case_directory.rglob(pattern)):
-            if candidate.is_file():
-                artifacts.append(str(candidate))
+    files = _bounded_case_files(case_directory)
+    reactor_states = sorted(
+        str(candidate)
+        for candidate in files
+        if candidate.name == "reactorState" and candidate.parent.name == "uniform"
+    )
+    artifacts.extend(reactor_states)
+    for suffix in (".vtk", ".csv"):
+        for candidate in sorted(str(path) for path in files if path.suffix == suffix):
+            artifacts.append(candidate)
             if len(artifacts) >= MAX_ARTIFACTS:
                 break
         if len(artifacts) >= MAX_ARTIFACTS:
@@ -4034,13 +4130,50 @@ def _collect_artifacts(case_directory: Path) -> list[str]:
     return unique[:MAX_ARTIFACTS]
 
 
+def _looks_like_openfoam_case(case_directory: Path, log_file: Path) -> bool:
+    """Cheap sanity check that a directory plausibly holds an OpenFOAM case."""
+    if log_file.is_file():
+        return True
+    try:
+        entries = case_directory.iterdir()
+    except OSError:
+        return False
+    for index, entry in enumerate(entries):
+        if index >= 1000:
+            break
+        if entry.is_dir() and not entry.is_symlink():
+            if entry.name in ("constant", "system"):
+                return True
+            if (entry / "system").is_dir() or (entry / "constant").is_dir():
+                return True
+        elif entry.is_file() and entry.suffix == ".foam":
+            return True
+    return False
+
+
 def _local_tag(tag: str) -> str:
     """Strip an XML namespace from an ElementTree tag."""
     return tag.rsplit("}", 1)[-1]
 
 
 def _xml_root(path: Path) -> Any:
-    """Parse one XML file with a structured error."""
+    """Parse one XML file with a structured error, refusing oversized inputs."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise _HandoffError(
+            "openfoam.openmc-model",
+            f"Could not read OpenMC XML {path}: {exc}",
+            suggestion="Re-export the OpenMC model XML.",
+            path="modelDirectory",
+        ) from exc
+    if size > MAX_XML_BYTES:
+        raise _HandoffError(
+            "openfoam.openmc-model",
+            f"Could not read OpenMC XML {path}: exceeds the {MAX_XML_BYTES}-byte limit.",
+            suggestion="Re-export the OpenMC model XML.",
+            path="modelDirectory",
+        )
     try:
         return ElementTree.parse(path).getroot()
     except (OSError, ElementTree.ParseError) as exc:

@@ -35,7 +35,7 @@
  * @module openfoam-studio/browser
  */
 
-import { PreferenceContribution, PreferenceSchema } from '@theia/core/lib/common/preferences';
+import { PreferenceContribution, PreferenceSchema, PreferenceScope } from '@theia/core/lib/common/preferences';
 
 /** Maximum number of recent `.nuke-openfoam` paths kept per user. */
 export const OPENFOAM_MAX_RECENT_PROJECTS = 8;
@@ -48,6 +48,15 @@ export const OPENFOAM_TOOLCHAIN_PREFERENCE = 'openfoamStudio.toolchain';
 
 /** Sentinel selecting the managed current/detected toolchain automatically. */
 export const OPENFOAM_TOOLCHAIN_AUTO = 'auto';
+
+/** Preference id for the maximum local run duration in seconds. */
+export const OPENFOAM_RUN_TIMEOUT_PREFERENCE = 'openfoamStudio.runTimeoutSeconds';
+
+/** Default maximum local run duration in seconds. */
+export const OPENFOAM_DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
+
+/** Maximum local run duration in seconds (seven days). */
+export const OPENFOAM_MAX_RUN_TIMEOUT_SECONDS = 7 * 24 * 3600;
 
 /** Preference schema for OpenFOAM Studio settings. */
 export const OpenFOAMPreferenceSchema: PreferenceSchema = {
@@ -62,14 +71,25 @@ export const OpenFOAMPreferenceSchema: PreferenceSchema = {
         [OPENFOAM_BASHRC_PREFERENCE]: {
             type: 'string',
             default: '',
+            scope: PreferenceScope.User,
             description:
                 'Path to the ESI OpenFOAM etc/bashrc sourced before every OpenFOAM Studio Python spawn. Leave empty to inherit the IDE process environment.'
         },
         [OPENFOAM_TOOLCHAIN_PREFERENCE]: {
             type: 'string',
             default: OPENFOAM_TOOLCHAIN_AUTO,
+            scope: PreferenceScope.User,
             description:
                 'Logical OpenFOAM toolchain id selected for this IDE, used when a project has no pin. Set `auto` to use the managed current selection.'
+        },
+        [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: {
+            type: 'number',
+            default: OPENFOAM_DEFAULT_RUN_TIMEOUT_SECONDS,
+            minimum: 1,
+            maximum: OPENFOAM_MAX_RUN_TIMEOUT_SECONDS,
+            scope: PreferenceScope.User,
+            description:
+                'Maximum seconds a local OpenFOAM run may run before the backend terminates it. Defaults to 3600 (one hour); the maximum is 604800 (seven days).'
         }
     }
 };

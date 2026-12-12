@@ -260,6 +260,68 @@ describe('saved-run display metadata', () => {
     });
 });
 
+describe('run record writes and stale running records', () => {
+    it('does not let a stale fixed-name temp file wedge later record writes', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        // Simulate a crashed write that left the old fixed-name temp file behind.
+        fs.writeFileSync(path.join(attempt.directory, '.run.json.tmp'), 'partial');
+
+        const launch = {
+            solver: 'GeN-Foam',
+            executionMode: 'local',
+            processes: 1,
+            toolchain: { state: 'ambient' }
+        } as const;
+        expect(freezeAttemptRuntime(attempt, launch)).toBe(true);
+
+        const finished = finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        expect(finished.findings).toEqual([]);
+        const record = JSON.parse(fs.readFileSync(path.join(attempt.directory, 'run.json'), 'utf8'));
+        expect(record.status).toBe('succeeded');
+        expect(record.runtime?.launch).toEqual(launch);
+        const leftovers = fs.readdirSync(attempt.directory).filter((name) => name.endsWith('.tmp') && name !== '.run.json.tmp');
+        expect(leftovers).toEqual([]);
+    });
+
+    it('marks a stale remote running attempt interrupted only when its owner is gone', () => {
+        const project = projectFile(temporaryDirectory());
+        fs.writeFileSync(
+            project,
+            JSON.stringify({
+                version: '0.1.0',
+                state: {
+                    kind: 'custom',
+                    solver: 'icoFoam',
+                    processes: 1,
+                    metadata: { name: 'remote' },
+                    artifacts: { caseDirectory: 'case' }
+                }
+            })
+        );
+        const target = { host: 'cluster-a', mode: 'ssh' } as const;
+        const stale = prepareSavedRun(project, undefined, target);
+        const staleRecord = JSON.parse(fs.readFileSync(path.join(stale.directory, 'run.json'), 'utf8'));
+        fs.writeFileSync(path.join(stale.directory, 'run.json'), JSON.stringify({ ...staleRecord, ownerPid: -1 }));
+        const live = prepareSavedRun(project, undefined, target);
+
+        const runs = listSavedRuns(project, normalizeResult).runs;
+        const staleRun = runs.find(({ id }) => id === path.basename(stale.directory));
+        const liveRun = runs.find(({ id }) => id === path.basename(live.directory));
+        expect(staleRun).toMatchObject({ status: 'interrupted', remote: target });
+        expect(liveRun).toMatchObject({ status: 'running', remote: target });
+    });
+
+    it('marks a stale local running attempt interrupted when its owner is gone', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        const record = JSON.parse(fs.readFileSync(path.join(attempt.directory, 'run.json'), 'utf8'));
+        fs.writeFileSync(path.join(attempt.directory, 'run.json'), JSON.stringify({ ...record, ownerPid: -1 }));
+        const [run] = listSavedRuns(project, normalizeResult).runs;
+        expect(run.status).toBe('interrupted');
+    });
+});
+
 describe('attempt runtime provenance', () => {
     function observedReport(overrides: Partial<OpenFOAMRuntimeObservationReport> = {}): OpenFOAMRuntimeObservationReport {
         return {

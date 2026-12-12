@@ -44,7 +44,7 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
 - SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported path is a local source install.
-- Toolchain registration only records an existing OpenFOAM v2606 tree. It does not clone, download, build, or update OpenFOAM/FFN, and Windows source scripts require WSL or a container.
+- Toolchain registration only records an existing OpenFOAM v2606 tree and does not modify it; the managed installer (Install/Repair in terminal) downloads, clones, and builds ESI OpenFOAM v2606 and foamForNuclear v2512 under the NukeIDE toolchain root. Windows source scripts require WSL or a container.
 - Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or a rectangular `chtMultiRegionFoam` fluid–solid channel. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
 - Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.

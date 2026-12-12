@@ -30,6 +30,7 @@ import type { PreferenceService } from '@theia/core/lib/common/preferences';
 import type { NukeToolchainDescriptor } from 'nuke-core/lib/common';
 import type { OpenFOAMStudioBackendService } from '../common/openfoam-studio-protocol';
 import { OpenFOAMFrontendService } from './openfoam-studio-frontend-service';
+import { OPENFOAM_RUN_TIMEOUT_PREFERENCE } from './openfoam-studio-preferences';
 import type { OpenFOAMToolchainResolution, OpenFOAMToolchainService } from './openfoam-toolchain-service';
 
 vi.mock('./openfoam-state-manager', () => ({ OpenFOAMStateManager: class {} }));
@@ -48,6 +49,10 @@ function serviceWith(
 
 function preferencesWith(value: unknown): PreferenceReader {
     return { get: () => value };
+}
+
+function preferencesByKey(values: Record<string, unknown>): PreferenceReader {
+    return { get: ((id: string) => values[id]) as PreferenceReader['get'] };
 }
 
 const RUN_REQUEST = { projectFile: '/workspace/case.nuke-openfoam', workingDirectory: '/workspace' };
@@ -361,5 +366,31 @@ describe('OpenFOAMFrontendService toolchain resolution', () => {
             bashrc: '/managed/etc/bashrc',
             pythonCommand: '/managed/bin/python'
         });
+    });
+});
+
+describe('OpenFOAMFrontendService run timeout preference', () => {
+    it('injects the configured timeout into run requests only', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const listRunFields = vi.fn(async () => ({ success: true, regions: [], findings: [] }));
+        const service = serviceWith({ runCase, listRunFields }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+
+        await service.runCase(RUN_REQUEST);
+        expect(runCase).toHaveBeenCalledWith({ ...RUN_REQUEST, timeoutSeconds: 7200 });
+
+        await service.runCase({ ...RUN_REQUEST, timeoutSeconds: 60 });
+        expect(runCase).toHaveBeenLastCalledWith({ ...RUN_REQUEST, timeoutSeconds: 60 });
+
+        await service.listRunFields({ projectFile: RUN_REQUEST.projectFile, runId: 'run-1' });
+        expect(listRunFields).toHaveBeenCalledWith({ projectFile: RUN_REQUEST.projectFile, runId: 'run-1' });
+    });
+
+    it('ignores an invalid timeout preference', async () => {
+        const runCase = vi.fn(async () => ({ success: true, logTail: '', artifacts: [], findings: [] }));
+        const service = serviceWith({ runCase }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 'soon' }));
+
+        await service.runCase(RUN_REQUEST);
+
+        expect(runCase).toHaveBeenCalledWith(RUN_REQUEST);
     });
 });

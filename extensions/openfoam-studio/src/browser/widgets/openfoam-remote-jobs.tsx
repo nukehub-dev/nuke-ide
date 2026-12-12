@@ -22,6 +22,8 @@
 // CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
 import { NukeBadge, NukeCheckbox, NukeFormRow, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
@@ -386,7 +388,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                             runId,
                             timeId
                         });
-                        return { success: response.success, message: response.findings[0]?.message };
+                        return { success: response.success, message: (response.findings ?? [])[0]?.message };
                     } catch (failure) {
                         return {
                             success: false,
@@ -486,7 +488,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                     await refresh();
                 }
                 if (!result.success) {
-                    throw new Error(result.findings[0]?.message ?? 'The remote operation failed.');
+                    throw new Error((result.findings ?? [])[0]?.message ?? 'The remote operation failed.');
                 }
                 if (result.job) {
                     setJob(result.job);
@@ -635,7 +637,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                     {currentCheck?.result?.connection?.tools.length ? (
                         <p className="openfoam-hint">Available on the host · {currentCheck.result.connection.tools.join(', ')}</p>
                     ) : null}
-                    {currentCheck?.result?.findings.map(({ code, message, suggestion }) => (
+                    {(currentCheck?.result?.findings ?? []).map(({ code, message, suggestion }) => (
                         <p className="openfoam-hint" key={code}>
                             {message} {suggestion}
                         </p>

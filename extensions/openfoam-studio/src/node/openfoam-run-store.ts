@@ -97,7 +97,7 @@ function recordFile(directory: string): string {
 }
 
 function writeRecord(directory: string, record: RunRecord): void {
-    const pending = path.join(directory, '.run.json.tmp');
+    const pending = path.join(directory, `.run.json.${randomUUID()}.tmp`);
     fs.writeFileSync(pending, JSON.stringify(record, undefined, 2), { mode: 0o600, flag: 'wx' });
     try {
         fs.renameSync(pending, recordFile(directory));
@@ -654,8 +654,11 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                         ])
                     ];
                 }
-                const status =
-                    record.status === 'running' && !record.remote && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
+                // A still-running record loses its live claim when the owning backend is
+                // gone. This also covers remote attempts: the frozen remote target stays
+                // on the listed run for reconnect, but the attempt is no longer presented
+                // as live-monitored by a process that no longer exists.
+                const status = record.status === 'running' && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
                 const context =
                     record.templateId === 'custom' && (!record.solver || !Number.isInteger(record.processes))
                         ? customRunContext(snapshotFile)

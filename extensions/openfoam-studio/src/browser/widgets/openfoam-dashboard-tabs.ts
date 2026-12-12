@@ -238,22 +238,38 @@ export function firstUnreadyEnvironmentRow(rows: readonly EnvironmentChecklistRo
     return rows.find((row) => row.tone !== 'ok' && row.blocking !== 'optional') ?? rows.find((row) => row.tone !== 'ok') ?? rows[0];
 }
 
-/** Raw installer URL used when a packaged build cannot expose its bundled script. */
-export const OPENFOAM_INSTALLER_URL =
-    'https://raw.githubusercontent.com/nukehub-dev/nuke-ide/main/extensions/openfoam-studio/python/install_openfoam_toolchain.sh';
+/** Quote a value as one POSIX shell word using single quotes. */
+export function shellQuotePosix(value: string): string {
+    return `'${value.replace(/'/g, `'\\''`)}'`;
+}
 
-/** Copyable source-install command for the selected environment. */
+/**
+ * Copyable source-install command for the selected environment.
+ *
+ * Uses the locally resolved installer script (probe result or the
+ * probe-free `getToolchainInstaller` lookup) and never pipes a remote
+ * script into a shell. When no local script can be resolved, returns
+ * guidance comments instead of a runnable remote command.
+ */
 export function openfoamInstallCommand(
     status: FfnEnvironmentStatus | undefined,
     installer?: Pick<OpenFOAMToolchainInstaller, 'scriptPath' | 'pythonCommand'>
 ): string {
     const python = status?.pythonCommand?.trim() || installer?.pythonCommand?.trim();
-    const args = python !== undefined && python.length > 0 ? ` --python "${python}"` : '';
+    const args = python !== undefined && python.length > 0 ? ` --python ${shellQuotePosix(python)}` : '';
     const script = status?.installerScriptPath?.trim() || installer?.scriptPath?.trim();
+    if (script === undefined || script.length === 0) {
+        return [
+            '# The managed installer script could not be located in this build.',
+            '# Use "Install in terminal" from a build that bundles it, or run',
+            '# extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
+            '# from a NukeIDE checkout in a terminal.'
+        ].join('\n');
+    }
     return [
         '# Installs OpenFOAM and FFN under ~/.nuke-ide/toolchains/openfoam-studio',
         '# (override with NUKE_OPENFOAM_TOOLCHAIN_ROOT). Run from anywhere.',
-        script !== undefined && script.length > 0 ? `bash "${script}"${args}` : `curl -fsSL "${OPENFOAM_INSTALLER_URL}" | bash -s --${args}`
+        `bash ${shellQuotePosix(script)}${args}`
     ].join('\n');
 }
 

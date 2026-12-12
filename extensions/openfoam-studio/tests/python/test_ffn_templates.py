@@ -1,4 +1,30 @@
 #!/usr/bin/env python3
+# *****************************************************************************
+# Copyright (C) 2024 NukeHub and others.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+# SPDX-License-Identifier: BSD-2-Clause
+# *****************************************************************************
 """Template builder tests for the openfoam-studio bridge.
 
 The fake API exercises request validation, parameter mapping, and output paths
@@ -108,6 +134,7 @@ def _fake_ffn() -> FakeModule:
 def _build_request(tmp_path: Path, template_id: str, parameters: dict | None = None) -> dict:
     return {
         "outputDirectory": str(tmp_path),
+        "workingDirectory": str(tmp_path),
         "projectName": template_id.replace(".", "-"),
         "templateId": template_id,
         "parameters": parameters or {},
@@ -170,6 +197,15 @@ def test_unknown_and_out_of_range_parameters_fail_before_dependencies(tmp_path: 
     result = ffn_service.build_case(request)
     assert result["success"] is False
     assert "openfoam.invalid-parameters" in _codes(result)
+
+
+def test_template_process_cap_fails_before_dependencies(tmp_path: Path) -> None:
+    """FFTF and generic-PWR builds reject more than 64 processes up front."""
+    for template_id in ("2d-fftf", "generic-pwr"):
+        request = _build_request(tmp_path, template_id, {"processes": 65})
+        result = ffn_service.build_case(request)
+        assert result["success"] is False
+        assert "openfoam.invalid-parameters" in _codes(result), result
 
 
 def test_reference_only_template_is_rejected(tmp_path: Path) -> None:

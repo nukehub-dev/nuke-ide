@@ -46,7 +46,12 @@ import type {
     RunFfnCaseResult
 } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMFinding, OpenFOAMNuclearDataState, OpenFOAMNuclearDataZone } from '../../common/openfoam-state-schema';
-import { createDefaultOpenFOAMState, OPENFOAM_PROJECT_SUFFIX } from '../../common/openfoam-state-schema';
+import {
+    createDefaultOpenFOAMState,
+    OPENFOAM_MAX_MESH_CELLS,
+    OPENFOAM_MAX_PROCESSES,
+    OPENFOAM_PROJECT_SUFFIX
+} from '../../common/openfoam-state-schema';
 
 /** Template id of the one-group guided slab. */
 export const OPENFOAM_GUIDED_TEMPLATE_ID = 'slab-1d-1g';
@@ -183,8 +188,13 @@ export function validateOpenFOAMForm(form: OpenFOAMDashboardForm): OpenFOAMFindi
     validatePositive(form, 'slabHeight', 'openfoam.invalid-slab-height', 'Slab height', findings);
 
     const cells = parseNumber(form.axialCells);
-    if (cells === undefined || !Number.isInteger(cells) || cells <= 0) {
-        pushFinding(findings, 'openfoam.invalid-axial-cells', 'Axial cells must be a positive integer.', 'axialCells');
+    if (cells === undefined || !Number.isInteger(cells) || cells <= 0 || cells > OPENFOAM_MAX_MESH_CELLS) {
+        pushFinding(
+            findings,
+            'openfoam.invalid-axial-cells',
+            `Axial cells must be a positive integer up to ${OPENFOAM_MAX_MESH_CELLS}.`,
+            'axialCells'
+        );
     }
 
     validatePositive(form, 'crossSectionWidth', 'openfoam.invalid-cross-section', 'Cross-section width', findings);
@@ -199,8 +209,13 @@ export function validateOpenFOAMForm(form: OpenFOAMDashboardForm): OpenFOAMFindi
     }
 
     const processes = parseNumber(form.processes);
-    if (processes === undefined || !Number.isInteger(processes) || processes <= 0) {
-        pushFinding(findings, 'openfoam.invalid-processes', 'MPI processes must be a positive integer.', 'processes');
+    if (processes === undefined || !Number.isInteger(processes) || processes <= 0 || processes > OPENFOAM_MAX_PROCESSES) {
+        pushFinding(
+            findings,
+            'openfoam.invalid-processes',
+            `MPI processes must be an integer between 1 and ${OPENFOAM_MAX_PROCESSES}.`,
+            'processes'
+        );
     }
 
     const projectName = form.projectName.trim();

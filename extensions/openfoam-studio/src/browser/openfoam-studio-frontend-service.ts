@@ -104,7 +104,11 @@ import type {
     OpenFOAMCaseEditRestoreRequest,
     OpenFOAMCaseEditRestoreResult
 } from '../common/openfoam-case-copy';
-import { OPENFOAM_BASHRC_PREFERENCE } from './openfoam-studio-preferences';
+import {
+    OPENFOAM_BASHRC_PREFERENCE,
+    OPENFOAM_MAX_RUN_TIMEOUT_SECONDS,
+    OPENFOAM_RUN_TIMEOUT_PREFERENCE
+} from './openfoam-studio-preferences';
 import { OpenFOAMStateManager } from './openfoam-state-manager';
 import { OpenFOAMToolchainService } from './openfoam-toolchain-service';
 import { createHistoryParserContext } from '../common/openfoam-history';
@@ -193,10 +197,30 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
                 pythonCommand = resolvedToolchain?.pythonCommand;
             }
         }
-        if (!bashrc && !pythonCommand) {
+        // Run requests (a project file without a saved-attempt id) inherit the
+        // configured run timeout unless the caller supplied one; the backend
+        // revalidates and caps the value.
+        const timeoutPreference = this.preferences.get(OPENFOAM_RUN_TIMEOUT_PREFERENCE);
+        const preferenceTimeout =
+            typeof timeoutPreference === 'number' && Number.isFinite(timeoutPreference) && timeoutPreference >= 1
+                ? Math.min(Math.floor(timeoutPreference), OPENFOAM_MAX_RUN_TIMEOUT_SECONDS)
+                : undefined;
+        const timeoutSeconds =
+            request !== undefined &&
+            'projectFile' in request &&
+            !('runId' in request) &&
+            (request as { timeoutSeconds?: unknown }).timeoutSeconds === undefined
+                ? preferenceTimeout
+                : undefined;
+        if (!bashrc && !pythonCommand && timeoutSeconds === undefined) {
             return request;
         }
-        return { ...request, ...(bashrc ? { bashrc } : {}), ...(pythonCommand ? { pythonCommand } : {}) } as T;
+        return {
+            ...request,
+            ...(bashrc ? { bashrc } : {}),
+            ...(pythonCommand ? { pythonCommand } : {}),
+            ...(timeoutSeconds === undefined ? {} : { timeoutSeconds })
+        } as T;
     }
 
     async listRunCheckpoints(request: FfnSavedRunRequest): Promise<OpenFOAMCheckpointInventory> {

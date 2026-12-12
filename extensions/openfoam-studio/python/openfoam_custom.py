@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import math
@@ -1408,10 +1409,49 @@ def prepare_festim(case: Path, request: dict) -> dict:
     directory.mkdir(exist_ok=True)
     if not _owned_directory(directory):
         raise ValueError("The handoff directory must belong to this project.")
-    overlay = Path(tempfile.mkdtemp(prefix="festim-", dir=directory))
-    for entry in case.iterdir():
-        if _owned_directory(entry):
-            (overlay / entry.name).symlink_to(entry, target_is_directory=True)
-    marker = overlay / "source.foam"
-    marker.touch()
+    marker = _prepare_festim_overlay(case, directory)
     return {"foamFile": str(marker), **provenance}
+
+
+def _prepare_festim_overlay(case: Path, directory: Path) -> Path:
+    """Refresh the single FESTIM overlay for ``case`` under ``directory``.
+
+    The returned ``.foam`` marker links the original case entries. The FESTIM
+    handoff reads through it after this bridge call returns, so it cannot be
+    deleted here; reusing one named overlay bounds the handoff to a single set
+    of symlinks per output directory instead of leaking a fresh temporary
+    directory on every prepare. A later prepare refreshes the same overlay.
+    """
+    overlay = directory / "festim-overlay"
+    marker_name = "source.foam"
+    if overlay.is_symlink() or (overlay.exists() and not _owned_directory(overlay)):
+        raise ValueError("The FESTIM handoff overlay must belong to this project.")
+    if overlay.is_dir():
+        entries = list(overlay.iterdir())
+        for entry in entries:
+            if not (entry.is_symlink() or (entry.name == marker_name and entry.is_file())):
+                raise ValueError(
+                    "The FESTIM handoff overlay contains unexpected files; "
+                    "choose another handoff directory."
+                )
+        for entry in entries:
+            entry.unlink()
+    else:
+        overlay.mkdir()
+    created: list[Path] = []
+    try:
+        for entry in case.iterdir():
+            if _owned_directory(entry):
+                link = overlay / entry.name
+                link.symlink_to(entry, target_is_directory=True)
+                created.append(link)
+        marker = overlay / marker_name
+        marker.touch()
+        created.append(marker)
+    except OSError:
+        for entry in created:
+            entry.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            overlay.rmdir()
+        raise
+    return overlay / marker_name

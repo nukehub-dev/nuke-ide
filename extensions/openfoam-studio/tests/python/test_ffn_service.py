@@ -1,4 +1,30 @@
 #!/usr/bin/env python3
+# *****************************************************************************
+# Copyright (C) 2024 NukeHub and others.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+# SPDX-License-Identifier: BSD-2-Clause
+# *****************************************************************************
 """Tests for the openfoam-studio foamForNuclear bridge."""
 
 from __future__ import annotations
@@ -25,6 +51,7 @@ RUN_GATE = FFN_GATE and bool(os.environ.get("NUKE_TEST_PYTHON"))
 def _build_request(tmp_path: Path, name: str = "guided") -> dict:
     return {
         "outputDirectory": str(tmp_path),
+        "workingDirectory": str(tmp_path),
         "projectName": name,
         "templateId": "slab-1d-1g",
         "parameters": {},
@@ -78,6 +105,120 @@ def test_state_validation_rejects_mismatched_groups_and_duplicate_patches() -> N
     codes = _codes({"findings": ffn_service._validate_state(state)})
     assert "openfoam.invalid-nuclear-data" in codes
     assert "openfoam.duplicate-boundary-patch" in codes
+
+
+def test_guided_state_caps_cells_and_processes() -> None:
+    """Guided validation mirrors the custom 2M-cell and 1-64-process bounds."""
+    state = ffn_service.default_state()
+    state["mesh"]["cells"] = ffn_service.MAX_GUIDED_CELLS
+    state["run"]["processes"] = ffn_service.MAX_GUIDED_PROCESSES
+    assert ffn_service._validate_state(state) == []
+
+    state["mesh"]["cells"] = ffn_service.MAX_GUIDED_CELLS + 1
+    state["run"]["processes"] = ffn_service.MAX_GUIDED_PROCESSES + 1
+    findings = ffn_service._validate_state(state)
+    by_code = {finding["code"]: finding for finding in findings}
+    assert by_code["openfoam.invalid-mesh-cells"]["message"] == (
+        "Mesh cells must be a positive integer up to 2000000."
+    )
+    assert by_code["openfoam.invalid-run-processes"]["message"] == (
+        "Choose an integer process count between 1 and 64."
+    )
+
+
+def test_guided_parameter_caps_fail_before_dependencies(tmp_path: Path) -> None:
+    """Build parameters over the caps are rejected before any dependency gate."""
+    for parameters in (
+        {"cells": ffn_service.MAX_GUIDED_CELLS + 1},
+        {"processes": ffn_service.MAX_GUIDED_PROCESSES + 1},
+    ):
+        request = _build_request(tmp_path)
+        request["parameters"] = parameters
+        result = ffn_service.build_case(request)
+        assert result["success"] is False
+        assert "openfoam.invalid-parameters" in _codes(result)
+    fftf = ffn_service._validate_template_parameters(
+        "2d-fftf", {"processes": ffn_service.MAX_GUIDED_PROCESSES + 1}
+    )
+    assert [finding["code"] for finding in fftf] == ["openfoam.invalid-parameters"]
+
+
+def test_build_output_containment_is_unconditional(tmp_path: Path) -> None:
+    """Output must stay inside the workspace, and a workspace is required."""
+    inside = ffn_service._resolve_output_directory("case", str(tmp_path))
+    assert inside == (tmp_path / "case").resolve()
+    with pytest.raises(ValueError, match="inside the workspace"):
+        ffn_service._resolve_output_directory(str(tmp_path.parent), str(tmp_path))
+    with pytest.raises(ValueError, match="inside the workspace"):
+        ffn_service._resolve_output_directory("../outside", str(tmp_path))
+    with pytest.raises(ValueError, match="working directory is required"):
+        ffn_service._resolve_output_directory(str(tmp_path), None)
+
+    request = _build_request(tmp_path)
+    del request["workingDirectory"]
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.invalid-output-directory" in _codes(result)
+
+
+def test_log_tail_reads_only_a_bounded_tail(tmp_path: Path) -> None:
+    """Log tails come from a bounded read and keep whole trailing lines."""
+    log = tmp_path / "log.GeN-Foam"
+    log.write_text("\n".join(f"line {index}" for index in range(5000)) + "\n", encoding="utf-8")
+    tail = ffn_service._log_tail(log)
+    assert tail.splitlines() == [f"line {index}" for index in range(4920, 5000)]
+
+    log.write_text("filler line\n" * 40_000 + "final keff = 1.25\n", encoding="utf-8")
+    tail = ffn_service._log_tail(log)
+    assert tail.splitlines()[-1] == "final keff = 1.25"
+    assert len(tail.splitlines()) == 80
+    assert set(tail.splitlines()) <= {"filler line", "final keff = 1.25"}
+    assert ffn_service._parse_keff(tail) == pytest.approx(1.25)
+
+    log.write_text("1234567890\nsecond\nthird\n", encoding="utf-8")
+    assert ffn_service._read_bounded_tail(log, 15) == "second\nthird\n"
+
+
+def test_xml_root_refuses_oversized_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """XML parsing is gated on a size bound before ElementTree reads the file."""
+    monkeypatch.setattr(ffn_service, "MAX_XML_BYTES", 16)
+    model = tmp_path / "materials.xml"
+    model.write_text("<materials></materials>", encoding="utf-8")
+    with pytest.raises(ffn_service._HandoffError):
+        ffn_service._xml_root(model)
+
+
+def test_summarize_results_requires_a_case_like_directory(tmp_path: Path) -> None:
+    """A plain tree with reactor-state bait is not summarized as a case."""
+    plain = tmp_path / "plain"
+    reactor = plain / "uniform" / "reactorState"
+    reactor.parent.mkdir(parents=True)
+    reactor.write_text("keff 1.25;\n", encoding="utf-8")
+    result = ffn_service.summarize_results({"caseDirectory": str(plain)})
+    assert result["success"] is False
+    assert "openfoam.missing-case" in _codes(result)
+    assert "does not look like" in result["error"]
+
+
+def test_summarize_results_bounds_artifact_scan(tmp_path: Path) -> None:
+    """Artifact listing is depth/count bounded and keeps reporting metrics."""
+    case = tmp_path / "case"
+    (case / "system").mkdir(parents=True)
+    (case / "log.GeN-Foam").write_text("keff = 1.25\n", encoding="utf-8")
+    exports = case / "exports"
+    exports.mkdir()
+    for index in range(300):
+        (exports / f"field-{index}.vtk").write_text("vtk", encoding="utf-8")
+    deep = case / "a" / "b" / "c" / "d" / "e"
+    deep.mkdir(parents=True)
+    (deep / "deep.vtk").write_text("vtk", encoding="utf-8")
+
+    result = ffn_service.summarize_results({"caseDirectory": str(case)})
+    assert result["success"], result
+    assert result["keff"] == pytest.approx(1.25)
+    assert len(result["artifacts"]) == ffn_service.MAX_ARTIFACTS
+    assert not any("deep.vtk" in artifact for artifact in result["artifacts"])
+    assert any("field-0.vtk" in artifact for artifact in result["artifacts"])
 
 
 def test_request_validation_is_profile_independent() -> None:

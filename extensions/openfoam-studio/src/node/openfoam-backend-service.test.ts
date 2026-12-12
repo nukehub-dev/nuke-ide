@@ -30,6 +30,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { FfnOpenMcHandoffRequest } from '../common/openfoam-studio-protocol';
+import { benchmarkChannelPreset } from '../common/openfoam-benchmark-preset';
 import { createDefaultOpenFOAMState } from '../common/openfoam-state-schema';
 import {
     appendOutputTail,
@@ -57,9 +58,12 @@ import {
     toFfnStreamEventsResult,
     toFfnStreamStartResult,
     toFfnSummaryResult,
+    resolveRunTimeoutSeconds,
     toFfnTemplateCatalogResult,
     toFindings,
-    validateBashrcPath
+    toOpenFOAMRemoteResult,
+    validateBashrcPath,
+    validatePythonCommand
 } from './openfoam-backend-service';
 import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, readRemoteAttempt } from './openfoam-run-store';
 import { compareSweepVerification, prepareSweepAttempt } from './openfoam-sweep-store';
@@ -201,7 +205,8 @@ describe('buildShellInvocation', () => {
 
     it('wraps a validated source script as argv data', () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
-        const bashrc = path.join(directory, 'etc bashrc $(not-a-command) ;.sh');
+        const bashrc = path.join(directory, 'tree $(not-a-command) ;', 'etc', 'bashrc');
+        fs.mkdirSync(path.dirname(bashrc), { recursive: true });
         fs.writeFileSync(bashrc, 'export WM_PROJECT_VERSION=v2606\n');
         try {
             expect(buildShellInvocation('/env/bin/python', ['service.py'], bashrc)).toEqual({
@@ -227,7 +232,8 @@ describe('buildShellInvocation', () => {
             return;
         }
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
-        const bashrc = path.join(directory, 'bashrc.sh');
+        const bashrc = path.join(directory, 'etc', 'bashrc');
+        fs.mkdirSync(path.dirname(bashrc), { recursive: true });
         // OpenFOAM's etc/bashrc reads the caller's positional parameters. The
         // wrapper must isolate them or the source script stalls; this fixture
         // records the count before the bridge command runs.
@@ -246,16 +252,34 @@ describe('buildShellInvocation', () => {
 
     it('rejects missing, empty, and non-file source scripts', () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
-        const empty = path.join(directory, 'empty.sh');
+        const etc = path.join(directory, 'etc');
+        fs.mkdirSync(etc, { recursive: true });
+        const empty = path.join(etc, 'bashrc');
         fs.writeFileSync(empty, '');
         try {
-            const missing = path.join(directory, 'missing.sh');
+            const missing = path.join(directory, 'missing-tree', 'etc', 'bashrc');
             expect(buildShellInvocation('python', [], missing)).toBeUndefined();
             expect(validateBashrcPath(missing).error).toContain('does not exist');
             expect(buildShellInvocation('python', [], empty)).toBeUndefined();
             expect(validateBashrcPath(empty).error).toContain('empty');
             expect(buildShellInvocation('python', [], directory)).toBeUndefined();
             expect(validateBashrcPath(directory).error).toContain('regular file');
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects a non-canonical source script outside an etc/bashrc layout', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-bashrc-'));
+        const arbitrary = path.join(directory, 'evil.sh');
+        fs.writeFileSync(arbitrary, 'export WM_PROJECT_VERSION=v2606\n');
+        const wrongName = path.join(directory, 'etc', 'bashrc.sh');
+        fs.mkdirSync(path.dirname(wrongName), { recursive: true });
+        fs.writeFileSync(wrongName, 'export WM_PROJECT_VERSION=v2606\n');
+        try {
+            expect(buildShellInvocation('python', [], arbitrary)).toBeUndefined();
+            expect(validateBashrcPath(arbitrary).error).toContain('etc/bashrc');
+            expect(validateBashrcPath(wrongName).error).toContain('etc/bashrc');
         } finally {
             fs.rmSync(directory, { recursive: true, force: true });
         }
@@ -794,7 +818,7 @@ describe('backend failures', () => {
 
     it('reports an invalid source script before spawning', async () => {
         const service = resolvedScriptService();
-        const missing = path.join(os.tmpdir(), `nuke-openfoam-missing-bashrc-${Date.now()}.sh`);
+        const missing = path.join(os.tmpdir(), `nuke-openfoam-missing-bashrc-${Date.now()}`, 'etc', 'bashrc');
         const environment = await service.checkEnvironment({ bashrc: missing });
         expect(environment.success).toBe(false);
         expect(environment.ready).toBe(false);
@@ -860,8 +884,22 @@ class ScriptedStreamService extends OpenFOAMBackendServiceImpl {
         command: string
     ) {
         super();
+        // Spawn validation requires a python-named interpreter; expose the
+        // Node test binary through a `python` symlink so scripted bridges run.
+        let resolvedCommand = command;
+        if (!/^python(?:3(?:\.\d+)?)?(?:\.exe)?$/i.test(path.basename(command))) {
+            try {
+                const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-python-'));
+                scriptedDirs.push(directory);
+                const link = path.join(directory, 'python');
+                fs.symlinkSync(command, link);
+                resolvedCommand = link;
+            } catch {
+                resolvedCommand = command;
+            }
+        }
         (this as unknown as { nukeCoreService: { getPythonCommand: () => Promise<string> } }).nukeCoreService = {
-            getPythonCommand: async () => command
+            getPythonCommand: async () => resolvedCommand
         };
     }
 
@@ -1101,7 +1139,8 @@ console.log(JSON.stringify({
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-source-failure-'));
         scriptedDirs.push(root);
         const project = guidedProject(root);
-        const bashrc = path.join(root, 'failing-source.sh');
+        const bashrc = path.join(root, 'etc', 'bashrc');
+        fs.mkdirSync(path.dirname(bashrc), { recursive: true });
         fs.writeFileSync(bashrc, 'false\n');
         const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
         const previous = process.env.WM_PROJECT_VERSION;
@@ -1141,7 +1180,8 @@ console.log(JSON.stringify({
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-source-stream-'));
         scriptedDirs.push(root);
         const project = guidedProject(root);
-        const bashrc = path.join(root, 'failing-source.sh');
+        const bashrc = path.join(root, 'etc', 'bashrc');
+        fs.mkdirSync(path.dirname(bashrc), { recursive: true });
         fs.writeFileSync(bashrc, 'false\n');
         const service = new ScriptedStreamService(runtimeScript(root), process.execPath);
         try {
@@ -1909,5 +1949,270 @@ describe('saved sweeps', () => {
         } finally {
             service.onStop();
         }
+    });
+});
+
+describe('validatePythonCommand', () => {
+    it('accepts bare interpreter names for PATH lookup', () => {
+        expect(validatePythonCommand('python')).toBeUndefined();
+        expect(validatePythonCommand('python3')).toBeUndefined();
+        expect(validatePythonCommand('python3.13')).toBeUndefined();
+        expect(validatePythonCommand('node')).toContain('must be named python');
+        expect(validatePythonCommand('')).toContain('No Python interpreter');
+    });
+
+    it('requires an existing python-named regular file for path commands', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-python-'));
+        scriptedDirs.push(directory);
+        const python = path.join(directory, 'python3');
+        fs.writeFileSync(python, 'fake interpreter');
+        const other = path.join(directory, 'not-python');
+        fs.writeFileSync(other, 'fake binary');
+        expect(validatePythonCommand(python)).toBeUndefined();
+        expect(validatePythonCommand(other)).toContain('must be named python');
+        expect(validatePythonCommand(path.join(directory, 'missing', 'python'))).toContain('does not exist');
+        expect(validatePythonCommand(directory)).toContain('must be named python');
+    });
+
+    it('rejects a non-interpreter command before spawning', async () => {
+        const service = new ResolvedScriptService();
+        const environment = await service.checkEnvironment({ pythonCommand: '/bin/echo' });
+        expect(environment.success).toBe(false);
+        expect(environment.findings[0].code).toBe('openfoam.invalid-python');
+        const stream = await service.runCaseStream({ projectFile: '/tmp/x.nuke-openfoam', pythonCommand: 'node' });
+        expect(stream.success).toBe(false);
+        expect(stream.findings[0].code).toBe('openfoam.invalid-python');
+    });
+});
+
+describe('resolveRunTimeoutSeconds', () => {
+    it('defaults invalid values and caps valid ones at seven days', () => {
+        expect(resolveRunTimeoutSeconds(undefined)).toBe(3600);
+        expect(resolveRunTimeoutSeconds(7200.9)).toBe(7200);
+        expect(resolveRunTimeoutSeconds(604801)).toBe(604800);
+        expect(resolveRunTimeoutSeconds(0)).toBe(3600);
+        expect(resolveRunTimeoutSeconds(-10)).toBe(3600);
+        expect(resolveRunTimeoutSeconds(Number.NaN)).toBe(3600);
+        expect(resolveRunTimeoutSeconds('60')).toBe(3600);
+    });
+
+    it('terminates a streamed run at the configured timeout', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-timeout-'));
+        scriptedDirs.push(root);
+        const script = path.join(root, 'slow.js');
+        fs.writeFileSync(
+            script,
+            `const emit = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+emit({ type: 'start', phase: 'running' });
+setTimeout(() => emit({ type: 'done', result: { success: true, logTail: 'late', artifacts: [], findings: [] } }), 3000);`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        try {
+            const started = await service.runCaseStream({ projectFile: '/tmp/slow.nuke-openfoam', timeoutSeconds: 1 });
+            expect(started.success).toBe(true);
+            const polled = await pollStream(service, started.jobId!, (status) => status === 'error');
+            const terminal = polled.events.at(-1);
+            expect(terminal?.result?.findings[0]).toMatchObject({ code: 'openfoam.run-timeout' });
+            expect(terminal?.message).toContain('after 1 seconds');
+        } finally {
+            service.onStop();
+        }
+    });
+});
+
+describe('request temp files', () => {
+    it('writes the request with a random UUID name and private mode', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-request-'));
+        scriptedDirs.push(root);
+        const script = path.join(root, 'request-check.js');
+        fs.writeFileSync(
+            script,
+            `const fs = require('fs');
+const path = require('path');
+const requestPath = process.argv[process.argv.indexOf('--request') + 1];
+const base = path.basename(requestPath);
+const mode = fs.statSync(requestPath).mode & 0o777;
+const ok = /^\\.nuke-openfoam-run-request-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.json$/.test(base) && mode === 0o600;
+console.log(JSON.stringify({ success: ok, logTail: ok ? 'ok' : 'bad ' + base + ' ' + mode.toString(8), artifacts: [], findings: [] }));`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        try {
+            const result = await service.runCase({ projectFile: '/tmp/done.nuke-openfoam' });
+            expect(result.success).toBe(true);
+            expect(result.logTail).toBe('ok');
+        } finally {
+            service.onStop();
+        }
+    });
+});
+
+describe('remote jobs', () => {
+    const REMOTE_PROFILE = { host: 'cluster-a', mode: 'ssh' as const };
+
+    function remoteProject(root: string): string {
+        const project = path.join(root, 'remote.nuke-openfoam');
+        const now = '2026-12-08T00:00:00.000Z';
+        const state = {
+            kind: 'custom',
+            metadata: { name: 'Remote channel', description: '', created: now, modified: now },
+            artifacts: {},
+            ...benchmarkChannelPreset()
+        };
+        fs.writeFileSync(project, JSON.stringify({ version: '0.1.0', state }, undefined, 2));
+        return project;
+    }
+
+    function remoteScript(root: string, body: string): string {
+        const script = path.join(root, 'remote-bridge.js');
+        fs.writeFileSync(
+            script,
+            `const fs = require('fs');
+const request = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--request') + 1], 'utf8'));
+void request;
+${body}`
+        );
+        return script;
+    }
+
+    it('normalizes spawn-failure shapes to a findings array', () => {
+        expect(toOpenFOAMRemoteResult({ success: false, error: 'boom' })).toMatchObject({ success: false, findings: [] });
+        expect(toOpenFOAMRemoteResult(undefined).findings).toEqual([]);
+        expect(
+            toOpenFOAMRemoteResult({
+                success: true,
+                job: { state: 'running', jobId: '42', times: [], logTail: '' },
+                findings: [{ severity: 'warning', code: 'openfoam.note', message: 'kept' }]
+            })
+        ).toMatchObject({ success: true, findings: [{ severity: 'warning', code: 'openfoam.note', message: 'kept' }] });
+    });
+
+    it('finishes the saved attempt when a submit reports failure without a job', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = remoteProject(root);
+        const script = remoteScript(
+            root,
+            `console.log(JSON.stringify({ success: false, findings: [{ severity: 'error', code: 'openfoam.remote-job', message: 'ssh launch refused' }] }));`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        const result = await service.remoteJob({ projectFile: project, action: 'submit', remoteProfile: REMOTE_PROFILE });
+        expect(result.success).toBe(false);
+        expect(result.findings[0]).toMatchObject({ code: 'openfoam.remote-job', message: 'ssh launch refused' });
+        expect(result.runId).toBeDefined();
+        const { runs } = await service.listSavedRuns(project);
+        expect(runs).toHaveLength(1);
+        expect(runs[0].id).toBe(result.runId);
+        expect(runs[0].status).toBe('failed');
+    });
+
+    it('finishes the saved attempt when the bridge spawn fails on submit', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = remoteProject(root);
+        const script = remoteScript(root, `process.stderr.write('bridge exploded'); process.exit(3);`);
+        const service = new ScriptedStreamService(script, process.execPath);
+        const result = await service.remoteJob({ projectFile: project, action: 'submit', remoteProfile: REMOTE_PROFILE });
+        expect(result.success).toBe(false);
+        expect(Array.isArray(result.findings)).toBe(true);
+        expect(result.runId).toBeDefined();
+        const { runs } = await service.listSavedRuns(project);
+        expect(runs).toHaveLength(1);
+        expect(runs[0].status).toBe('failed');
+    });
+
+    it('finishes the saved attempt when submitting throws before a launch', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = remoteProject(root);
+        const script = remoteScript(root, `console.log(JSON.stringify({ success: true, findings: [] }));`);
+        const service = new ScriptedStreamService(script, process.execPath);
+        (service as unknown as { runRequestFile: (...args: unknown[]) => Promise<unknown> }).runRequestFile = async () => {
+            throw new Error('spawn exploded');
+        };
+        const result = await service.remoteJob({ projectFile: project, action: 'submit', remoteProfile: REMOTE_PROFILE });
+        expect(result.success).toBe(false);
+        expect(result.findings[0]).toMatchObject({ code: 'openfoam.remote-job', message: 'Error: spawn exploded' });
+        const { runs } = await service.listSavedRuns(project);
+        expect(runs).toHaveLength(1);
+        expect(runs[0].status).toBe('failed');
+    });
+
+    it('keeps a launched submission running', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = remoteProject(root);
+        const script = remoteScript(
+            root,
+            `console.log(JSON.stringify({ success: true, job: { state: 'running', jobId: '42', times: [], logTail: '' }, findings: [] }));`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        const result = await service.remoteJob({ projectFile: project, action: 'submit', remoteProfile: REMOTE_PROFILE });
+        expect(result.success).toBe(true);
+        const { runs } = await service.listSavedRuns(project);
+        expect(runs).toHaveLength(1);
+        expect(runs[0].status).toBe('running');
+    });
+
+    it('normalizes a failed connection check spawn', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const script = remoteScript(root, `process.stderr.write('bridge exploded'); process.exit(3);`);
+        const service = new ScriptedStreamService(script, process.execPath);
+        const result = await service.remoteJob({
+            projectFile: path.join(root, 'remote.nuke-openfoam'),
+            action: 'check',
+            remoteProfile: REMOTE_PROFILE
+        });
+        expect(result.success).toBe(false);
+        expect(result.findings).toEqual([]);
+    });
+});
+
+describe('summarizeResults owned-run gate', () => {
+    it('summarizes a saved attempt case and rejects unowned directories', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-summary-gate-'));
+        scriptedDirs.push(root);
+        const project = path.join(root, 'guided.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ version: '0.1.0', state: createDefaultOpenFOAMState() }, undefined, 2));
+        const attempt = prepareSavedRun(project);
+        const caseDirectory = path.join(attempt.directory, 'case');
+        fs.mkdirSync(caseDirectory, { recursive: true });
+        finishSavedRun(attempt, { success: true, logTail: '', artifacts: [], findings: [] });
+        const script = path.join(root, 'summary.js');
+        fs.writeFileSync(script, `console.log(JSON.stringify({ success: true, keff: 1.01, artifacts: [], findings: [] }));`);
+        const service = new ScriptedStreamService(script, process.execPath);
+
+        const owned = await service.summarizeResults({ caseDirectory });
+        expect(owned.success).toBe(true);
+        expect(owned.keff).toBe(1.01);
+
+        const outside = path.join(root, 'outside-case');
+        fs.mkdirSync(outside, { recursive: true });
+        const rejected = await service.summarizeResults({ caseDirectory: outside });
+        expect(rejected.success).toBe(false);
+        expect(rejected.findings[0].code).toBe('openfoam.unowned-case-directory');
+
+        const other = path.join(root, 'other.nuke-openfoam');
+        fs.writeFileSync(other, JSON.stringify({ version: '0.1.0', state: createDefaultOpenFOAMState() }, undefined, 2));
+        const mismatched = await service.summarizeResults({ caseDirectory, projectFile: other });
+        expect(mismatched.success).toBe(false);
+        expect(mismatched.findings[0].code).toBe('openfoam.unowned-case-directory');
+    });
+
+    it('summarizes a freshly built case owned by its sibling project file', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-summary-built-'));
+        scriptedDirs.push(root);
+        const builtCase = path.join(root, 'guided');
+        fs.mkdirSync(builtCase, { recursive: true });
+        const state = createDefaultOpenFOAMState();
+        state.artifacts = { ...state.artifacts, caseDirectory: builtCase };
+        fs.writeFileSync(path.join(root, 'guided.nuke-openfoam'), JSON.stringify({ version: '0.1.0', state }, undefined, 2));
+        const script = path.join(root, 'summary.js');
+        fs.writeFileSync(script, `console.log(JSON.stringify({ success: true, keff: 1.02, artifacts: [], findings: [] }));`);
+        const service = new ScriptedStreamService(script, process.execPath);
+
+        const built = await service.summarizeResults({ caseDirectory: builtCase });
+        expect(built.success).toBe(true);
+        expect(built.keff).toBe(1.02);
     });
 });

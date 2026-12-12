@@ -119,6 +119,38 @@ describe('validateOpenFOAMState', () => {
         expect(found).toContain('openfoam.invalid-run-processes');
     });
 
+    it('caps guided mesh cells at two million', () => {
+        const state = createDefaultOpenFOAMState();
+        state.mesh.cells = 2_000_000;
+        expect(validateOpenFOAMState(state)).toEqual([]);
+
+        state.mesh.cells = 2_000_001;
+        const findings = validateOpenFOAMState(state);
+        expect(findings).toEqual([
+            expect.objectContaining({
+                code: 'openfoam.invalid-mesh-cells',
+                path: 'mesh.cells',
+                message: 'Mesh cells must be a positive integer up to 2000000.'
+            })
+        ]);
+    });
+
+    it('caps guided processes at 64', () => {
+        const state = createDefaultOpenFOAMState();
+        state.run.processes = 64;
+        expect(validateOpenFOAMState(state)).toEqual([]);
+
+        state.run.processes = 65;
+        const findings = validateOpenFOAMState(state);
+        expect(findings).toEqual([
+            expect.objectContaining({
+                code: 'openfoam.invalid-run-processes',
+                path: 'run.processes',
+                message: 'Choose an integer process count between 1 and 64.'
+            })
+        ]);
+    });
+
     it('accepts OpenMC provenance with non-empty paths', () => {
         const state = createDefaultOpenFOAMState();
         state.nuclearData.provenance = {

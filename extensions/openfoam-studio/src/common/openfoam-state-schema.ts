@@ -45,6 +45,12 @@ export const OPENFOAM_STATE_SCHEMA_VERSION = '0.1.0';
 /** Project file suffix. */
 export const OPENFOAM_PROJECT_SUFFIX = '.nuke-openfoam';
 
+/** Maximum guided mesh cell count, mirroring the custom-case bound. */
+export const OPENFOAM_MAX_MESH_CELLS = 2_000_000;
+
+/** Maximum guided MPI process count, mirroring the custom-case bound. */
+export const OPENFOAM_MAX_PROCESSES = 64;
+
 /** Solvers supported by the bridge. */
 export type OpenFOAMSolver = 'GeN-Foam' | 'OFFBEAT';
 
@@ -431,8 +437,13 @@ function validateMesh(mesh: unknown, findings: OpenFOAMFinding[]): void {
     if (!Array.isArray(crossSection) || crossSection.length !== 2 || !crossSection.every((value) => isFiniteNumber(value) && value > 0)) {
         push(findings, 'openfoam.invalid-mesh-cross-section', 'Mesh cross-section must be two positive dimensions.', 'mesh.crossSection');
     }
-    if (!isPositiveInteger(mesh.cells)) {
-        push(findings, 'openfoam.invalid-mesh-cells', 'Mesh cells must be a positive integer.', 'mesh.cells');
+    if (!isPositiveInteger(mesh.cells) || mesh.cells > OPENFOAM_MAX_MESH_CELLS) {
+        push(
+            findings,
+            'openfoam.invalid-mesh-cells',
+            `Mesh cells must be a positive integer up to ${OPENFOAM_MAX_MESH_CELLS}.`,
+            'mesh.cells'
+        );
     }
 }
 
@@ -598,7 +609,12 @@ function validateRunSettings(run: unknown, findings: OpenFOAMFinding[]): void {
     if (typeof run.adjustTimeStep !== 'boolean') {
         push(findings, 'openfoam.invalid-run-adjust-time-step', 'adjustTimeStep must be a boolean.', 'run.adjustTimeStep');
     }
-    if (!isPositiveInteger(run.processes)) {
-        push(findings, 'openfoam.invalid-run-processes', 'Processes must be a positive integer.', 'run.processes');
+    if (!isPositiveInteger(run.processes) || run.processes > OPENFOAM_MAX_PROCESSES) {
+        push(
+            findings,
+            'openfoam.invalid-run-processes',
+            `Choose an integer process count between 1 and ${OPENFOAM_MAX_PROCESSES}.`,
+            'run.processes'
+        );
     }
 }

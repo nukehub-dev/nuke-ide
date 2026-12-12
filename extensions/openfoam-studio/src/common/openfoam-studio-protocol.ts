@@ -309,6 +309,8 @@ export interface RunFfnCaseRequest {
     pythonCommand?: string;
     /** Fixed OpenFOAM `etc/bashrc` sourced before spawning Python. */
     bashrc?: string;
+    /** Maximum run duration in seconds; validated and capped by the backend (default 3600, maximum seven days). */
+    timeoutSeconds?: number;
     /**
      * Effective toolchain selection supplied by the resolver for this launch.
      * Added by the browser resolver when it can name the applied selection.
@@ -807,6 +809,8 @@ export interface CancelFfnRunResult {
 /** Request to summarize an existing case directory. */
 export interface SummarizeFfnResultsRequest {
     pythonCommand?: string;
+    /** Owning `.nuke-openfoam` project; when given, the case directory must belong to one of its saved attempts. */
+    projectFile?: string;
     /** Absolute case directory. */
     caseDirectory: string;
     /** Explicit log path (defaults to `log.GeN-Foam`). */

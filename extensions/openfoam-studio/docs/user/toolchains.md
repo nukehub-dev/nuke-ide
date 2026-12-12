@@ -77,7 +77,7 @@ Toolchain ids are immutable and versioned, for example `openfoam-v2606-ffn-v2512
 - Do not change the active toolchain while a solver run, build, or install job is using it.
 - **Remove** removes the registered record for a toolchain that is neither active nor pinned. It does not delete an external installation; managed removal stays a provider action.
 
-Current scope is manual registration and validation. The panel does not offer a managed clone, download, or build, and no network operation starts when a project opens.
+Registration and validation work on existing trees. When no registered toolchain exists, the panel also offers **Install in terminal** (plus **Copy install command**), which runs the managed source installer: it downloads ESI OpenFOAM `v2606`, clones and builds foamForNuclear for the supported `v2512` line under `~/.nuke-ide/toolchains/openfoam-studio/src`, and pip-installs the foamForNuclear Python API into the selected interpreter. An incomplete managed tree offers **Repair in terminal**, which reruns the same installer to finish the build. No network operation starts automatically when a project opens; installation is explicit and runs in a terminal you can watch. See [Getting Started](getting-started.md#install-the-managed-toolchain).
 
 ## Cross-platform and backend limits
 
@@ -91,7 +91,7 @@ Current scope is manual registration and validation. The panel does not offer a 
 | NukeLab image   | Prefer the image-provided tree under `$NUKE_DIR`; avoid installing into an ephemeral home directory.                                        |
 | SSH or Slurm    | Not a toolchain source; remote profiles stay separate from the local logical pin.                                                           |
 
-A platform, architecture, or ABI mismatch is an **Incompatible** health state. It is never treated as a fallback, and the panel does not run a solver on an incompatible toolchain. Managed clone, build, container, and remote toolchain flows are not part of this implementation.
+A platform, architecture, or ABI mismatch is an **Incompatible** health state. It is never treated as a fallback, and the panel does not run a solver on an incompatible toolchain. Managed install and repair (**Install in terminal**, **Repair in terminal**) build a local tree under the managed root; container and remote toolchain provisioning are not offered — register an existing tree inside the container or on the remote host instead.
 
 ## Privacy and licensing
 

@@ -44,10 +44,10 @@ import {
     needsManagedToolchainInstall,
     nuclearSourceCards,
     OPENFOAM_DASHBOARD_TABS,
-    OPENFOAM_INSTALLER_URL,
     openfoamInstallCommand,
     referenceCardReason,
     residualBars,
+    shellQuotePosix,
     templateGallery
 } from './openfoam-dashboard-tabs';
 import type { OpenFOAMRunHistoryEntry } from './openfoam-dashboard-tabs';
@@ -147,8 +147,8 @@ describe('environmentChecklist', () => {
 
     it('copies the shipped installer with the selected interpreter', () => {
         const command = openfoamInstallCommand(status({ installerScriptPath: '/opt/nuke/install_openfoam_toolchain.sh' }));
-        expect(command).toContain('bash "/opt/nuke/install_openfoam_toolchain.sh"');
-        expect(command).toContain('--python "/opt/envs/nuke/bin/python"');
+        expect(command).toContain("bash '/opt/nuke/install_openfoam_toolchain.sh'");
+        expect(command).toContain("--python '/opt/envs/nuke/bin/python'");
         expect(command).toContain('~/.nuke-ide/toolchains/openfoam-studio');
         expect(command).not.toContain('https://dl.openfoam.com');
         expect(command).not.toContain('/path/to/OpenFOAM');
@@ -159,8 +159,8 @@ describe('environmentChecklist', () => {
             scriptPath: '/home/me/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh',
             pythonCommand: '/home/me/.conda/envs/nuke/bin/python'
         });
-        expect(command).toContain('bash "/home/me/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh"');
-        expect(command).toContain('--python "/home/me/.conda/envs/nuke/bin/python"');
+        expect(command).toContain("bash '/home/me/nuke/extensions/openfoam-studio/python/install_openfoam_toolchain.sh'");
+        expect(command).toContain("--python '/home/me/.conda/envs/nuke/bin/python'");
         expect(command).not.toContain('raw.githubusercontent.com');
     });
 
@@ -169,16 +169,29 @@ describe('environmentChecklist', () => {
             scriptPath: '/fallback/install.sh',
             pythonCommand: '/fallback/python'
         });
-        expect(command).toContain('bash "/probe/install.sh"');
-        expect(command).toContain('--python "/opt/envs/nuke/bin/python"');
+        expect(command).toContain("bash '/probe/install.sh'");
+        expect(command).toContain("--python '/opt/envs/nuke/bin/python'");
     });
 
-    it('falls back to the repository installer URL when the backend cannot resolve a local script', () => {
+    it('single-quotes paths so spaces and quotes cannot break out of the command', () => {
+        expect(shellQuotePosix('/opt/my envs/nuke/bin/python')).toBe("'/opt/my envs/nuke/bin/python'");
+        expect(shellQuotePosix("/opt/it's here/python")).toBe(`'/opt/it'\\''s here/python'`);
+        expect(shellQuotePosix('')).toBe("''");
+        const command = openfoamInstallCommand(undefined, {
+            scriptPath: "/home/me/it's nuke/install.sh",
+            pythonCommand: "/home/me/it's env/bin/python"
+        });
+        expect(command).toContain(`bash '/home/me/it'\\''s nuke/install.sh'`);
+        expect(command).toContain(`--python '/home/me/it'\\''s env/bin/python'`);
+    });
+
+    it('shows guidance instead of a remote command when no local script resolves', () => {
         const command = openfoamInstallCommand(status());
-        expect(command).toContain('curl -fsSL');
-        expect(command).toContain(OPENFOAM_INSTALLER_URL);
-        expect(command).toContain('| bash -s -- --python "/opt/envs/nuke/bin/python"');
-        expect(command).not.toContain('bash "scripts/');
+        expect(command).toContain('could not be located in this build');
+        expect(command).toContain('extensions/openfoam-studio/python/install_openfoam_toolchain.sh');
+        expect(command).not.toContain('curl');
+        expect(command).not.toContain('| bash');
+        expect(command).not.toContain('raw.githubusercontent.com');
     });
 });
 

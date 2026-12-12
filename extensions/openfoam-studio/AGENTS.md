@@ -46,6 +46,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Managed setup (`python/install_openfoam_toolchain.sh`): installs OpenFOAM and FFN under
   `~/.nuke-ide/toolchains/openfoam-studio/src`; Electron unpacks it through `extensions/*/python/**/*`.
   `getToolchainInstaller` resolves the absolute script and selected interpreter without a Python probe.
+  The installer pins the verified FFN commit (upstream publishes no tags; `FFN_REF` overrides) and
+  verifies the OpenFOAM v2606 tarball SHA-256 before extracting, recording both in `toolchain-info.txt`.
 - Frontend (`src/browser/`): `OpenFOAMFrontendService` is a pass-through proxy with no physics; it
   resolves project runtime settings and workspace defaults for spawn requests. Pure models own form
   defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
@@ -160,7 +162,10 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `OpenFOAMToolchainStatusService` snapshot. Clicking it runs `nuke.openfoam.reviewEnvironment`;
   `nuke.openfoam.checkEnvironment` re-probes. See `docs/dev/architecture.md`.
 - Project runtime executable paths are stored in local IDE settings by saved project path. The fallback is
-  nuke-core Python and the `openfoamStudio.bashrc` preference. See `docs/dev/python-backends.md`.
+  nuke-core Python and the `openfoamStudio.bashrc` preference. `openfoamStudio.bashrc`,
+  `openfoamStudio.toolchain`, and `openfoamStudio.runTimeoutSeconds` are User-scope only (a workspace
+  file must never select a sourced script); the Node backend additionally requires the canonical
+  `etc/bashrc` layout. See `docs/dev/python-backends.md`.
 - Sweeps freeze inputs in the project run store, run one variant at a time, and keep every retry.
   Heated and fluid–solid block sweeps compare saved measurements against finest available variants at one exact write, with optional absolute tolerances.
 - Artifacts: `openArtifact(file)` resolves `OpenerService.getOpener` (XDMF/VTKHDF/VTX →
