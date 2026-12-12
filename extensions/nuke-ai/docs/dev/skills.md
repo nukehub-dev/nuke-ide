@@ -50,6 +50,7 @@ no qualifier, so the chat exposes them as slash commands:
 - `/nuke-workflow`
 - `/nuke-diagnostics`
 - `/festim`
+- `/openfoam-studio`
 
 The same skills appear under **Generic Capabilities → Skills** in the chat input and through the `{{skills}}`
 variable. A slash command loads the skill content through `~{getSkillFileContent}`; the model can also load a skill

@@ -125,7 +125,9 @@ The contribution creates `XdmfViewerWidget` (`src/browser/output-viewer/xdmf-vie
 lands. More than one step adds a **Playback** header action; clicking it extracts the full series with
 `base.xdmf-series` and opens `ExodusTimeSliderWidget` (title `Time Series: <file>`). A single-step file shows no
 action, and a failed probe leaves the native viewer untouched with an inline header notice. The series payload is
-the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`); an optional `surface`
+the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`; playback nodes are capped at
+`DEFAULT_MAX_POINTS` = 5,000 per step in `xdmf.py`, so large VTKHDF/XDMF series stay bounded while the
+latest-step native viewer keeps full resolution); an optional `surface`
 (`positions`, `triangles`) adds the translucent boundary shell and volume meshes keep every source node in the
 latest-step viewer’s `Points` shading. Color-by, global ranges, and the animation export are reused unchanged.
 Conversion failure lands in the tab’s error panel (`failPendingLoad`).
@@ -258,7 +260,12 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   clip plane, chains segments into loops, and ear-clips the cap. Both `NativeVtkViewerWidget` and
   `DagmcViewerWidget` rebuild caps from `applyClip()` (never a separate event), mark them
   `role: 'clip-cap'`, apply the other enabled planes as clipping planes, and use the solid/block color.
-  Open shells, points and lines stay hollow; `clipCaps` defaults on.
+  Open shells, points and lines stay hollow; `clipCaps` defaults on. A clipped tetrahedral volume instead
+  renders a colored cross-section heatmap from the retained tetra connectivity (`rebuildVolumeSlice`);
+  past the shared `MAX_CAP_TRIANGLES` budget (100,000 tetrahedra) the scan is skipped, the cut stays
+  hollow, and the status line carries a `Clip cross-section skipped` note. The series boundary shell
+  keeps a fixed translucent opacity (0.16 mesh / 0.18 edges in `ExodusTimeSliderWidget.buildShell`);
+  Viewer Settings **Opacity** drives only the point cloud (`pointOpacity`, clamped 0.05–1).
 
 ### Dataset Inspector, Statistics, Export
 

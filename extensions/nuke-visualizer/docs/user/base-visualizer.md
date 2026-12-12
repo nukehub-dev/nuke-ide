@@ -420,17 +420,20 @@ field viewer header also shows **Playback** (**Time series**): it
 opens the shared time-series viewer with every step sorted by simulation
 time, the same first/prev/slider/next/last controls, a **Play/Pause** button with
 0.5×–4× speed, species color-by, and WebM animation export as the Exodus viewer. Playback uses the decimated series
-payload, so keep the native latest-step viewer open for clip/slice work and
+payload (at most 5,000 nodes per step by default, so a large series stays responsive), so keep the native latest-step viewer open for clip/slice work and
 full-resolution values. Volume exports with tetrahedral cells add a translucent
 boundary shell behind the playback points, so the 3D shape stays readable while
-the interior nodes carry the colors; **Viewer Settings → Opacity** thins or strengthens the point cloud, and **Log** spreads a field
+the interior nodes carry the colors; the shell keeps a fixed translucent
+opacity, while **Viewer Settings → Opacity** thins or strengthens the point cloud only, and **Log** spreads a field
 whose range contains zeros or tiny numerical negatives. In the full-resolution
 viewer, volume-derived surfaces open in **Shading → Points**, which shows every
 source node (not just the extracted boundary) and is the way to inspect the
 interior of a FEM volume whose exterior facets sit on a zero boundary
 condition; switch to **Shaded** to see the extracted surface itself. Clipping a
 tetrahedral volume (**Clip → X/Y/Z**) fills the cut with a colored cross-section
-heatmap instead of a solid cap, so the interior field reads as a continuous slice. Static files never show the
+heatmap instead of a solid cap, so the interior field reads as a continuous slice.
+Past 100,000 tetrahedra the live cross-section is skipped and the cut stays
+hollow, with a status note saying why. Static files never show the
 action; if the series probe fails, the native viewer stays open and the header
 names the reason.
 

@@ -24,15 +24,15 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Run the laminar channel benchmark and a three-grid mesh-convergence study, then open a dockable run monitor and Results outline that link charts to exact written fields.
 - Inspect both regions of a checked fluid–solid mesh by metric distribution, select a verified `checkMesh` cell set, and isolate the affected cells; add a temperature isosurface or inlet-seeded velocity streamlines to an exact solved write.
 - Run the dedicated two-layer conduction fixture, compare it with its analytic reference, and inspect a typed heat budget for heated or fluid–solid attempts. Evaluate an integrated transient-energy balance in joules with coverage, gaps, and paired-interface checks.
-- Make a managed copy of an imported case and apply one reversible `system/controlDict` `endTime` edit without changing the source.
+- Make a managed copy of an imported case and apply reversible edits to direct numeric `system/controlDict` entries (up to 64 per change) without changing the source.
 - Open **Sweeps** to run up to five values for one guided-slab or FFTF parameter. Saved plans can resume after reopening the project.
-- Ask NukeAI to summarize or validate the case, explain or diagnose the last run, preview and undo template parameter edits, and create an unsaved project through structured capabilities. Select a mesh finding or thermal term/gap and use **Explain with AI** to read its bounded evidence and open the exact retained destination.
+- Ask NukeAI to summarize or validate the case, explain or diagnose the last run, explain a saved sweep, preview readiness fixes, preview and undo template parameter edits, and create an unsaved project through structured capabilities. Select a mesh finding or thermal term/gap and use **Explain with AI** to read its bounded evidence and open the exact retained destination.
 
 ## What is not here yet
 
-- Generic geometry or raw OpenFOAM dictionary editing beyond the editable-copy `endTime` pilot.
+- Generic geometry or raw OpenFOAM dictionary editing beyond the editable-copy numeric `controlDict` entries.
 - Buildable SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, or TRISO templates.
-- A bundled FFN/OpenFOAM container or a managed OpenFOAM/FFN clone-and-build flow.
+- A bundled FFN/OpenFOAM container. (The managed OpenFOAM/FFN clone-and-build installer does exist; see [Toolchains](toolchains.md).)
 - NukeAI-driven run control or raw-dictionary authoring.
 - Qualification of SSH/Slurm and live NukeAI providers without a configured target.
 
@@ -47,6 +47,6 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - [Derived Views](derived-views.md) — temperature isosurfaces, inlet-seeded velocity streamlines, named views, and exact-write restore.
 - [Benchmarks and Reports](benchmarks.md) — the laminar channel benchmark, three-grid GCI, and engineering report export.
 - [Thermal Validation and Heat Budgets](thermal-validation.md) — the two-layer conduction fixture, analytic benchmark, legacy watt budget, and integrated joule budget with the transient slab reference.
-- [Editable Copies](editable-copies.md) — managed copies of imported cases and one reversible `controlDict` `endTime` edit.
+- [Editable Copies](editable-copies.md) — managed copies of imported cases and reversible numeric `controlDict` edits.
 - [NukeAI](nukeai.md) — the Ask AI menu, read-only inspection, finding, study, mesh, and thermal evidence explanations, run-plan and view proposals, template-parameter preview/apply/undo, and project creation.
 - [Coverage and Limitations](coverage.md) — supported versions, templates, physics, and explicit boundaries.

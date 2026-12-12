@@ -9,14 +9,16 @@ This guide walks through installing Nuke FESTIM and running your first 1D permea
 - NukeIDE with Nuke Core enabled (Python environment detection and health checks).
 - A Python environment with the FESTIM stack. FESTIM runs on FEniCSx (DOLFINx) and MPI:
 
-  | Package      | Notes                                                             |
-  | ------------ | ----------------------------------------------------------------- |
-  | `dolfinx`    | FEniCSx solver stack (`fenics-dolfinx`); conda-forge build        |
-  | `festim`     | Hydrogen/tritium transport API that runs the generated `model.py` |
-  | `scifem`     | FENiCSx finite-element helpers                                    |
-  | `io4dolfinx` | Field-file writer (`.vtkhdf` output)                              |
-  | `h5py` (MPI) | MPI-enabled build required for the field-file writer              |
-  | `tqdm`       | Progress-bar backing                                              |
+  | Package                                    | Notes                                                                                                         |
+  | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+  | `dolfinx`                                  | FEniCSx solver stack (`fenics-dolfinx >=0.8,<0.12`); conda-forge build                                        |
+  | `festim`                                   | Hydrogen/tritium transport API (`festim >=2.2,<2.3`) that runs the generated `model.py`                       |
+  | `scifem`                                   | FENiCSx finite-element helpers                                                                                |
+  | `io4dolfinx`                               | Field-file writer (`.vtkhdf` output)                                                                          |
+  | `h5py` (MPI)                               | MPI-enabled build required for the field-file writer                                                          |
+  | `tqdm`                                     | Progress-bar backing                                                                                          |
+  | `meshio` (optional)                        | XDMF tag reading for the `Grid` mesh-name variant                                                             |
+  | `foam2dolfinx` + `pyvista` (optional, pip) | OpenFOAM reader stack for Mesh → **From CFD** only; installed by the dialog's **Install foam2dolfinx** action |
 
   Select the environment in Nuke Core (**Nuke: Switch Environment**), with **Tools → FESTIM Studio → Environment → Select Python Environment...**, from the **Environment** card in Results, or from the Nuke environment item in the status bar while the dashboard is open. The card also reports missing packages and offers **Install packages**, and it re-checks the new interpreter before Run re-enables. The dashboard resolves the interpreter through Nuke Core and never hard-codes one; a run reports a missing environment instead of failing silently.
 
@@ -193,11 +195,12 @@ Choose **Tools → FESTIM Studio → Open Project...** or open a `*.nuke-festim`
 | Generate model.py         | `nuke.festim.generateModelPy`   | Writes `model.py` next to the project file                            |
 | Validate FESTIM Case      | `nuke.festim.validateCase`      | Runs the backend validator without starting the solver                |
 | Run FESTIM Case           | `nuke.festim.runCase`           | Generates and runs the case (run config: 1 MPI process by default)    |
+| Open FESTIM Run Plan      | `nuke.festim.runPlan`           | Opens Results seeded with a run/sweep plan; never starts the solver   |
 | Stop FESTIM Case          | `nuke.festim.stopCase`          | Cancels the active backend job                                        |
 | Open FESTIM Dashboard     | `nuke.festim.openDashboard`     | Reveals the dashboard                                                 |
 | Preview model.py          | `nuke.festim.openModelPy`       | Opens Results and jumps to the generated script                       |
 
-All thirteen are also listed in the Nuke Tools sidebar under **FESTIM Studio**; the three environment commands sit under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
+All fourteen are also listed in the Nuke Tools sidebar under **FESTIM Studio**, alongside the three environment commands under **FESTIM Studio → Environment**. In the sidebar, **Save Project**, **Generate model.py**, **Validate Case**, **Run Case**, and **Preview model.py** stay dimmed until a project is active.
 
 ---
 

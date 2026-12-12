@@ -22,9 +22,9 @@ The toolchain dialog's **Install in terminal** action runs the checked installer
 bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --python "/path/to/nuke/bin/python"
 ```
 
-The copied command uses the extension-shipped installer's absolute path and the selected interpreter, so it works from any directory and before the first environment probe. Run the script with `git`, `curl`, `tar`, a C++ compiler, and `make` available. The script supports Linux, macOS, and WSL; native Windows is not supported because OpenFOAM source trees require a POSIX shell. Use `bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --help` for `--root`, `--openfoam-root`, `--jobs`, and skip flags.
+The copied command uses the extension-shipped installer's absolute path and the selected interpreter, so it works from any directory and before the first environment probe. Run the script with `git`, `curl`, `tar`, a C++ compiler, and `make` available. The script supports Linux, macOS, and WSL; native Windows is not supported because OpenFOAM source trees require a POSIX shell. A manual macOS run must pass `--allow-macos` to continue past the unqualified-build warning (the dashboard's **Install in terminal** action adds it automatically on macOS). Use `bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh --help` for `--root`, `--openfoam-root`, `--jobs`, `--allow-macos`, and skip flags.
 
-Everything installed by this flow lives under `~/.nuke-ide/toolchains/openfoam-studio` (or `NUKE_OPENFOAM_TOOLCHAIN_ROOT`). Removing that directory removes the managed OpenFOAM and foamForNuclear source trees; remove the Nuke Utils conda environment separately if you want to remove the Python packages too. Upstream declares `v2512` in `pythonapi/pyproject.toml` but publishes no Git release tags, so the installer pins the verified foamForNuclear commit for that version, checks the OpenFOAM tarball against its SHA-256, and records the resolved commit in `toolchain-info.txt` under the toolchain root.
+Everything installed by this flow lives under `~/.nuke-ide/toolchains/openfoam-studio` (or `NUKE_OPENFOAM_TOOLCHAIN_ROOT`). Removing that directory removes the managed OpenFOAM and foamForNuclear source trees; remove the Nuke Utils conda environment separately if you want to remove the Python packages too. Upstream declares `v2512` in `pythonapi/pyproject.toml` but publishes no Git release tags, so the installer pins the verified foamForNuclear commit for that version (override with `FFN_REF`), checks the OpenFOAM tarball against its pinned SHA-256 (override with `OPENFOAM_SHA256`; an empty value skips verification with a warning), and records the resolved commit and checksum in `toolchain-info.txt` under the toolchain root.
 
 Use foamForNuclear and foamlib in the Python environment for guided nuclear templates. Use PyVista for saved field viewing, patch sampling and building a case with a spatial heat map. Build GeN-Foam and OFFBEAT against the same OpenFOAM installation. The source script makes its executables available to the selected Python process.
 
@@ -41,6 +41,8 @@ The manual source script preference remains available for advanced and legacy se
 Set **OpenFOAM source script** (`openfoamStudio.bashrc`) in **Settings** to the absolute path of the ESI OpenFOAM `etc/bashrc`, for example `~/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606/etc/bashrc`. Toolchain probes and solver operations source the selected script in a login Bash shell so they can find OpenFOAM from a desktop launch.
 
 Leave the setting empty to inherit the IDE process environment. In that case, start NukeIDE from a shell that has sourced the OpenFOAM `etc/bashrc`, or make sure the IDE process inherits `WM_PROJECT_DIR` and `WM_PROJECT_VERSION`; a desktop launch without that environment reports OpenFOAM as missing.
+
+The maximum local run duration is the User-scope preference `openfoamStudio.runTimeoutSeconds` (Settings): it defaults to 3600 s (one hour), accepts 1–604800 s (seven days), and the backend revalidates and caps the value before terminating an over-running local run. A saved sweep freezes the timeout resolved when the plan was saved, so changing the preference afterwards does not rewrite existing plans.
 
 The path must be an existing, non-empty file. A bad path is reported as an `openfoam.invalid-bashrc` finding in the environment checklist instead of starting a process, and the setting is unsupported on Windows.
 
@@ -263,6 +265,8 @@ Custom and guided cases also show **Run review** above the Run action. It names 
 3. Live status streams phase, time, time step, the latest residuals, and k-eff and power when the solver reports them. The log tail is bounded and scrolls in a focusable panel.
 4. Select **Cancel** to stop the running process group. The UI waits for the backend to confirm the stop.
 5. **Run history** keeps the session's runs, including terminal k-eff, power, status, duration, and captured log. Selecting a row shows its log.
+
+Transient dashboard outcomes — saved, opened, built, finished, failed, or cancelled — are reported as IDE notifications (info/error toasts), not as an inline message box in the dashboard. Notices inside docked sub-panels (run monitor, Results outline, mesh inspector, editable-copy and other sub-panels) stay panel-local.
 
 If you reload the browser or close the dashboard, reopen the same saved project and select **Run** to reconnect to an active solver on the same IDE backend. The log replays the retained events. Use **Cancel** when you want to stop the solver. If the backend itself stops, inspect the saved attempt and its last complete checkpoint in Results. Older backends that lack streaming use the blocking run.
 

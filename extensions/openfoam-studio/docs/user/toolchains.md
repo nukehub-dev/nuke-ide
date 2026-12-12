@@ -34,13 +34,15 @@ In a NukeLab image, use the toolchain that ships under `$NUKE_DIR` when one is p
 
 ## Project pin, global selection, and automatic resolution
 
-The resolver chooses a toolchain in this order:
+The provider resolver chooses a registered toolchain in this order:
 
 1. An explicit request from the action that needs it.
 2. The project pin stored as `toolchainId` in `.nuke-openfoam`.
-3. The global selection saved in this IDE.
+3. The global selection saved in this IDE (`openfoamStudio.toolchain`, when not `auto`).
 4. The provider's managed `current` pointer.
-5. The inherited process environment.
+5. No registered selection: the spawn then inherits the IDE process environment.
+
+Explicit project runtime selections are applied by the frontend service around that order: a per-project Python/`etc/bashrc` chosen in **Project runtime** (or an explicit per-request runtime) wins over the resolver and is never mixed with a toolchain's interpreter, and the legacy `openfoamStudio.bashrc` preference, when set and no explicit runtime applies, is used on its own. An unresolved project or global pin blocks spawns instead of falling through to another toolchain or to the inherited environment.
 
 The active card names the source as **Requested**, **Project pin**, **Global selection**, **Managed selection**, or **Inherited environment**.
 
@@ -77,21 +79,21 @@ Toolchain ids are immutable and versioned, for example `openfoam-v2606-ffn-v2512
 - Do not change the active toolchain while a solver run, build, or install job is using it.
 - **Remove** removes the registered record for a toolchain that is neither active nor pinned. It does not delete an external installation; managed removal stays a provider action.
 
-Registration and validation work on existing trees. When no registered toolchain exists, the panel also offers **Install in terminal** (plus **Copy install command**), which runs the managed source installer: it downloads ESI OpenFOAM `v2606`, clones and builds foamForNuclear for the supported `v2512` line under `~/.nuke-ide/toolchains/openfoam-studio/src`, and pip-installs the foamForNuclear Python API into the selected interpreter. An incomplete managed tree offers **Repair in terminal**, which reruns the same installer to finish the build. No network operation starts automatically when a project opens; installation is explicit and runs in a terminal you can watch. See [Getting Started](getting-started.md#install-the-managed-toolchain).
+Registration and validation work on existing trees and never clone or build anything themselves. When no registered toolchain exists, the panel also offers **Install in terminal** (plus **Copy install command**), which runs the managed source installer: it downloads ESI OpenFOAM `v2606` (verifying the tarball against its pinned SHA-256, overridable with `OPENFOAM_SHA256`), clones and builds foamForNuclear at the pinned verified `v2512` commit (`FFN_REF` overrides the ref), and pip-installs the foamForNuclear Python API into the selected interpreter, all under `~/.nuke-ide/toolchains/openfoam-studio/src`. Both pinned values are recorded in `toolchain-info.txt` under the toolchain root. An incomplete managed tree offers **Repair in terminal**, which reruns the same installer to finish the build. No network operation starts automatically when a project opens; installation is explicit and runs in a terminal you can watch. See [Getting Started](getting-started.md#install-the-managed-toolchain).
 
 **Install** and **Repair** execute the provider's install plan in a terminal; there is no background installer. **Update** registers a new tree and re-pins the project or global selection to it; **rollback** re-pins the previous registered toolchain.
 
 ## Cross-platform and backend limits
 
-| Host or backend | Policy                                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux native    | Supported for existing source installs and local runs. The recorded platform and architecture must match the host.                          |
-| macOS native    | Registration and validation only until the native OpenFOAM/FFN build is qualified. Selection actions stay disabled with that reason.        |
-| Windows native  | Registration is refused because Windows cannot source a POSIX `etc/bashrc`. Run NukeIDE inside WSL or a Linux container and register there. |
-| WSL             | Run NukeIDE in the Linux guest and register the Linux tree; it validates as a Linux native toolchain.                                       |
-| Container       | Run NukeIDE inside the container and register the mounted tree. Registration does not inspect an image or manage a container runtime.       |
-| NukeLab image   | Prefer the image-provided tree under `$NUKE_DIR`; avoid installing into an ephemeral home directory.                                        |
-| SSH or Slurm    | Not a toolchain source; remote profiles stay separate from the local logical pin.                                                           |
+| Host or backend | Policy                                                                                                                                                                                                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux native    | Supported for existing source installs and local runs. The recorded platform and architecture must match the host.                                                                                                                                                                             |
+| macOS native    | Existing `darwin` trees register and validate like Linux trees. The managed installer refuses a manual macOS run without `--allow-macos` (native builds are not yet qualified); the dashboard's **Install in terminal** / **Repair in terminal** actions add that flag automatically on macOS. |
+| Windows native  | Registration is refused because Windows cannot source a POSIX `etc/bashrc`. Run NukeIDE inside WSL or a Linux container and register there.                                                                                                                                                    |
+| WSL             | Run NukeIDE in the Linux guest and register the Linux tree; it validates as a Linux native toolchain.                                                                                                                                                                                          |
+| Container       | Run NukeIDE inside the container and register the mounted tree. Registration does not inspect an image or manage a container runtime.                                                                                                                                                          |
+| NukeLab image   | Prefer the image-provided tree under `$NUKE_DIR`; avoid installing into an ephemeral home directory.                                                                                                                                                                                           |
+| SSH or Slurm    | Not a toolchain source; remote profiles stay separate from the local logical pin.                                                                                                                                                                                                              |
 
 A platform, architecture, or ABI mismatch is an **Incompatible** health state. It is never treated as a fallback, and the panel does not run a solver on an incompatible toolchain. Managed install and repair (**Install in terminal**, **Repair in terminal**) build a local tree under the managed root; container and remote toolchain provisioning are not offered — register an existing tree inside the container or on the remote host instead.
 

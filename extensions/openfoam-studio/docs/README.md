@@ -11,7 +11,7 @@ The extension ships:
 - a dismissible **Quick start guide** for setup and saving, a Run **Next step** card, and Results report and comparison guidance;
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, dirty state, and a project open handler;
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
-- a toolchain manager dialog that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building;
+- a toolchain manager dialog that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally; when no suitable tree exists, its **Install in terminal** / **Repair in terminal** actions run the managed installer, which downloads, clones, and builds OpenFOAM and foamForNuclear under the NukeIDE toolchain root;
 - attempt-owned runtime evidence for saved runs, recording the solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison;
 - buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
 - read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
@@ -20,12 +20,12 @@ The extension ships:
 - a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
 - a dockable run monitor and Results outline that chart residuals and Courant number and link samples to exact written fields;
 - a docked regional mesh inspector with per-region artifacts, logs, Gmsh zones, and verified `checkMesh` cell sets;
-- temperature isosurfaces, inlet-seeded streamlines, named views, and reversible imported-case `endTime` copies;
+- temperature isosurfaces, inlet-seeded streamlines, named views, and reversible imported-case copies with editable numeric `system/controlDict` entries;
 - an analytic two-layer conduction fixture and integrated transient-energy budgets in joules with coverage, gaps, and paired-interface checks;
 - a laminar channel benchmark, three-grid mesh-convergence analysis, and a self-contained engineering HTML report with matching JSON evidence;
 - Results metrics, residual and history charts, artifact opening, and portable Markdown report export;
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
-- a header **Ask AI about this case** menu with read-only case, environment, and run inspection plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
+- a header **Ask AI about this case** menu with read-only case, environment, run, and sweep inspection, readiness-fix previews, plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
 - contextual NukeAI explanations for a selected mesh finding or thermal term/gap with a revalidated link back to the exact retained evidence;
 - a saved-field picker for FFTF and OFFBEAT with region and time selection;
 - laminar and heated flow cases with checked block and named Gmsh meshes and local MPI;
@@ -43,9 +43,9 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 - The OpenMC handoff reads an existing statepoint with foamForNuclear-compatible multi-group tallies; it does not run OpenMC transport.
 - `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
 - SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
-- No Docker bundle for FFN or OpenFOAM yet; the supported path is a local source install.
+- No Docker bundle for FFN or OpenFOAM yet; the supported paths are a registered existing tree and the managed local source installer.
 - Toolchain registration only records an existing OpenFOAM v2606 tree and does not modify it; the managed installer (Install/Repair in terminal) downloads, clones, and builds ESI OpenFOAM v2606 and foamForNuclear v2512 under the NukeIDE toolchain root. Windows source scripts require WSL or a container.
-- Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or a rectangular `chtMultiRegionFoam` fluid–solid channel. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
+- Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or `chtMultiRegionFoam` on a rectangular fluid–solid channel or a named conformal Gmsh mesh, with local MPI. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.
 - Sweeps run up to five values for one parameter. Completed attempts can be reopened in Results.
 - NukeAI has no run control and no raw authoring: it cannot start or cancel a solver, edit OpenFOAM dictionaries or case files, run shell commands, pass arbitrary solver input, or run OpenMC transport.
 - The channel benchmark is an analytic laminar reference for the supported `icoFoam` channel shape; it does not certify arbitrary geometries, turbulent models, or nuclear templates.

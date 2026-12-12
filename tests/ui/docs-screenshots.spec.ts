@@ -1041,7 +1041,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
         await expect(askMenu).toHaveAttribute('role', 'menu');
         await expect(askMenu.getByRole('menuitem')).toHaveCount(8);
         await page.mouse.move(10, 10);
-        await page.setViewportSize({ width: 1440, height: 1100 });
+        await page.setViewportSize({ width: 1440, height: 1400 });
         await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
         await capture(page, 'openfoam-nukeai', dashboard, { endAt: askMenu });
         await page.keyboard.press('Escape');
@@ -1203,7 +1203,7 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
             await page.getByRole('option').last().click({ timeout: 10_000 });
             await expect(metrics.getByRole('columnheader', { name: 'Reference run · 0.1 s' })).toBeVisible();
             await expect(metrics.getByRole('row', { name: /^Coolant inlet temperature/ })).toContainText('633.15');
-            await page.setViewportSize({ width: 1440, height: 1250 });
+            await page.setViewportSize({ width: 1440, height: 1600 });
             await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
             await page.mouse.move(10, 10);
             await capture(page, 'openfoam-model-metrics', dashboard, { endAt: metrics });

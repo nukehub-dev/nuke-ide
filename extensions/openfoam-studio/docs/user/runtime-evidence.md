@@ -26,4 +26,4 @@ Runtime records are designed to be exported. They contain no absolute paths, hos
 
 Local guided and custom runs record observations from the bridge that sourced the selected OpenFOAM tree. A pinned source script that fails stops the launch with an `openfoam.source-script-failed` finding; it never falls through to an ambient OpenFOAM installation and records it as the pinned one.
 
-Remote attempts use a fixture-qualified transport in the test suite. Live SSH and Slurm qualification against a configured target is not part of this increment, so treat remote runtime evidence as recorded but not yet qualified end to end.
+Remote attempts use a fixture-qualified transport in the test suite. Live SSH and Slurm qualification against a configured disposable target is not yet claimed, so treat remote runtime evidence as recorded but not yet qualified end to end.

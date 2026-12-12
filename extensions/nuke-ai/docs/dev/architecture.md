@@ -87,6 +87,15 @@ The registry normalizes every capability to an explicit version, defaulting to `
 
 `buildNukeSystemPrompt` renders one compact line per chat entry, grouped by risk (read first, then write and execute), and `NUKE_SYSTEM_PROMPT` is computed once from it. The chat agent, Diagnostics agent, and MCP protocol re-export the derived lists so existing imports stay stable. `src/browser/agent/nuke-capability-catalog.test.ts` fails when an id or tool name is duplicated, a tool name is not the sanitized id, a consumer list or prompt misses an entry, a diagnostics-only entry leaks into chat, or an MCP or diagnostics entry is not `read`.
 
+## Agent model selection
+
+Both Nuke chat agents share `NukeFallbackChatAgent` (`nuke-fallback-chat-agent.ts`, with
+`nuke-language-model-fallback.ts`): configured per-agent selection first, then the model pinned for the sibling
+agent for the same purpose, then the first ready model. When the fallback serves a request it is pinned into the
+session settings (never overwriting an explicit per-session selector override), so the selector shows the serving
+model. `NukeChatSessionNamingAgent` applies the same resolution to session naming after Theia's own selection,
+session override, and last-response model. See the user guidance in [Getting started](../user/getting-started.md#chat-basics).
+
 ## Local journals
 
 Every `invokeCapability` call records one metric line in a `finally` block, including failed, cancelled, and

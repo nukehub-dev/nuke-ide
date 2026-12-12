@@ -42,13 +42,15 @@ NukeIDE is built on [Eclipse Theia](https://theia-ide.org/), an extensible frame
 
 ## Extension Architecture
 
-Each extension in `extensions/` is a self-contained Theia package with:
+Each extension in `extensions/` is a self-contained Theia package. The typical layout is:
 
 - `package.json` — Theia contribution metadata and npm scripts
 - `src/browser/` — Frontend contributions (React widgets, commands, menus)
 - `src/node/` — Backend contributions (services, RPC handlers, file operations)
 - `src/common/` — Shared protocols and interfaces
 - `docs/` — Extension-specific documentation, served in the IDE
+
+Not every extension uses every layer: `nuke-essentials` ships only node/common code, `nuke-docs` has no `src/common/`, and the utility extensions without guides (`nuke-essentials`, `nuke-fileinfo`, `nuke-sysmon`, `nukelab-integration`) have no `docs/` folder.
 
 Extensions communicate via **JSON-RPC** over WebSocket. The frontend uses **inversify** for dependency injection.
 

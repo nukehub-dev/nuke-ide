@@ -145,7 +145,7 @@ Set `NUKE_E2E_OPENFOAM_MESH=1` for the docked inspection test. It builds a real 
 
 Set `NUKE_E2E_OPENFOAM_THERMAL=1` for the dedicated two-layer conduction journey. It selects the thermal preset, builds and runs serial `chtMultiRegionFoam`, evaluates the analytic profile, and checks the typed heat budget. The Python test builds and solves the same fixture directly and asserts the reviewed interface temperature, flux, rate, storage window, and negative cases; it skips when the solver is unavailable. The same gate builds and runs the single-solid transient slab, then checks the frozen 10–40 s joule residual, the `0.05 K` cell-average bound, the negative end-rate sign, the `0.5 s` cadence and endpoint coverage, and the generic `measureHeatBudget` `includeHeatSeries` path. The committed v2606 evidence is `tests/fixtures/thermal-conduction/transient-slab-v2606.json`; the synthetic fixture never satisfies this gate.
 
-`tests/ui/openfoam-editable-copy.spec.ts` needs no OpenFOAM runtime. It saves an external reference, previews a managed copy, applies one `controlDict` `endTime` change, restores it, and hashes the source before and after. The Node tests add staged-copy cleanup, overlap/symlink rejection, duplicate/include/binary blocks, stale apply, and two approved writes.
+`tests/ui/openfoam-editable-copy.spec.ts` needs no OpenFOAM runtime. It saves an external reference, previews a managed copy, applies one `controlDict` `endTime` change through the panel, restores it, and hashes the source before and after. The Node tests add multi-entry preview/apply/restore, staged-copy cleanup, overlap/symlink rejection, duplicate/include/binary blocks, stale apply, and two approved writes.
 
 Readiness tests cover a mesher-only toolchain, parallel launcher requirements, a field-only interpreter, and the local SSH fixture. The fixture runs **Test connection** against its fake SSH transport and checks that no job or remote case is created. It also verifies an empty inventory on a fresh attempt and checks three exact writes around a partial local checkpoint. Set `NUKE_E2E_OPENFOAM_SSH_FIXTURE=1` for the browser test only when the IDE backend's PATH contains a local SSH test double for `openfoam-test-cluster`.
 
@@ -178,7 +178,7 @@ The selected interpreter must have foamForNuclear installed. Source the OpenFOAM
 
 ## Docs screenshot
 
-The OpenFOAM screenshots in `docs/screenshots.json` use the ready serial toolchain. Select an FFN Python environment and source OpenFOAM through the workspace preference or the process environment before capturing:
+The OpenFOAM screenshots in `docs/screenshots.json` use a ready toolchain. Select an FFN Python environment and source OpenFOAM through the workspace preference or the process environment before capturing:
 
 ```bash
 NUKE_DOCS_SCREENSHOTS_FILTER='OpenFOAM Studio dashboard' yarn docs:screenshots --skip-build
@@ -188,7 +188,7 @@ yarn docs:screenshots:check
 
 The capture verifies **Ready** and frames each panel around its documented content. The Results image summarizes the committed slab fixture.
 
-With the same configured runtime, `NUKE_E2E_OPENFOAM_SAVED_RUNS=1 npx playwright test tests/ui/openfoam-studio.spec.ts -g 'reopens an isolated FFTF'` runs FFTF twice, checks case isolation, reloads the IDE, and opens the saved temperature in the native viewer.
+With the same configured runtime, `NUKE_E2E_OPENFOAM_SAVED_RUNS=1 npx playwright test tests/ui/openfoam-studio.spec.ts -g 'opens an earlier FFTF vector field after a reload and a missing-field error'` runs FFTF twice, checks case isolation (the first attempt's log is unchanged and both attempts are retained), reloads the IDE, and opens the saved velocity field in the native viewer.
 
 ## Failure triage
 

@@ -4,7 +4,8 @@
 
 Optional workbench for guided foamForNuclear models, structured custom OpenFOAM cases, and
 inspection of external case output. The durable artifact is a NukeIDE-owned `.nuke-openfoam`
-project. Guided cases build through the FFN API; custom cases export serial laminar or heated single-phase OpenFOAM cases.
+project. Guided cases build through the FFN API; custom cases build laminar, heated, or fluid–solid
+OpenFOAM cases on block or named Gmsh meshes with local MPI.
 Both use managed streaming, saved runs, and native field viewing.
 
 ## Ownership
@@ -156,7 +157,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Dirty project discards use the shared Theia `ConfirmDialog`, never `window.confirm`.
 - Dashboard context: publishes the bounded tab/project/environment/validation/run snapshot from
   `refresh()` and synchronously on show, then hides it on hide/dispose. The header Ask AI menu resolves
-  the six OpenFOAM prompt actions and executes only the neutral NukeAI prompt command; Nuke Tools
+  the OpenFOAM prompt actions and executes only the neutral NukeAI prompt command; Nuke Tools
   mirrors Validate/Explain/Diagnose. `requestSessionReset()` clears project-scoped build/run state.
   See `docs/dev/architecture.md`.
 - Status bar: the dashboard claims Nuke Core status-bar visibility while shown. OpenFOAM Studio also

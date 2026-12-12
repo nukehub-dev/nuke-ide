@@ -78,9 +78,9 @@ document the supported ranges and checks. Optional extras:
 | ----------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
 | `scipy`                 | conda/pip                                                              | TDS fitting (`Results → Fit…`)        |
 | `h-transport-materials` | `python -m pip install "h-transport-materials>=0.18,<0.19"` (pip only) | Browse/import upstream material cards |
-| `foam2dolfinx`          | `python -m pip install "foam2dolfinx>=1.1,<1.2"` (pip only)            | Same-mesh OpenFOAM CFD field import   |
+| `foam2dolfinx`          | `python -m pip install --no-deps "foam2dolfinx>=1.1,<1.2"` (pip only)  | Same-mesh OpenFOAM CFD field import   |
 
-The Docker image includes all three. A local environment can omit them; the UI
+The Docker image includes all three. Install `foam2dolfinx` with `--no-deps` so pip cannot replace the environment's conda `fenics-dolfinx`/`pyvista`/`vtk` stack with pip wheels. A local environment can omit them; the UI
 reports the missing optional package without failing the core FESTIM health
 check. The CFD import additionally needs DOLFINx 0.9 or newer; FESTIM itself
 supports the 0.8 line, so the dialog reports the older stack with an upgrade
@@ -110,9 +110,10 @@ FFN/OpenFOAM runtime yet.
    Everything lives under `~/.nuke-ide/toolchains/openfoam-studio`; removing
    that directory removes the managed OpenFOAM and FFN source trees. Upstream
    declares `v2512` in `pythonapi/pyproject.toml` but publishes no Git release
-   tags, so the FFN clone follows the default branch; record the commit if you
-   need reproducibility. The script supports Linux, macOS, and WSL; native
-   Windows is not supported.
+   tags, so the installer pins the foamForNuclear checkout to a specific
+   commit instead of following the default branch; set `FFN_REF` to a
+   branch, tag, or commit to install a different ref. The script supports
+   Linux, macOS, and WSL; native Windows is not supported.
 
 2. Register the managed tree in **Case → Environment → OpenFOAM toolchain →
    Manage toolchains** or **Nuke Tools → Environment → OpenFOAM Toolchains**: choose
@@ -202,7 +203,10 @@ Then open `http://localhost:3000`. See `applications/docker/README.md` for detai
 
 ### Browser Application
 
+The start scripts serve the built application bundle, so bundle first (the extension compile from the initial `yarn` alone is not enough):
+
 ```bash
+yarn build:browser
 yarn start:browser
 ```
 
@@ -211,6 +215,7 @@ By default the server listens on `http://localhost:3000`.
 ### Electron Application
 
 ```bash
+yarn build:electron
 yarn start:electron
 ```
 
@@ -230,7 +235,7 @@ Output goes to `applications/browser/lib/`.
 yarn build:electron
 ```
 
-Output goes to `applications/electron/dist/`.
+Output goes to `applications/electron/lib/`. `yarn build:electron:prod` additionally downloads the Theia plugins first and builds in production mode. Packaged installers are a separate step: `yarn dist` (or `yarn package:electron`, which runs the production build first) writes them to `applications/electron/dist/`.
 
 ### All Extensions
 
@@ -259,7 +264,7 @@ NUKE_EXCLUDE_EXTENSIONS=nuke-sysmon yarn build:browser
 - `NUKE_EXTENSIONS` — comma-separated allow-list of optional extensions to bundle (`all` = every optional extension).
 - `NUKE_EXCLUDE_EXTENSIONS` — comma-separated deny-list applied to the default set (ignored when `NUKE_EXTENSIONS` is set).
 - Unset: every extension is bundled except `nukelab-integration`, which only applies to NukeLab deployments and is opt-in.
-- `nuke-core` and `nuke-essentials` are required and always ship. Local dependencies resolve automatically: selecting `openmc-studio` pulls in `nuke-visualizer`; excluding `nuke-visualizer` also drops `openmc-studio`.
+- `nuke-core` and `nuke-essentials` are required and always ship. Local dependencies resolve automatically: selecting `openmc-studio`, `festim-studio`, or `openfoam-studio` pulls in `nuke-visualizer`; excluding `nuke-visualizer` also drops all three.
 - Run `yarn ext:list` to preview the resolved set per app without building.
 
 The same variables are exposed as Docker build args (also passed through by `compose.yml`):

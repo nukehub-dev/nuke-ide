@@ -150,13 +150,13 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 
 ## Utility Extensions
 
-| Extension               | Purpose                                                                                                                      |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| **nuke-essentials**     | Common UI components, commands, and utilities shared across NukeIDE extensions                                               |
-| **nuke-sysmon**         | System resource monitoring inside the IDE                                                                                    |
-| **nuke-fileinfo**       | File properties and metadata viewer (MIME types, permissions, checksums, Git info)                                           |
-| **nuke-docs**           | Native in-IDE documentation widget (Help → Documentation)                                                                    |
-| **nukelab-integration** | NukeLab gateway integration: account context, navigation, logout, app install, and interaction-gated idle-activity heartbeat |
+| Extension               | Purpose                                                                                                                                                                                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **nuke-essentials**     | Common UI components, commands, and utilities shared across NukeIDE extensions                                                                                                                                                                                                                        |
+| **nuke-sysmon**         | System resource monitoring inside the IDE                                                                                                                                                                                                                                                             |
+| **nuke-fileinfo**       | File properties and metadata viewer (MIME types, permissions, checksums, Git info)                                                                                                                                                                                                                    |
+| **nuke-docs**           | Native in-IDE documentation widget (Help → Documentation)                                                                                                                                                                                                                                             |
+| **nukelab-integration** | NukeLab gateway integration: account context, navigation, logout, app install, and interaction-gated idle-activity heartbeat. NukeLab-only and opt-in: excluded from default builds (bundle it with `NUKE_EXTENSIONS=all` or by listing it) and shipped only in the browser app, not the Electron app |
 
 ## Adding a New Extension
 

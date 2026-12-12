@@ -92,7 +92,7 @@ Unsupported template ids and unknown parameter keys return `openfoam.unsupported
 
 ## Run and streaming
 
-`runCase` validates `.nuke-openfoam`, checks the selected solver, and exports the case. Serial runs use FFN preprocessing and execution. Parallel runs use FFN preprocessing and a fixed `mpirun` argument list with the solver exit status checked directly. Both use a fresh solver log for the attempt. The bridge result carries a bounded `runtimeObservation` from its own process (OpenFOAM version and distribution, Python and foamForNuclear versions); Node parses it into the attempt-owned runtime record. An unavailable value stays explicit.
+`runCase` validates `.nuke-openfoam`, checks the selected solver, and exports the case. Serial runs use FFN preprocessing and execution. Parallel runs use FFN preprocessing and a fixed `mpirun` argument list with the solver exit status checked directly. Both use a fresh solver log for the attempt. The Node backend owns the run timeout (`timeoutSeconds`, resolved from `openfoamStudio.runTimeoutSeconds` with a 3600 s default and 604800 s cap, stripped from the bridge payload); the bridge never receives it. The bridge result carries a bounded `runtimeObservation` from its own process (OpenFOAM version and distribution, Python and foamForNuclear versions); Node parses it into the attempt-owned runtime record. An unavailable value stays explicit.
 
 `--stream` tails the solver log and writes bounded NDJSON events (`start`, `progress`, `log`, `done`, `error`). Node assigns sequence numbers, retains a bounded ring, and sets `hasMore` when another event page is available. The browser drains retained pages before finalizing the run. Cancellation takes priority over a late solver success event. `runCase` provides the blocking fallback.
 
@@ -198,7 +198,7 @@ OpenFOAM v2606 writes `-writeChecks json` as `checkMesh.json` for a regionless m
 
 ## Why no raw dictionaries
 
-The project schema is the stable contract. foamForNuclear owns the template file layout and the custom driver owns the structured OpenFOAM exports. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface. The editable-copy pilot is the one bounded exception: a Node tokenizer edits only a direct `system/controlDict` `endTime` span in an owned copy, never in the imported source.
+The project schema is the stable contract. foamForNuclear owns the template file layout and the custom driver owns the structured OpenFOAM exports. Keeping dictionaries out of the project means the bridge can follow the pinned FFN API without exposing a second, fragile authoring surface. Editable copies are the one bounded exception: a Node tokenizer edits direct numeric `system/controlDict` entry spans (≤64 per change; legacy single-`endTime` requests still work) in an owned copy, never in the imported source.
 
 ## Dependencies
 
