@@ -92,6 +92,47 @@ export interface ExodusSeriesSurface {
     readonly triangles: readonly (readonly [number, number, number])[];
 }
 
+/**
+ * Single-entry identity cache for the step-invariant boundary shell.
+ *
+ * The shell surface is shared by every step of a series, so the widget
+ * builds its three.js entry once per surface object and reuses it across
+ * step/color changes. A newly parsed payload carries a new surface
+ * object, which misses the identity match and rebuilds; `undefined`
+ * surfaces cache nothing. Evicted values go through the optional dispose
+ * callback exactly once.
+ */
+export class SeriesSurfaceCache<V> {
+    private entry: { readonly surface: ExodusSeriesSurface; readonly value: V } | undefined;
+
+    constructor(private readonly disposeValue?: (value: V) => void) {}
+
+    /** Cached value for `surface` (identity match), building through `build` on a miss. */
+    getOrBuild(surface: ExodusSeriesSurface | undefined, build: () => V | undefined): V | undefined {
+        if (!surface) {
+            this.clear();
+            return undefined;
+        }
+        if (this.entry?.surface === surface) {
+            return this.entry.value;
+        }
+        this.clear();
+        const value = build();
+        if (value !== undefined) {
+            this.entry = { surface, value };
+        }
+        return value;
+    }
+
+    /** Drop the cached entry, disposing its value when a disposer was supplied. */
+    clear(): void {
+        if (this.entry) {
+            this.disposeValue?.(this.entry.value);
+            this.entry = undefined;
+        }
+    }
+}
+
 /** Full extractor payload for one Exodus file. */
 export interface ExodusSeriesPayload {
     readonly sourceFile: string;

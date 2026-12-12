@@ -1465,8 +1465,21 @@ def _series_surface(mesh):
     point cloud when this is present. Node indices are remapped to the
     surface-only position list so the payload stays bounded; other cell
     types (hexa/wedge/pyramid) fall back to the point cloud.
+
+    Face counting streams over the tetrahedra and aborts as soon as the
+    boundary is provably over the triangle cap: with ``singles`` faces seen
+    once so far and ``remaining`` tetrahedra unprocessed, each remaining
+    tetrahedron contributes at most four face mentions and each mention
+    retires at most one single, so the final boundary has at least
+    ``singles - 4 * remaining`` triangles. Output is unchanged whenever the
+    boundary fits the caps; the node cap is checked on the (already
+    triangle-bounded) boundary below.
     """
-    faces = {}
+    points = np.asarray(mesh.get("points"), dtype=float)
+    if points.ndim != 2 or points.shape[1] < 3:
+        return None
+    tet_blocks = []
+    tet_total = 0
     for vtk_id, conn in mesh.get("cells") or []:
         if int(vtk_id) != 10:  # VTK_TETRA
             continue
@@ -1476,21 +1489,33 @@ def _series_surface(mesh):
             continue
         if blocks.ndim != 2 or blocks.shape[1] < 4:
             continue
+        tet_blocks.append(blocks)
+        tet_total += int(blocks.shape[0])
+    if tet_total == 0:
+        return None
+    faces: dict[tuple[int, int, int], int] = {}
+    singles = 0
+    seen = 0
+    for blocks in tet_blocks:
         for row in blocks:
+            seen += 1
             for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
                 tri = tuple(sorted((int(row[a]), int(row[b]), int(row[c]))))
                 if len(set(tri)) != 3:
                     continue
-                entry = faces.get(tri)
-                if entry is None:
-                    faces[tri] = [tri, 1]
+                count = faces.get(tri)
+                if count is None:
+                    faces[tri] = 1
+                    singles += 1
+                elif count == 1:
+                    faces[tri] = 2
+                    singles -= 1
                 else:
-                    entry[1] += 1
-    boundary = [entry[0] for entry in faces.values() if entry[1] == 1]
+                    faces[tri] = count + 1
+            if singles - 4 * (tet_total - seen) > MAX_SERIES_SURFACE_TRIANGLES:
+                return None
+    boundary = [tri for tri, count in faces.items() if count == 1]
     if not boundary or len(boundary) > MAX_SERIES_SURFACE_TRIANGLES:
-        return None
-    points = np.asarray(mesh.get("points"), dtype=float)
-    if points.ndim != 2 or points.shape[1] < 3:
         return None
     used = sorted({index for tri in boundary for index in tri})
     if not used or len(used) > MAX_SERIES_SURFACE_NODES:

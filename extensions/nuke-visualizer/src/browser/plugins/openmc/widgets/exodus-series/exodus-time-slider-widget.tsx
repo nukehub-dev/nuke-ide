@@ -72,6 +72,7 @@ import {
     formatStepLabel,
     hasColorByArray,
     parseExodusSeries,
+    SeriesSurfaceCache,
     stepAt,
     stepPositions,
     stepValueRange,
@@ -108,6 +109,12 @@ import '../output-viewer.css';
  * `XdmfViewerContribution` opens it from the native field viewer when a
  * series probe reports more than one step.
  */
+/** Cached boundary-shell geometries for one series surface (rebuilt only on a new surface). */
+interface ShellCacheEntry {
+    readonly mesh: THREE.Mesh;
+    readonly edges: THREE.LineSegments;
+}
+
 @injectable()
 export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSettingsHost {
     static readonly ID: string = 'exodus-time-slider-widget';
@@ -147,6 +154,13 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     private points: THREE.Points | undefined;
     private shell: THREE.Mesh | undefined;
     private shellEdges: THREE.LineSegments | undefined;
+    /** Step-invariant shell geometries, keyed by surface identity (disposed with the cache). */
+    private readonly shellCache = new SeriesSurfaceCache<ShellCacheEntry>((entry) => {
+        entry.mesh.geometry.dispose();
+        (entry.mesh.material as THREE.Material).dispose();
+        entry.edges.geometry.dispose();
+        (entry.edges.material as THREE.Material).dispose();
+    });
     private grid: THREE.GridHelper | undefined;
     private gizmo: ViewCubeHandle | null = null;
     private orbitControls: OrbitControlsHandle | undefined;
@@ -1163,26 +1177,26 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         }
     }
 
-    private disposeShell(): void {
-        if (!this.scene) {
-            return;
-        }
+    /** Detach the shell objects without disposing: the cache owns their geometries. */
+    private detachShell(): void {
         if (this.shell) {
-            this.scene.remove(this.shell);
-            this.shell.geometry.dispose();
-            (this.shell.material as THREE.Material).dispose();
+            this.scene?.remove(this.shell);
             this.shell = undefined;
         }
         if (this.shellEdges) {
-            this.scene.remove(this.shellEdges);
-            this.shellEdges.geometry.dispose();
-            (this.shellEdges.material as THREE.Material).dispose();
+            this.scene?.remove(this.shellEdges);
             this.shellEdges = undefined;
         }
     }
 
+    /** Detach the shell and dispose the cached geometries (renderer teardown). */
+    private disposeShell(): void {
+        this.detachShell();
+        this.shellCache.clear();
+    }
+
     /** Translucent boundary shell behind the point cloud; undefined without surface data. */
-    private buildShell(surface: ExodusSeriesSurface | undefined): THREE.Mesh | undefined {
+    private buildShell(surface: ExodusSeriesSurface | undefined): ShellCacheEntry | undefined {
         if (!this.scene || !surface || surface.triangles.length === 0 || surface.positions.length === 0) {
             return undefined;
         }
@@ -1214,12 +1228,13 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         const mesh = new THREE.Mesh(geometry, material);
         mesh.renderOrder = 0;
         const edgePositions: number[] = [];
-        const seen = new Set<string>();
+        const seen = new Set<number>();
+        const stride = surface.positions.length;
         for (const triangle of surface.triangles) {
             for (let at = 0; at < 3; at++) {
                 const a = triangle[at];
                 const b = triangle[(at + 1) % 3];
-                const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+                const key = a < b ? a * stride + b : b * stride + a;
                 if (seen.has(key)) {
                     continue;
                 }
@@ -1237,10 +1252,9 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
             opacity: 0.18,
             depthWrite: false
         });
-        this.shellEdges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
-        this.shellEdges.renderOrder = 2;
-        this.scene.add(this.shellEdges);
-        return mesh;
+        const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+        edges.renderOrder = 2;
+        return { mesh, edges };
     }
 
     private clearGrid(): void {
@@ -1295,11 +1309,15 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         }
         this.clearPoints();
         this.clearGrid();
-        this.disposeShell();
-        const surfaceShell = this.buildShell(series.surface);
-        if (surfaceShell) {
-            this.shell = surfaceShell;
-            this.scene.add(surfaceShell);
+        this.detachShell();
+        // The boundary shell is step-invariant: reuse its cached geometries
+        // across steps/colors and rebuild only for a new surface object.
+        const shellEntry = this.shellCache.getOrBuild(series.surface, () => this.buildShell(series.surface));
+        if (shellEntry) {
+            this.shell = shellEntry.mesh;
+            this.shellEdges = shellEntry.edges;
+            this.scene.add(this.shell);
+            this.scene.add(this.shellEdges);
         }
         const positions = stepPositions(series, this.stepIndex);
         if (positions.length === 0) {

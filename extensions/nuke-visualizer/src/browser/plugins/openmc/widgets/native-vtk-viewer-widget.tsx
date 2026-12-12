@@ -111,7 +111,7 @@ import {
     packVolumeScalars
 } from '../../../viewer-core/volume-raycast';
 import { extractGridSlice, sliceToRgba, type GridSliceSource, type SliceAxis } from '../../../viewer-core/slice-view';
-import { buildClipCap } from '../../../viewer-core/capped-clip';
+import { buildClipCap, MAX_CAP_TRIANGLES } from '../../../viewer-core/capped-clip';
 import { buildAxesGrid, projectAxisLabels, type AxisGridModel, type ProjectedAxisLabel } from '../../../viewer-core/axes-grid';
 import { AxesGridOverlay } from '../../../viewer-settings/axes-grid-overlay';
 import {
@@ -538,6 +538,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private clipCapKey: string | undefined;
     /** Heatmap cross-section for a clipped tetrahedral volume. */
     private volumeSlice: THREE.Mesh | undefined;
+    /** Pending coalesced volume-slice rebuild frame (clip drags rebuild at most once per frame). */
+    private volumeSliceFrame: number | undefined;
     /** Find Data dialog + transient query selection (viewport state, never document state). */
     private findDataOpen = false;
     private findDataSelection: { association: FindDataAssociation; name: string; indices: Uint32Array } | undefined;
@@ -3634,6 +3636,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
     }
     private teardownRenderer(): void {
+        this.cancelVolumeSliceRebuild();
         this.contextMenuClose?.();
         this.contextMenuClose = undefined;
         this.resizeObserver?.disconnect();
@@ -4376,7 +4379,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             }
         });
         this.rebuildClipCaps(planes);
-        this.rebuildVolumeSlice();
+        // Coalesce clip-drag ticks: the tetra scan runs once per frame with
+        // the latest clip state instead of once per tick.
+        this.scheduleVolumeSliceRebuild();
         this.applyVolumeClipBox();
     }
 
@@ -4393,6 +4398,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     private clearVolumeSlice(): void {
+        this.cancelVolumeSliceRebuild();
         if (!this.volumeSlice) {
             return;
         }
@@ -4403,13 +4409,50 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /**
+     * Schedule the volume-slice rebuild on the next animation frame, coalescing
+     * repeated clip ticks into one scan with the latest state. Falls back to a
+     * synchronous rebuild where `requestAnimationFrame` is unavailable.
+     */
+    private scheduleVolumeSliceRebuild(): void {
+        if (this.volumeSliceFrame !== undefined) {
+            return;
+        }
+        const frame = globalThis.requestAnimationFrame;
+        if (typeof frame !== 'function') {
+            this.rebuildVolumeSlice();
+            return;
+        }
+        this.volumeSliceFrame = frame.call(globalThis, () => {
+            this.volumeSliceFrame = undefined;
+            if (this.isDisposed || !this.scene) {
+                return;
+            }
+            this.rebuildVolumeSlice();
+            this.renderScene();
+        });
+    }
+
+    /** Drop a pending coalesced volume-slice rebuild (teardown/dataset change). */
+    private cancelVolumeSliceRebuild(): void {
+        if (this.volumeSliceFrame !== undefined) {
+            globalThis.cancelAnimationFrame?.(this.volumeSliceFrame);
+            this.volumeSliceFrame = undefined;
+        }
+    }
+
+    /**
      * Colored cross-section through a tetrahedral volume at the first enabled
      * axis clip. The exterior surface of a FEM field is often a zero-boundary
      * shell; the cut plane is the continuous heatmap of the interior values.
      * Only point-array values interpolate; cell arrays use the tetra value.
+     * Tetra counts past the live-slice budget skip the scan (status note).
      */
     private rebuildVolumeSlice(): void {
         this.clearVolumeSlice();
+        const budgetNotePrefix = 'Clip cross-section skipped';
+        if (this.note.startsWith(budgetNotePrefix)) {
+            this.note = '';
+        }
         const model = this.model;
         if (!model?.tetrahedra || model.tetrahedra.length < 4 || !this.clipCaps) {
             return;
@@ -4426,12 +4469,24 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const state = this.clip[axis];
         const planeValue = bounds.min[axisIndex] + state.fraction * (bounds.max[axisIndex] - bounds.min[axisIndex]);
         const sign = state.invert ? -1 : 1;
-        const normal = new THREE.Vector3(axisIndex === 0 ? sign : 0, axisIndex === 1 ? sign : 0, axisIndex === 2 ? sign : 0);
+        // Axis-aligned plane normal as scalars (the scan below is plain
+        // arithmetic on typed arrays — no per-tetrahedron Vector3 work).
+        const nx = axisIndex === 0 ? sign : 0;
+        const ny = axisIndex === 1 ? sign : 0;
+        const nz = axisIndex === 2 ? sign : 0;
         const constant = -sign * planeValue;
-        const positions = this.scenePositions();
         const tetra = model.tetrahedra;
         const tetraCells = model.tetraCells;
         const tetraCount = Math.floor(tetra.length / 4);
+        // Live-slice budget (aligned with the clip-cap triangle budget): past
+        // it, scanning every tetrahedron per clip tick would freeze the
+        // viewer, so the cut stays hollow and the status line says why.
+        if (tetraCount > MAX_CAP_TRIANGLES) {
+            this.note = `${budgetNotePrefix} — ${tetraCount.toLocaleString()} tetrahedra exceed the ${MAX_CAP_TRIANGLES.toLocaleString()} live-slice budget; the cut stays hollow.`;
+            this.update();
+            return;
+        }
+        const positions = this.scenePositions();
         const selection = parseColorBy(this.colorBy);
         const array = selection && selection.kind !== 'solid' ? this.findArray(selection.kind, selection.name) : undefined;
         const mapping = array ? this.scalarMappingFor(array) : undefined;
@@ -4464,17 +4519,31 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             [1, 3],
             [2, 3]
         ];
-        const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+        // Scratch slots reused for every tetrahedron (never allocated in the loop).
+        const cornerX = [0, 0, 0, 0];
+        const cornerY = [0, 0, 0, 0];
+        const cornerZ = [0, 0, 0, 0];
+        const distances = [0, 0, 0, 0];
+        const pointX = [0, 0, 0, 0];
+        const pointY = [0, 0, 0, 0];
+        const pointZ = [0, 0, 0, 0];
+        const pointScalar = [Number.NaN, Number.NaN, Number.NaN, Number.NaN];
+        const angles = [0, 0, 0, 0];
+        const order = [0, 1, 2, 3];
         for (let tet = 0; tet < tetraCount; tet++) {
-            const ids = [tetra[tet * 4], tetra[tet * 4 + 1], tetra[tet * 4 + 2], tetra[tet * 4 + 3]];
-            const distances: number[] = [];
+            const base = tet * 4;
             let positive = 0;
             let negative = 0;
             for (let corner = 0; corner < 4; corner++) {
-                const node = ids[corner];
-                const p = corners[corner].set(positions[node * 3] ?? 0, positions[node * 3 + 1] ?? 0, positions[node * 3 + 2] ?? 0);
-                const distance = normal.dot(p) + constant;
-                distances.push(distance);
+                const node = tetra[base + corner];
+                const x = positions[node * 3] ?? 0;
+                const y = positions[node * 3 + 1] ?? 0;
+                const z = positions[node * 3 + 2] ?? 0;
+                cornerX[corner] = x;
+                cornerY[corner] = y;
+                cornerZ[corner] = z;
+                const distance = nx * x + ny * y + nz * z + constant;
+                distances[corner] = distance;
                 if (distance >= 0) {
                     positive++;
                 } else {
@@ -4485,7 +4554,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 continue;
             }
             const scalarFallback = cellScalar(tet);
-            const points: { point: THREE.Vector3; scalar: number | undefined }[] = [];
+            let pointCount = 0;
             for (const [a, b] of edges) {
                 const da = distances[a];
                 const db = distances[b];
@@ -4493,37 +4562,77 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                     continue;
                 }
                 const t = da / (da - db);
-                const pa = corners[a];
-                const pb = corners[b];
-                const point = new THREE.Vector3().lerpVectors(pa, pb, t);
-                const sa = sample(ids[a]);
-                const sb = sample(ids[b]);
-                const scalar = sa !== undefined && sb !== undefined && array?.association === 'point' ? sa + (sb - sa) * t : scalarFallback;
-                points.push({ point, scalar });
+                pointX[pointCount] = cornerX[a] + (cornerX[b] - cornerX[a]) * t;
+                pointY[pointCount] = cornerY[a] + (cornerY[b] - cornerY[a]) * t;
+                pointZ[pointCount] = cornerZ[a] + (cornerZ[b] - cornerZ[a]) * t;
+                const sa = sample(tetra[base + a]);
+                const sb = sample(tetra[base + b]);
+                pointScalar[pointCount] =
+                    sa !== undefined && sb !== undefined && array?.association === 'point'
+                        ? sa + (sb - sa) * t
+                        : (scalarFallback ?? Number.NaN);
+                pointCount++;
             }
-            if (points.length < 3) {
+            if (pointCount < 3) {
                 continue;
             }
-            const center = new THREE.Vector3();
-            for (const entry of points) {
-                center.add(entry.point);
+            let centerX = 0;
+            let centerY = 0;
+            let centerZ = 0;
+            for (let at = 0; at < pointCount; at++) {
+                centerX += pointX[at];
+                centerY += pointY[at];
+                centerZ += pointZ[at];
             }
-            center.multiplyScalar(1 / points.length);
-            const u = new THREE.Vector3(1, 0, 0);
-            if (Math.abs(normal.x) > 0.9) {
-                u.set(0, 1, 0);
+            centerX /= pointCount;
+            centerY /= pointCount;
+            centerZ /= pointCount;
+            // In-plane basis (the same cross products as the old Vector3 code).
+            let refX = 1;
+            let refY = 0;
+            const refZ = 0;
+            if (Math.abs(nx) > 0.9) {
+                refX = 0;
+                refY = 1;
             }
-            u.crossVectors(normal, u).normalize();
-            const v = new THREE.Vector3().crossVectors(normal, u).normalize();
-            points.sort((left, right) => {
-                const leftOffset = left.point.clone().sub(center);
-                const rightOffset = right.point.clone().sub(center);
-                return Math.atan2(leftOffset.dot(v), leftOffset.dot(u)) - Math.atan2(rightOffset.dot(v), rightOffset.dot(u));
-            });
-            for (let at = 1; at + 1 < points.length; at++) {
-                for (const entry of [points[0], points[at], points[at + 1]]) {
-                    outPositions.push(entry.point.x, entry.point.y, entry.point.z);
-                    outColors.push(...colorOf(entry.scalar));
+            let ux = ny * refZ - nz * refY;
+            let uy = nz * refX - nx * refZ;
+            let uz = nx * refY - ny * refX;
+            const uLength = Math.hypot(ux, uy, uz) || 1;
+            ux /= uLength;
+            uy /= uLength;
+            uz /= uLength;
+            let vx = ny * uz - nz * uy;
+            let vy = nz * ux - nx * uz;
+            let vz = nx * uy - ny * ux;
+            const vLength = Math.hypot(vx, vy, vz) || 1;
+            vx /= vLength;
+            vy /= vLength;
+            vz /= vLength;
+            for (let at = 0; at < pointCount; at++) {
+                const offsetX = pointX[at] - centerX;
+                const offsetY = pointY[at] - centerY;
+                const offsetZ = pointZ[at] - centerZ;
+                angles[at] = Math.atan2(offsetX * vx + offsetY * vy + offsetZ * vz, offsetX * ux + offsetY * uy + offsetZ * uz);
+            }
+            order[0] = 0;
+            order[1] = 1;
+            order[2] = 2;
+            order[3] = 3;
+            for (let at = 1; at < pointCount; at++) {
+                const key = order[at];
+                let slot = at - 1;
+                while (slot >= 0 && angles[order[slot]] > angles[key]) {
+                    order[slot + 1] = order[slot];
+                    slot--;
+                }
+                order[slot + 1] = key;
+            }
+            for (let at = 1; at + 1 < pointCount; at++) {
+                for (const entry of [order[0], order[at], order[at + 1]]) {
+                    outPositions.push(pointX[entry], pointY[entry], pointZ[entry]);
+                    const scalar = pointScalar[entry];
+                    outColors.push(...colorOf(Number.isNaN(scalar) ? undefined : scalar));
                 }
             }
         }

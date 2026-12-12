@@ -195,6 +195,49 @@ def test_series_surface_triangulates_a_tetra_boundary():
     }
 
 
+def _disjoint_tet_mesh(count):
+    """``count`` isolated tetrahedra (every face is a boundary face)."""
+    points = np.zeros((4 * count, 3))
+    points[:, 0] = np.arange(4 * count, dtype=float)
+    cells = np.arange(4 * count, dtype=np.int64).reshape(count, 4)
+    return {"points": points, "cells": [(10, cells)]}
+
+
+def test_series_surface_excludes_shared_faces():
+    mesh = {
+        "points": np.array(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]
+        ),
+        "cells": [(10, np.array([[0, 1, 2, 3], [0, 1, 2, 4]], dtype=np.int64))],
+    }
+
+    surface = xdmf._series_surface(mesh)
+
+    assert surface is not None
+    assert len(surface["triangles"]) == 6
+    assert (0, 1, 2) not in {tuple(sorted(triangle)) for triangle in surface["triangles"]}
+
+
+def test_series_surface_returns_none_past_the_triangle_cap():
+    # 30k isolated tetrahedra -> 120k boundary triangles > 100k cap.
+    assert xdmf._series_surface(_disjoint_tet_mesh(30_000)) is None
+
+
+def test_series_surface_returns_none_past_the_node_cap():
+    # 20k isolated tetrahedra -> 80k boundary triangles (under the triangle
+    # cap) but 80k boundary nodes > 50k cap.
+    assert xdmf._series_surface(_disjoint_tet_mesh(20_000)) is None
+
+
+def test_series_surface_keeps_an_under_cap_boundary():
+    # 10k isolated tetrahedra -> 40k boundary triangles / nodes, both under cap.
+    surface = xdmf._series_surface(_disjoint_tet_mesh(10_000))
+
+    assert surface is not None
+    assert len(surface["triangles"]) == 40_000
+    assert len(surface["positions"]) == 40_000
+
+
 def test_series_surface_skips_non_tetrahedral_cells():
     mesh = {
         "points": np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),

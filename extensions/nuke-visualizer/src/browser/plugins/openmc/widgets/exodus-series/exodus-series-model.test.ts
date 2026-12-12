@@ -39,6 +39,7 @@ import {
     parseExodusSeries,
     parseFieldSeries,
     previousStepIndex,
+    SeriesSurfaceCache,
     stepAt,
     stepCount,
     stepPositions,
@@ -220,6 +221,43 @@ describe('color-by options', () => {
         expect(hasColorByArray(series, 'Cell: stress')).toBe(true);
         expect(hasColorByArray(series, 'Point: keff')).toBe(false);
         expect(hasColorByArray(series, 'bogus')).toBe(false);
+    });
+});
+
+describe('SeriesSurfaceCache', () => {
+    const surface = { positions: [[0, 0, 0]] as const, triangles: [[0, 0, 0]] as const };
+
+    it('builds once per surface identity and rebuilds for a new surface object', () => {
+        const cache = new SeriesSurfaceCache<string>();
+        let builds = 0;
+        const build = (): string => `entry-${++builds}`;
+        expect(cache.getOrBuild(surface, build)).toBe('entry-1');
+        expect(cache.getOrBuild(surface, build)).toBe('entry-1');
+        // Equal content under a new identity is a new surface (a fresh parse).
+        expect(cache.getOrBuild({ ...surface }, build)).toBe('entry-2');
+        expect(builds).toBe(2);
+    });
+
+    it('disposes evicted values once and caches nothing for an undefined surface', () => {
+        const disposed: string[] = [];
+        const cache = new SeriesSurfaceCache<string>((value) => disposed.push(value));
+        let builds = 0;
+        const build = (): string => `entry-${++builds}`;
+        expect(cache.getOrBuild(undefined, build)).toBeUndefined();
+        expect(builds).toBe(0);
+        cache.getOrBuild(surface, build);
+        cache.getOrBuild(undefined, build);
+        expect(disposed).toEqual(['entry-1']);
+        cache.getOrBuild(surface, build);
+        cache.clear();
+        cache.clear();
+        expect(disposed).toEqual(['entry-1', 'entry-2']);
+    });
+
+    it('does not cache an undefined build result', () => {
+        const cache = new SeriesSurfaceCache<string>();
+        expect(cache.getOrBuild(surface, () => undefined)).toBeUndefined();
+        expect(cache.getOrBuild(surface, () => 'built')).toBe('built');
     });
 });
 
