@@ -55,6 +55,7 @@ const READ_CAPABILITIES = new Set([
     'nuke.openmc.summarizeProject',
     'nuke.openmc.diagnoseProject',
     'nuke.openmc.diagnoseRun',
+    'nuke.openmc.explainRun',
     'nuke.openmc.summarizeSettings',
     'nuke.viz.compareStatepoints'
 ]);
@@ -124,6 +125,18 @@ describe('OpenMC prompt actions', () => {
         expect(openMcFindingDisplayText({ category: 'materials', code: 'missing-diffusion', message: 'x' }, 'explain')).toBe(
             'Explain OpenMC finding missing-diffusion'
         );
+    });
+
+    it('offers Explain this run as a read-only Run action requiring only explainRun', () => {
+        const action = OPENMC_PROMPT_ACTIONS.find((candidate) => candidate.id === 'nuke.openmc.explainRun')!;
+        expect(action).toBeDefined();
+        expect(action.title).toBe('Explain this run');
+        expect(action.group).toBe('Run');
+        expect(action.requiredCapabilities).toEqual(['nuke.openmc.explainRun']);
+        const prompt = resolveNukePromptActionPrompt(action, CONTEXT)!;
+        expect(prompt).toContain('nuke_openmc_explainRun');
+        expect(prompt).toContain('do not change the project, edit XML, or start a run');
+        expect(prompt).toContain('relative error');
     });
 
     it('keeps the explain prompt read-only', () => {

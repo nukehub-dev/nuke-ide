@@ -31,7 +31,8 @@ import { CommandRegistry } from '@theia/core/lib/common/command';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { Tooltip, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { Tooltip, NukeAskAiMenu, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCEigenvalueSettings, OpenMCFixedSourceSettings } from '../../../../common/openmc-state-schema';
 import type { ValidationIssue } from '../../../../common/openmc-studio-protocol';
 import { computeSetupChecklist, computeReadiness, ChecklistStatus } from '../../../../common/run-readiness';
@@ -47,7 +48,11 @@ import type { SimulationDashboardWidget } from '../simulation-dashboard-widget';
 import { buildOpenMcNukeAiGroups } from '../nuke-ai-actions';
 import { OpenMCAiAskService } from '../../../capabilities/openmc-ask-ai-service';
 import { OpenMCAiReviewService } from '../../../capabilities/openmc-ai-review-service';
-import { OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION } from '../../../capabilities/openmc-prompt-actions';
+import {
+    OPENMC_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENMC_EXPLAIN_RUN_PROMPT_ACTION,
+    OPENMC_FIX_FINDING_PROMPT_ACTION
+} from '../../../capabilities/openmc-prompt-actions';
 import {
     OpenMcToOpenFoamPayload,
     OPENMC_SEND_TO_OPENFOAM_COMMAND_ID,
@@ -377,6 +382,8 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 </div>
 
                 {this.renderNukeAiActions()}
+
+                {this.renderExplainRunAction()}
 
                 {this.renderOpenFoamHandoff(host)}
 
@@ -778,6 +785,38 @@ export class SimulationTabContribution implements DashboardTabContribution {
         const result = mode === 'fix' ? await this.aiAskService.askFindingFix(issue) : await this.aiAskService.askFindingExplain(issue);
         if (!result.ok) {
             await this.messageService.warn(result.message ?? 'NukeAI could not open the finding action.', { timeout: 6000 });
+        }
+    }
+
+    /**
+     * Ask AI entry point for the latest completed run. The menu only renders
+     * when the resolver found the read-only explain-run action, so it hides
+     * in a build without NukeAI; the capability itself reports cleanly when
+     * no completed-run statepoint exists yet.
+     * @returns The explain-run Ask AI menu, or null when unavailable.
+     */
+    private renderExplainRunAction(): React.ReactNode {
+        const action = this.aiAskService.findAction(OPENMC_EXPLAIN_RUN_PROMPT_ACTION);
+        if (action === undefined) {
+            return null;
+        }
+        return (
+            <div className="nuke-ai-actions" role="group" aria-label="NukeAI run explanation">
+                <NukeAskAiMenu
+                    actions={[action]}
+                    label="Ask AI about this run"
+                    showLabel={false}
+                    onExecute={(selected) => void this.executeExplainRunAction(selected)}
+                />
+            </div>
+        );
+    }
+
+    /** Open NukeAI with the explain-run prompt through the neutral prompt command. */
+    private async executeExplainRunAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the run explanation.', { timeout: 6000 });
         }
     }
 
