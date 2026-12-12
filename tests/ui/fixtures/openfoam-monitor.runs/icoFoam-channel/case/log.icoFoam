@@ -1,0 +1,129 @@
+/*---------------------------------------------------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  https://openfoam.com                  |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+Build  : v2606
+Exec   : icoFoam
+Date   : Dec 02 2026
+Time   : 10:12:44
+Host   : nuke-docs
+PID    : 41207
+Case   : channel-monitor
+nProcs : 1
+
+Create mesh for time = 0
+
+PISO: Operating solver in PISO mode
+
+Reading transportProperties
+
+Reading field p
+Reading field U
+
+Starting time loop
+
+Time = 0
+
+Courant Number mean: 0.084 max: 0.198
+smoothSolver:  Solving for Ux, Initial residual = 1, Final residual = 0.004821, No Iterations 3
+smoothSolver:  Solving for Uy, Initial residual = 0.862, Final residual = 0.003914, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.734, Final residual = 0.006128, No Iterations 9
+time step continuity errors : sum local = 2.14e-09, global = 1.08e-10, cumulative = 1.08e-10
+ExecutionTime = 0.18 s  ClockTime = 1 s
+
+Time = 0.1
+
+Courant Number mean: 0.092 max: 0.221
+smoothSolver:  Solving for Ux, Initial residual = 0.412, Final residual = 0.002041, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.388, Final residual = 0.001926, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.301, Final residual = 0.002487, No Iterations 8
+time step continuity errors : sum local = 8.31e-10, global = 4.17e-11, cumulative = 1.50e-10
+ExecutionTime = 0.39 s  ClockTime = 2 s
+
+Time = 0.2
+
+Courant Number mean: 0.101 max: 0.236
+smoothSolver:  Solving for Ux, Initial residual = 0.233, Final residual = 0.001158, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.219, Final residual = 0.001092, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.174, Final residual = 0.001438, No Iterations 7
+time step continuity errors : sum local = 4.62e-10, global = 2.35e-11, cumulative = 1.74e-10
+ExecutionTime = 0.61 s  ClockTime = 3 s
+
+Time = 0.3
+
+Courant Number mean: 0.108 max: 0.247
+smoothSolver:  Solving for Ux, Initial residual = 0.141, Final residual = 7.02e-04, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.133, Final residual = 6.61e-04, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.109, Final residual = 8.94e-04, No Iterations 7
+time step continuity errors : sum local = 2.88e-10, global = 1.46e-11, cumulative = 1.89e-10
+ExecutionTime = 0.83 s  ClockTime = 3 s
+
+Time = 0.4
+
+Courant Number mean: 0.113 max: 0.255
+smoothSolver:  Solving for Ux, Initial residual = 0.0882, Final residual = 4.38e-04, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0834, Final residual = 4.12e-04, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0711, Final residual = 5.79e-04, No Iterations 6
+time step continuity errors : sum local = 1.91e-10, global = 9.62e-12, cumulative = 1.98e-10
+ExecutionTime = 1.04 s  ClockTime = 4 s
+
+Time = 0.5
+
+Courant Number mean: 0.116 max: 0.259
+smoothSolver:  Solving for Ux, Initial residual = 0.0564, Final residual = 2.81e-04, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0537, Final residual = 2.66e-04, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0479, Final residual = 3.88e-04, No Iterations 6
+time step continuity errors : sum local = 1.32e-10, global = 6.61e-12, cumulative = 2.05e-10
+ExecutionTime = 1.26 s  ClockTime = 5 s
+
+Time = 0.6
+
+Courant Number mean: 0.118 max: 0.261
+smoothSolver:  Solving for Ux, Initial residual = 0.0369, Final residual = 1.84e-04, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0352, Final residual = 1.75e-04, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0331, Final residual = 2.67e-04, No Iterations 6
+time step continuity errors : sum local = 9.41e-11, global = 4.73e-12, cumulative = 2.10e-10
+ExecutionTime = 1.47 s  ClockTime = 5 s
+
+Time = 0.7
+
+Courant Number mean: 0.119 max: 0.262
+smoothSolver:  Solving for Ux, Initial residual = 0.0244, Final residual = 1.22e-04, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0233, Final residual = 1.16e-04, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0234, Final residual = 1.89e-04, No Iterations 5
+time step continuity errors : sum local = 6.88e-11, global = 3.46e-12, cumulative = 2.13e-10
+ExecutionTime = 1.69 s  ClockTime = 6 s
+
+Time = 0.8
+
+Courant Number mean: 0.120 max: 0.262
+smoothSolver:  Solving for Ux, Initial residual = 0.0162, Final residual = 8.11e-05, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0155, Final residual = 7.73e-05, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0168, Final residual = 1.36e-04, No Iterations 5
+time step continuity errors : sum local = 5.09e-11, global = 2.56e-12, cumulative = 2.16e-10
+ExecutionTime = 1.90 s  ClockTime = 6 s
+
+Time = 0.9
+
+Courant Number mean: 0.120 max: 0.262
+smoothSolver:  Solving for Ux, Initial residual = 0.0109, Final residual = 5.45e-05, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0104, Final residual = 5.19e-05, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.0121, Final residual = 9.84e-05, No Iterations 5
+time step continuity errors : sum local = 3.80e-11, global = 1.91e-12, cumulative = 2.18e-10
+ExecutionTime = 2.12 s  ClockTime = 7 s
+
+Time = 1
+
+Courant Number mean: 0.120 max: 0.262
+smoothSolver:  Solving for Ux, Initial residual = 0.00732, Final residual = 3.66e-05, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.00701, Final residual = 3.49e-05, No Iterations 2
+GAMG:  Solving for p, Initial residual = 0.00882, Final residual = 7.16e-05, No Iterations 5
+time step continuity errors : sum local = 2.86e-11, global = 1.44e-12, cumulative = 2.19e-10
+ExecutionTime = 2.33 s  ClockTime = 8 s
+
+End
+
+Finalising parallel run

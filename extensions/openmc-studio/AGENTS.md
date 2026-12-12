@@ -116,7 +116,9 @@ All files under `extensions/openmc-studio/` except generated artifacts (`lib/`, 
   the shared `NukeActionMenu` (Diagnose Statepoint only after a statepoint loads); both surfaces keep the commands enabled
   and let their existing preflight warnings explain missing state. Simulation Comparison statepoint cards and the tally detail header show
   **Send to FESTIM** only when the `nuke.festim.openMcHandoff` command is registered; `contributions/festim-handoff.ts` owns the command id
-  and argument builder, never a FESTIM import. See `nuke-core/docs/dev/context-actions.md`.
+  and argument builder, never a FESTIM import. `contributions/openfoam-handoff.ts` does the same for **Send to OpenFOAM Studio**
+  (`nuke.openmc.sendToOpenFoam` → `nuke.openfoam.openHandoff`) with the statepoint, model directory, and optional OpenMC project path.
+  See `nuke-core/docs/dev/context-actions.md`.
 
 ## Work Guidance
 

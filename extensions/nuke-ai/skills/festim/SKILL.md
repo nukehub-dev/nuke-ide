@@ -89,6 +89,8 @@ Call `nuke_festim_summarizeCase` with `{}` first. It reports the active project 
 - **Reuse a preview.** Pass `proposalId` instead of `actions`/`changes` to reuse an existing preview in the same category. It is rejected when stale or in another domain.
 - **Summarize.** `nuke_festim_summarizeRun` takes optional absolute `workingDirectory`, `runId`, and `logLines` (1–200). It returns recorded `runHistory`, the selected run, the latest CSV `exportSummary`, a capped `logTail`, and triage `findings`. It never starts, cancels, or changes a run.
 - **Compare.** `nuke_festim_compareRuns` takes optional `baselineRunId` and `candidateRunId` (defaults to the last two recorded runs). It returns per-export rows with `delta`, `relativePercent`, `missing`, `flaggedCount`, `missingCount`, and the 5% threshold. Never invent values; quote the rows.
+- **Explain a CFD import.** While the Mesh → From CFD preview is open, `nuke_festim_explainCfdImport` returns bounded evidence (field ranges, `D_eff` derivation, patch mapping, same-mesh verification, findings) for explanation; it never imports or writes.
+- **Explain a CAD import.** After Mesh → From CAD adopts a scaffold, `nuke_festim_explainCadImport` returns bounded import-time evidence (regions/materials/roles, mesh quality, scaffold effect, skipped-surface warnings); it never re-reads the CAD document or writes.
 
 Do not propose a physics value that the preview cannot validate. If the fix needs a category outside materials/species/boundary conditions/settings/mesh/enclosures, explain the manual step instead of widening the scope.
 

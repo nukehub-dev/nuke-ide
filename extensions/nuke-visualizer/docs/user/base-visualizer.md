@@ -124,7 +124,7 @@ _Viewer Settings keeps display controls, clipping, measurement, and saved views 
 | **Color By**   | Choose a data array (e.g., temperature, flux) or "Solid Color"                                                                                                       |
 | **Component**  | For multi-component arrays: Magnitude or a single component (X / Y / Z)                                                                                              |
 | **Color Map**  | Full ParaView preset list (34 maps — Viridis, Cool to Warm, Jet, RdBu, …)                                                                                            |
-| **Invert/Log** | Reverse the colormap, or map values log-scaled (needs a positive range)                                                                                              |
+| **Invert/Log** | Reverse the colormap, or map values log-scaled; a zero or tiny-negative minimum uses a positive floor                                                                |
 | **Range**      | Auto (data range) or a custom min/max the colormap clamps to                                                                                                         |
 | **Threshold**  | Hide cells whose active-array value falls outside a min/max window (row appears beside Range)                                                                        |
 | **Scalar Bar** | Toggle the floating color-legend card (array name, gradient, min/max) on/off; when on, **Title** overrides the array name and **Vertical labels** stacks the min/max |
@@ -315,6 +315,20 @@ dependency shows an error instead of a partial file.
 
 ---
 
+## OpenFOAM boundary preview
+
+Use **Open boundary preview** from the [OpenFOAM Case editor](../../../openfoam-studio/docs/user/getting-started.md#assign-a-boundary-from-the-3d-preview). Click a surface or use **Pick boundary** to highlight its patch. **Isolate boundary** shows a selected patch by itself. Patch roles are edited in OpenFOAM Studio.
+
+## OpenFOAM run playback
+
+From an attempt in [OpenFOAM Studio Results](../../../openfoam-studio/docs/user/getting-started.md#play-saved-fields-in-nuke-visualizer), choose **Open run in Visualizer**. Use **Run field** and the region checkboxes to select the quantity and meshes. The timeline shows the exact written times and units. **Play** steps through those writes. The canvas badge identifies the displayed time and regions, including the previous frame while a new selection is loading or unavailable.
+
+Use **Fixed color range** to keep the current scale as you play. The native camera and clipping controls stay in place while the frames change. **Viewer Settings** lets you choose a vector component or edit the fixed scale.
+
+For two attempts, choose **Compare with saved attempt** in OpenFOAM Studio. The panes can show the same written time or independent times. **Match written time** jumps to the other pane's write when available. The color range is shared when both displayed fields have the same physical quantity and vector component. Use **Viewer Settings → Comparison** to control linking. In OpenFOAM Results, **Save comparison view** keeps both selections and their camera, clip, and color settings. Use **Reopen saved comparison** there to restore the panes.
+
+**Show difference** renders current minus reference when both panes share the same unambiguous write, visible regions, field, and verified cell order. For vectors, change **Magnitude** to the same **X**, **Y**, or **Z** in each pane's header. The zero-centered scale uses the saved cell values at solver precision. **Hide difference** restores the original field view.
+
 ## Exodus Time Series
 
 Opening a `.e` / `.exo*` file loads its steps into the **time-slider
@@ -404,11 +418,24 @@ viewer (the viewer shows that step’s values, with the step times reported in
 the conversion log). When the file carries more than one exported time, the
 field viewer header also shows **Playback** (**Time series**): it
 opens the shared time-series viewer with every step sorted by simulation
-time, the same first/prev/slider/next/last controls, species color-by, and
-WebM animation export as the Exodus viewer. Playback uses the decimated series
-payload, so keep the native latest-step viewer open for clip/slice work and
-full-resolution values. Static files never show the action; if the series
-probe fails, the native viewer stays open and the header names the reason.
+time, the same first/prev/slider/next/last controls, a **Play/Pause** button with
+0.5×–4× speed, species color-by, and WebM animation export as the Exodus viewer. Playback uses the decimated series
+payload (at most 5,000 nodes per step by default, so a large series stays responsive), so keep the native latest-step viewer open for clip/slice work and
+full-resolution values. Volume exports with tetrahedral cells add a translucent
+boundary shell behind the playback points, so the 3D shape stays readable while
+the interior nodes carry the colors; the shell keeps a fixed translucent
+opacity, while **Viewer Settings → Opacity** thins or strengthens the point cloud only, and **Log** spreads a field
+whose range contains zeros or tiny numerical negatives. In the full-resolution
+viewer, volume-derived surfaces open in **Shading → Points**, which shows every
+source node (not just the extracted boundary) and is the way to inspect the
+interior of a FEM volume whose exterior facets sit on a zero boundary
+condition; switch to **Shaded** to see the extracted surface itself. Clipping a
+tetrahedral volume (**Clip → X/Y/Z**) fills the cut with a colored cross-section
+heatmap instead of a solid cap, so the interior field reads as a continuous slice.
+Past 100,000 tetrahedra the live cross-section is skipped and the cut stays
+hollow, with a status note saying why. Static files never show the
+action; if the series probe fails, the native viewer stays open and the header
+names the reason.
 
 ### Field probes
 

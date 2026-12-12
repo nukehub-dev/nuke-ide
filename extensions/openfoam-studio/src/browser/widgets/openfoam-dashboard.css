@@ -1,0 +1,2700 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * OpenFOAM Studio dashboard styles.
+ *
+ * The root establishes width containment so container queries react to the
+ * docked panel width, not the browser viewport. Colors come from Theia theme
+ * variables and spacing/radius from the shared --nuke-* tokens.
+ */
+
+.openfoam-widget.openfoam-dashboard {
+    container-type: inline-size;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    --openfoam-muted: color-mix(in srgb, var(--theia-foreground) 80%, transparent);
+    --openfoam-ok-text: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 30%, var(--theia-foreground));
+    --openfoam-error-text: color-mix(in srgb, var(--theia-errorForeground) 80%, var(--theia-foreground));
+    --openfoam-warning-text: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-foreground));
+}
+
+.openfoam-dashboard .theia-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.openfoam-dashboard .theia-button.secondary {
+    color: var(--theia-button-secondaryForeground, var(--theia-secondaryButton-foreground, var(--theia-foreground)));
+}
+
+/* Empty-project landing --------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-landing {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--nuke-space-5);
+    min-height: 0;
+    padding: 24px 20px 40px;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+
+.openfoam-dashboard .openfoam-landing > .nuke-empty-state {
+    width: min(420px, 100%);
+    margin: 0 auto;
+}
+
+.openfoam-dashboard .openfoam-empty-logo {
+    width: 48px;
+    height: 48px;
+    color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-landing-gallery,
+.openfoam-dashboard .openfoam-landing-environment {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+}
+
+.openfoam-dashboard .openfoam-template-gallery-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-template-gallery-head p {
+    margin: 2px 0 0;
+    color: var(--openfoam-muted);
+    font-size: 12px;
+}
+
+/* Header ------------------------------------------------------------------ */
+/* Header ------------------------------------------------------------------ */
+
+.openfoam-dashboard .openfoam-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    flex: 0 0 auto;
+    padding: 16px 20px;
+    background: var(--theia-titleBar-activeBackground);
+    border-bottom: 1px solid var(--theia-panel-border);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.openfoam-dashboard .openfoam-header-info {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 2px 8px;
+    color: var(--openfoam-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.openfoam-dashboard .openfoam-eyebrow .codicon {
+    color: var(--theia-focusBorder);
+    font-size: 14px;
+}
+
+.openfoam-dashboard .openfoam-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: var(--theia-foreground);
+    font-size: 18px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: background 150ms;
+}
+
+.openfoam-dashboard .openfoam-header-title:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.openfoam-dashboard .openfoam-header-title-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-rename-button.theia-button {
+    width: 20px;
+    height: 20px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--openfoam-muted);
+    opacity: 0;
+    transition:
+        opacity 150ms,
+        color 150ms;
+}
+
+.openfoam-dashboard .openfoam-header-title:hover .openfoam-rename-button.theia-button,
+.openfoam-dashboard .openfoam-rename-button.theia-button:focus-visible {
+    opacity: 1;
+}
+
+.openfoam-dashboard .openfoam-rename-button.theia-button:hover {
+    color: var(--theia-focusBorder);
+    background: transparent;
+}
+
+.openfoam-dashboard .openfoam-rename-button > .codicon {
+    font-size: 14px;
+}
+
+.openfoam-dashboard .openfoam-dirty-dot {
+    color: var(--openfoam-warning-text);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-header-description {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-project-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-project-edit-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-project-name-input {
+    flex: 1 1 220px;
+    min-width: min(200px, 45vw);
+    padding: 4px 8px;
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: 5px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-project-description-input {
+    width: 100%;
+    min-width: 0;
+    padding: 4px 8px;
+    border: 1px solid var(--theia-input-border);
+    border-radius: 5px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-project-name-input:focus,
+.openfoam-dashboard .openfoam-project-description-input:focus {
+    outline: none;
+    border-color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-header-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    margin-left: 24px;
+}
+
+.openfoam-dashboard .openfoam-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+}
+
+.openfoam-dashboard .openfoam-stat-value {
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.openfoam-dashboard .openfoam-stat-label {
+    color: var(--openfoam-muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.openfoam-dashboard .openfoam-stat-button {
+    padding: 4px 6px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-stat-button:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.openfoam-dashboard .openfoam-stat-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-header-action-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.openfoam-dashboard .openfoam-header-action.theia-button {
+    min-width: 0;
+    padding: 7px 9px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-header-action.theia-button:hover {
+    border-color: transparent;
+    background: var(--theia-list-hoverBackground);
+}
+
+.openfoam-dashboard .openfoam-header-action.theia-button:disabled {
+    opacity: 0.45;
+}
+
+.openfoam-dashboard .openfoam-header-action-divider {
+    width: 1px;
+    height: 22px;
+    background: var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-header-ai {
+    flex: 0 0 auto;
+    align-items: center;
+}
+
+.openfoam-dashboard .openfoam-header-ai .nuke-ask-ai-menu-trigger {
+    min-width: 30px;
+    padding: 7px 9px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-header-ai .nuke-ask-ai-menu-trigger:hover {
+    border-color: transparent;
+    background: var(--theia-list-hoverBackground);
+}
+
+.openfoam-dashboard .openfoam-action-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    min-width: auto;
+    margin-left: 0;
+    padding: 5px 9px;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-recent {
+    position: relative;
+}
+
+.openfoam-dashboard .openfoam-recent > summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    color: var(--theia-foreground);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.openfoam-dashboard .openfoam-recent > summary::-webkit-details-marker {
+    display: none;
+}
+
+.openfoam-dashboard .openfoam-recent > summary:hover {
+    background: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+}
+
+.openfoam-dashboard .openfoam-recent[open] > .openfoam-recent-popup {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 30;
+    min-width: 240px;
+    max-width: min(420px, 80vw);
+    max-height: 280px;
+    overflow: auto;
+    padding: var(--nuke-space-1);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editorWidget-background);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--theia-foreground) 18%, transparent);
+}
+
+.openfoam-dashboard .openfoam-recent-popup ul {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.openfoam-dashboard .openfoam-recent-empty {
+    margin: 0;
+    padding: 4px 6px;
+    color: var(--openfoam-muted);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.openfoam-dashboard .openfoam-recent[open] li button {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    width: 100%;
+    padding: 4px 6px;
+    border: none;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-recent[open] li button:hover {
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+}
+
+/* Sub-panel notices inside the dashboard: plain captions, not boxes.
+   Transient dashboard outcomes are reported as Theia notifications instead. */
+.openfoam-dashboard .openfoam-status {
+    margin: 0 0 12px;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-status.is-error {
+    color: var(--openfoam-error-text);
+}
+
+/* Tabs -------------------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    flex: 0 0 auto;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: 0 0 auto;
+    padding: 10px 14px;
+    border: none;
+    background: transparent;
+    color: var(--openfoam-muted);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-tab::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 0;
+    height: 2px;
+    background: var(--theia-focusBorder);
+    transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1);
+    transform: translateX(-50%);
+}
+
+.openfoam-dashboard .openfoam-tab:hover {
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-tab:hover::after {
+    width: 30%;
+}
+
+.openfoam-dashboard .openfoam-tab.is-active {
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-tab.is-active::after {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-tab:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.openfoam-dashboard .openfoam-tab-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 20px;
+}
+
+.openfoam-dashboard .openfoam-tab-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-section {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-section-head .openfoam-hint {
+    flex: 1 1 280px;
+}
+
+.openfoam-dashboard .openfoam-action-row {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-section > .openfoam-hint + .openfoam-action-row {
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-environment-status {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex: 1 1 320px;
+    flex-wrap: wrap;
+    min-width: 0;
+    padding-top: 2px;
+}
+
+.openfoam-dashboard .openfoam-environment-status .openfoam-hint {
+    flex: 1 1 260px;
+    line-height: 1.5;
+}
+
+.openfoam-dashboard .openfoam-environment-actions {
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-runtime-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-runtime-fact {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--theia-panel-border) 80%, transparent);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-runtime-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-runtime-fact code,
+.openfoam-dashboard .openfoam-runtime-value {
+    min-width: 0;
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-toolchain-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-2);
+    padding: 10px 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-toolchain-summary[aria-busy='true'] {
+    border-left-color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-toolchain-summary-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+.openfoam-dashboard .openfoam-toolchain-summary-value {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.openfoam-dashboard .openfoam-toolchain-summary-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-toolchain-dialog {
+    width: min(100%, 1080px);
+}
+
+.openfoam-dashboard .openfoam-toolchain-dialog .nuke-dialog-body {
+    max-height: min(72vh, 760px);
+    padding: 0;
+}
+
+.openfoam-dashboard .openfoam-toolchain-dialog .openfoam-toolchain-panel {
+    padding: var(--nuke-space-4);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.openfoam-dashboard .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-hint code,
+.openfoam-dashboard .openfoam-install-hint code,
+.openfoam-dashboard .openfoam-finding-code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.openfoam-dashboard .openfoam-error {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-tone-ok {
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-tone-warning {
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-tone-error {
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-tone-muted {
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-ok {
+    background: color-mix(in srgb, var(--theia-testing-iconPassed, var(--theia-terminal-ansiGreen)) 22%, transparent);
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-warning {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-error {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-tone-muted {
+    background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .nuke-form-row-label {
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .nuke-form-row-hint {
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-template-badges .nuke-badge:not(.openfoam-tone-ok):not(.openfoam-tone-muted) {
+    background: color-mix(in srgb, var(--theia-badge-background) 78%, #000);
+    color: var(--theia-badge-foreground);
+}
+
+.openfoam-dashboard .openfoam-link-button {
+    margin-left: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: color-mix(in srgb, var(--theia-textLink-foreground, var(--theia-focusBorder)) 70%, var(--theia-foreground));
+    font: inherit;
+    font-size: 11px;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-link-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-dashboard .openfoam-gate-reason {
+    margin: 0;
+    padding: 8px 12px;
+    border-left: 3px solid var(--theia-inputValidation-warningBorder, var(--theia-focusBorder));
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
+    font-size: 11px;
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-gate-reason:focus,
+.openfoam-dashboard .openfoam-gate-reason:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+/* Quick start and contextual guidance ------------------------------------- */
+
+.openfoam-dashboard .openfoam-quick-start {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-3);
+    border: 1px solid color-mix(in srgb, var(--theia-focusBorder) 35%, var(--theia-panel-border));
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+}
+
+.openfoam-dashboard .openfoam-quick-start-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-quick-start-head > .codicon {
+    margin-top: 2px;
+    color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-quick-start-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-quick-start-copy strong {
+    font-size: 13px;
+}
+
+.openfoam-dashboard .openfoam-quick-start-copy p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-guide-dismiss.theia-button {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 4px 7px;
+}
+
+.openfoam-dashboard .openfoam-quick-start-head > span {
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-quick-start-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-quick-start-card {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-2);
+    width: 100%;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editor-background);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-quick-start-card:hover {
+    border-color: var(--theia-focusBorder);
+    background: color-mix(in srgb, var(--theia-focusBorder) 8%, var(--theia-editor-background));
+}
+
+.openfoam-dashboard .openfoam-quick-start-card:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-quick-start-card > .codicon {
+    margin-top: 1px;
+    color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-quick-start-card-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-quick-start-card-copy strong {
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-quick-start-card-copy span {
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-quick-start-status {
+    padding: 8px 12px;
+    border-left: 3px solid var(--theia-inputValidation-warningBorder, var(--theia-focusBorder));
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-note-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-note-card[hidden] {
+    display: none;
+}
+
+.openfoam-dashboard .openfoam-report-card .openfoam-summary-grid {
+    margin-top: 0;
+}
+
+/* Environment tab --------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-env-checklist {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-env-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: flex-start;
+    gap: var(--nuke-space-2);
+    padding: 10px 12px;
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-env-row.is-optional {
+    background: transparent;
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-ok {
+    border-left-color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-warning {
+    border-left-color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-error {
+    border-left-color: var(--openfoam-error-text);
+    background: color-mix(in srgb, var(--theia-inputValidation-errorBackground) 45%, transparent);
+}
+
+.openfoam-dashboard .openfoam-env-row > .codicon {
+    margin-top: 1px;
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-ok > .codicon {
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-warning > .codicon {
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-error > .codicon {
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-env-row.openfoam-tone-muted > .codicon {
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-env-row:focus,
+.openfoam-dashboard .openfoam-env-row:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-env-row-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-env-row-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-env-row-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-env-row-value {
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-env-row-fix {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-details {
+    margin-top: var(--nuke-space-2);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-details > summary {
+    width: fit-content;
+    padding: 2px 4px;
+    border-radius: var(--nuke-radius-sm);
+    color: var(--theia-foreground);
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-details > summary:hover {
+    background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.openfoam-dashboard .openfoam-details > summary:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-dashboard .openfoam-details-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-interpreter {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-env-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: var(--nuke-space-2) var(--nuke-space-4);
+    margin: var(--nuke-space-2) 0 0;
+}
+
+.openfoam-dashboard .openfoam-env-item {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-env-item dt {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-env-item dd {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+/* Case tab ---------------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-gallery-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-gallery-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-template-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+}
+
+.openfoam-dashboard .openfoam-template-card.is-selected {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 60%, var(--theia-panel-border));
+}
+
+.openfoam-dashboard .openfoam-template-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-template-title {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-template-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-template-id {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-template-badges {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+/* Starter templates gallery. */
+.openfoam-dashboard .openfoam-starter-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-starter-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    width: 100%;
+    min-height: 100%;
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        border-color 150ms ease,
+        transform 150ms ease;
+}
+
+.openfoam-dashboard .openfoam-starter-card:hover {
+    border-color: var(--theia-focusBorder);
+    transform: translateY(-2px);
+}
+
+.openfoam-dashboard .openfoam-starter-card:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-dashboard .openfoam-starter-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-starter-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 14%, transparent);
+    color: var(--theia-focusBorder);
+    font-size: 16px;
+}
+
+.openfoam-dashboard .openfoam-starter-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-starter-description {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-starter-parameters {
+    font-size: 11px;
+    color: var(--openfoam-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-starter-action {
+    align-self: flex-start;
+    margin-top: auto;
+    padding: 3px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 999px;
+    background: var(--theia-secondaryButton-background, var(--theia-editorWidget-background));
+    color: var(--theia-secondaryButton-foreground, var(--theia-foreground));
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-starter-card:hover .openfoam-starter-action,
+.openfoam-dashboard .openfoam-starter-card:focus-visible .openfoam-starter-action {
+    border-color: var(--theia-focusBorder);
+    background: var(--theia-secondaryButton-hoverBackground, var(--theia-editorWidget-background));
+}
+
+.openfoam-dashboard .openfoam-new-project-dialog .openfoam-dialog-subtitle {
+    margin: 0 0 var(--nuke-space-3);
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-new-project-dialog .theia-input {
+    width: 100%;
+}
+
+/*
+ * The product orange with white text is below the 4.5:1 contrast threshold.
+ * Darken the theme accent for enabled primary actions so white labels stay
+ * readable in every theme; secondary buttons keep their own colors.
+ */
+.openfoam-dashboard .nuke-ask-ai-menu-group-label,
+.openfoam-dashboard .nuke-ask-ai-menu-item-description,
+.openfoam-dashboard .nuke-ask-ai-menu-item-disabled-reason {
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .theia-button.primary {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    background: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    color: var(--theia-button-foreground);
+}
+
+.openfoam-dashboard .theia-button.primary:hover {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
+    background: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
+}
+
+.openfoam-dashboard .openfoam-new-project-dialog .theia-button.primary {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    background: color-mix(in srgb, var(--theia-focusBorder) 70%, #000);
+    color: var(--theia-button-foreground);
+}
+
+.openfoam-dashboard .openfoam-new-project-dialog .theia-button.primary:hover {
+    background: color-mix(in srgb, var(--theia-focusBorder) 60%, #000);
+}
+
+.openfoam-dashboard .openfoam-new-project-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--nuke-space-2);
+    margin: var(--nuke-space-3) 0;
+}
+
+.openfoam-dashboard .openfoam-new-project-card {
+    width: 100%;
+    min-height: 100%;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-new-project-card:hover,
+.openfoam-dashboard .openfoam-new-project-card:focus-visible {
+    border-color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-new-project-card.is-selected {
+    border-color: var(--theia-focusBorder);
+    background: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+}
+
+.openfoam-dashboard .openfoam-new-project-preview {
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editorWidget-background);
+}
+
+.openfoam-dashboard .openfoam-new-project-preview h4 {
+    margin: 0 0 var(--nuke-space-1);
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.openfoam-dashboard .openfoam-new-project-preview p {
+    margin: 0 0 var(--nuke-space-1);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-environment-checklist {
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-environment-details {
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-reference-library {
+    margin-top: 0;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+}
+
+.openfoam-dashboard .openfoam-reference-library > summary {
+    width: auto;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-reference-library > .openfoam-details-body {
+    gap: var(--nuke-space-3);
+    padding: var(--nuke-space-1) var(--nuke-space-3) var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-reference-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-reference-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-reference-name {
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-reference-badge {
+    display: inline-flex;
+    border-radius: 999px;
+}
+
+.openfoam-dashboard .openfoam-reference-badge:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-reference-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-reference-meta strong {
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-fieldset {
+    min-width: 0;
+    margin: var(--nuke-space-2) 0 0;
+    padding: var(--nuke-space-2) var(--nuke-space-3) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+}
+
+.openfoam-dashboard .openfoam-fieldset legend {
+    padding: 0 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+}
+
+.openfoam-dashboard .openfoam-form-grid .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-form-grid .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-number-input {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-form-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-form-footer .openfoam-gate-reason {
+    flex: 1 1 320px;
+}
+
+/*
+ * Run and remote cards keep readiness details above a single action bar.
+ * The divider makes the bottom actions read as one group instead of floating
+ * below the runtime facts.
+ */
+.openfoam-dashboard .openfoam-run-footer,
+.openfoam-dashboard .openfoam-remote-footer {
+    margin-top: var(--nuke-space-3);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-thermal-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.openfoam-dashboard .openfoam-thermal-profile {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-thermal-profile > .nuke-form-row {
+    grid-column: 1 / -1;
+}
+
+.openfoam-dashboard .openfoam-heating-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.openfoam-dashboard .openfoam-heating-grid > .nuke-form-row:first-child {
+    grid-column: 1 / -1;
+}
+
+.openfoam-dashboard .openfoam-heating-grid .nuke-form-row:first-child .nuke-form-row-control,
+.openfoam-dashboard .openfoam-heating-grid .openfoam-vector-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-heating-grid .openfoam-vector-input input {
+    flex: 1 1 auto;
+}
+
+/*
+ * Wrapped thermal and heating labels reserve two lines so every control in a
+ * row starts on the same baseline.
+ */
+.openfoam-dashboard .openfoam-thermal-grid > .nuke-form-row,
+.openfoam-dashboard .openfoam-heating-grid > .nuke-form-row {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-thermal-grid > .nuke-form-row > .nuke-form-row-label,
+.openfoam-dashboard .openfoam-heating-grid > .nuke-form-row > .nuke-form-row-label {
+    display: flex;
+    align-items: flex-end;
+    min-height: 2.5em;
+}
+
+.openfoam-dashboard .openfoam-thermal-grid > .nuke-form-row > .nuke-form-row-control,
+.openfoam-dashboard .openfoam-heating-grid > .nuke-form-row > .nuke-form-row-control {
+    margin-top: auto;
+}
+
+.openfoam-dashboard .openfoam-tooltip-target {
+    display: inline-flex;
+}
+
+@container (max-width: 1000px) {
+    .openfoam-dashboard .openfoam-thermal-grid,
+    .openfoam-dashboard .openfoam-thermal-profile {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 760px) {
+    .openfoam-dashboard .openfoam-heating-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .openfoam-dashboard .openfoam-heating-grid > .nuke-form-row:first-child {
+        grid-column: auto;
+    }
+}
+
+.openfoam-dashboard .openfoam-remote-downloads {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-3);
+    padding-top: var(--nuke-space-3);
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.openfoam-dashboard .openfoam-remote-download-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-remote-download-head .openfoam-hint {
+    margin: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-download-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-remote-download-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-remote-download-range .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-time-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 220px;
+    margin: 0;
+    padding: var(--nuke-space-1);
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-remote-time-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+    padding: 2px var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-remote-time-row .nuke-checkbox {
+    flex: 1 1 130px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-remote-time-row > .nuke-badge {
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-remote-time-label {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-remote-time-message {
+    flex: 1 1 100%;
+    font-size: 11px;
+    color: var(--openfoam-error-text);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--nuke-space-2) var(--nuke-space-4);
+    margin: var(--nuke-space-2) 0 0;
+}
+
+.openfoam-dashboard .openfoam-summary-row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-summary-row dt {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-summary-row dd {
+    margin: 0;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-path-value {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+}
+
+/* Materials tab ----------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-source-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-source-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-source-card.is-active {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-panel-border));
+    background: color-mix(in srgb, var(--theia-focusBorder) 7%, transparent);
+}
+
+.openfoam-dashboard .openfoam-source-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-source-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-source-detail {
+    font-size: 11px;
+    color: var(--openfoam-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-nuclear-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-nuclear-table {
+    min-width: 640px;
+}
+
+/* Run tab ----------------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-run-next-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    padding: var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 6%, transparent);
+}
+
+.openfoam-dashboard .openfoam-run-next-environment {
+    border-left-color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-run-next-build {
+    border-left-color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .openfoam-run-next-ready {
+    border-left-color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-run-next-running {
+    border-left-color: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-run-next-copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-run-next-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-run-next-step > span {
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-readiness-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1) var(--nuke-space-4);
+}
+
+.openfoam-dashboard .openfoam-readiness-list.is-stacked {
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-readiness-item {
+    display: flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    font-size: 11px;
+}
+
+.openfoam-dashboard .openfoam-readiness-item .codicon {
+    color: currentColor;
+}
+
+.openfoam-dashboard .openfoam-readiness-label {
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-readiness-detail {
+    color: var(--openfoam-muted);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-run-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-run-actions .openfoam-gate-reason {
+    flex: 1 1 320px;
+}
+
+.openfoam-dashboard .openfoam-run-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-bottom: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-phase {
+    padding: 1px 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-phase.is-active {
+    border-color: var(--theia-focusBorder);
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+}
+
+.openfoam-dashboard .openfoam-run-elapsed {
+    margin-left: auto;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-stream-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-bottom: var(--nuke-space-2);
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-focusBorder) 7%, transparent);
+}
+
+.openfoam-dashboard .openfoam-stream-metrics {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.openfoam-dashboard .openfoam-stream-label {
+    margin-right: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-live-residuals {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    gap: var(--nuke-space-3);
+    flex-wrap: wrap;
+    font-size: 11px;
+}
+
+.openfoam-dashboard .openfoam-live-residuals li {
+    display: inline-flex;
+    gap: var(--nuke-space-1);
+    align-items: baseline;
+}
+
+.openfoam-dashboard .openfoam-live-residuals code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-variant-numeric: tabular-nums;
+}
+
+.openfoam-dashboard .openfoam-log {
+    margin: 0;
+    max-height: 300px;
+    overflow: auto;
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-terminal-background, var(--theia-editor-background));
+    color: var(--theia-terminal-foreground, var(--theia-foreground));
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: pre;
+    overscroll-behavior: contain;
+}
+
+.openfoam-dashboard .openfoam-log:focus-visible,
+.openfoam-dashboard .openfoam-table-scroll:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+/* Results tab ------------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-result-title {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-result-title .codicon {
+    color: var(--openfoam-ok-text);
+}
+
+.openfoam-dashboard .openfoam-result-title.is-error,
+.openfoam-dashboard .openfoam-result-title.is-error .codicon {
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .openfoam-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-metric-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-metric-value {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-results-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-results-views {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    padding: 5px 10px;
+    border: 0;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: var(--openfoam-muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:hover:not(:disabled) {
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab.is-active {
+    color: var(--theia-foreground);
+    background: color-mix(in srgb, var(--theia-button-background) 14%, transparent);
+    box-shadow: inset 0 -2px 0 var(--theia-button-background);
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+.openfoam-dashboard .openfoam-results-view-tab:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.openfoam-dashboard .openfoam-results-view-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-attempt-notes-disclosure summary {
+    margin-bottom: 8px;
+    color: var(--theia-textLink-foreground);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-attempt-notes {
+    width: 100%;
+    min-height: 48px;
+    resize: vertical;
+}
+
+.openfoam-dashboard .openfoam-compare-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-compare-actions .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin-left: 0;
+    min-width: auto;
+}
+
+.openfoam-dashboard .openfoam-compare-reason {
+    flex: 1 1 260px;
+}
+
+.openfoam-dashboard .openfoam-run-comparison {
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-comparison-table {
+    min-width: 520px;
+}
+
+.openfoam-dashboard .openfoam-report-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-report-actions .theia-button {
+    margin-left: 0;
+}
+
+.openfoam-dashboard .openfoam-residual-chart {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-residual-chart li {
+    display: grid;
+    grid-template-columns: minmax(90px, 160px) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-residual-label {
+    font-size: 11px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-residual-track {
+    display: block;
+    height: 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+    overflow: hidden;
+}
+
+.openfoam-dashboard .openfoam-residual-bar {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--theia-focusBorder);
+}
+
+.openfoam-dashboard .openfoam-residual-value {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.openfoam-dashboard .openfoam-artifact-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-artifact-group-title {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--openfoam-muted);
+}
+
+/* Sweeps tab -------------------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-sweep-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-sweep-grid .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-sweep-grid .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-sweep-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-top: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-sweep-actions .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin-left: 0;
+    min-width: auto;
+}
+
+.openfoam-dashboard .openfoam-sweep-status {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    margin: var(--nuke-space-3) 0 0;
+}
+
+.openfoam-dashboard .openfoam-sweep-table {
+    min-width: 660px;
+}
+
+.openfoam-dashboard .openfoam-sweep-table .openfoam-sweep-actions {
+    margin-top: 0;
+}
+
+.openfoam-dashboard .openfoam-sweep-row-error {
+    display: block;
+    max-width: 320px;
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--openfoam-error-text);
+    overflow-wrap: anywhere;
+}
+
+/* Findings and tables ----------------------------------------------------- */
+
+.openfoam-dashboard .openfoam-findings {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-finding {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--nuke-space-2);
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.openfoam-dashboard .openfoam-finding.severity-error {
+    border-left-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+}
+
+.openfoam-dashboard .openfoam-finding.severity-warning {
+    border-left-color: var(--theia-inputValidation-warningBorder, var(--theia-focusBorder));
+}
+
+.openfoam-dashboard .openfoam-finding.severity-info {
+    border-left-color: var(--theia-inputValidation-infoBorder, var(--theia-focusBorder));
+}
+
+.openfoam-dashboard .openfoam-finding-head {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-error {
+    background: var(--theia-inputValidation-errorBackground);
+    color: var(--openfoam-error-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-warning {
+    background: var(--theia-inputValidation-warningBackground);
+    color: var(--openfoam-warning-text);
+}
+
+.openfoam-dashboard .nuke-badge.openfoam-severity.severity-info {
+    background: var(--theia-inputValidation-infoBackground);
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-finding-message {
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-finding-suggestion {
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-finding-path {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 10px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-table-scroll {
+    overflow-x: auto;
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-table-caption {
+    text-align: left;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+    padding-bottom: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-table th,
+.openfoam-dashboard .openfoam-table td {
+    padding: 4px var(--nuke-space-2);
+    border-bottom: 1px solid var(--theia-panel-border);
+    text-align: left;
+}
+
+.openfoam-dashboard .openfoam-table thead th {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-table td {
+    font-family: var(--theia-code-font-family, monospace);
+    font-variant-numeric: tabular-nums;
+}
+
+.openfoam-dashboard .openfoam-table tr.is-selected > * {
+    background: color-mix(in srgb, var(--theia-focusBorder) 10%, transparent);
+}
+
+.openfoam-dashboard .openfoam-artifact-list,
+.openfoam-dashboard .openfoam-file-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.openfoam-dashboard .openfoam-artifact-list li,
+.openfoam-dashboard .openfoam-file-list li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-artifact-list .codicon {
+    flex: 0 0 auto;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-artifact-list code,
+.openfoam-dashboard .openfoam-file-list code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-artifact-dir,
+.openfoam-dashboard .openfoam-file-dir {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-artifact-list > li > span {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-artifact-button {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--nuke-space-1);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--nuke-radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-artifact-button:hover {
+    border-color: color-mix(in srgb, var(--theia-focusBorder) 35%, transparent);
+    background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
+}
+
+.openfoam-dashboard .openfoam-artifact-button:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: -2px;
+}
+
+/* OpenMC nuclear-data handoff dialog -------------------------------------- */
+
+.openfoam-dashboard .openfoam-openmc-body {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+}
+
+.openfoam-dashboard .openfoam-openmc-subtitle {
+    margin: 0;
+    font-size: 12px;
+    color: var(--openfoam-muted);
+}
+
+.openfoam-dashboard .openfoam-openmc-subtitle code,
+.openfoam-dashboard .openfoam-openmc-preview code,
+.openfoam-dashboard .openfoam-openmc-planned code {
+    font-family: var(--theia-code-font-family, monospace);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-openmc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: var(--nuke-space-3) var(--nuke-space-4);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-grid .nuke-form-row,
+.openfoam-dashboard .openfoam-openmc-zone-row .nuke-form-row {
+    margin-bottom: 0;
+}
+
+.openfoam-dashboard .openfoam-openmc-input {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-openmc-grid .nuke-form-row-control > .nuke-select,
+.openfoam-dashboard .openfoam-openmc-zone-row .nuke-form-row-control > .nuke-select {
+    flex: 1;
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+    margin-bottom: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head .openfoam-hint {
+    flex: 1 1 260px;
+}
+
+.openfoam-dashboard .openfoam-openmc-block-head .theia-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--nuke-space-1);
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-openmc-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--nuke-space-1);
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.openfoam-dashboard .openfoam-openmc-actions .theia-button {
+    margin-left: 0;
+}
+
+.openfoam-dashboard .openfoam-openmc-zone-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-zone-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.3fr) minmax(110px, 0.9fr) minmax(130px, 1.1fr) minmax(90px, 0.7fr) auto;
+    align-items: end;
+    gap: var(--nuke-space-2);
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-openmc-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 8px;
+    margin-bottom: 1px;
+}
+
+.openfoam-dashboard .openfoam-openmc-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-openmc-table {
+    min-width: 680px;
+}
+
+.openfoam-dashboard .openfoam-openmc-planned {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    padding: var(--nuke-space-2) var(--nuke-space-3);
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: var(--nuke-radius-sm);
+    background: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
+}
+
+.openfoam-dashboard .openfoam-openmc-planned h4 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-openmc-planned ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+}
+
+/* Responsive -------------------------------------------------------------- */
+
+@container (max-width: 980px) {
+    .openfoam-dashboard .openfoam-header-actions {
+        justify-content: flex-start;
+    }
+
+    .openfoam-dashboard .openfoam-header-stats {
+        gap: 16px;
+        margin-left: 0;
+    }
+
+    .openfoam-dashboard .openfoam-new-project-grid,
+    .openfoam-dashboard .openfoam-starter-grid,
+    .openfoam-dashboard .openfoam-gallery-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 720px) {
+    .openfoam-dashboard .openfoam-action-label {
+        display: none;
+    }
+
+    .openfoam-dashboard .openfoam-action-button,
+    .openfoam-dashboard .openfoam-recent > summary {
+        padding: 5px 7px;
+    }
+
+    .openfoam-dashboard .openfoam-tab {
+        padding: 7px 8px;
+    }
+
+    .openfoam-dashboard .openfoam-residual-chart li {
+        grid-template-columns: minmax(70px, 110px) minmax(0, 1fr) auto;
+    }
+}
+
+@container (max-width: 520px) {
+    .openfoam-dashboard .openfoam-header {
+        padding: var(--nuke-space-2) var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-tab-panel {
+        padding: var(--nuke-space-2) var(--nuke-space-3) var(--nuke-space-3);
+    }
+
+    .openfoam-dashboard .openfoam-tab-bar {
+        padding-inline: var(--nuke-space-2);
+    }
+
+    .openfoam-dashboard .openfoam-new-project-grid,
+    .openfoam-dashboard .openfoam-starter-grid,
+    .openfoam-dashboard .openfoam-form-grid,
+    .openfoam-dashboard .openfoam-sweep-grid,
+    .openfoam-dashboard .openfoam-quick-start-actions,
+    .openfoam-dashboard .openfoam-env-grid,
+    .openfoam-dashboard .openfoam-metrics,
+    .openfoam-dashboard .openfoam-gallery-grid,
+    .openfoam-dashboard .openfoam-source-grid,
+    .openfoam-dashboard .openfoam-summary-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .openfoam-dashboard .openfoam-residual-chart li {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .openfoam-dashboard .openfoam-residual-track {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    .openfoam-dashboard .openfoam-results-views {
+        width: 100%;
+    }
+
+    .openfoam-dashboard .openfoam-results-view-tab {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+}
+
+@container (max-width: 650px) {
+    .openfoam-dashboard .openfoam-openmc-zone-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .openfoam-dashboard .openfoam-openmc-remove {
+        justify-self: start;
+    }
+}
+
+@container (max-width: 460px) {
+    .openfoam-dashboard .openfoam-openmc-grid,
+    .openfoam-dashboard .openfoam-openmc-zone-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .openfoam-dashboard .codicon-spin {
+        animation: none;
+    }
+
+    .openfoam-dashboard .openfoam-starter-card {
+        transition: none;
+    }
+
+    .openfoam-dashboard .openfoam-starter-card:hover {
+        transform: none;
+    }
+}
+
+.openfoam-vector-input {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.openfoam-vector-input input {
+    flex: 1 1 5rem;
+    min-width: 4rem;
+}
+
+.openfoam-patch-row {
+    margin-top: 8px;
+}
+
+.openfoam-patch-row .theia-input {
+    width: 100%;
+}
+
+.openfoam-patch-trace {
+    margin: 8px 0;
+    min-width: 0;
+}
+
+.openfoam-patch-trace svg {
+    display: block;
+    width: 100%;
+    max-height: 170px;
+    color: var(--theia-textLink-foreground);
+    font-size: 12px;
+}
+
+.openfoam-action-readiness {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-boundary-tools {
+    margin-block: 12px;
+    align-items: end;
+}
+
+.openfoam-boundary-tools > button {
+    justify-self: start;
+}
+
+.openfoam-patch-row.is-selected {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 3px;
+    border-radius: 4px;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+    padding-inline-start: 20px;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist details {
+    display: inline-block;
+    margin-inline-start: 8px;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist summary {
+    cursor: pointer;
+}
+
+.openfoam-dashboard .openfoam-setup-checklist details ul {
+    margin: 4px 0 8px;
+    padding-inline-start: 16px;
+}

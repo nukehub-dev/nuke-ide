@@ -18,13 +18,9 @@ This guide covers the most common issues encountered when building, running, and
 2. **Run the health check:**
    - `Tools → OpenMC Studio → Environment → Run Health Check`
    - Follow the install commands shown in the output channel.
-3. **Install OpenMC** if it is missing:
+3. **Install OpenMC** if it is missing — preferably **Tools → OpenMC Studio → Environment → Install OpenMC**, which installs the supported `openmc>=0.15.3,<0.17` line. Manual equivalent (openmc is not on PyPI — use the community wheel index):
    ```bash
-   conda install -c conda-forge openmc
-   ```
-   Or for a minimal pip install (openmc is not on PyPI — use the community wheel index):
-   ```bash
-   pip install --extra-index-url https://shimwell.github.io/wheels openmc
+   pip install --extra-index-url https://shimwell.github.io/wheels "openmc>=0.15.3,<0.17"
    ```
 4. **Restart NukeIDE** after installing packages so the Python environment is re-scanned.
 
@@ -152,10 +148,10 @@ This guide covers the most common issues encountered when building, running, and
 
 **Fixes:**
 
-1. **Install DAGMC dependencies:**
+1. **Install DAGMC dependencies** — preferably **Tools → OpenMC Studio → Environment → Install DAGMC Tools** (pip `moab` plus the commit-pinned `pydagmc` from `packages.json`). Manual equivalent:
 
    ```bash
-   conda install -c conda-forge pydagmc moab ocp
+   pip install --extra-index-url https://shimwell.github.io/wheels moab "pydagmc @ git+https://github.com/svalinn/pydagmc@4afa678d24aa091417798ef4b3d11fda98b165f8"
    ```
 
 2. **Verify the file:**

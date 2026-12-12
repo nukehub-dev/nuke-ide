@@ -36,6 +36,7 @@
  */
 
 import { type FeatureDef, type NukeCadDocument } from './cad-document';
+import arcSectorJson from './samples/arc_sector.json';
 import pincellJson from './samples/gui_pincell.json';
 import tokamakJson from './samples/tokamak_with_divertor.json';
 import tokamakFullJson from './samples/tokamak_full.json';
@@ -184,6 +185,7 @@ function decorateTokamakFull(document: NukeCadDocument): NukeCadDocument {
 const PINCELL_DOCUMENT = decoratePincell(pincellJson as unknown as NukeCadDocument);
 const TOKAMAK_DOCUMENT = decorateTokamak(tokamakJson as unknown as NukeCadDocument);
 const TOKAMAK_FULL_DOCUMENT = decorateTokamakFull(tokamakFullJson as unknown as NukeCadDocument);
+const ARC_SECTOR_DOCUMENT = arcSectorJson as unknown as NukeCadDocument;
 
 /**
  * Pinned public reference STEP shared by both external W7-X samples.
@@ -233,6 +235,16 @@ export const SAMPLE_PROJECTS: ReadonlyArray<SampleProject> = [
             'The first build takes ~1 min: the full torus doubles the sector geometry and uses a 0.04 display tolerance to stay within the viewport read budget.',
         document: TOKAMAK_FULL_DOCUMENT,
         displayTolerance: 0.04
+    },
+    {
+        id: 'arc-sector',
+        name: 'ARC blanket sector (10°)',
+        description:
+            'Paramak ARC V3A sector with the FLiBe blanket, first wall, vessels, neutron shield, and outer blanket wall revolved through 10°.',
+        badge: 'Large model',
+        warning:
+            'Revolution approximation from Paramak: coils, material assignments, and flow-path surfaces are not included. Layers may overlap and need trims.',
+        document: ARC_SECTOR_DOCUMENT
     },
     {
         id: 'w7x-full',

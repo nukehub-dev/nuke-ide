@@ -6,7 +6,16 @@
     { "name": "io4dolfinx", "required": true, "pipSpec": "io4dolfinx[h5py]" },
     { "name": "h5py", "required": true, "condaSpec": "h5py" },
     { "name": "tqdm", "required": true, "condaSpec": "tqdm" },
-    { "name": "meshio", "required": false, "condaSpec": "meshio" }
+    { "name": "meshio", "required": false, "condaSpec": "meshio" },
+    { "name": "pyvista", "required": false, "condaSpec": "pyvista" },
+    {
+      "name": "foam2dolfinx",
+      "required": false,
+      "pipSpec": "foam2dolfinx>=1.1,<1.2",
+      "pipArgs": ["--no-deps"],
+      "minVersion": "1.1",
+      "maxVersion": "1.2"
+    }
   ],
   "health": [
     { "name": "festim", "required": true, "condaSpec": "festim >=2.2,<2.3", "minVersion": "2.2", "maxVersion": "2.3" },
@@ -25,6 +34,15 @@
       "pipSpec": "h-transport-materials>=0.18,<0.19",
       "minVersion": "0.18",
       "maxVersion": "0.19"
+    },
+    { "name": "pyvista", "required": false, "condaSpec": "pyvista" },
+    {
+      "name": "foam2dolfinx",
+      "required": false,
+      "pipSpec": "foam2dolfinx>=1.1,<1.2",
+      "pipArgs": ["--no-deps"],
+      "minVersion": "1.1",
+      "maxVersion": "1.2"
     }
   ]
 }

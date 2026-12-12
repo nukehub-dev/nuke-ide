@@ -2100,6 +2100,158 @@ def _drift_state() -> dict:
     return state
 
 
+def _cfd_state() -> dict:
+    """A valid same-mesh CFD import produced by the field handoff driver."""
+    checkpoint = "channel.cfd-fields.h5"
+    return {
+        "metadata": {"name": "CFD channel"},
+        "mesh": [
+            {
+                "id": 1,
+                "kind": "xdmf",
+                "volumeFile": "channel.cfd-mesh.xdmf",
+                "facetFile": "channel.cfd-mesh.xdmf",
+                "meshName": "mesh",
+                "volumeMeshtagsName": "mesh_tags",
+                "surfaceMeshtagsName": "mesh_tags",
+                "coordinateSystem": "cartesian",
+                "meshDimension": 3,
+            }
+        ],
+        "subdomains": [
+            {"id": 1, "kind": "volume", "materialId": 1},
+            {"id": 1, "kind": "surface"},
+            {"id": 2, "kind": "surface"},
+        ],
+        "materials": [
+            {
+                "id": 1,
+                "name": "FLiBe",
+                "d0": 1e-7,
+                "eD": 0.2,
+                "kS0": 1e20,
+                "eKS": 0.1,
+                "solubilityLaw": "sievert",
+                "diffusivity": {
+                    "kind": "checkpoint",
+                    "checkpoint": {
+                        "filename": checkpoint,
+                        "name": "D_eff",
+                        "timestamp": 0,
+                        "backend": "h5py",
+                        "family": "P",
+                        "order": 1,
+                        "meshId": 1,
+                    },
+                    "source": "cfd",
+                    "cfdImportId": 1,
+                    "materialId": 1,
+                    "speciesId": 1,
+                },
+            }
+        ],
+        "species": [{"id": 1, "name": "H", "mobile": True}],
+        "sources": [
+            {
+                "id": 2,
+                "kind": "particle",
+                "speciesId": 1,
+                "volumeId": 1,
+                "checkpoint": {
+                    "filename": checkpoint,
+                    "name": "tritProd",
+                    "timestamp": 0,
+                    "backend": "h5py",
+                    "family": "P",
+                    "order": 1,
+                    "meshId": 1,
+                },
+            }
+        ],
+        "boundaryConditions": [{"id": 1, "kind": "outflow", "subdomainId": 2, "speciesId": 1}],
+        "temperature": [
+            {
+                "id": 1,
+                "kind": "checkpoint",
+                "file": checkpoint,
+                "checkpointName": "T",
+                "checkpointTimestamp": 0,
+                "checkpointBackend": "h5py",
+                "checkpointMeshId": 1,
+            }
+        ],
+        "settings": {
+            "atol": 1e10,
+            "rtol": 1e-10,
+            "maxIterations": 30,
+            "transient": False,
+            "elementDegree": 1,
+        },
+        "exports": [],
+        "driftTerms": [
+            {
+                "id": 2,
+                "kind": "advection",
+                "speciesId": 1,
+                "subdomainId": 1,
+                "velocity": {
+                    "kind": "fem-function",
+                    "filename": checkpoint,
+                    "checkpoint": {
+                        "filename": checkpoint,
+                        "name": "U",
+                        "timestamp": 0,
+                        "backend": "h5py",
+                        "family": "P",
+                        "order": 1,
+                        "meshId": 1,
+                    },
+                },
+            }
+        ],
+        "cfd": [
+            {
+                "id": 1,
+                "casePath": "channel.foam",
+                "sourceTime": 2.5,
+                "region": "default",
+                "cellType": "hexahedron",
+                "cellCount": 512,
+                "meshFile": "channel.cfd-mesh.xdmf",
+                "facetFile": "channel.cfd-mesh.xdmf",
+                "checkpointFile": checkpoint,
+                "fields": {
+                    "velocity": "U",
+                    "temperature": "T",
+                    "turbulentViscosity": "nut",
+                    "source": "tritProd",
+                    "diffusivity": "D_eff",
+                },
+                "source": {
+                    "kind": "particle",
+                    "name": "tritProd",
+                    "unit": "1/m^3/s",
+                    "scale": 1,
+                    "speciesId": 1,
+                    "volumeId": 1,
+                },
+                "diffusivity": {
+                    "materialId": 1,
+                    "speciesId": 1,
+                    "turbulentSchmidtNumber": 0.5,
+                    "stabilizationDelta": 0.1,
+                    "includeStabilization": True,
+                },
+                "patches": [
+                    {"name": "inlet", "type": "patch", "tag": 1},
+                    {"name": "outlet", "type": "patch", "tag": 2},
+                ],
+                "importedAt": "2026-01-01T00:00:00.000Z",
+            }
+        ],
+    }
+
+
 def test_validate_xdmf_mesh_missing_files() -> None:
     """XDMF meshes require volume and facet files."""
     state = _drift_state()
@@ -3790,3 +3942,124 @@ def test_run_case_interior_manifold_parallel_refused() -> None:
     assert "parallel" in str(result["error"]).lower()
     serial = festim_service.run_case({"state": state, "mpi": {"processes": 1}})
     assert serial["success"] is True
+
+
+def _findings_codes(result: dict) -> list[str]:
+    return [str(finding.get("code", "")) for finding in result.get("findings", [])]
+
+
+def test_validate_cfd_import_state_passes() -> None:
+    """A complete same-mesh CFD import validates without findings."""
+    result = festim_service.validate_case({"state": _cfd_state()})
+    assert result["success"] is True
+    assert result["findings"] == []
+
+
+def test_validate_cfd_import_rejects_invalid_fields() -> None:
+    """CFD path, time, cell, field, and patch errors mirror the state validator."""
+    state = _cfd_state()
+    cfd = state["cfd"][0]
+    cfd["sourceTime"] = -1
+    cfd["cellType"] = "polyhedron"
+    cfd["cellCount"] = 0
+    cfd["checkpointFile"] = "/absolute/checkpoint.h5"
+    cfd["fields"]["velocity"] = "Ux"
+    cfd["patches"] = [
+        {"name": "wall", "type": "wall", "tag": 1},
+        {"name": "wall", "type": "wall", "tag": 1},
+    ]
+
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+
+    assert "cfd.invalid-source-time" in codes
+    assert "cfd.invalid-cell-type" in codes
+    assert "cfd.invalid-cell-count" in codes
+    assert "cfd.missing-path" in codes
+    assert "cfd.invalid-fields" in codes
+    assert "cfd.duplicate-patches" in codes
+
+
+def test_validate_cfd_import_requires_one_import_and_valid_source() -> None:
+    """Multiple imports and bad source targets are refused."""
+    state = _cfd_state()
+    state["cfd"].append(dict(state["cfd"][0], id=2))
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "cfd.multiple-imports" in codes
+
+    state = _cfd_state()
+    state["cfd"][0]["source"]["speciesId"] = 99
+    state["cfd"][0]["source"]["volumeId"] = 9
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "cfd.invalid-source" in codes
+    assert "cfd.material-species" in codes
+
+
+def test_validate_cfd_mesh_mismatch() -> None:
+    """A different mesh than the CFD XDMF pair is refused."""
+    state = _cfd_state()
+    state["mesh"][0]["volumeFile"] = "other.xdmf"
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "cfd.mesh-mismatch" in codes
+
+
+def test_validate_cfd_material_override_reference() -> None:
+    """A material override without its import is refused."""
+    state = _cfd_state()
+    state["cfd"] = []
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "materials.cfd-diffusivity-reference" in codes
+
+    state = _cfd_state()
+    del state["cfd"]
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "materials.cfd-diffusivity-reference" in codes
+
+    state = _cfd_state()
+    state["materials"][0]["diffusivity"]["checkpoint"]["name"] = "D"
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "materials.cfd-diffusivity-reference" in codes
+
+
+def test_validate_cfd_multiple_mobile_species() -> None:
+    """A material with two mobile species cannot carry the single-species CFD diffusivity."""
+    state = _cfd_state()
+    state["species"].append({"id": 2, "name": "T", "mobile": True})
+    codes = _findings_codes(festim_service.validate_case({"state": state}))
+    assert "cfd.multiple-mobile-species" in codes
+
+
+def test_generate_model_py_cfd_material_diffusivity() -> None:
+    """Generation reads D_eff from the checkpoint and skips D_0/E_D on the material."""
+    result = festim_service.generate_model_py({"state": _cfd_state()})
+    assert result["success"] is True
+    model_py = str(result["modelPy"])
+
+    assert "# CFD-derived diffusivity (same-mesh checkpoint D_eff)" in model_py
+    assert (
+        "cfd_D_eff = F.read_function_from_file(filename='channel.cfd-fields.h5', "
+        "name='D_eff', timestamp=0.0, family='P', order=1, mesh=mesh.mesh, backend='h5py')"
+    ) in model_py
+    assert "mat_1 = F.Material(D=cfd_D_eff, K_S_0=" in model_py
+    assert "E_K_S=0.1" in model_py
+    assert "solubility_law='sievert'" in model_py
+    assert "D_0=" not in model_py
+    assert "E_D=" not in model_py
+    assert model_py.index("cfd_D_eff = F.read_function_from_file") < model_py.index(
+        "mat_1 = F.Material("
+    )
+    assert "F.MeshFromXDMF(" in model_py
+    assert "vol_1.material = mat_1" in model_py
+    assert (
+        "temperature = F.read_function_from_file(filename='channel.cfd-fields.h5', "
+        "name='T', timestamp=0.0, mesh=mesh.mesh, backend='h5py')"
+    ) in model_py
+    assert (
+        "F.ParticleSource(value=F.read_function_from_file(filename='channel.cfd-fields.h5', "
+        "name='tritProd', timestamp=0.0, family='P', order=1, mesh=mesh.mesh, "
+        "backend='h5py'), volume=vol_1, species=H)"
+    ) in model_py
+    assert (
+        "_festim_velocity_from_checkpoint(mesh.mesh, 'channel.cfd-fields.h5', 'U', 0.0, "
+        "'P', 1, 'h5py')"
+    ) in model_py
+    assert "F.AdvectionTerm(" in model_py

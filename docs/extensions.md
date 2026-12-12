@@ -83,7 +83,7 @@ No-code graphical workspace for OpenMC Monte Carlo neutron transport simulations
 
 No-code graphical workbench for FESTIM finite-element hydrogen and tritium transport simulations.
 
-- Project templates (1D TDS, permeation barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D layered component, 3D monoblock, first-wall tile benchmark) plus a blank starter, with editable parameters and a checked benchmark reference curve
+- Project templates (1D TDS, permeation barrier, ARC blanket, ARC blanket sector 3D, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D layered component, 3D monoblock, first-wall tile benchmark) plus a blank starter, with editable parameters and a checked benchmark reference curve
 - Thirteen-tab dashboard: mesh (1D authoring plus 2D/3D XDMF/DOLFINx ingestion), materials, species and reactions, sources and initial conditions, boundary conditions, drift, temperature and heat, enclosures, interfaces, manifolds, settings, exports, and results
 - Standalone `model.py` generation (plus `heat_model.py` / `coupled_model.py`, or the heat script as `model.py` for heat-only cases) with a serial runner, log tail, CSV/profile chart, and setup checklist
 - Results export summary, bounded derived series and a multi-series chart, run comparison, checkpoint restart, TDS fitting, and portable Markdown/JSON run reports
@@ -91,8 +91,36 @@ No-code graphical workbench for FESTIM finite-element hydrogen and tritium trans
 - Save/open `.nuke-festim` projects and NukeAI read plus preview/apply authoring for materials, species, boundary conditions, settings, mesh, and enclosures
 - NukeAI project creation from validated starters, CAD handoff import, finding fixes with a confirmation-gated review, and read-only run summary/comparison
 - CAD mesh ingestion through the nuke-cad XDMF export, and a results path into the native visualizer
+- Same-mesh OpenFOAM field handoff imports velocity, temperature, turbulent viscosity, and source fields with a CFD-derived diffusivity
 
 [User Guide](../extensions/festim-studio/docs/user/getting-started.md) · [NukeAI Authoring](../extensions/festim-studio/docs/user/simulation-dashboard.md#nukeai-authoring) · [Developer Guide](../extensions/festim-studio/docs/dev/index.md)
+
+---
+
+### OpenFOAM Studio
+
+Nuclear reactor multiphysics through **foamForNuclear (FFN)**, the OpenFOAM-based GeN-Foam and OFFBEAT platform.
+
+- Five-tab workbench (Case, Materials & Nuclear Data, Run, Results, Sweeps) with a persistent project header, inline environment checklist, and a New Project template modal
+- `.nuke-openfoam` project open/save/reopen, recent paths, validation, and unsaved-change handling
+- Buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms; SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO cards stay reference-only
+- Environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC
+- Toolchain panel that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building
+- Attempt-owned runtime evidence for solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison that never rewrites history
+- Builds write a `.nuke-openfoam` project plus the exported case directory and never start the solver
+- Run streams solver phase, time, k-eff, power, residuals, and log lines with cancellation and session history; Results adds charts, artifact opening, and a Markdown report
+- OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy; OpenMC Studio can send a completed statepoint directly
+- Saved FFTF and OFFBEAT fields open in the native viewer by region, written time, and field
+- Regional mesh inspection covers both fluid and solid artifacts, logs, Gmsh zones, and verified `checkMesh` cell sets with one reused viewer
+- Analytic channel benchmark, three-grid mesh-convergence study, two-layer conduction reference, and integrated transient-energy budgets in joules with coverage and interface checks
+- Linked saved-run comparisons, point/line/plane sampling, derived isosurfaces and streamlines, and reversible imported-case `endTime` copies
+- Self-contained engineering HTML report with matching JSON evidence, including portable runtime and integrated-energy sections
+- Contextual NukeAI explanations for a selected mesh finding or thermal term/gap, with a revalidated link back to the exact retained evidence
+- Saved sweeps for the guided slab and FFTF: run up to five values for one parameter, resume or retry variants, and export the comparison
+- No raw OpenFOAM dictionaries, shell command field, or arbitrary solver input: cases are authored only through the FFN API
+- Current limits: the FFTF template is a reduced wedge core and the PWR template is a fixed rod; foamForNuclear and OpenFOAM are installed locally; live SSH/Slurm and NukeAI provider gates remain unqualified
+
+[User Guide](../extensions/openfoam-studio/docs/user/getting-started.md) · [Coverage](../extensions/openfoam-studio/docs/user/coverage.md) · [Developer Guide](../extensions/openfoam-studio/docs/dev/index.md)
 
 ---
 
@@ -122,13 +150,13 @@ Parametric CAD / meshing / FEM extension with two authoring modes.
 
 ## Utility Extensions
 
-| Extension               | Purpose                                                                                                                      |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| **nuke-essentials**     | Common UI components, commands, and utilities shared across NukeIDE extensions                                               |
-| **nuke-sysmon**         | System resource monitoring inside the IDE                                                                                    |
-| **nuke-fileinfo**       | File properties and metadata viewer (MIME types, permissions, checksums, Git info)                                           |
-| **nuke-docs**           | Native in-IDE documentation widget (Help → Documentation)                                                                    |
-| **nukelab-integration** | NukeLab gateway integration: account context, navigation, logout, app install, and interaction-gated idle-activity heartbeat |
+| Extension               | Purpose                                                                                                                                                                                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **nuke-essentials**     | Common UI components, commands, and utilities shared across NukeIDE extensions                                                                                                                                                                                                                        |
+| **nuke-sysmon**         | System resource monitoring inside the IDE                                                                                                                                                                                                                                                             |
+| **nuke-fileinfo**       | File properties and metadata viewer (MIME types, permissions, checksums, Git info)                                                                                                                                                                                                                    |
+| **nuke-docs**           | Native in-IDE documentation widget (Help → Documentation)                                                                                                                                                                                                                                             |
+| **nukelab-integration** | NukeLab gateway integration: account context, navigation, logout, app install, and interaction-gated idle-activity heartbeat. NukeLab-only and opt-in: excluded from default builds (bundle it with `NUKE_EXTENSIONS=all` or by listing it) and shipped only in the browser app, not the Electron app |
 
 ## Adding a New Extension
 

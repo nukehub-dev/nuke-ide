@@ -874,6 +874,9 @@ describe('parseLegacyVtkAscii', () => {
         expect([...(model.triangleCells ?? [])]).toEqual([0, 0, 1, 1, 1, 1]);
         expect(model.segments?.length).toBe(36);
         expect(model.nonTriangleCells).toBe(0);
+        expect(model.volumeCells).toBe(1);
+        expect(model.tetrahedra).toHaveLength(4);
+        expect(model.tetraCells).toHaveLength(1);
         const displacement = model.pointArrays.find((a) => a.name === 'displacement');
         expect(displacement?.components).toBe(3);
         expect(displacement?.range).toEqual([0, 0.4]);
@@ -902,6 +905,8 @@ CELL_TYPES 2
         expect(tets.triangleCells?.length).toBe(6);
         expect(new Set([...(tets.triangleCells ?? [])])).toEqual(new Set([0, 1]));
         expect(tets.segments?.length).toBe(36);
+        const inspected = parseLegacyVtkAscii(twoTets, true);
+        expect([...inspected.triangleCells!]).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
 
         const hexa = `# vtk DataFile Version 2.0
 hexa

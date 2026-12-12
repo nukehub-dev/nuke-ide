@@ -1,0 +1,323 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ **************************************************************************** */
+
+/*
+ * Dockable OpenFOAM mesh inspector.
+ *
+ * The panel is inline-size contained so a narrow right dock reflows the
+ * selectors, histogram, range controls, and action row. Every color comes from
+ * a Theia theme token; spacing uses the shared --nuke-* scale.
+ */
+
+.openfoam-mesh-inspection-widget-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    min-height: 0;
+    padding: 10px;
+    overflow: auto;
+    color: var(--theia-sideBar-foreground);
+    background: var(--theia-sideBar-background);
+}
+
+.openfoam-mesh-inspection-panel {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+    min-width: 0;
+    --openfoam-mesh-muted: color-mix(in srgb, var(--theia-foreground) 86%, transparent);
+    --openfoam-mesh-error: color-mix(in srgb, var(--theia-errorForeground) 80%, var(--theia-foreground));
+    --openfoam-mesh-warning: color-mix(in srgb, var(--theia-focusBorder) 55%, var(--theia-foreground));
+    --openfoam-mesh-border: color-mix(in srgb, var(--theia-panel-border) 70%, transparent);
+}
+
+.openfoam-mesh-inspection-panel .openfoam-hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-panel .openfoam-hint.is-error {
+    color: var(--openfoam-mesh-error);
+}
+
+.openfoam-mesh-inspection-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-2);
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.openfoam-mesh-inspection-header h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.openfoam-mesh-inspection-status {
+    padding: 1px 8px;
+    border: 1px solid var(--openfoam-mesh-border);
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 18px;
+    white-space: nowrap;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-status.is-succeeded {
+    color: var(--theia-terminal-ansiGreen, var(--theia-foreground));
+    border-color: color-mix(in srgb, var(--theia-terminal-ansiGreen, var(--theia-foreground)) 45%, transparent);
+}
+
+.openfoam-mesh-inspection-status.is-partial {
+    color: var(--openfoam-mesh-warning);
+    border-color: color-mix(in srgb, var(--openfoam-mesh-warning) 45%, transparent);
+}
+
+.openfoam-mesh-inspection-status.is-failed {
+    color: var(--openfoam-mesh-error);
+    border-color: color-mix(in srgb, var(--openfoam-mesh-error) 45%, transparent);
+}
+
+.openfoam-mesh-inspection-failure {
+    margin: 0;
+    padding: var(--nuke-space-2);
+    border-left: 2px solid var(--openfoam-mesh-error);
+    color: var(--openfoam-mesh-error);
+    background: color-mix(in srgb, var(--openfoam-mesh-error) 8%, transparent);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.openfoam-mesh-inspection-selects {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-mesh-inspection-field,
+.openfoam-mesh-inspection-range > label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: var(--nuke-space-2);
+    margin: 0;
+    padding: var(--nuke-space-2);
+    border: 1px solid var(--openfoam-mesh-border);
+    border-radius: var(--nuke-radius-2, 4px);
+}
+
+.openfoam-mesh-inspection-counts > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.openfoam-mesh-inspection-counts dt {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-counts dd {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-mesh-inspection-distribution {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+    min-width: 0;
+}
+
+.openfoam-mesh-inspection-distribution-title,
+.openfoam-mesh-inspection-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    font-size: 11px;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.openfoam-mesh-inspection-histogram {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 96px;
+    padding: 4px 4px 0;
+    border: 1px solid var(--openfoam-mesh-border);
+    border-radius: var(--nuke-radius-2, 4px);
+    background: color-mix(in srgb, var(--theia-editorWidget-background) 60%, transparent);
+}
+
+.openfoam-mesh-inspection-bar {
+    flex: 1 1 0;
+    min-width: 2px;
+    min-height: 3px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px 2px 0 0;
+    background: color-mix(in srgb, var(--theia-button-background) 62%, transparent);
+    cursor: pointer;
+}
+
+.openfoam-mesh-inspection-bar:hover {
+    background: var(--theia-button-hoverBackground);
+}
+
+.openfoam-mesh-inspection-bar.is-selected {
+    background: var(--theia-focusBorder);
+}
+
+.openfoam-mesh-inspection-bar:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.openfoam-mesh-inspection-range {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: var(--nuke-space-2);
+    align-items: end;
+}
+
+.openfoam-mesh-inspection-range .theia-input {
+    min-width: 0;
+}
+
+.openfoam-mesh-inspection-sets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+    align-items: center;
+}
+
+.openfoam-mesh-inspection-sets > span {
+    font-size: 12px;
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-unavailable {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--openfoam-mesh-warning);
+}
+
+.openfoam-mesh-inspection-unavailable ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.openfoam-mesh-inspection-unavailable .theia-button {
+    margin-left: 6px;
+    vertical-align: baseline;
+}
+
+.openfoam-mesh-inspection-unavailable summary {
+    cursor: pointer;
+}
+
+.openfoam-mesh-inspection-selection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding-top: var(--nuke-space-2);
+    border-top: 1px solid var(--openfoam-mesh-border);
+}
+
+.openfoam-mesh-inspection-selection-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--nuke-space-1) var(--nuke-space-3);
+    font-size: 12px;
+}
+
+.openfoam-mesh-inspection-selection-summary > span {
+    color: var(--openfoam-mesh-muted);
+}
+
+.openfoam-mesh-inspection-selection .openfoam-form-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--nuke-space-1);
+    align-items: center;
+}
+
+.openfoam-mesh-inspection-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    align-items: center;
+    padding-top: var(--nuke-space-2);
+    border-top: 1px solid var(--openfoam-mesh-border);
+    font-size: 12px;
+    color: var(--openfoam-mesh-muted);
+}
+
+@container (max-width: 360px) {
+    .openfoam-mesh-inspection-histogram {
+        height: 76px;
+    }
+
+    .openfoam-mesh-inspection-selection-summary {
+        flex-direction: column;
+    }
+}
+
+.openfoam-mesh-inspection-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 12px 12px;
+}

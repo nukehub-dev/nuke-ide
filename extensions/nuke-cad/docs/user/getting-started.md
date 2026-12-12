@@ -10,9 +10,9 @@ tube, sphere, cone, or plate with hole), one of the five mechanical starters
 (L bracket, flange, stepped shaft, pipe with bore, or bolt-circle plate), one of
 the three nuclear starters (hex cell, control-rod guide tube, or assembly grid
 plate), or one of the **Example projects** (the
-pincell demo, a 180° tokamak sector or the full 360° tokamak, the full W7-X
-stellarator via its external STEP, the parametric W7-X generator, or the native
-W7-X coil shape study); each saves an editable copy you can modify. The external
+pincell demo, a 180° tokamak sector or the full 360° tokamak, the ARC blanket
+sector (10°), the full W7-X stellarator via its external STEP, the parametric
+W7-X generator, or the native W7-X coil shape study); each saves an editable copy you can modify. The external
 W7-X cards download the MIT-licensed STEP (or take a local copy) and store it in a
 `.parts` folder beside the saved document so the project folder stays
 self-contained. The generator builds 15 imported bodies and 55 assembly
@@ -89,8 +89,8 @@ inspected in the visualizer.
 
 **Import as editable bodies:**
 
-1. Click **Import CAD as Body…** (empty-state card, Document ribbon, CAD Studio
-   menu, or command search) and pick a `.step`/`.stp`, `.iges`/`.igs`, or
+1. Click **Import CAD as Body…** (empty-state card, Document ribbon,
+   **Tools → CAD → Geometry** menu, or command search) and pick a `.step`/`.stp`, `.iges`/`.igs`, or
    `.brep` file. With no saved document, choose where the `.nuke-cad` should
    live next.
 2. In the dialog, select all source solids or individual rows, choose one body
@@ -173,7 +173,7 @@ side is untouched: placeholder materials still flow from the name alone.
 The **Model Outline** panel gives a structured tree view of the active model:
 
 - Open it with the **Open Model Outline** command, from the Nuke Tools
-  sidebar under `CAD Studio → Geometry`, or just open a CAD model — the
+  sidebar under `CAD → Geometry`, or just open a CAD model — the
   panel (and the Feature Tree) reveal themselves automatically. It docks in
   the right panel area.
 - Volumes are listed with their manifest name, material, and tags; surfaces
@@ -240,7 +240,7 @@ When the geometry service runs a script build it writes several files beside
 
 ### Mesh for FESTIM
 
-**Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; without it, the normal export build still writes the FEM/XDMF artifacts.
+**Tools → CAD → Analysis → Mesh for FESTIM (XDMF)** (also in Nuke Tools under **CAD → FESTIM**) opens a mesh-options dialog, then runs a full export build with FEM meshing and XDMF enabled for the active CAD document, script, or STEP model. It writes the volume pair (`model.xdmf` + `model.h5`), the facet pair (`model.facet.xdmf` + `model.facet.h5`), and a `model.festim-mesh.json` handoff manifest beside the volume file, then opens the result as a new FESTIM Studio project. The command and its Nuke Tools row appear only when FESTIM Studio is installed; when it is absent, both are hidden.
 
 NukeAI's **Mesh this CAD for FESTIM** and **Create a FESTIM case from this CAD** actions run the same export as the explicit first step and stop at the handoff. Importing the handoff into a FESTIM project remains a separate confirmed step in FESTIM Studio; the two writes are never one atomic action. See [AI Workflows](../../../../docs/ai-workflows.md) for the shared review and confirmation rules.
 
@@ -362,7 +362,7 @@ DAGMC export:
 
 1. Build or import a CAD model so that a `.msh` file exists beside it.
 2. Open the **FEM Analysis** panel from the Nuke Tools sidebar
-   (`CAD Studio → FEM`).
+   (`CAD → FEM`).
 3. Choose the analysis type (Static Structural, Steady-State Thermal, or
    Frequency).
 4. Assign a material to each mesh block.
@@ -394,11 +394,13 @@ environment variable.
 
 ## OpenFOAM case scaffolding
 
+To model fluid–solid heat transfer, save a CAD document with two conformal volumes. Name both volumes, their exterior surfaces, and their shared interface in the region manifest. Open **OpenFOAM Case** and select **Send fluid–solid mesh to OpenFOAM Studio**. CAD exports a first-order Gmsh volume mesh and passes the document's coordinate units. OpenFOAM Studio opens a draft for assigning the named volumes, shared interface, and fluid patches. [OpenFOAM Studio handoff workflow](../../../openfoam-studio/docs/user/getting-started.md#use-a-named-cad-mesh-for-fluidsolid-heat-transfer)
+
 1. Build or import a CAD model so that a `model.step` file exists.
 2. Create a region manifest with named surfaces for boundary patches
    (e.g., `inlet`, `outlet`, `walls`).
 3. Open the **OpenFOAM Case** panel from the Nuke Tools sidebar
-   (`CAD Studio → CFD`).
+   (`CAD → CFD`).
 4. Select a solver (icoFoam, simpleFoam, buoyantBoussinesqSimpleFoam, or
    chtMultiRegionSimpleFoam).
 5. Edit boundary conditions: name, type, and value for each patch.

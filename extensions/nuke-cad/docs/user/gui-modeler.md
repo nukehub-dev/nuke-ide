@@ -20,7 +20,7 @@ Studio the same way you would a script build.
 ## Creating a `.nuke-cad` document
 
 1. Run **New CAD Document** from the Command Palette or the Nuke Tools sidebar
-   (`CAD Studio → Geometry`).
+   (`CAD → Geometry`).
 2. Pick a starting point in the dialog. The picker has three sections:
    - **Start blank** holds parameter presets that only pre-fill the document
      parameter table:
@@ -70,14 +70,15 @@ Studio the same way you would a script build.
 
    - **Example projects** holds complete sample documents instead of presets:
 
-   | Example project                 | What you get                                                                                                                                                           | Badge       |
-   | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-   | **Pincell demo**                | Three labeled bodies (fuel, clad, moderator) with parametric sketch dimensions.                                                                                        | Fast        |
-   | **Tokamak sector (180°)**       | 23-body neutronics-friendly sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                              | Large model |
-   | **Tokamak (full 360°)**         | 22-body full torus with 12 TF coils, full-ring inner-leg patterns, and no symmetry wedge.                                                                              | Large model |
-   | **Full W7-X stellarator**       | ~47 MB MIT-licensed reactor-scaled Proxima Fusion STEP, downloaded or chosen locally and stored in the project folder as one frozen assembly reference.                | External    |
-   | **W7-X generator (parametric)** | 15 editable imported bodies (10 exact coil shapes + 5 shells) placed as 55 assembly instances; needs the same external STEP and the validated five-module layout only. | External    |
-   | **W7-X coil shape study**       | 10 editable native `coilSweep` bodies × 5 modules (50 instances) from committed centerlines; no STEP, approximate reference geometry, simulation export disabled.      | Fast        |
+   | Example project                    | What you get                                                                                                                                                                              | Badge       |
+   | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+   | **Pincell demo**                   | Three labeled bodies (fuel, clad, moderator) with parametric sketch dimensions.                                                                                                           | Fast        |
+   | **Tokamak sector (180°)**          | 23-body neutronics-friendly sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                                                 | Large model |
+   | **Tokamak (full 360°)**            | 22-body full torus with 12 TF coils, full-ring inner-leg patterns, and no symmetry wedge.                                                                                                 | Large model |
+   | **ARC blanket sector (10°)**       | Five revolved layers from Paramak's ARC V3A profiles: FLiBe blanket, FLiBe first wall, tungsten wall, neutron shield, and outer blanket wall. Approximate; layers overlap and need trims. | Large model |
+   | **Full W7-X stellarator**          | ~47 MB MIT-licensed reactor-scaled Proxima Fusion STEP, downloaded or chosen locally and stored in the project folder as one frozen assembly reference.                                   | External    |
+   | **W7-X generator (parametric)**    | 15 editable imported bodies (10 exact coil shapes + 5 shells) placed as 55 assembly instances; needs the same external STEP and the validated five-module layout only.                    | External    |
+   | **W7-X coil shape study (native)** | 10 editable native `coilSweep` bodies × 5 modules (50 instances) from committed centerlines; no STEP, approximate reference geometry, simulation export disabled.                         | Fast        |
 
    A component or bundled example first asks where to save the new `.nuke-cad`
    file, writes an editable copy there, and opens it. The two external W7-X
@@ -347,8 +348,8 @@ _In sketch mode the floating toolbar holds the draw, reference, inspect, and tra
 
 ### Enter sketch mode
 
-1. Open the Feature Tree panel with **Open Feature Tree** (or `CAD Studio →
-Geometry`).
+1. Open the Feature Tree panel with **Open Feature Tree** (or `CAD →
+Geometry` in the Nuke Tools sidebar).
 2. Click **New Sketch** in the document toolbar to create a sketch. To edit an
    existing sketch, select its row in the Feature Tree and click **Edit
    Selected Sketch** — it reopens directly on its stored plane.
@@ -599,8 +600,8 @@ builder raises an error if two non-consumed bodies occupy the same volume.
 
 **Import CAD as Body…** turns a STEP/STP, IGES/IGS, or BREP file into editable
 body features instead of a frozen assembly reference. Find it on the welcome
-card, the empty-document card, in the Document ribbon group, in the CAD Studio
-menu, or through command search.
+card, the empty-document card, in the Document ribbon group, in the
+**Tools → CAD → Geometry** menu, or through command search.
 
 1. Pick the exchange file; with no saved document, choose where the `.nuke-cad`
    should live next. Cancelling any dialog changes nothing.
@@ -624,7 +625,7 @@ the source file and refreshing is the way to change them; imported features
 have no parameter-edit dialog and no ghost preview. The feature stores the
 source's SHA-256 hash, so a changed file fails the build with a clear refresh
 message instead of silently using new geometry. **Refresh Import Sources**
-(CAD Studio → Geometry or the Command Palette) re-hashes changed sources and
+(**Tools → CAD → Geometry** or the Command Palette) re-hashes changed sources and
 updates every feature sharing one source in one commit per source. Export
 Python emits a runnable source reader that verifies the hash/size, selects the
 same solids, and applies the import placement.
@@ -1132,7 +1133,7 @@ warmer accent, and the real model is untouched. **Apply** confirms and writes th
 **Undo** restores the previous parameters, the parameter plus all affected sketches, the exact previous feature
 parameters, the previous assembly instances, or (for an import) removes the added bodies and import features for the
 current session.
-Open the panel manually with **Open CAD Edit Review** in the Command Palette, the CAD Studio menu, or the Nuke Tools
+Open the panel manually with **Open CAD Edit Review** in the Command Palette, the **Tools → CAD → Panels** menu, or the Nuke Tools
 sidebar.
 
 Creating a new document from a parametric component is the exception. It has no
@@ -1323,7 +1324,7 @@ document, `./bracket.nuke-cad` for another parametric document, or a
 button stays disabled while the field is empty; **Mate…** appears beside it once
 the assembly has an instance.
 
-The **BOM** panel (`CAD Studio → BOM`) lists instance, part source, mate
+The **BOM** panel (`CAD → BOM` in the Nuke Tools sidebar) lists instance, part source, mate
 type, and DOF contribution; clicking a row selects the instance in the
 viewport. Rows are keyboard-selectable with Enter or Space. Assembly STEP
 export keeps one product per instance; DAGMC export imprints the placed solids
@@ -1406,7 +1407,7 @@ through the sidecar link.
 
 ## Drawings
 
-**Open Drawing Sheet** (`CAD Studio → Panels → Drawing Sheet`) opens the drawing workspace
+**Open Drawing Sheet** (**Tools → CAD → Panels → Drawing Sheet**) opens the drawing workspace
 for the current document:
 
 1. Choose a sheet size (A4/A3) and a front/top/right base view on the empty

@@ -1,125 +1,123 @@
 # NukeIDE
 
-NukeIDE is an open-source Integrated Development Environment (IDE) specifically designed for nuclear simulation and engineering. Built on the extensible Theia platform, NukeIDE provides a robust and customizable environment for computational physics, reactor design, fusion energy, and radiation transport.
+[![CI](https://github.com/nukehub-dev/nuke-ide/actions/workflows/ci.yml/badge.svg)](https://github.com/nukehub-dev/nuke-ide/actions/workflows/ci.yml)
+[![Docker](https://github.com/nukehub-dev/nuke-ide/actions/workflows/docker.yml/badge.svg)](https://github.com/nukehub-dev/nuke-ide/actions/workflows/docker.yml)
+[![Latest release](https://img.shields.io/github/v/release/nukehub-dev/nuke-ide)](https://github.com/nukehub-dev/nuke-ide/releases)
+[![License: BSD 2-Clause](https://img.shields.io/badge/License-BSD_2--Clause-blue.svg)](https://opensource.org/licenses/BSD-2-Clause)
+[![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24-brightgreen)](https://nodejs.org/)
+
+NukeIDE is an open-source IDE for nuclear simulation and engineering, built on the
+[Theia](https://theia-ide.org/) platform. It brings CAD, neutronics, thermal-hydraulics,
+finite-element transport, and CFD into one workspace — with native 3D visualization,
+managed solver environments, and an AI assistant (NukeAI) that can inspect, explain,
+and preview changes across all of them.
 
 ![NukeIDE workbench with the Nuke Tools sidebar and an OpenMC Studio project](docs/images/workbench.png)
 
-## Features
+## Studios at a glance
 
-- **Integrated Development Environment**: A full-featured IDE powered by Theia, providing a modern code editing experience.
-- **Extensible Architecture**: Custom extensions for specialized nuclear engineering tasks.
-- **Nuke Core**: Python environment management, package installation, health checks, and the Nuke Tools sidebar.
-- **OpenMC Studio**: No-code OpenMC modelling, tallies, depletion, variance reduction, optimization, and runs.
-- **Nuke Visualizer**: Native 3D/2D viewers for statepoints, tallies, meshes, DAGMC geometry, and depletion output.
-- **Nuke CAD**: Parametric CAD, sketching, assemblies, drawings, DAGMC export, meshing, and FEM.
-- **Cross-Platform**: Browser and Electron desktop deployments, plus an all-in-one Docker image.
+| Extension           | What it does                                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **OpenMC Studio**   | No-code OpenMC modelling — CSG/DAGMC geometry, tallies, depletion, variance reduction, optimization, and runs, with real-physics starters (fusion TBR blanket, TRISO compact). |
+| **FESTIM Studio**   | Finite-element hydrogen/tritium transport: 1D/3D permeation, heat, drift, interfaces, CAD/CFD field handoffs, and results — no `model.py` required.                            |
+| **OpenFOAM Studio** | Guided foamForNuclear cases and structured OpenFOAM CFD (laminar, heated, fluid–solid) with streamed local/remote runs, engineering verification, and native field playback.   |
+| **Nuke CAD**        | Parametric CAD with sketching, assemblies, drawings, DAGMC export, Gmsh meshing, and FEM handoffs.                                                                             |
+| **Nuke Visualizer** | Native 3D/2D viewers for statepoints, tallies, meshes, DAGMC geometry, fields, and depletion output.                                                                           |
+| **NukeAI**          | AI assistant with bounded, confirmation-gated tools across every studio — explain, diagnose, and preview edits with undo; works with your own provider/model.                  |
+| **Nuke Core**       | Python environment management, package health checks and installs, toolchain registration, and the Nuke Tools sidebar launcher.                                                |
+| **Nuke Docs**       | The full documentation set, readable in-IDE via **Help → Documentation**.                                                                                                      |
 
-## Getting Started
+See the [extension catalogue](docs/extensions.md) for the complete list, including
+optional/build-time-selectable extensions.
 
-To set up and run NukeIDE locally, follow these steps:
+## Quick start
 
 ### Prerequisites
 
-- Node.js (>=24.0.0)
-- Yarn (>=1.7.0 <2)
-- Python 3.13 for the tested backend profile
+- **Node.js** >= 24.0.0
+- **Yarn** 1.x (`>=1.7.0 <2`)
+- **Python 3.13** for the tested backend profile (physics solvers such as OpenMC run in
+  environments you select in the IDE; see [Installation](docs/installation.md))
 
-### Installation
-
-1. **Clone the repository:**
-
-   ```bash
-   git clone https://github.com/nukehub-dev/nuke-ide.git
-   cd nuke-ide
-   ```
-
-2. **Install dependencies and build the project:**
-
-   ```bash
-   yarn
-   ```
-
-   This installs root dependencies, hoists shared packages, and runs each extension's `prepare` build. Applications are bundled separately with `yarn build:browser` or `yarn build:electron`.
-
-3. **Download Theia plugins:**
-
-   ```bash
-   yarn download:plugins
-   ```
-
-   This command downloads pre-configured Theia plugins required for NukeIDE.
-
-## Running the Application
-
-### Browser Application
-
-To start the browser-based version of NukeIDE:
+### Browser application
 
 ```bash
-yarn start:browser
+git clone https://github.com/nukehub-dev/nuke-ide.git
+cd nuke-ide
+yarn                      # install dependencies and build all extensions
+yarn build:browser        # bundle the browser frontend
+yarn start:browser        # serve on http://localhost:3000
 ```
 
-### Electron Application
-
-To start the Electron-based desktop application:
+### Electron desktop application
 
 ```bash
+yarn build:electron       # bundle the desktop frontend
 yarn start:electron
 ```
 
-## Building the Project
-
-### Build All
-
-To build all extensions:
+### Docker (all-in-one)
 
 ```bash
-npx lerna run build
+docker compose -f applications/docker/compose.yml up --build
 ```
 
-### Build Specific Applications
+Then open the printed URL in your browser. The image bundles the IDE with its Python
+backend environments and passes smoke tests in CI.
 
-- **Browser:**
+### Leaner builds
 
-  ```bash
-  yarn build:browser
-  ```
-
-- **Electron:**
-
-  ```bash
-  yarn build:electron
-  ```
-
-### Build Individual Extensions
-
-Navigate to the extension directory (e.g., `extensions/nuke-essentials`) and run:
+Extensions are optional at build time. Bundle only what you need, for example:
 
 ```bash
-yarn build
-# or
-tsc
+NUKE_EXTENSIONS=openmc-studio yarn build:browser
+NUKE_EXCLUDE_EXTENSIONS=openfoam-studio yarn build:browser
+yarn ext:list             # preview the resolved extension set
 ```
-
-## Project Structure
-
-- `applications/`: Contains the different NukeIDE application builds (browser, electron, docker).
-- `extensions/`: Houses all the custom Theia extensions developed for NukeIDE.
-- `resources/`: Static assets like logos and HTML preload templates.
-- `configs/`: Shared configuration files.
 
 ## Documentation
 
-In the IDE, open `Help → Documentation`. The same guides are in the repository:
+In the IDE, open **Help → Documentation**. The same guides live in this repository:
 
 - [Documentation index](docs/index.md)
 - [Getting started](docs/getting-started.md)
-- [Installation](docs/installation.md)
+- [Installation](docs/installation.md) — platform-specific setup and troubleshooting
 - [Extension catalogue](docs/extensions.md)
+- [Architecture](docs/architecture.md)
+
+## Repository layout
+
+- `applications/` — IDE shells: Theia browser app, Electron desktop app, Docker deployment.
+- `extensions/` — custom Theia extensions; several ship Python backends under `python/`
+  with pytest suites under `tests/python/`.
+- `docs/` — product documentation, read natively in the IDE by `extensions/nuke-docs`.
+- `tests/` — Playwright UI smoke tests and end-to-end fixtures.
+- `resources/` — static assets (logos, preload templates, tips/quotes).
+- `scripts/` — build and utility scripts (extension-set selection, screenshots, version bumps).
+- `configs/` — shared TypeScript configuration.
+
+## Development
+
+The binding work contract for contributors (human and AI) is [AGENTS.md](AGENTS.md):
+project conventions, per-extension contracts, and the pre-commit checks. In short:
+
+```bash
+yarn lint                 # formatting (prettier + ruff)
+npx lerna run build       # compile all extensions
+yarn test:python          # Python backend suites
+yarn test:ts              # TypeScript unit tests
+yarn test:ui              # Playwright GUI smoke (after yarn build:browser)
+```
+
+New to the codebase? Start with [Architecture](docs/architecture.md), then the
+`docs/dev/` pages of the extension you are touching — they are the source of truth
+for its contracts and workflows.
 
 ## Contributing
 
-We welcome contributions to NukeIDE! Please refer to our [GitHub Issues](https://github.com/nukehub-dev/nuke-ide/issues) for ongoing tasks and discussions. Contribution guidelines, project conventions, and verification commands live in [AGENTS.md](AGENTS.md) — run `yarn lint`, `yarn test:python`, `yarn test:ts`, and `npx lerna run build` before committing.
+Issues and pull requests are welcome on [GitHub](https://github.com/nukehub-dev/nuke-ide/issues).
+Please run the checks above before committing, and keep user-visible changes documented
+in the owning pages under `docs/` or `extensions/*/docs/` in the same change.
 
 ## License
 

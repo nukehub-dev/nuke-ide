@@ -1,0 +1,442 @@
+{
+  "fixture": {
+    "id": "two-layer-steady-conduction",
+    "solver": "chtMultiRegionFoam",
+    "openfoamVersion": "v2606",
+    "qualifiedAt": "2026-12-08",
+    "units": {
+      "length": "m",
+      "temperature": "K",
+      "conductivity": "W/m/K",
+      "heatFlux": "W/m2",
+      "heatRate": "W"
+    },
+    "mesh": {
+      "kind": "block",
+      "cells": [1, 1, 12],
+      "layers": [
+        {
+          "id": "layerA",
+          "thickness": 0.01,
+          "cells": 4
+        },
+        {
+          "id": "layerB",
+          "thickness": 0.02,
+          "cells": 8
+        }
+      ],
+      "crossSection": [0.1, 0.1]
+    },
+    "boundaryConditions": {
+      "layerA": {
+        "hot": {
+          "type": "fixedValue",
+          "value": 400
+        },
+        "layerA_to_layerB": {
+          "type": "compressible::turbulentTemperatureCoupledBaffleMixed"
+        }
+      },
+      "layerB": {
+        "cold": {
+          "type": "fixedValue",
+          "value": 300
+        },
+        "layerB_to_layerA": {
+          "type": "compressible::turbulentTemperatureCoupledBaffleMixed"
+        }
+      },
+      "sides": "zeroGradient on both regions"
+    },
+    "time": {
+      "endTime": 800.0,
+      "deltaT": 0.25,
+      "writeInterval": 400.0,
+      "evaluationWrite": "800",
+      "storageFromWrite": "400"
+    },
+    "commands": ["blockMesh", "splitMeshRegions -cellZonesOnly -overwrite", "chtMultiRegionFoam"],
+    "notes": "Two solid regions, no fvOptions source, negligible advection by construction. The 400 s and 800 s inventories are identical within solver precision."
+  },
+  "reference": {
+    "layerResistanceA": 0.005,
+    "layerResistanceB": 0.04,
+    "totalResistance": 0.045,
+    "fluxDensity": 2222.222222222222,
+    "interfaceTemperature": 388.8888888888889,
+    "heatRate": 22.22222222222222,
+    "drivingDifference": 100.0
+  },
+  "measurement": {
+    "write": {
+      "id": "800",
+      "value": 800.0,
+      "unit": "s"
+    },
+    "geometry": {
+      "referenceArea": 0.010000000298023226,
+      "unit": "m2",
+      "layers": [
+        {
+          "id": "layerA",
+          "thickness": 0.009999999776482582,
+          "cells": 4,
+          "conductivity": 2.0,
+          "density": 1000.0,
+          "heatCapacity": 100.0,
+          "width": 0.10000000149011612,
+          "depth": 0.10000000149011612
+        },
+        {
+          "id": "layerB",
+          "thickness": 0.019999999552965164,
+          "cells": 8,
+          "conductivity": 0.5,
+          "density": 1000.0,
+          "heatCapacity": 100.0,
+          "width": 0.10000000149011612,
+          "depth": 0.10000000149011612
+        }
+      ]
+    },
+    "temperatures": {
+      "hot": {
+        "value": 400.0,
+        "unit": "K"
+      },
+      "cold": {
+        "value": 300.0,
+        "unit": "K"
+      }
+    },
+    "profiles": [
+      {
+        "region": "layerA",
+        "positions": [0.0012499999720603228, 0.0037499999161809683, 0.006249999860301614, 0.00874999980442226],
+        "values": [398.6111145019531, 395.8333435058594, 393.0555419921875, 390.27777099609375],
+        "unit": "K",
+        "positionUnit": "m",
+        "field": "T",
+        "sampling": "cell-centre",
+        "source": "800/layerA/T internalField at cell centres"
+      },
+      {
+        "region": "layerB",
+        "positions": [
+          0.011249999981373549, 0.013749999925494194, 0.01624999986961484, 0.018749999813735485, 0.021250000223517418, 0.02375000063329935,
+          0.02625000011175871, 0.028749999590218067
+        ],
+        "values": [
+          383.3333435058594, 372.22222900390625, 361.1111145019531, 350.0, 338.8888854980469, 327.77777099609375, 316.6666564941406,
+          305.5555419921875
+        ],
+        "unit": "K",
+        "positionUnit": "m",
+        "field": "T",
+        "sampling": "cell-centre",
+        "source": "800/layerB/T internalField at cell centres"
+      }
+    ],
+    "interfaceTemperature": {
+      "value": 388.8888854980469,
+      "unit": "K",
+      "method": "paired-patch-values",
+      "sides": [
+        {
+          "region": "layerA",
+          "patch": "layerA_to_layerB",
+          "value": 388.8888854980469,
+          "unit": "K"
+        },
+        {
+          "region": "layerB",
+          "patch": "layerB_to_layerA",
+          "value": 388.8888854980469,
+          "unit": "K"
+        }
+      ],
+      "source": "paired interface patch values"
+    },
+    "heatFlux": {
+      "value": 2222.2221562011187,
+      "unit": "W/m2",
+      "signConvention": "hot-to-cold",
+      "method": "wallHeatFlux integral on the layerA interface side divided by its area",
+      "source": "postProcessing/layerA/heatFlux_layerA/0/wallHeatFlux.dat"
+    },
+    "heatRate": {
+      "value": 22.222222224285,
+      "unit": "W",
+      "method": "wallHeatFlux integral on the layerA interface side",
+      "source": "postProcessing/layerA/heatFlux_layerA/0/wallHeatFlux.dat",
+      "referenceArea": 0.010000000298023226
+    },
+    "provenance": {
+      "kind": "saved-attempt",
+      "fields": ["T"],
+      "method": "native field reader, paired interface patches, and wallHeatFlux function objects"
+    }
+  },
+  "boundaries": [
+    {
+      "region": "layerA",
+      "patch": "hot",
+      "role": "external",
+      "valueW": 22.222222224678,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerA/heatFlux_layerA/0/wallHeatFlux.dat",
+      "pairId": null
+    },
+    {
+      "region": "layerA",
+      "patch": "layerA_to_layerB",
+      "role": "interface",
+      "valueW": -22.222222224285,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerA/heatFlux_layerA/0/wallHeatFlux.dat",
+      "pairId": "layerA-layerB"
+    },
+    {
+      "region": "layerA",
+      "patch": "sides",
+      "role": "insulated",
+      "valueW": 0.0,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerA/heatFlux_layerA/0/wallHeatFlux.dat",
+      "pairId": null
+    },
+    {
+      "region": "layerB",
+      "patch": "cold",
+      "role": "external",
+      "valueW": -22.222222220144,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerB/heatFlux_layerB/0/wallHeatFlux.dat",
+      "pairId": null
+    },
+    {
+      "region": "layerB",
+      "patch": "layerB_to_layerA",
+      "role": "interface",
+      "valueW": 22.222222224285,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerB/heatFlux_layerB/0/wallHeatFlux.dat",
+      "pairId": "layerA-layerB"
+    },
+    {
+      "region": "layerB",
+      "patch": "sides",
+      "role": "insulated",
+      "valueW": 0.0,
+      "unit": "W",
+      "signConvention": "positive into the region",
+      "source": "postProcessing/layerB/heatFlux_layerB/0/wallHeatFlux.dat",
+      "pairId": null
+    }
+  ],
+  "sources": [
+    {
+      "region": "layerA",
+      "state": "zero",
+      "valueW": 0.0,
+      "unit": "W",
+      "detail": "No fvOptions source or qDot field is configured for this region."
+    },
+    {
+      "region": "layerB",
+      "state": "zero",
+      "valueW": 0.0,
+      "unit": "W",
+      "detail": "No fvOptions source or qDot field is configured for this region."
+    }
+  ],
+  "inventories": [
+    {
+      "region": "layerA",
+      "from": {
+        "region": "layerA",
+        "write": {
+          "id": "400",
+          "value": 400.0,
+          "unit": "s"
+        },
+        "energyJ": 3944.444456878634,
+        "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties)",
+        "source": "400/layerA/T",
+        "fields": ["T"]
+      },
+      "to": {
+        "region": "layerA",
+        "write": {
+          "id": "800",
+          "value": 800.0,
+          "unit": "s"
+        },
+        "energyJ": 3944.444456878634,
+        "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties)",
+        "source": "800/layerA/T",
+        "fields": ["T"]
+      },
+      "intervalS": 400.0
+    },
+    {
+      "region": "layerB",
+      "from": {
+        "region": "layerB",
+        "write": {
+          "id": "400",
+          "value": 400.0,
+          "unit": "s"
+        },
+        "energyJ": 6888.888947698815,
+        "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties)",
+        "source": "400/layerB/T",
+        "fields": ["T"]
+      },
+      "to": {
+        "region": "layerB",
+        "write": {
+          "id": "800",
+          "value": 800.0,
+          "unit": "s"
+        },
+        "energyJ": 6888.888947698815,
+        "method": "volume integral of rho Cp T (constant rho and Cp from thermophysicalProperties)",
+        "source": "800/layerB/T",
+        "fields": ["T"]
+      },
+      "intervalS": 400.0
+    }
+  ],
+  "observed": {
+    "interfaceTemperature": 388.8888854980469,
+    "heatFlux": 2222.2221562011187,
+    "heatRate": 22.222222224285,
+    "cellCentreErrors": [
+      {
+        "region": "layerA",
+        "position": 0.0012499999720603228,
+        "analytic": 398.6111111421552,
+        "measured": 398.6111145019531,
+        "absoluteError": 3.359797915436502e-6,
+        "relativeError": 8.428761320299248e-9
+      },
+      {
+        "region": "layerA",
+        "position": 0.0037499999161809683,
+        "analytic": 395.8333334264656,
+        "measured": 395.8333435058594,
+        "absoluteError": 1.0079393803152925e-5,
+        "relativeError": 2.54637317072373e-8
+      },
+      {
+        "region": "layerA",
+        "position": 0.006249999860301614,
+        "analytic": 393.055555710776,
+        "measured": 393.0555419921875,
+        "absoluteError": -1.371858849097407e-5,
+        "relativeError": 3.490241593498474e-8
+      },
+      {
+        "region": "layerA",
+        "position": 0.00874999980442226,
+        "analytic": 390.27777799508635,
+        "measured": 390.27777099609375,
+        "absoluteError": -6.998992603257648e-6,
+        "relativeError": 1.7933361820425672e-8
+      },
+      {
+        "region": "layerB",
+        "position": 0.011249999981373549,
+        "analytic": 383.33333341611757,
+        "measured": 383.3333435058594,
+        "absoluteError": 1.0089741806496022e-5,
+        "relativeError": 2.6321065576479267e-8
+      },
+      {
+        "region": "layerB",
+        "position": 0.013749999925494194,
+        "analytic": 372.2222225533592,
+        "measured": 372.22222900390625,
+        "absoluteError": 6.4505470618314575e-6,
+        "relativeError": 1.7329827911891403e-8
+      },
+      {
+        "region": "layerB",
+        "position": 0.01624999986961484,
+        "analytic": 361.11111169060075,
+        "measured": 361.1111145019531,
+        "absoluteError": 2.811352374010312e-6,
+        "relativeError": 7.785283484765964e-9
+      },
+      {
+        "region": "layerB",
+        "position": 0.018749999813735485,
+        "analytic": 350.0000008278423,
+        "measured": 350.0,
+        "absoluteError": -8.278423138108337e-7,
+        "relativeError": 2.3652637481507667e-9
+      },
+      {
+        "region": "layerB",
+        "position": 0.021250000223517418,
+        "analytic": 338.88888789547815,
+        "measured": 338.8888854980469,
+        "absoluteError": -2.397431273948314e-6,
+        "relativeError": 7.074387386486812e-9
+      },
+      {
+        "region": "layerB",
+        "position": 0.02375000063329935,
+        "analytic": 327.77777496311404,
+        "measured": 327.77777099609375,
+        "absoluteError": -3.967020290929213e-6,
+        "relativeError": 1.210277387286443e-8
+      },
+      {
+        "region": "layerB",
+        "position": 0.02625000011175871,
+        "analytic": 316.66666616996133,
+        "measured": 316.6666564941406,
+        "absoluteError": -9.675820706434024e-6,
+        "relativeError": 3.055522333140305e-8
+      },
+      {
+        "region": "layerB",
+        "position": 0.028749999590218067,
+        "analytic": 305.5555573768086,
+        "measured": 305.5555419921875,
+        "absoluteError": -1.5384621121938835e-5,
+        "relativeError": 5.034966882623786e-8
+      }
+    ],
+    "maxCellCentreAbsoluteError": 1.5384621121938835e-5,
+    "maxCellCentreRelativeError": 5.034966882623786e-8,
+    "inventoryDeltaJ": 0.0
+  },
+  "tolerances": {
+    "profileTemperature": {
+      "absolute": 0.05,
+      "relative": 0.001
+    },
+    "interfaceTemperature": {
+      "absolute": 0.05,
+      "relative": 0.001
+    },
+    "heatFlux": {
+      "absolute": 0.05,
+      "relative": 0.005
+    },
+    "heatRate": {
+      "absolute": 0.001,
+      "relative": 0.005
+    }
+  },
+  "verdict": "passed"
+}

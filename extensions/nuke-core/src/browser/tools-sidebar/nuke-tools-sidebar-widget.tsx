@@ -55,10 +55,23 @@ const SECTION_ICONS = new Map([
     ['cad', codicon('nuke-cad-cube')],
     ['openmc studio', 'openmc-brand openmc-brand-openmc'],
     ['festim studio', 'nuke-domain-icon-festim'],
+    ['openfoam studio', 'nuke-domain-icon-openfoam'],
     ['visualizer', codicon('graph')],
     ['environment', codicon('terminal')],
     ['health & diagnostics', codicon('pulse')]
 ]);
+
+/** Top-level browse order: authoring, viewing, studios, then shared setup. */
+const SECTION_ORDER = [
+    'nukeai',
+    'cad',
+    'visualizer',
+    'openmc studio',
+    'festim studio',
+    'openfoam studio',
+    'environment',
+    'health & diagnostics'
+] as const;
 
 const toolKey = (item: NukeToolsItem): string => `${item.commandId}:${item.id}`;
 
@@ -343,7 +356,7 @@ export class NukeToolsSidebarWidget extends ReactWidget {
         if (!groups.size) {
             return null;
         }
-        const entries = this.sortCategories(groups);
+        const entries = this.sortCategories(groups, true);
         if (this.viewMode === 'compact') {
             return entries.map(([key, group]) => this.renderCategory([key], group));
         }
@@ -396,7 +409,7 @@ export class NukeToolsSidebarWidget extends ReactWidget {
                             onClick={() => this.showSection(key)}
                         >
                             <span className="nuke-tools-tile-icon">{this.renderSectionIcon(key)}</span>
-                            <span>{group.label}</span>
+                            <span className="nuke-tools-tile-label">{group.label}</span>
                         </button>
                     ))}
                 </div>
@@ -448,8 +461,18 @@ export class NukeToolsSidebarWidget extends ReactWidget {
         );
     }
 
-    protected sortCategories(map: Map<CategoryKey, NukeToolsCategory>): [CategoryKey, NukeToolsCategory][] {
-        return [...map].sort(([, a], [, b]) => (a.order ?? a.label).localeCompare(b.order ?? b.label));
+    protected sortCategories(map: Map<CategoryKey, NukeToolsCategory>, topLevel = false): [CategoryKey, NukeToolsCategory][] {
+        if (!topLevel) {
+            return [...map].sort(([, a], [, b]) => (a.order ?? a.label).localeCompare(b.order ?? b.label));
+        }
+        const rank = (label: string): number => {
+            const index = SECTION_ORDER.indexOf(label.trim().toLowerCase() as (typeof SECTION_ORDER)[number]);
+            return index < 0 ? SECTION_ORDER.length : index;
+        };
+        return [...map].sort(([, a], [, b]) => {
+            const order = rank(a.label) - rank(b.label);
+            return order !== 0 ? order : (a.order ?? a.label).localeCompare(b.order ?? b.label);
+        });
     }
 
     protected renderSectionIcon(key: CategoryKey): React.ReactNode {

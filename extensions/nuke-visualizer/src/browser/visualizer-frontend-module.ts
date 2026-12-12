@@ -104,6 +104,8 @@ import { OpenMCVoxelPlotViewerContribution } from './plugins/openmc/contribution
 import { OpenMCSummaryViewerContribution } from './plugins/openmc/contributions/openmc-summary-viewer-contribution';
 import { ExodusTimeSliderWidget } from './plugins/openmc/widgets/exodus-series/exodus-time-slider-widget';
 import { OpenMCExodusViewerContribution } from './plugins/openmc/contributions/openmc-exodus-viewer-contribution';
+import { NativeSurfaceSelectionWidget } from './output-viewer/native-surface-selection-widget';
+import { NativeFieldSeriesWidget } from './output-viewer/native-field-series-widget';
 import { NativeVtkViewerWidget } from './plugins/openmc/widgets/native-vtk-viewer-widget';
 import { XdmfViewerWidget } from './output-viewer/xdmf-viewer-widget';
 import { XdmfViewerContribution } from './contributions/xdmf-viewer-contribution';
@@ -695,6 +697,30 @@ export default new ContainerModule((bind: interfaces.Bind) => {
                 if (options?.id) {
                     widget.id = options.id;
                 }
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+
+    bind(NativeSurfaceSelectionWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: NativeSurfaceSelectionWidget.ID,
+            createWidget: ({ id }: { id: string }) => {
+                const widget = context.container.get<NativeSurfaceSelectionWidget>(NativeSurfaceSelectionWidget);
+                widget.id = id;
+                return widget;
+            }
+        }))
+        .inSingletonScope();
+
+    bind(NativeFieldSeriesWidget).toSelf().inTransientScope();
+    bind(WidgetFactory)
+        .toDynamicValue((context) => ({
+            id: NativeFieldSeriesWidget.ID,
+            createWidget: ({ id }: { id: string }) => {
+                const widget = context.container.get<NativeFieldSeriesWidget>(NativeFieldSeriesWidget);
+                widget.id = id;
                 return widget;
             }
         }))

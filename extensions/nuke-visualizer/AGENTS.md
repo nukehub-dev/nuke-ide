@@ -32,6 +32,12 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `-std`/`-rel-err` companion and blends surfaces/voxel blocks toward the mask color; smooth volume/slice stays mean-only.
   DAGMC adds categorical `Material|Volume|Group` (`dagmc-color-by.ts` + shared `material-colors`): no scalar mapping or
   legend, and Viewer Settings hides the colormap/Invert/Log/range/threshold/legend rows (`colormap.disabled`).
+- `NativeFieldSeriesWidget` keeps an optional host-scoped derived overlay (`native-field-series-derived.ts`) rendered in
+  the same scene as ordinary playback. Hosts own geometry generation and saved definitions; the shared overlay API only
+  validates/publishes bounded VTP refs, preserves camera/clip/region state, and excludes overlay/seed objects from probe
+  and measurement picking. See `docs/dev/output-viewers.md`.
+- Native VTK hosts can retain per-cell faces for legacy volume inspection and fit the active cell threshold through
+  `fitThresholdSelection()`. See `docs/dev/output-viewers.md`.
 - Grid volumes use `viewer-core/volume-transfer.ts` + `volume-raycast.ts` (editable opacity stops, MIP/composite, gradient
   shade); Viewer Settings `ViewerVolumeSettings` keeps the ramp and defaults to the legacy MIP look.
 - Orthoslices use `viewer-core/slice-view.ts`; `ViewerSettingsHost.getSlicePreview` returns RGBA for the Slice section,
@@ -95,14 +101,30 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `commands/export.py` + `lib/export.py` (CSV/VTK/glTF). Register both in `base/plugin.py`.
 - Shared time series: `base.exodus-series` (`lib/exodus_series.py`) and `base.xdmf-series` (`lib/xdmf.py`) emit
   `{sourceFile, nSteps, arrays, steps}`; one `ExodusTimeSliderWidget` (`FieldSeriesPayload`/`parseFieldSeries`) serves
-  both. Never fork a second time slider; see `docs/dev/output-viewers.md`.
+  both. Share `TimeStepControls` with `NativeFieldSeriesWidget`, which loads region and quantity frames on demand
+  through a provider and retains native display state. See `docs/dev/output-viewers.md`.
+- Field-series hosts can change visible regions without changing the current time or quantity, and set the initial vector component
+  and axis-aligned clip when opening a frame. See `docs/dev/architecture.md`.
+- Field placement (`NativeFieldSeriesWidget.setPlacement`) accepts picks only on the displayed selection in one region with warp
+  disabled. A plane uses the host-adjusted normal for both the marker and committed offsets. See `docs/dev/output-viewers.md`.
+- The series widget captures the displayed selection and versioned view together, and restores view settings after the requested
+  frame loads. OpenFOAM Studio owns saved comparison storage. See `docs/user/base-visualizer.md`.
+- Field differences (`native-field-series-difference.ts`) are viewport-only current-minus-reference arrays over paired
+  frames with equal unambiguous time, regions, quantity, explicit vector component, and ordered mesh id. The zero-centered scale
+  withdraws the shared comparison range. A change to the displayed selection or peer restores the original frame.
+- Native tagged surfaces use `NativeSurfaceSelectionWidget` with a caller-supplied cell-tag array and catalog.
+  Face picks and keyboard selection report a tag to the caller. See `docs/dev/output-viewers.md`.
 - XDMF/VTKHDF/VTX (`lib/xdmf.py`, `base.convert-xdmf` → native viewer for `*.xdmf`/`*.xmf`/`*.vtkhdf`/`*.bp`):
   `XdmfError`, reader probes, hash caching; multi-grid XDMF falls back to manual XML + `h5py`; VTKHDF Lagrange ids
   normalize and subdomains merge; species names stay verbatim; the contribution colour-bys the first array and opens
   **Viewer Settings**; generic viewers keep Solid Color. See `docs/dev/output-viewers.md`.
 - Field playback: `XdmfViewerWidget` keeps the full-resolution latest step, probes `getFieldSeries`, and shows a
   **Playback** header action for >1 step (opens the time-series widget); probe failure keeps the viewer open with an
-  inline notice. Static files never show the action.
+  inline notice. Static files never show the action. Tetrahedral series carry an optional boundary `surface`; the
+  playback draws a translucent shell and `Points` shading in the latest-step view uses every source node (interior
+  fields stay visible when the extracted boundary is a zero-condition surface). `TimeStepControls` owns in-viewer
+  play/pause and 0.5×–4× speed; clipped tetra volumes render a colored cross-section heatmap from the retained
+  tetra connectivity instead of the solid surface cap.
 - Field probes: every loaded field shows **Field probe**; `getFieldProbe` runs `base.xdmf-probe` (`probe_xdmf_field`,
   full-resolution nearest-node samples at every step) and the props-only `FieldProbeDialog` owns the point/line form,
   temporal table, and CSV (`point,x,y,z,time,array,value`). Cell arrays skip with a finding; VTX reports one step.
@@ -126,6 +148,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `visualizer-comparison-contribution.ts`) groups already-open or browsed native/DAGMC viewers into split panes;
   four panes use a 2x2 grid, camera links apply direction only across files, and the shared range is the union of
   active-array data ranges. Never preload data or copy source camera distance.
+- Field-series panes require matching physical quantity and vector component before sharing a range. They retain individual
+  written times and compare cell-order identities when supplied by the source. See `docs/dev/output-viewers.md`.
 - Generic probe (`viewer-core/probe-model.ts`, `widgets/probe-dialog.tsx`, `base.probe`) maps raycast hits by
   triangle/segment/voxel indices; keep point sampling client-side and line profiles file-backed, and never
   map derived overlay geometry (edges, caps, glyphs, selection) onto dataset tuples. Point samples render as

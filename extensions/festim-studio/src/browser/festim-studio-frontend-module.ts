@@ -61,6 +61,8 @@ import { FestimFrontendService } from './festim-frontend-service';
 import { FestimStateManager } from './festim-state-manager';
 import { FestimEnvironmentService } from './festim-environment-service';
 import { FestimActiveCase, FestimCapabilities } from './capabilities/festim-capabilities';
+import { FestimCfdExplainContextService } from './capabilities/festim-cfd-explain-context';
+import { FestimCadExplainContextService } from './capabilities/festim-cad-explain-context';
 import { FestimAiChangeHistory } from './capabilities/festim-ai-change-history';
 import { FestimAiReviewService } from './capabilities/festim-ai-review-service';
 import { FestimChangeProposalService } from './capabilities/festim-change-proposal-service';
@@ -77,6 +79,7 @@ import { FestimRunCommands, FestimRunCommandsHandler } from './commands/run-comm
 import { FestimRunPlanCommands, FestimRunPlanCommandsHandler } from './commands/run-plan-commands';
 import { FestimViewCommands, FestimViewCommandsHandler } from './commands/view-commands';
 import { FestimOpenMcHandoffCommands, FestimOpenMcHandoffCommandsHandler } from './commands/openmc-handoff-commands';
+import { FestimCfdHandoffCommands, FestimCfdHandoffCommandsHandler } from './commands/cfd-handoff-commands';
 import { FestimToolbarContribution } from './contributions/festim-toolbar-contribution';
 import { FestimDashboardWidget } from './widgets/festim-dashboard/festim-dashboard-widget';
 
@@ -241,6 +244,19 @@ export class FestimToolsContribution implements NukeToolsContribution {
             sectionOrder: 'c',
             icon: 'layers',
             description: 'Open a .festim-mesh.json handoff written by nuke-cad’s Mesh for FESTIM action.'
+        });
+        registry.registerItem({
+            id: 'festim.mesh.importCfdFields',
+            label: 'Import OpenFOAM Fields...',
+            commandId: FestimCfdHandoffCommands.OPEN_HANDOFF.id,
+            category: ['FESTIM Studio', 'Mesh'],
+            sectionOrder: 'c',
+            icon: 'cloud-download',
+            description:
+                'Read a .foam case into the FESTIM mesh and map velocity, temperature, turbulent viscosity, and a source field. The case mesh becomes the FESTIM mesh.',
+            enabled: requiresProject,
+            disabledReason: 'Create or open a FESTIM project first.',
+            onDidChangeEnabled: onDidChange
         });
         registry.registerItem({
             id: 'festim.environment.select',
@@ -417,6 +433,11 @@ export class FestimMenuContribution implements MenuContribution {
             order: 'd1'
         });
         menus.registerMenuAction(FestimMenus.FESTIM, {
+            commandId: FestimCfdHandoffCommands.OPEN_HANDOFF.id,
+            label: 'Import OpenFOAM Fields...',
+            order: 'd1a'
+        });
+        menus.registerMenuAction(FestimMenus.FESTIM, {
             commandId: FestimOpenMcHandoffCommands.OPEN_HANDOFF.id,
             label: 'Import OpenMC Tallies...',
             order: 'd2'
@@ -489,6 +510,8 @@ export default new ContainerModule((bind) => {
 
     bind(FestimCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimCapabilities);
+    bind(FestimCfdExplainContextService).toSelf().inSingletonScope();
+    bind(FestimCadExplainContextService).toSelf().inSingletonScope();
 
     bind(FestimHandoffProposalService).toSelf().inSingletonScope();
     bind(FestimOpenMcHandoffCapabilities).toSelf().inSingletonScope();
@@ -515,6 +538,8 @@ export default new ContainerModule((bind) => {
     bind(CommandContribution).toService(FestimViewCommandsHandler);
     bind(FestimOpenMcHandoffCommandsHandler).toSelf().inSingletonScope();
     bind(CommandContribution).toService(FestimOpenMcHandoffCommandsHandler);
+    bind(FestimCfdHandoffCommandsHandler).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(FestimCfdHandoffCommandsHandler);
 
     bind(FestimToolbarContribution).toSelf().inSingletonScope();
     bind(TabBarToolbarContribution).toService(FestimToolbarContribution);

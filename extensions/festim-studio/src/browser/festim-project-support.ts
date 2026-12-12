@@ -46,6 +46,7 @@ import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { URI } from '@theia/core/lib/common/uri';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { isWithinWorkspace } from 'nuke-core/lib/browser/capabilities/nuke-capability-registry';
+import { ARC_BLANKET_SECTOR_MESH_FILES } from '../common/arc-blanket-sector-mesh';
 import { CAD_COMPONENT_3D_MESH_FILES } from '../common/cad-component-3d-mesh';
 import { MICROSTRUCTURE_2D_MESH_FILES } from '../common/microstructure-2d-mesh';
 import { MONOBLOCK_3D_MESH_FILES } from '../common/monoblock-3d-mesh';
@@ -98,6 +99,7 @@ export type FestimMeshMaterializationResult = { ok: true; mesh: FestimMaterializ
 
 /** Embedded mesh payloads keyed by the template that owns them. */
 const BUNDLED_TEMPLATE_MESH_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+    'arc-blanket-sector': ARC_BLANKET_SECTOR_MESH_FILES,
     'cad-component-3d': CAD_COMPONENT_3D_MESH_FILES,
     'first-wall-benchmark': CAD_COMPONENT_3D_MESH_FILES,
     'monoblock-3d': MONOBLOCK_3D_MESH_FILES,

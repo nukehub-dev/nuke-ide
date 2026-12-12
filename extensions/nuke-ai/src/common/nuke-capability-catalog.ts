@@ -645,6 +645,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.openmc.explainRun',
+        toolName: 'nuke_openmc_explainRun',
+        title: 'OpenMC run explanation',
+        summary:
+            'Returns bounded, basename-redacted evidence from the active project latest statepoint: run status, k-effective with uncertainty and batch trend, entropy trend, active/inactive generations, capped tally results with relative errors, and warnings; read-only and never starts a run.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true
+    },
+    {
         id: 'nuke.openmc.explainFinding',
         toolName: 'nuke_openmc_explainFinding',
         title: 'OpenMC finding explanation',
@@ -887,6 +897,26 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.festim.explainCfdImport',
+        toolName: 'nuke_festim_explainCfdImport',
+        title: 'FESTIM CFD import explanation',
+        summary:
+            'Returns bounded evidence from the active CFD handoff preview (field ranges, D_eff derivation, patch mapping, same-mesh verification, findings) for explanation; never writes or imports.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.explainCadImport',
+        toolName: 'nuke_festim_explainCadImport',
+        title: 'FESTIM CAD import explanation',
+        summary:
+            'Returns bounded evidence from the last CAD mesh import (source document, region/surface tags with materials and roles, mesh quality, planned scaffold, warnings) for explanation; never meshes or writes.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
         id: 'nuke.festim.previewFestimChange',
         toolName: 'nuke_festim_previewFestimChange',
         title: 'FESTIM change preview',
@@ -1097,6 +1127,155 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Re-checks a previewed run or sweep plan and starts it through the existing Results queue after confirmation, where it stays visible and cancellable; confirmed execute, not undoable, never MCP, and refuses when the environment or guards fail.',
         domain: 'festim',
         risk: 'execute',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.summarizeCase',
+        toolName: 'nuke_openfoam_summarizeCase',
+        title: 'OpenFOAM case summary',
+        summary:
+            'Summarizes the active .nuke-openfoam template, path, solver, mesh, run settings, nuclear-data zone names and group counts, and environment readiness without returning cross-section vectors.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.validateCase',
+        toolName: 'nuke_openfoam_validateCase',
+        title: 'OpenFOAM case validation',
+        summary:
+            'Validates the active .nuke-openfoam draft or template parameters and returns stable openfoam.* findings with severity and counts.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.getEnvironmentStatus',
+        toolName: 'nuke_openfoam_getEnvironmentStatus',
+        title: 'OpenFOAM environment status',
+        summary:
+            'Reports the last foamForNuclear toolchain probe: whether it ran, readiness, missing labels, and bounded findings; it never starts a probe.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.getRunStatus',
+        toolName: 'nuke_openfoam_getRunStatus',
+        title: 'OpenFOAM run status',
+        summary:
+            'Reports the current or latest run state, phase, k-eff, power, residual count, start time, and a bounded log tail; never starts, cancels, or changes a run.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.explainRun',
+        toolName: 'nuke_openfoam_explainRun',
+        title: 'OpenFOAM run explanation',
+        summary: 'Explains the current run or an exact saved attempt or measurement using the evidenceId supplied by Results.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.diagnoseRun',
+        toolName: 'nuke_openfoam_diagnoseRun',
+        title: 'OpenFOAM run diagnosis',
+        summary:
+            'Checks the run and log with severity-coded findings. Pass the evidenceId supplied by Results to diagnose a saved attempt.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.readReview',
+        toolName: 'nuke_openfoam_readReview',
+        title: 'OpenFOAM review read',
+        summary:
+            'Returns one captured draft or saved-attempt review with stable finding ids, assessments, exact writes, and owned links; pass evidenceId and optional findingId.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.readStudy',
+        toolName: 'nuke_openfoam_readStudy',
+        title: 'OpenFOAM study read',
+        summary:
+            'Returns one captured benchmark, sweep, or mesh-convergence study with bounded rows, units, exact write, criterion, method, and deterministic verdict; missing evidence stays unavailable.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewRunPlan',
+        toolName: 'nuke_openfoam_previewRunPlan',
+        title: 'OpenFOAM run-plan preview',
+        summary:
+            'Returns an in-memory before/after run plan with target, blockers, candidate controls, scoped revision, and a Review in Studio link; writes nothing and never launches.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewViewRecipe',
+        toolName: 'nuke_openfoam_previewViewRecipe',
+        title: 'OpenFOAM view-recipe preview',
+        summary:
+            'Validates an exact saved write, region, field/component, and clip, comparison, or chart view; returns a readable recipe and unavailable reasons with no viewer side effects.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewTemplateParameters',
+        toolName: 'nuke_openfoam_previewTemplateParameters',
+        title: 'OpenFOAM parameter preview',
+        summary:
+            'Previews template and custom inputs, confirmed named boundary roles, or an unsaved blank draft with a change set and remaining findings.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.applyTemplateParameters',
+        toolName: 'nuke_openfoam_applyTemplateParameters',
+        title: 'OpenFOAM parameter apply',
+        summary:
+            'Applies a previewed OpenFOAM parameter edit by proposal id, rejects a stale preview, marks the project dirty, and returns a one-shot undo token; requires explicit confirmation.',
+        domain: 'openfoam',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.createProject',
+        toolName: 'nuke_openfoam_createProject',
+        title: 'OpenFOAM project creation',
+        summary:
+            'Creates an unsaved .nuke-openfoam project from a buildable template, name, and parameter overrides; rejects reference-only templates, never builds or runs, and returns a one-shot undo token; requires explicit confirmation.',
+        domain: 'openfoam',
+        risk: 'write',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.readSweep',
+        toolName: 'nuke_openfoam_readSweep',
+        title: 'OpenFOAM sweep summary',
+        summary:
+            'Returns the bounded saved-sweep plan, per-variant outcomes and metrics, counts, and saved verification definition for the active project; read-only and never measures or runs.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewReadinessFixes',
+        toolName: 'nuke_openfoam_previewReadinessFixes',
+        title: 'OpenFOAM readiness-fix preview',
+        summary:
+            'Previews parameter fixes for current readiness findings (process caps, MPI fallbacks, time-step bounds) through the existing parameter-edit flow and returns manual guidance for toolchain issues; writes nothing.',
+        domain: 'openfoam',
+        risk: 'read',
         chat: true
     },
     {

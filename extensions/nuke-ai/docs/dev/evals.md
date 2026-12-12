@@ -74,7 +74,9 @@ The model label defaults to `DeepSeek`; override it with `NUKE_AI_LIVE_MODEL_NAM
 and key are configured in AI Settings, never in the test. This spec is not part of `yarn test:ui`
 or CI and does not run without a provider.
 
-A current non-fatal Theia log can appear when a chat session uses a per-session model override:
-`Failed to generate chat session name ... No language model found for chat session naming`. The
-session still works; the live smoke ignores only that log and the expected teardown
-`transport close`.
+Chat session naming shares the Nuke agents' model fallback (`NukeChatSessionNamingAgent`): when Theia's own
+selection finds no model for naming, it uses the session's model override, then the serving model, then the
+sibling-pinned / first-ready fallback, so the historical
+`Failed to generate chat session name ... No language model found for chat session naming` log should not appear
+while any ready model exists. The live smoke still ignores only that legacy log (when it does appear) and the
+expected teardown `transport close`.

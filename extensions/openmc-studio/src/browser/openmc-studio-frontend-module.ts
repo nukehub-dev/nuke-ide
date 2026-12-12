@@ -81,7 +81,7 @@ import { OpenMCPromptActions } from './capabilities/openmc-prompt-actions';
 import { OpenMCEnvironmentService, OpenMCHealthService, OpenMCInstallerService } from './services';
 
 // Command imports
-import { EnvironmentCommands, ProjectCommands, SimulationCommands, ViewCommands } from './commands';
+import { EnvironmentCommands, OpenFoamHandoffCommands, ProjectCommands, SimulationCommands, ViewCommands } from './commands';
 
 // Modular contributions
 import {
@@ -254,6 +254,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(EnvironmentCommands).toSelf().inSingletonScope();
     bind(ProjectCommands).toSelf().inSingletonScope();
     bind(SimulationCommands).toSelf().inSingletonScope();
+    bind(OpenFoamHandoffCommands).toSelf().inSingletonScope();
     bind(ViewCommands).toSelf().inSingletonScope();
 
     // ============================================================================

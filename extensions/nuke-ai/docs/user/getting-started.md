@@ -50,7 +50,11 @@ panels return to the normal multi-column card grid.
 - Attach context with `#file`, `#_f` (the active file), `#selectedText`, or the `#nukeContext` chip.
 - Press Up in an empty chat input to reopen recent history.
 - Choose a language model in the chat input selector or in AI Settings; NukeAI never ships a provider key. Each
-  agent has its own default, so assign one to **Nuke Diagnostics** as well.
+  agent has its own default, so assign one to **Nuke Diagnostics** as well. If no model is configured for an agent,
+  NukeAI and **Nuke Diagnostics** fall back to the model pinned for the sibling agent, then to the first ready model,
+  instead of failing the session; whichever fallback model serves the request is pinned into that session, so the
+  selector shows it. Explicit per-agent settings and per-session selector choices still win, and automatic chat
+  session naming uses the same resolution.
 - The IDE asks before running a tool until you approve it or mark it **Always allow**. Read-only tools follow that
   preference; write and execute tools never inherit a global always-allow, and destructive tools add a warning.
 
@@ -170,11 +174,12 @@ snapshot when you click a card. It is read-only: there is no delete or regenerat
 
 ## Domain skills
 
-NukeAI ships six skills that load only when a task needs them:
+NukeAI ships seven skills that load only when a task needs them:
 
 - `/nuke-cad` — summarize, inspect, and export the active CAD document to DAGMC, create a document from a shipped template, preview/apply feature, sketch, topology, import, assembly-placement, or drawing-settings edits, and guide Linux sandboxed Python script review.
 - `/openmc-studio` — summarize, validate, create, edit settings/materials/tallies/CSG/DAGMC, export Python, import CAD, run, and poll an OpenMC project.
 - `/festim` — summarize, validate, create, and import a FESTIM case, preview/apply scoped edits and finding fixes, and read run summaries and comparisons.
+- `/openfoam-studio` — summarize, validate, inspect, explain, and diagnose the active OpenFOAM case, review runs and studies, and preview/apply structured template edits.
 - `/nuke-visualizer` — summarize or open a statepoint and capture a DAGMC viewport.
 - `/nuke-workflow` — the end-to-end CAD → DAGMC → OpenMC → statepoint → capture handoff.
 - `/nuke-diagnostics` — triage the active CAD model, OpenMC project or run, and loaded statepoint read-only.

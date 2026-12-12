@@ -54,11 +54,11 @@ test.describe('festim dashboard', () => {
         await expect(actions).toHaveCSS('justify-content', 'center');
         await expect(actions).toHaveCSS('flex-wrap', 'wrap');
 
-        // New Project opens the template picker with blank plus eleven starters.
+        // New Project opens the template picker with blank plus twelve starters.
         await dashboard.getByRole('button', { name: 'New project' }).click();
         const dialog = dashboard.locator('.new-project-dialog');
         await expect(dialog).toBeVisible();
-        await expect(dialog.locator('.new-project-card')).toHaveCount(12);
+        await expect(dialog.locator('.new-project-card')).toHaveCount(13);
         // The card gallery scrolls internally so Parameters/Preview/Create stay visible.
         const cardGallery = dialog.locator('.new-project-cards');
         await expect(cardGallery).toHaveCSS('overflow-y', 'auto');

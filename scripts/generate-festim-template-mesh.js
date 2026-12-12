@@ -40,6 +40,13 @@ const meshes = [
         chunkSize: 100
     },
     {
+        resourceDir: 'arc-blanket-sector',
+        target: 'arc-blanket-sector-mesh.ts',
+        constant: 'ARC_BLANKET_SECTOR_MESH_FILES',
+        summary: 'bundled ARC V3A 10-degree blanket-sector template mesh',
+        chunkSize: 10000
+    },
+    {
         resourceDir: 'microstructure-2d',
         target: 'microstructure-2d-mesh.ts',
         constant: 'MICROSTRUCTURE_2D_MESH_FILES',

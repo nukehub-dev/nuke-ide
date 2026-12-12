@@ -53,8 +53,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   skipped with warnings. A payload `quality` summary crossing CAD thresholds adds one advisory warning without blocking
   the scaffold. Mesh → **From CAD** offers
   both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starters embed their meshes in
-  `src/common/cad-component-3d-mesh.ts` and `src/common/monoblock-3d-mesh.ts` (generated from `resources/cad-component-3d/`
-  and `resources/monoblock-3d/`) and materialize them with `FileService`, so they work before an environment is selected.
+  `src/common/cad-component-3d-mesh.ts`, `src/common/monoblock-3d-mesh.ts`, and `src/common/arc-blanket-sector-mesh.ts`
+  (generated from `resources/cad-component-3d/`, `resources/monoblock-3d/`, and `resources/arc-blanket-sector/`) and materialize them with `FileService`, so they work before an environment is selected.
   The 2D unit-square fixture embeds in `src/common/unit-square-2d-mesh.ts` (from `resources/unit-square-2d/`) and
   materializes to `festim-meshes/unit-square-2d/` the same way; the 2D microstructure fixture embeds in
   `src/common/microstructure-2d-mesh.ts` (from `resources/microstructure-2d/`) and materializes to
@@ -87,10 +87,11 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `runCase` (`RunCaseRequest` / `RunCaseResult`), `cancelJob` (`CancelJobRequest`),
   `fitCase` (`FitCaseRequest` / `FitCaseResult`), `fitCaseProgress` (`FitCaseProgressRequest` / `FitCaseProgress`),
   `healthCheck` (`HealthCheckRequest` / `HealthCheckResult`), `listHtmMaterials` / `listHtmProperties` /
-  `getHtmMaterialCard` (`Htm*Request` / `Htm*Result`), and `previewOpenMcHandoff` /
-  `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`). The apply result carries the updated
-  `FestimState` written to the patched copy. Codegen reports skipped sections (`FestimCodegenReport`),
-  never silently dropping them.
+  `getHtmMaterialCard` (`Htm*Request` / `Htm*Result`), `previewOpenMcHandoff` /
+  `applyOpenMcHandoff` (`OpenMcHandoff*Request` / `*Result`), and `previewCfdHandoff` /
+  `applyCfdHandoff` (`CfdHandoff*Request` / `*Result`). The apply results carry the updated
+  `FestimState` (OpenMC writes it to the patched copy; CFD writes the XDMF/HDF5 artifacts and returns it).
+  Codegen reports skipped sections (`FestimCodegenReport`), never silently dropping them.
 - OpenMC handoff: `nuke.festim.openMcHandoff` opens `tabs/openmc-handoff-dialog.tsx` from Sources → **From OpenMC**,
   the Command Palette, or OpenMC Studio's **Send to FESTIM**; preview returns descriptors + patch, apply writes
   `model.py` + `<stem>.patched.nuke-festim` and adopts the returned state. Uniform per-volume means stay the default;
@@ -98,10 +99,15 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   `read_function_from_file` source checkpoint with explicit source rate/scale/unit and centroid/vertex proof. Structured
   or mismatched meshes fall back to uniform without interpolation. NukeAI exposes preview/apply (apply never MCP).
   See `docs/user/openmc-handoff.md`.
+- CFD handoff (`nuke.festim.importCfdFields`, `tabs/cfd-handoff-dialog.tsx`): Mesh → **From CFD**, the palette, and Nuke Tools open a
+  one-shot OpenFOAM import. OpenFOAM Studio can prefill the case marker, time, and optional saved-attempt provenance; preview is read-only and apply writes `<stem>.cfd-mesh.xdmf`/`.cfd-facets.xdmf`/`.cfd-fields.h5` plus the
+  state (XDMF mesh, volume 1 + patch surfaces, U/T/source checkpoints, material `D_eff` override, `cfd` provenance). Codegen emits
+  `F.Material(D=cfd_D_eff)` and omits that material's `D_0`/`E_D`. Same-mesh only; re-import reuses the mesh id and Remove import
+  keeps the files; validation is `cfd.*` + `materials.cfd-diffusivity-reference`. See `docs/dev/state-model.md`.
 - Python requirements live in `src/common/packages.json` (single source of truth, groups `core` and
   `health`). `festim >=2.2,<2.3` is a required conda dependency with `minVersion: "2.2"` and
   `maxVersion: "2.3"`; shared entries (`h5py`, `meshio`, `numpy`, `mpi4py`) match `nuke-core`'s
-  `package-registry.json` spec-for-spec; FEniCSx support is a conda range (`fenics-dolfinx >=0.8,<0.12`), never version-string parsed in TypeScript. The MPI `h5py` build requirement for the field-file writer is recorded in `applications/docker/environment.yml` comments.
+  `package-registry.json` spec-for-spec; FEniCSx support is a conda range (`fenics-dolfinx >=0.8,<0.12`), never version-string parsed in TypeScript. `foam2dolfinx>=1.1,<1.2` is an optional pip-only entry for the same-mesh CFD import (DOLFINx 0.9+); the dialog promotes it to an install target because optional entries are skipped by the generic installer. The MPI `h5py` build requirement for the field-file writer is recorded in `applications/docker/environment.yml` comments.
 - Python export (`src/browser/script-generator/python-exporter.ts`) is pure
   (`FestimPythonExporter.generate(request | state)`): it emits the faithful header
   (`import festim as F`) and every authored section in fixed order (mesh, subdomains,
@@ -146,6 +152,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   tail for step/time/dt/Newton/residual/elapsed/ETA, queues up to eight sequential local runs, and plans bounded scalar
   sweeps with per-run folders. Queue state is in-memory; Results stays mounted while rows exist, and no new solver RPC
   or remote execution is introduced. See `docs/dev/state-model.md`.
+- Handoff explanations (`capabilities/festim-cfd-explain-context.ts`, `festim-cad-explain-model.ts`): `nuke.festim.explainCfdImport`
+  and `nuke.festim.explainCadImport` are read-only capabilities over bounded, published preview/import-time evidence (field ranges,
+  `D_eff`, patch mapping, mesh quality, scaffold effect); `summarizeCase` inventories carry resolvable entry ids for scoped authoring.
+  See `docs/dev/ai-capabilities.md`.
 - Run plans (`capabilities/festim-run-plan.ts`, `festim-run-plan-capabilities.ts`): `nuke.festim.previewRunPlan` is a
   read-only case/environment/guard/sweep preview with a `changeSet` but no writes. `nuke.festim.applyRunPlan` is a
   confirmed execute, never MCP or undoable, that re-checks and enqueues through Results so the run is visible and
@@ -170,7 +180,7 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   the vector function to `F.AdvectionTerm`; see `docs/dev/state-model.md`.
 - Drift tab velocity modes: **Time callable**, **Spatial expression**, **Uploaded function**. Spatial expression inputs follow
   the mesh ambient dimension (2 or 3) and feed both generators; time-dependent fields stay on `callable(t)`, 1D advection keeps
-  the constant/callable path; uploaded vector checkpoints are read on the model mesh with io4dolfinx, and CFD/OpenFOAM import is not yet supported.
+  the constant/callable path; uploaded vector checkpoints are read on the model mesh with io4dolfinx, and the same-mesh CFD import supplies one.
   See `docs/user/simulation-dashboard.md` and `docs/user/getting-started.md`.
 - Checkpoint imports use the shared `CheckpointEditor` (filename + picker, backend inferred from `.bp`/`.h5`, same-mesh default,
   explicit interpolation warning, advanced name/timestamp/family/order, clear action). Temperature, initial conditions, and
@@ -310,14 +320,15 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   path, bounded selection, run, and validation state. Unsaved projects omit `activeDocument` (the neutral shape needs a
   path) while still reporting `hasFestimCase`. See `docs/dev/ai-capabilities.md`.
 - Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, permeation
-  barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D
+  barrier, ARC blanket, ARC blanket sector 3D, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D
   layered component, 3D monoblock, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`; the starters open validated.
   `templateMeshDirectory` maps the heat and advection-diffusion cards to `festim-meshes/unit-square-2d`, the microstructure
   card to `festim-meshes/microstructure-2d`, and the 3D cards to their mesh directories; `templateRequiresBundledMesh` gates
   materialization for all of them. The benchmark is a 20 s outgassing case with a committed
   inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge. The 3D
   layered component and benchmark share `src/common/cad-component-3d-mesh.ts`; the task 08 monoblock uses
-  `src/common/monoblock-3d-mesh.ts`; the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
+  `src/common/monoblock-3d-mesh.ts`; the ARC blanket sector uses `src/common/arc-blanket-sector-mesh.ts` from
+  `resources/arc-blanket-sector/` (Paramak 10° FLiBe blanket); the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
   microstructure card embeds `src/common/microstructure-2d-mesh.ts` from `resources/microstructure-2d/` (six-grain Voronoi,
   volume tags 1/2, facet tags 1/2). The `widgets/new-project/` picker
   adds a blank card, editable parameters, and the gallery; the dialog fixes its height and scrolls the card
@@ -338,8 +349,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
 - Advection-diffusion (`advection-diffusion`): steady 2D unit-square case with mobile H, fixed inlet on the left, zero top/bottom,
   an `OutflowBC` on the right, and the workshop's parabolic channel velocity (centerline speed parameter, zero at the walls) authored
   as a static spatial expression. Both generators build a degree-2 vector `fem.Function` on the model mesh for `AdvectionTerm`; the
-  constant vector literal (`[0.001, 0.0]`) stays available through the Drift tab. Uploaded vector checkpoints are read on the model mesh; CFD/OpenFOAM import is not yet supported.
-  The opt-in e2e runs both velocity paths and checks the field.
+  constant vector literal (`[0.001, 0.0]`) stays available through the Drift tab. Uploaded vector checkpoints are read on the model mesh; a
+  same-mesh CFD import supplies one. The opt-in e2e runs both velocity paths and checks the field.
 - Project creation/import capabilities (`src/browser/capabilities/festim-project-capabilities.ts`): `nuke.festim.createProject`
   validates the `.nuke-festim` target, refuses a dirty project, materializes the bundled mesh, saves through the backend,
   and adopts only after `{ success: true }`; `nuke.festim.importCadMesh` (same id as the neutral command in a separate

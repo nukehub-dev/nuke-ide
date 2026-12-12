@@ -120,6 +120,11 @@ describe('thresholdTupleVisible', () => {
 });
 
 describe('countThresholdVisible', () => {
+    it('can exclude non-finite values from an exact measured selection', () => {
+        const values = new Float64Array([1, 5, 9, Number.NaN, Number.POSITIVE_INFINITY]);
+        expect(countThresholdVisible(values, 1, MAGNITUDE_COMPONENT, 1, 5, false)).toEqual({ visible: 2, total: 5 });
+    });
+
     it('counts survivors over the whole series', () => {
         const values = new Float64Array([1, 5, 9, Number.NaN]);
         expect(countThresholdVisible(values, 1, MAGNITUDE_COMPONENT, 0, 6)).toEqual({ visible: 3, total: 4 });

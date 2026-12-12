@@ -30,7 +30,7 @@ import { injectable, inject, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell, Widget } from '@theia/core/lib/browser';
 import { Message } from '@theia/core/lib/browser';
-import { Disposable } from '@theia/core/lib/common/disposable';
+import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { ColorPicker, NukeEmptyState, NukeSelect, NukeSlider, NukeSwitch, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
@@ -98,6 +98,7 @@ export class ViewerSettingsWidget extends ReactWidget {
     protected readonly preferences!: PreferenceService;
 
     protected activeViewer: Widget | undefined;
+    private readonly viewerListeners = new DisposableCollection();
     /** Panel-local collapsed sections (CAD TreeSection pattern); viewer state is never cached here. */
     protected collapsedSections = new Set<string>();
     /** One-shot timer that refreshes the panel while a viewer is still loading. */
@@ -118,6 +119,7 @@ export class ViewerSettingsWidget extends ReactWidget {
         this.toDispose.push(this.shell.onDidChangeActiveWidget(() => this.refreshActiveViewer()));
         this.toDispose.push(this.shell.onDidChangeCurrentWidget(() => this.refreshActiveViewer()));
         this.toDispose.push(Disposable.create(() => this.stopDatasetPoll()));
+        this.toDispose.push(Disposable.create(() => this.viewerListeners.dispose()));
         this.refreshActiveViewer();
     }
 
@@ -145,9 +147,15 @@ export class ViewerSettingsWidget extends ReactWidget {
         if (targetId !== undefined) {
             const next = [active, current, main].find((candidate) => candidate?.id === targetId);
             if (next !== undefined && next !== this.activeViewer) {
+                this.viewerListeners.dispose();
                 this.activeViewer = next;
+                const subscription = this.settingsHost()?.onDidChangeViewerSettings?.(() => this.update());
+                if (subscription) {
+                    this.viewerListeners.push(subscription);
+                }
             }
         } else if (this.activeViewer?.isDisposed) {
+            this.viewerListeners.dispose();
             this.activeViewer = undefined;
         }
         this.scheduleDatasetPoll();
@@ -760,7 +768,11 @@ export class ViewerSettingsWidget extends ReactWidget {
                     </div>
                 )}
                 {comparison.sharedRange && !comparison.range && (
-                    <div className="viewer-settings-comparison-range-note">No active scalar array in the panes yet.</div>
+                    <div className="viewer-settings-comparison-range-note">
+                        {comparison.requiresMatchingQuantity
+                            ? 'Select the same field and component in each pane to share a range.'
+                            : 'No active scalar array in the panes yet.'}
+                    </div>
                 )}
                 <div className="viewer-settings-row">
                     <Tooltip content="Leave this comparison and restore the pane's camera link and color range" position="top">

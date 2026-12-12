@@ -55,6 +55,7 @@ import type {
     FestimDriftTerm,
     FestimTemperatureDefinition,
     FestimCheckpointImport,
+    FestimDiffusivityOverride,
     FestimExport,
     FestimGasSpecies,
     FestimOpening,
@@ -1086,13 +1087,23 @@ export class FestimPythonExporter {
             lines.push('');
             return lines;
         }
+        let cfdOverrideIndex = 0;
         for (const material of state.materials) {
             const args: string[] = [];
-            // FESTIM requires both diffusion arguments even for a heat-only
-            // material; the neutral zero placeholder keeps the constructor
-            // valid (validation still requires real values for hydrogen cases).
-            args.push(`D_0=${this.formatSpeciesDict(state, material.d0, '0.0')}`);
-            args.push(`E_D=${this.formatSpeciesDict(state, material.eD, '0.0')}`);
+            const cfdDiffusivity =
+                material.diffusivity !== undefined
+                    ? this.cfdDiffusivityCode(material.diffusivity, state, includeComments, cfdOverrideIndex++)
+                    : undefined;
+            if (cfdDiffusivity !== undefined) {
+                lines.push(...cfdDiffusivity.lines);
+                args.push(`D=${cfdDiffusivity.variable}`);
+            } else {
+                // FESTIM requires both diffusion arguments even for a heat-only
+                // material; the neutral zero placeholder keeps the constructor
+                // valid (validation still requires real values for hydrogen cases).
+                args.push(`D_0=${this.formatSpeciesDict(state, material.d0, '0.0')}`);
+                args.push(`E_D=${this.formatSpeciesDict(state, material.eD, '0.0')}`);
+            }
             if (material.kS0 !== undefined) {
                 args.push(`K_S_0=${this.formatSpeciesDict(state, material.kS0, '0.0')}`);
             }
@@ -1117,6 +1128,34 @@ export class FestimPythonExporter {
         }
         lines.push('');
         return lines;
+    }
+
+    /**
+     * Emit the `D_eff` checkpoint read for a CFD-derived material diffusivity.
+     * The variable name is fixed (`cfd_D_eff`, then a numeric suffix for an
+     * invalid multi-override case) so generated scripts stay recognizable; it
+     * cannot collide with the `mat_`/`species_`/`vol_`/`surf_` families.
+     */
+    private cfdDiffusivityCode(
+        override: FestimDiffusivityOverride,
+        state: FestimState,
+        includeComments: boolean,
+        index: number
+    ): { lines: string[]; variable: string } {
+        const variable = index === 0 ? 'cfd_D_eff' : `cfd_D_eff_${index + 1}`;
+        const checkpoint: FestimCheckpointImport = {
+            ...override.checkpoint,
+            name: override.checkpoint.name ?? 'D_eff',
+            timestamp: override.checkpoint.timestamp ?? 0,
+            backend: override.checkpoint.backend ?? 'h5py',
+            meshId: override.checkpoint.meshId ?? state.mesh[0]?.id
+        };
+        const lines: string[] = [];
+        if (includeComments) {
+            lines.push('# CFD-derived diffusivity (same-mesh checkpoint D_eff)');
+        }
+        lines.push(`${variable} = ${this.checkpointCode(checkpoint)}`);
+        return { lines, variable };
     }
 
     /**

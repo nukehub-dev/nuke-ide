@@ -1453,6 +1453,83 @@ def _series_steps_for_xdmf(path: Path) -> tuple[dict, list[float], list[dict]]:
     return mesh, times, steps
 
 
+#: Boundary-surface caps for the shared time-series payload.
+MAX_SERIES_SURFACE_TRIANGLES = 100_000
+MAX_SERIES_SURFACE_NODES = 50_000
+
+
+def _series_surface(mesh):
+    """Boundary triangles for tetrahedral mesh data, or ``None``.
+
+    The native time-series viewer renders a translucent shell behind its
+    point cloud when this is present. Node indices are remapped to the
+    surface-only position list so the payload stays bounded; other cell
+    types (hexa/wedge/pyramid) fall back to the point cloud.
+
+    Face counting streams over the tetrahedra and aborts as soon as the
+    boundary is provably over the triangle cap: with ``singles`` faces seen
+    once so far and ``remaining`` tetrahedra unprocessed, each remaining
+    tetrahedron contributes at most four face mentions and each mention
+    retires at most one single, so the final boundary has at least
+    ``singles - 4 * remaining`` triangles. Output is unchanged whenever the
+    boundary fits the caps; the node cap is checked on the (already
+    triangle-bounded) boundary below.
+    """
+    points = np.asarray(mesh.get("points"), dtype=float)
+    if points.ndim != 2 or points.shape[1] < 3:
+        return None
+    tet_blocks = []
+    tet_total = 0
+    for vtk_id, conn in mesh.get("cells") or []:
+        if int(vtk_id) != 10:  # VTK_TETRA
+            continue
+        try:
+            blocks = np.asarray(conn, dtype=np.int64)
+        except (TypeError, ValueError):
+            continue
+        if blocks.ndim != 2 or blocks.shape[1] < 4:
+            continue
+        tet_blocks.append(blocks)
+        tet_total += int(blocks.shape[0])
+    if tet_total == 0:
+        return None
+    faces: dict[tuple[int, int, int], int] = {}
+    singles = 0
+    seen = 0
+    for blocks in tet_blocks:
+        for row in blocks:
+            seen += 1
+            for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+                tri = tuple(sorted((int(row[a]), int(row[b]), int(row[c]))))
+                if len(set(tri)) != 3:
+                    continue
+                count = faces.get(tri)
+                if count is None:
+                    faces[tri] = 1
+                    singles += 1
+                elif count == 1:
+                    faces[tri] = 2
+                    singles -= 1
+                else:
+                    faces[tri] = count + 1
+            if singles - 4 * (tet_total - seen) > MAX_SERIES_SURFACE_TRIANGLES:
+                return None
+    boundary = [tri for tri, count in faces.items() if count == 1]
+    if not boundary or len(boundary) > MAX_SERIES_SURFACE_TRIANGLES:
+        return None
+    used = sorted({index for tri in boundary for index in tri})
+    if not used or len(used) > MAX_SERIES_SURFACE_NODES:
+        return None
+    remap = {index: at for at, index in enumerate(used)}
+    return {
+        "positions": [
+            [float(points[index, 0]), float(points[index, 1]), float(points[index, 2])]
+            for index in used
+        ],
+        "triangles": [[remap[index] for index in tri] for tri in boundary],
+    }
+
+
 def extract_xdmf_series(path, max_steps=None, max_points=DEFAULT_MAX_POINTS):
     """Extract an XDMF/VTKHDF/VTX time series to a JSON-safe dict.
 
@@ -1525,7 +1602,16 @@ def extract_xdmf_series(path, max_steps=None, max_points=DEFAULT_MAX_POINTS):
         {"name": name, "location": "cell", "range": _global_range(steps, name)}
         for name in cell_names
     ]
-    return {"sourceFile": str(source), "nSteps": int(len(steps)), "arrays": arrays, "steps": steps}
+    payload = {
+        "sourceFile": str(source),
+        "nSteps": int(len(steps)),
+        "arrays": arrays,
+        "steps": steps,
+    }
+    surface = _series_surface(mesh)
+    if surface is not None:
+        payload["surface"] = surface
+    return payload
 
 
 # ---------------------------------------------------------------------------

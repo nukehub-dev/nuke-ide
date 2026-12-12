@@ -37,7 +37,11 @@
 import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
+import { Message } from '@theia/core/lib/browser';
 import { MessageService } from '@theia/core/lib/common/message-service';
+import { CommandRegistry } from '@theia/core/lib/common/command';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import URI from '@theia/core/lib/common/uri';
 
 import {
     NukeCadBackendService,
@@ -48,9 +52,12 @@ import {
     FoamStlExportResult
 } from '../../../common/nuke-cad-protocol';
 import { NukeCadStateManager } from '../../state/nuke-cad-state-manager';
+import { CadDocumentStore } from '../../document/cad-document-store';
 import { NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import './foam-panel.css';
+
+const OPENFOAM_REGIONAL_IMPORT = 'nuke.openfoam.importRegionalMesh';
 
 interface FoamPanelState {
     solver: string;
@@ -79,6 +86,14 @@ export class FoamPanelWidget extends ReactWidget {
     @inject(NukeCadBackendService)
     protected readonly backendService: NukeCadBackendService;
 
+    @inject(CadDocumentStore)
+    protected readonly documentStore: CadDocumentStore;
+
+    @inject(CommandRegistry)
+    protected readonly commands: CommandRegistry;
+
+    private sendingMesh = false;
+
     private state: FoamPanelState = {
         solver: 'icoFoam',
         caseDir: '',
@@ -96,6 +111,7 @@ export class FoamPanelWidget extends ReactWidget {
         this.title.label = FoamPanelWidget.LABEL;
         this.title.closable = true;
         this.title.iconClass = 'codicon codicon-server-process';
+        this.node.tabIndex = -1;
 
         this.loadSolvers();
         this.toDispose.push(
@@ -104,7 +120,13 @@ export class FoamPanelWidget extends ReactWidget {
                 this.update();
             })
         );
+        this.toDispose.push(Disposable.create(this.documentStore.onChange(() => this.update())));
         this.update();
+    }
+
+    protected override onActivateRequest(message: Message): void {
+        super.onActivateRequest(message);
+        this.node.focus();
     }
 
     private async loadSolvers(): Promise<void> {
@@ -224,6 +246,45 @@ export class FoamPanelWidget extends ReactWidget {
             this.messageService.error(`STL export error: ${message}`);
         } finally {
             this.state.isExporting = false;
+            this.update();
+        }
+    }
+
+    private async sendRegionalMesh(): Promise<void> {
+        const document = this.documentStore.document;
+        const uri = this.documentStore.uri;
+        if (!document || !uri || this.documentStore.dirty || document.designStudy || this.sendingMesh) {
+            return;
+        }
+        const source = new URI(uri).path.toString();
+        const revision = this.documentStore.revision;
+        this.sendingMesh = true;
+        this.update();
+        try {
+            const result = await this.backendService.buildDocument({
+                scriptPath: source,
+                tolerance: document.displayTolerance,
+                exportMesh: true,
+                exportXdmf: false,
+                exportDagmc: false,
+                meshEngine: 'gmsh',
+                meshOrder: 1
+            });
+            if (!result.success || result.meshSuccess === false || !result.meshPath) {
+                throw new Error(result.meshError ?? result.error ?? 'The CAD build did not export a Gmsh volume mesh.');
+            }
+            if (this.documentStore.uri !== uri || this.documentStore.revision !== revision || this.isDisposed) {
+                return;
+            }
+            await this.commands.executeCommand<boolean>(OPENFOAM_REGIONAL_IMPORT, {
+                file: result.meshPath,
+                source,
+                units: document.units ?? 'mm'
+            });
+        } catch (error) {
+            void this.messageService.error(error instanceof Error ? error.message : String(error));
+        } finally {
+            this.sendingMesh = false;
             this.update();
         }
     }
@@ -368,6 +429,26 @@ export class FoamPanelWidget extends ReactWidget {
                     >
                         {this.state.isExporting ? 'Exporting...' : 'Export STL'}
                     </button>
+                    {this.commands.getCommand(OPENFOAM_REGIONAL_IMPORT) && this.documentStore.document && (
+                        <Tooltip
+                            content="Build a named first-order volume mesh from the saved CAD document and open a fluid–solid draft."
+                            position="top"
+                        >
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                disabled={
+                                    this.sendingMesh ||
+                                    !this.documentStore.uri ||
+                                    this.documentStore.dirty ||
+                                    !!this.documentStore.document.designStudy
+                                }
+                                onClick={() => void this.sendRegionalMesh()}
+                            >
+                                {this.sendingMesh ? 'Meshing for OpenFOAM…' : 'Send fluid–solid mesh to OpenFOAM Studio'}
+                            </button>
+                        </Tooltip>
+                    )}
                 </div>
 
                 {this.state.logOutput && (

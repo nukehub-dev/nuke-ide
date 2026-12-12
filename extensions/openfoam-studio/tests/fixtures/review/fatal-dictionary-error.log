@@ -1,0 +1,27 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  openfoam.com                          |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+Build  : v2606
+Exec   : buoyantPimpleFoam -case /workspace/heated-channel
+Date   : Dec 08 2026
+Host   : workstation
+PID    : 4243
+Case   : /workspace/heated-channel
+nProcs : 1
+
+Create time
+
+Create mesh for time = 0
+
+Reading thermophysical properties
+
+--> FOAM FATAL IO ERROR:
+keyword nu is undefined in dictionary "/workspace/heated-channel/constant/transportProperties"
+file: /workspace/heated-channel/constant/transportProperties
+    From function const Foam::entry& Foam::dictionary::lookupEntry(const Foam::word&) const
+    in file db/dictionary/dictionary.C at line 892.
+FOAM exiting

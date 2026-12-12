@@ -1,0 +1,37 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  openfoam.com                          |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+Build  : v2606
+Exec   : checkMesh -case /workspace/channel
+Date   : Dec 08 2026
+Host   : workstation
+PID    : 4244
+Case   : /workspace/channel
+nProcs : 1
+
+Create time
+
+Create polyMesh for time = 0
+
+Enabling all mesh checks.
+
+Checking topology...
+    Boundary definition OK.
+    Cell to face addressing OK.
+
+Checking geometry...
+    Overall domain bounding box (0 0 0) (0.4 0.05 0.05)
+    Mesh has 2 geometric (non-empty/wedge) directions (1 1 0)
+    Max aspect ratio = 812.4 OK.
+    Min volume = 1.2e-08. Total volume = 8.4e-05.  Cell volumes OK.
+    Mesh non-orthogonality Max: 71.2 average: 12.4
+ ***High non-orthogonality cells found, number of cells 18
+    Max skewness = 3.9 OK.
+
+Failed 1 mesh checks.
+
+End
