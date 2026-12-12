@@ -33,10 +33,14 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
-from ffn_fields import export_run_field, export_run_frame, list_run_fields
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+
+from ffn_fields import export_run_field, export_run_frame, list_run_fields  # noqa: E402
 from ffn_service import run_case, run_case_stream
 from openfoam_analysis import measure_run_patch, measure_surface_history
 from openfoam_cht import interface_history
@@ -246,6 +250,47 @@ def test_festim_overlay_is_refreshed_without_accumulating(tmp_path):
     with pytest.raises(ValueError, match="unexpected files"):
         _prepare_festim_overlay(case, directory)
     assert unexpected.read_text(encoding="utf-8") == "keep me"
+
+
+def _make_overlay(handoff: Path, case: Path, *, age_seconds: float = 0) -> Path:
+    overlay = handoff / "festim-overlay"
+    overlay.mkdir(parents=True)
+    (overlay / "constant").symlink_to(case / "constant", target_is_directory=True)
+    marker = overlay / "source.foam"
+    marker.touch()
+    if age_seconds:
+        import time
+
+        old = time.time() - age_seconds
+        os.utime(marker, (old, old))
+    return overlay
+
+
+def test_stale_sibling_overlay_cleanup_keeps_fresh_and_foreign(tmp_path):
+    """Prepare removes only stale owned sibling overlays older than 24h."""
+    case = tmp_path / "case"
+    (case / "constant").mkdir(parents=True)
+    directory = tmp_path / "fields"
+    directory.mkdir()
+
+    stale = _make_overlay(tmp_path / "old-fields", case, age_seconds=25 * 3600)
+    fresh = _make_overlay(tmp_path / "new-fields", case)
+    foreign = _make_overlay(tmp_path / "foreign-fields", case, age_seconds=25 * 3600)
+    (foreign / "real.txt").write_text("keep me", encoding="utf-8")
+    no_marker = tmp_path / "markerless-fields" / "festim-overlay"
+    no_marker.mkdir(parents=True)
+    (no_marker / "constant").symlink_to(case / "constant", target_is_directory=True)
+
+    marker = _prepare_festim_overlay(case, directory)
+
+    assert marker.is_file()
+    assert not stale.exists(), "stale symlink-only overlay should be removed"
+    assert (fresh / "source.foam").is_file(), "fresh overlay must be kept"
+    assert (fresh / "constant").is_symlink()
+    assert (foreign / "real.txt").read_text(encoding="utf-8") == "keep me"
+    assert (foreign / "source.foam").is_file(), "mixed-content overlay must be kept"
+    assert no_marker.exists(), "overlay without a marker is foreign and kept"
+    assert (case / "constant").is_dir(), "symlink targets must never be deleted"
 
 
 def test_external_export_never_writes_a_case_marker(tmp_path):

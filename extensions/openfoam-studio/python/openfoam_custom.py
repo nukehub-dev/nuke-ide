@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from time import time as _wall_time
 
 from ffn_fields import _owned_directory, read_case_blocks
 from openfoam_boundaries import boundary_preview, mesh_revision
@@ -1413,6 +1414,91 @@ def prepare_festim(case: Path, request: dict) -> dict:
     return {"foamFile": str(marker), **provenance}
 
 
+_FESTIM_OVERLAY_NAME = "festim-overlay"
+_FESTIM_OVERLAY_MARKER = "source.foam"
+_FESTIM_OVERLAY_MAX_AGE_SECONDS = 24 * 60 * 60
+
+
+def _festim_overlay_entries(overlay: Path) -> list[Path] | None:
+    """Return overlay entries when contents are only our links plus the marker.
+
+    ``None`` means the directory is not an owned overlay we may touch: it is a
+    symlink, not a directory, unreadable, or it holds real content other than
+    the ``source.foam`` marker file. Symlink entries are never followed.
+    """
+    if overlay.is_symlink() or not _owned_directory(overlay):
+        return None
+    try:
+        entries = list(overlay.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.is_symlink():
+            continue
+        if entry.name == _FESTIM_OVERLAY_MARKER and entry.is_file():
+            continue
+        return None
+    return entries
+
+
+def _remove_festim_overlay(overlay: Path) -> bool:
+    """Remove a verified overlay tree without following any symlink inside it.
+
+    Requires the marker file to be present as a regular file and every other
+    entry to be a symlink; anything else is refused and left untouched.
+    """
+    entries = _festim_overlay_entries(overlay)
+    if entries is None:
+        return False
+    try:
+        marker = overlay / _FESTIM_OVERLAY_MARKER
+        if marker.is_symlink() or not marker.is_file():
+            return False
+        for entry in entries:
+            entry.unlink()
+        overlay.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+def _cleanup_stale_festim_overlays(directory: Path, *, now: float | None = None) -> None:
+    """Best-effort removal of stale sibling handoff overlays older than 24h.
+
+    Only sibling ``festim-overlay`` trees whose marker is older than the cutoff
+    and whose contents pass :func:`_festim_overlay_entries` are removed;
+    fresh, foreign, symlinked, or mixed-content directories are skipped.
+    Cleanup never fails the prepare that triggered it.
+    """
+    parent = directory.parent
+    if parent.is_symlink() or not _owned_directory(parent):
+        return
+    cutoff = (_wall_time() if now is None else now) - _FESTIM_OVERLAY_MAX_AGE_SECONDS
+    try:
+        siblings = list(parent.iterdir())
+    except OSError:
+        return
+    current = directory.absolute()
+    for sibling in siblings:
+        if sibling.is_symlink() or not _owned_directory(sibling):
+            continue
+        if sibling.absolute() == current:
+            continue
+        overlay = sibling / _FESTIM_OVERLAY_NAME
+        if overlay.is_symlink() or not _owned_directory(overlay):
+            continue
+        marker = overlay / _FESTIM_OVERLAY_MARKER
+        if marker.is_symlink() or not marker.is_file():
+            continue
+        try:
+            if marker.stat().st_mtime >= cutoff:
+                continue
+        except OSError:
+            continue
+        with contextlib.suppress(OSError):
+            _remove_festim_overlay(overlay)
+
+
 def _prepare_festim_overlay(case: Path, directory: Path) -> Path:
     """Refresh the single FESTIM overlay for ``case`` under ``directory``.
 
@@ -1421,19 +1507,20 @@ def _prepare_festim_overlay(case: Path, directory: Path) -> Path:
     deleted here; reusing one named overlay bounds the handoff to a single set
     of symlinks per output directory instead of leaking a fresh temporary
     directory on every prepare. A later prepare refreshes the same overlay.
+    Stale sibling overlays older than 24h are removed opportunistically.
     """
-    overlay = directory / "festim-overlay"
-    marker_name = "source.foam"
+    _cleanup_stale_festim_overlays(directory)
+    overlay = directory / _FESTIM_OVERLAY_NAME
+    marker_name = _FESTIM_OVERLAY_MARKER
     if overlay.is_symlink() or (overlay.exists() and not _owned_directory(overlay)):
         raise ValueError("The FESTIM handoff overlay must belong to this project.")
     if overlay.is_dir():
-        entries = list(overlay.iterdir())
-        for entry in entries:
-            if not (entry.is_symlink() or (entry.name == marker_name and entry.is_file())):
-                raise ValueError(
-                    "The FESTIM handoff overlay contains unexpected files; "
-                    "choose another handoff directory."
-                )
+        entries = _festim_overlay_entries(overlay)
+        if entries is None:
+            raise ValueError(
+                "The FESTIM handoff overlay contains unexpected files; "
+                "choose another handoff directory."
+            )
         for entry in entries:
             entry.unlink()
     else:

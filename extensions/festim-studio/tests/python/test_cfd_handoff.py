@@ -148,6 +148,118 @@ def test_supported_dolfinx_line_passes_the_gate(monkeypatch: pytest.MonkeyPatch)
     cfd_handoff._require_cfd_deps()
 
 
+def _make_overlay(tmp_path: Path) -> tuple[Path, Path]:
+    """Build a disposable overlay (symlinks + marker) under ``tmp_path``."""
+    case = tmp_path / "case"
+    (case / "constant").mkdir(parents=True)
+    overlay = tmp_path / "handoff" / "festim-overlay"
+    overlay.mkdir(parents=True)
+    (overlay / "constant").symlink_to(case / "constant", target_is_directory=True)
+    marker = overlay / "source.foam"
+    marker.touch()
+    return overlay, marker
+
+
+def test_remove_consumed_overlay_requires_overlay_marker_and_links_only(tmp_path: Path) -> None:
+    """Only a symlink-only overlay with its marker is removed; targets survive."""
+    overlay, marker = _make_overlay(tmp_path)
+    assert cfd_handoff._remove_consumed_festim_overlay(marker.resolve()) is True
+    assert not overlay.exists()
+    assert (tmp_path / "case" / "constant").is_dir()
+
+    # A plain case marker is not an overlay and must be kept.
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    plain_marker = plain / "source.foam"
+    plain_marker.touch()
+    assert cfd_handoff._remove_consumed_festim_overlay(plain_marker.resolve()) is False
+    assert plain_marker.is_file()
+
+    # Mixed content (a real file) refuses removal and is left untouched.
+    mixed_overlay, mixed_marker = _make_overlay(tmp_path / "mixed")
+    (mixed_overlay / "real.txt").write_text("keep me", encoding="utf-8")
+    assert cfd_handoff._remove_consumed_festim_overlay(mixed_marker.resolve()) is False
+    assert (mixed_overlay / "real.txt").read_text(encoding="utf-8") == "keep me"
+    assert mixed_marker.is_file()
+
+    # A missing marker refuses removal.
+    bare = tmp_path / "bare" / "festim-overlay"
+    bare.mkdir(parents=True)
+    assert cfd_handoff._remove_consumed_festim_overlay(bare / "source.foam") is False
+    assert bare.exists()
+
+
+def _fake_apply_pipeline(monkeypatch: pytest.MonkeyPatch, working_dir: Path) -> None:
+    """Stub the dolfinx-backed apply steps so cleanup wiring runs headless."""
+    from types import SimpleNamespace
+
+    def fake_mesh(staging_dir: Path, stem: str, _plan: dict) -> tuple[object, Path, Path]:
+        volume = staging_dir / f"{stem}.cfd-mesh.xdmf"
+        volume.write_text("<mesh/>", encoding="utf-8")
+        volume.with_suffix(".h5").write_bytes(b"volume")
+        facet = staging_dir / f"{stem}.cfd-facets.xdmf"
+        facet.write_text("<mesh/>", encoding="utf-8")
+        facet.with_suffix(".h5").write_bytes(b"facet")
+        model_mesh = SimpleNamespace(topology=SimpleNamespace(dim=3))
+        return model_mesh, volume, facet
+
+    def fake_checkpoint(path: Path, _mesh: object, _fields: object) -> None:
+        path.write_bytes(b"checkpoint")
+
+    monkeypatch.setattr(
+        cfd_handoff,
+        "_build_plan",
+        lambda _request, _state: {
+            "workingDir": working_dir,
+            "info": {},
+            "functions": {
+                "velocity": object(),
+                "temperature": object(),
+                "turbulentViscosity": object(),
+                "source": None,
+            },
+            "d0": 1e-7,
+            "eD": 0.3,
+            "diffusivity": {},
+            "findings": [],
+            "fields": [],
+        },
+    )
+    monkeypatch.setattr(cfd_handoff, "_stable_model_mesh", fake_mesh)
+    monkeypatch.setattr(cfd_handoff, "_cg1_space", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cfd_handoff, "_interpolate_to", lambda source, _space: source)
+    monkeypatch.setattr(cfd_handoff, "_diffusivity_values", lambda *_args: {"function": object()})
+    monkeypatch.setattr(cfd_handoff, "_write_checkpoint", fake_checkpoint)
+    monkeypatch.setattr(cfd_handoff, "_patched_state", lambda state, *_args: (dict(state), [], []))
+
+
+def test_apply_removes_consumed_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful apply drops the overlay it consumed (fakes; minimal profile)."""
+    overlay, marker = _make_overlay(tmp_path)
+    project = tmp_path / "project"
+    _fake_apply_pipeline(monkeypatch, project)
+    result = cfd_handoff.apply_cfd_handoff(
+        _request(case=marker, projectPath=str(project / "cfd_case.nuke-festim"))
+    )
+    assert result["success"] is True, result.get("error")
+    assert not overlay.exists()
+    assert (tmp_path / "case" / "constant").is_dir()
+
+
+def test_apply_keeps_mixed_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply still succeeds but refuses to delete a mixed-content overlay."""
+    overlay, marker = _make_overlay(tmp_path)
+    (overlay / "real.txt").write_text("keep me", encoding="utf-8")
+    project = tmp_path / "project"
+    _fake_apply_pipeline(monkeypatch, project)
+    result = cfd_handoff.apply_cfd_handoff(
+        _request(case=marker, projectPath=str(project / "cfd_case.nuke-festim"))
+    )
+    assert result["success"] is True, result.get("error")
+    assert (overlay / "real.txt").read_text(encoding="utf-8") == "keep me"
+    assert marker.is_file()
+
+
 class _FakeIndexMap:
     def __init__(self, size_local: int) -> None:
         self.size_local = size_local

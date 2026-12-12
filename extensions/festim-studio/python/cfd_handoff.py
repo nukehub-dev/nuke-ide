@@ -119,6 +119,9 @@ TEMPERATURE_CHECKPOINT_NAME = "T"
 NUT_CHECKPOINT_NAME = "nut"
 DIFFUSIVITY_CHECKPOINT_NAME = "D_eff"
 
+_OVERLAY_DIR_NAME = "festim-overlay"
+_OVERLAY_MARKER_NAME = "source.foam"
+
 _INSPECT_OPERATIONS = {"inspect", "inspectCfdCase", "inspect_cfd_case"}
 _PREVIEW_OPERATIONS = {"preview", "previewCfdHandoff", "preview_cfd_handoff"}
 _APPLY_OPERATIONS = {"apply", "applyCfdHandoff", "apply_cfd_handoff"}
@@ -280,6 +283,41 @@ def _foam_path(request: dict[str, Any], project_dir: Path) -> Path:
     if not candidate.is_absolute():
         candidate = project_dir / candidate
     return candidate.resolve()
+
+
+def _remove_consumed_festim_overlay(foam_path: Path) -> bool:
+    """Remove the OpenFOAM overlay a successful apply consumed, best-effort.
+
+    Only a ``festim-overlay/source.foam`` marker whose resolved parent is the
+    overlay directory itself, holding nothing but symlinks plus the marker
+    regular file, is removed. Entries are unlinked without following them;
+    non-overlay or mixed-content directories are refused and left untouched.
+    """
+    try:
+        if not foam_path or foam_path.name != _OVERLAY_MARKER_NAME:
+            return False
+        overlay = foam_path.parent
+        if overlay.name != _OVERLAY_DIR_NAME or overlay.is_symlink() or not overlay.is_dir():
+            return False
+        marker = overlay / _OVERLAY_MARKER_NAME
+        if marker.is_symlink() or not marker.is_file():
+            return False
+        # The consumed marker must resolve inside the expected overlay dir.
+        if marker.resolve() != overlay.resolve() / _OVERLAY_MARKER_NAME:
+            return False
+        entries = list(overlay.iterdir())
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            if entry.name == _OVERLAY_MARKER_NAME and entry.is_file():
+                continue
+            return False
+        for entry in entries:
+            entry.unlink()
+        overlay.rmdir()
+    except OSError:
+        return False
+    return True
 
 
 def _validate_request_shape(
@@ -2711,6 +2749,11 @@ def apply_cfd_handoff(request: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         _print_progress(traceback.format_exc())
         return {**empty, "error": f"CFD import failed: {exc}"}
+
+    # The import consumed the mesh/fields; drop the disposable OpenFOAM
+    # overlay when the foam path was one (best-effort, never fails the apply).
+    with contextlib.suppress(Exception):
+        _remove_consumed_festim_overlay(_foam_path(request, project_dir))
 
     return {
         "success": True,
