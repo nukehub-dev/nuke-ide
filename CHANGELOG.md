@@ -153,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: thermal and OpenMC heating forms share aligned grids, run and remote actions sit in bordered footers, and blocked runs
   notify instead of pinning inline text
 - openfoam-studio: local run timeout is a user setting (`openfoamStudio.runTimeoutSeconds`, default 3600s, up to 7 days)
+- openfoam-studio: sweeps freeze the configured run timeout at creation, and remote profiles gain a transfer timeout (default 1800s)
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -225,6 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attempts running
 - openfoam-studio: guided forms cap meshes at 2M cells and 64 processes, and the managed installer pins its foamForNuclear commit and
   verifies the OpenFOAM tarball checksum
+- openfoam-studio: remote downloads verify a SHA-256 manifest before publishing, stopped remote working directories can be cleaned
+  up, and stale-run detection is no longer fooled by reused PIDs
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that

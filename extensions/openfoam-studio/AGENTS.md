@@ -139,9 +139,10 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   after geometry changes. See `docs/dev/architecture.md`.
 - The fluid–solid profile checks both regions and saves interface heat history. CAD handoffs keep source units and mesh revision.
   Named meshes run in serial. Continuation requires matching fluid and solid fields. See `docs/dev/python-backends.md`.
-- Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm.
-  Downloads keep the selected time and preserve the remote outcome. Batches verify locally complete restart fields, transfer exact
-  writes sequentially, and preserve partial local destinations for review. See `docs/dev/architecture.md`.
+- Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm,
+  plus an optional transfer timeout (60–86400s, default 1800) applied to stage/fetch only.
+  Downloads keep the selected time and preserve the remote outcome, and verify a worker-generated SHA-256 manifest before
+  publishing. The `cleanup` remote action removes a stopped attempt's remote working directory only. See `docs/dev/architecture.md`.
 - Heated custom cases support thermal wall conditions, inlet ramps, local MPI, and saved block convergence sweeps.
   The solver writes boundary fluxes, volumetric heat and comparison metrics. See `docs/dev/python-backends.md`.
 - Heating maps preview power coverage for regular blocks or tetrahedral CFD cells. Saved CFD handoffs carry the
@@ -166,7 +167,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `openfoamStudio.toolchain`, and `openfoamStudio.runTimeoutSeconds` are User-scope only (a workspace
   file must never select a sourced script); the Node backend additionally requires the canonical
   `etc/bashrc` layout. See `docs/dev/python-backends.md`.
-- Sweeps freeze inputs in the project run store, run one variant at a time, and keep every retry.
+- Sweeps freeze inputs in the project run store (including the resolved run timeout), run one variant at a time, and keep every retry.
   Heated and fluid–solid block sweeps compare saved measurements against finest available variants at one exact write, with optional absolute tolerances.
 - Artifacts: `openArtifact(file)` resolves `OpenerService.getOpener` (XDMF/VTKHDF/VTX →
   nuke-visualizer, others default); Run/Results rows are tooltip-labeled buttons and failures show
