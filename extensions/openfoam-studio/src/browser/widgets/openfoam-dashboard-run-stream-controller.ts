@@ -25,20 +25,29 @@
 // *****************************************************************************
 
 /**
- * Run-stream polling and timer lifecycle for the OpenFOAM dashboard.
+ * Run-stream polling, timer, and finish path for the OpenFOAM dashboard.
  *
- * Owns the bounded poll loop and the run-refresh interval that were inline in
- * the dashboard widget. Stream state (job id, activity, sequence cursor, poll
- * failures, snapshot) stays owned by the widget and is reached only through
- * the injected callbacks, so event folding, the terminal-run projection, and
- * rendering remain widget concerns. Timer functions default to the current
- * globals at call time, which keeps the controller testable without a DOM.
+ * Owns the bounded poll loop, the run-refresh interval, stream-event folding,
+ * and the terminal-run projection that were inline in the dashboard widget.
+ * Widget-owned state (snapshot, run result, history, busy flags, and the
+ * transient status notification) stays in the widget and is reached only
+ * through the injected callbacks, so rendering remains a widget concern.
+ * Timer and clock functions default to the current globals at call time,
+ * which keeps the controller testable without a DOM.
  *
  * @module openfoam-studio/browser/widgets
  */
 
-import type { FfnRunEvent, RunFfnStreamEventsRequest, RunFfnStreamEventsResult } from '../../common/openfoam-studio-protocol';
-import { isTerminalStreamStatus } from './openfoam-run-stream';
+import type {
+    FfnRunEvent,
+    RunFfnCaseResult,
+    RunFfnStreamEventsRequest,
+    RunFfnStreamEventsResult
+} from '../../common/openfoam-studio-protocol';
+import { appendRunHistory } from './openfoam-dashboard-tabs';
+import type { OpenFOAMRunHistoryEntry } from './openfoam-dashboard-tabs';
+import { isTerminalStreamStatus, reduceRunEvents, streamLogText } from './openfoam-run-stream';
+import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 
 /** Delay before the next stream poll, in milliseconds. */
 export const OPENFOAM_RUN_STREAM_POLL_INTERVAL_MS = 600;
@@ -52,14 +61,26 @@ export const OPENFOAM_RUN_STREAM_POLL_FAILURE_THRESHOLD = 2;
 /** Interval of the run-refresh timer while a run is active, in milliseconds. */
 export const OPENFOAM_RUN_TIMER_INTERVAL_MS = 1000;
 
+/** Transient status notification handed to the widget's status setter. */
+export interface OpenFOAMRunStreamStatusMessage {
+    tone: 'info' | 'error';
+    text: string;
+}
+
 /** Capabilities the controller needs from the hosting widget. */
 export interface OpenFOAMRunStreamControllerDeps {
     /** Fetch the next bounded batch of stream events for one job. */
     fetchStreamEvents: (request: RunFfnStreamEventsRequest) => Promise<RunFfnStreamEventsResult>;
     /** Current streamed job id, or undefined when no job is attached. */
     getJobId: () => string | undefined;
+    /** Store the streamed job id (undefined once the run finishes). */
+    setJobId: (jobId: string | undefined) => void;
     /** Whether a streamed job is currently being monitored. */
     isActive: () => boolean;
+    /** Store whether a streamed job is being monitored. */
+    setActive: (active: boolean) => void;
+    /** Store whether a cancellation of the streamed job is in flight. */
+    setStreamCancelling: (cancelling: boolean) => void;
     /** Current event-sequence cursor passed as `after` to the next poll. */
     getNextSequence: () => number;
     /** Store the advanced event-sequence cursor. */
@@ -68,16 +89,38 @@ export interface OpenFOAMRunStreamControllerDeps {
     getPollFailures: () => number;
     /** Store the consecutive poll-failure count. */
     setPollFailures: (failures: number) => void;
-    /** Fold one batch of events into the widget's stream snapshot. */
-    applyStreamEvents: (events: readonly FfnRunEvent[] | undefined) => void;
+    /** Current folded stream snapshot. */
+    getSnapshot: () => OpenFOAMRunStreamSnapshot;
+    /** Store the folded stream snapshot. */
+    setSnapshot: (snapshot: OpenFOAMRunStreamSnapshot) => void;
+    /** Current in-session run-history rows. */
+    getRunHistory: () => readonly OpenFOAMRunHistoryEntry[];
+    /** Store the in-session run-history rows. */
+    setRunHistory: (history: OpenFOAMRunHistoryEntry[]) => void;
+    /** History-row id of the streamed run, or undefined when none is open. */
+    getEntryId: () => string | undefined;
+    /** Store the history-row id of the streamed run. */
+    setEntryId: (entryId: string | undefined) => void;
+    /** Start time of the streamed run, in epoch milliseconds. */
+    getRunStartedAt: () => number | undefined;
+    /** Store whether a solver run is busy. */
+    setRunBusy: (busy: boolean) => void;
+    /** Store the latest solver run result. */
+    setRunResult: (result: RunFfnCaseResult) => void;
+    /** Report a status notification through the widget's status setter. */
+    setStatusMessage: (message: OpenFOAMRunStreamStatusMessage) => void;
+    /** Completion text for a succeeded run, formatted by the widget. */
+    solverCompletionMessage: (keff?: number) => string;
+    /** Reload the saved runs (the widget selects the latest attempt). */
+    reloadSavedRuns: () => void;
     /** Report a failed poll so the widget can show the reconnecting status. */
     notifyPollFailure: (error: unknown) => void;
     /** Report that polling recovered after one or more failures. */
     notifyPollRecovered: () => void;
-    /** Finish the run from a terminal poll result. */
-    finishRunStream: (result: RunFfnStreamEventsResult, jobId: string) => void;
     /** Re-render the widget; also the run-timer tick. */
     refresh: () => void;
+    /** Override for the current time; defaults to `Date.now`. */
+    now?: () => number;
     /** Override for the poll timer; defaults to the global `setTimeout`. */
     setTimeoutFn?: (callback: () => void, milliseconds: number) => ReturnType<typeof setTimeout>;
     /** Override for clearing the poll timer; defaults to the global `clearTimeout`. */
@@ -89,12 +132,12 @@ export interface OpenFOAMRunStreamControllerDeps {
 }
 
 /**
- * Bounded poll loop plus run-refresh timer for one streamed solver run.
+ * Bounded poll loop, run-refresh timer, and finish path for one streamed run.
  *
  * A poll that succeeds while the job is live reschedules itself; a poll that
- * reaches a terminal status (or fails as a request) hands the result to the
- * widget's finish path instead. Results for a job that is no longer attached
- * are dropped, matching the previous inline widget behaviour.
+ * reaches a terminal status (or fails as a request) finishes the run here.
+ * Results for a job that is no longer attached are dropped, matching the
+ * previous inline widget behaviour.
  */
 export class OpenFOAMDashboardRunStreamController {
     private runTimer?: ReturnType<typeof setInterval>;
@@ -171,7 +214,7 @@ export class OpenFOAMDashboardRunStreamController {
         }
         const hadFailures = this.deps.getPollFailures() > 0;
         this.deps.setPollFailures(0);
-        this.deps.applyStreamEvents(result.events);
+        this.applyStreamEvents(result.events);
         this.deps.setNextSequence(Math.max(this.deps.getNextSequence(), result.nextSequence));
         if (hadFailures) {
             this.deps.notifyPollRecovered();
@@ -181,7 +224,7 @@ export class OpenFOAMDashboardRunStreamController {
             this.deps.refresh();
             return;
         }
-        this.deps.finishRunStream(result, jobId);
+        this.finishRunStream(result, jobId);
     }
 
     /** Keep the solver running while the dashboard reconnects. */
@@ -190,5 +233,110 @@ export class OpenFOAMDashboardRunStreamController {
         this.deps.notifyPollFailure(error);
         this.schedulePoll();
         this.deps.refresh();
+    }
+
+    /** Fold one batch of stream events into the live snapshot and history row. */
+    public applyStreamEvents(events: readonly FfnRunEvent[] | undefined): void {
+        if (events === undefined || events.length === 0) {
+            return;
+        }
+        const snapshot = reduceRunEvents(this.deps.getSnapshot(), events);
+        this.deps.setSnapshot(snapshot);
+        this.deps.setNextSequence(Math.max(this.deps.getNextSequence(), snapshot.lastSequence));
+        this.syncRunningHistory();
+    }
+
+    /** Keep the running history row's values and bounded log current. */
+    public syncRunningHistory(): void {
+        const entryId = this.deps.getEntryId();
+        if (entryId === undefined) {
+            return;
+        }
+        const snapshot = this.deps.getSnapshot();
+        this.deps.setRunHistory(
+            appendRunHistory(this.deps.getRunHistory(), {
+                id: entryId,
+                status: 'running',
+                startedAt: new Date(this.deps.getRunStartedAt() ?? this.now()).toISOString(),
+                ...(snapshot.keff === undefined ? {} : { keff: snapshot.keff }),
+                ...(snapshot.power === undefined ? {} : { power: snapshot.power }),
+                logTail: streamLogText(snapshot),
+                artifacts: []
+            })
+        );
+    }
+
+    /** Finish a streamed run from a terminal poll result. */
+    public finishRunStream(result: RunFfnStreamEventsResult, jobId: string): void {
+        this.deps.setActive(false);
+        this.deps.setStreamCancelling(false);
+        this.deps.setJobId(undefined);
+        this.stopPolling();
+        this.stopRunTimer();
+        this.deps.setRunBusy(false);
+        const terminal = result.result ?? this.syntheticRunResult(result, jobId);
+        this.deps.setRunResult(terminal);
+        const status =
+            result.status === 'done' ? (terminal.success ? 'succeeded' : 'failed') : result.status === 'cancelled' ? 'cancelled' : 'failed';
+        this.finishRunHistory(status, terminal, terminal.error ?? result.error);
+        this.deps.setStatusMessage(
+            status === 'succeeded'
+                ? { tone: 'info', text: this.deps.solverCompletionMessage(terminal.keff) }
+                : status === 'cancelled'
+                  ? { tone: 'info', text: 'The solver run was cancelled.' }
+                  : { tone: 'error', text: terminal.error ?? result.error ?? 'The solver run did not complete.' }
+        );
+        this.deps.reloadSavedRuns();
+        this.deps.refresh();
+    }
+
+    /** Build a terminal result from the folded stream when the backend omits one. */
+    public syntheticRunResult(result: RunFfnStreamEventsResult, jobId: string): RunFfnCaseResult {
+        const snapshot = this.deps.getSnapshot();
+        const success = result.status === 'done';
+        const error =
+            result.error ??
+            (result.status === 'cancelled'
+                ? 'The solver run was cancelled.'
+                : result.status === 'unknown'
+                  ? `The streamed job ${jobId} is no longer known.`
+                  : success
+                    ? undefined
+                    : 'The streamed solver run did not complete.');
+        return {
+            success,
+            ...(snapshot.keff === undefined ? {} : { keff: snapshot.keff }),
+            ...(snapshot.power === undefined ? {} : { power: snapshot.power }),
+            logTail: streamLogText(snapshot),
+            artifacts: result.result?.artifacts ?? [],
+            findings: result.findings,
+            ...(error === undefined ? {} : { error })
+        };
+    }
+
+    /** Record the terminal run-history row. */
+    public finishRunHistory(status: OpenFOAMRunHistoryEntry['status'], result: RunFfnCaseResult, error?: string): void {
+        const entryId = this.deps.getEntryId();
+        if (entryId === undefined) {
+            return;
+        }
+        this.deps.setRunHistory(
+            appendRunHistory(this.deps.getRunHistory(), {
+                id: entryId,
+                status,
+                startedAt: new Date(this.deps.getRunStartedAt() ?? this.now()).toISOString(),
+                finishedAt: new Date(this.now()).toISOString(),
+                ...(result.keff === undefined ? {} : { keff: result.keff }),
+                ...(result.power === undefined ? {} : { power: result.power }),
+                logTail: result.logTail || streamLogText(this.deps.getSnapshot()),
+                artifacts: result.artifacts,
+                ...(error === undefined ? {} : { error })
+            })
+        );
+        this.deps.setEntryId(undefined);
+    }
+
+    private now(): number {
+        return this.deps.now !== undefined ? this.deps.now() : Date.now();
     }
 }

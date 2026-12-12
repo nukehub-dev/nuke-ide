@@ -206,7 +206,7 @@ import {
     validateTemplateProjectFields
 } from './openfoam-template-parameters';
 import type { OpenFOAMTemplateParameterValues } from './openfoam-template-parameters';
-import { createRunStreamSnapshot, reduceRunEvents, streamLogText, streamResiduals, summaryFromRun } from './openfoam-run-stream';
+import { createRunStreamSnapshot, streamLogText, streamResiduals, summaryFromRun } from './openfoam-run-stream';
 import { OpenFOAMDashboardRunStreamController } from './openfoam-dashboard-run-stream-controller';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 import { defaultCaseNameForTemplate, fallbackBuildableTemplates, OpenFOAMNewProjectDialog } from './openfoam-new-project-dialog';
@@ -566,11 +566,20 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected streamSnapshot: OpenFOAMRunStreamSnapshot = createRunStreamSnapshot();
     protected streamEntryId?: string;
 
-    /** Poll loop and run-refresh timers for the streamed run; state stays here. */
+    /** Poll loop, run-refresh timers, and finish path for the streamed run; state stays here. */
     private readonly runStreamController = new OpenFOAMDashboardRunStreamController({
         fetchStreamEvents: (request) => this.frontendService.runCaseStreamEvents(request),
         getJobId: () => this.streamJobId,
+        setJobId: (jobId) => {
+            this.streamJobId = jobId;
+        },
         isActive: () => this.streamActive,
+        setActive: (active) => {
+            this.streamActive = active;
+        },
+        setStreamCancelling: (cancelling) => {
+            this.streamCancelling = cancelling;
+        },
         getNextSequence: () => this.streamNextSequence,
         setNextSequence: (sequence) => {
             this.streamNextSequence = sequence;
@@ -579,7 +588,32 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         setPollFailures: (failures) => {
             this.streamPollFailures = failures;
         },
-        applyStreamEvents: (events) => this.applyStreamEvents(events),
+        getSnapshot: () => this.streamSnapshot,
+        setSnapshot: (snapshot) => {
+            this.streamSnapshot = snapshot;
+        },
+        getRunHistory: () => this.runHistory,
+        setRunHistory: (history) => {
+            this.runHistory = history;
+        },
+        getEntryId: () => this.streamEntryId,
+        setEntryId: (entryId) => {
+            this.streamEntryId = entryId;
+        },
+        getRunStartedAt: () => this.runStartedAt,
+        setRunBusy: (busy) => {
+            this.runBusy = busy;
+        },
+        setRunResult: (result) => {
+            this.runResult = result;
+        },
+        setStatusMessage: (message) => {
+            this.statusMessage = message;
+        },
+        solverCompletionMessage: (keff) => this.solverCompletionMessage(keff),
+        reloadSavedRuns: () => {
+            void this.loadSavedRuns(true);
+        },
         notifyPollFailure: (error) => {
             this.statusMessage = {
                 tone: 'info',
@@ -589,7 +623,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         notifyPollRecovered: () => {
             this.statusMessage = { tone: 'info', text: 'Live progress restored.' };
         },
-        finishRunStream: (result, jobId) => this.finishRunStream(result, jobId),
         refresh: () => this.refresh()
     });
 
@@ -2364,29 +2397,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Fold one batch of stream events into the live snapshot and history row. */
     protected applyStreamEvents(events: readonly FfnRunEvent[] | undefined): void {
-        if (events === undefined || events.length === 0) {
-            return;
-        }
-        this.streamSnapshot = reduceRunEvents(this.streamSnapshot, events);
-        this.streamNextSequence = Math.max(this.streamNextSequence, this.streamSnapshot.lastSequence);
-        this.syncRunningHistory();
+        this.runStreamController.applyStreamEvents(events);
     }
 
     /** Keep the running history row's values and bounded log current. */
     protected syncRunningHistory(): void {
-        const entryId = this.streamEntryId;
-        if (entryId === undefined) {
-            return;
-        }
-        this.runHistory = appendRunHistory(this.runHistory, {
-            id: entryId,
-            status: 'running',
-            startedAt: new Date(this.runStartedAt ?? Date.now()).toISOString(),
-            ...(this.streamSnapshot.keff === undefined ? {} : { keff: this.streamSnapshot.keff }),
-            ...(this.streamSnapshot.power === undefined ? {} : { power: this.streamSnapshot.power }),
-            logTail: streamLogText(this.streamSnapshot),
-            artifacts: []
-        });
+        this.runStreamController.syncRunningHistory();
     }
 
     /** Schedule the next bounded poll while the stream is active. */
@@ -2406,25 +2422,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Finish a streamed run from a terminal poll result. */
     protected finishRunStream(result: RunFfnStreamEventsResult, jobId: string): void {
-        this.streamActive = false;
-        this.streamCancelling = false;
-        this.streamJobId = undefined;
-        this.stopStreamPolling();
-        this.stopRunTimer();
-        this.runBusy = false;
-        const terminal = result.result ?? this.syntheticRunResult(result, jobId);
-        this.runResult = terminal;
-        const status =
-            result.status === 'done' ? (terminal.success ? 'succeeded' : 'failed') : result.status === 'cancelled' ? 'cancelled' : 'failed';
-        this.finishRunHistory(status, terminal, terminal.error ?? result.error);
-        this.statusMessage =
-            status === 'succeeded'
-                ? { tone: 'info', text: this.solverCompletionMessage(terminal.keff) }
-                : status === 'cancelled'
-                  ? { tone: 'info', text: 'The solver run was cancelled.' }
-                  : { tone: 'error', text: terminal.error ?? result.error ?? 'The solver run did not complete.' };
-        void this.loadSavedRuns(true);
-        this.refresh();
+        this.runStreamController.finishRunStream(result, jobId);
     }
 
     protected solverCompletionMessage(keff?: number): string {
@@ -2436,45 +2434,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Build a terminal result from the folded stream when the backend omits one. */
     protected syntheticRunResult(result: RunFfnStreamEventsResult, jobId: string): RunFfnCaseResult {
-        const success = result.status === 'done';
-        const error =
-            result.error ??
-            (result.status === 'cancelled'
-                ? 'The solver run was cancelled.'
-                : result.status === 'unknown'
-                  ? `The streamed job ${jobId} is no longer known.`
-                  : success
-                    ? undefined
-                    : 'The streamed solver run did not complete.');
-        return {
-            success,
-            ...(this.streamSnapshot.keff === undefined ? {} : { keff: this.streamSnapshot.keff }),
-            ...(this.streamSnapshot.power === undefined ? {} : { power: this.streamSnapshot.power }),
-            logTail: streamLogText(this.streamSnapshot),
-            artifacts: result.result?.artifacts ?? [],
-            findings: result.findings,
-            ...(error === undefined ? {} : { error })
-        };
+        return this.runStreamController.syntheticRunResult(result, jobId);
     }
 
     /** Record the terminal run-history row. */
     protected finishRunHistory(status: OpenFOAMRunHistoryEntry['status'], result: RunFfnCaseResult, error?: string): void {
-        const entryId = this.streamEntryId;
-        if (entryId === undefined) {
-            return;
-        }
-        this.runHistory = appendRunHistory(this.runHistory, {
-            id: entryId,
-            status,
-            startedAt: new Date(this.runStartedAt ?? Date.now()).toISOString(),
-            finishedAt: new Date().toISOString(),
-            ...(result.keff === undefined ? {} : { keff: result.keff }),
-            ...(result.power === undefined ? {} : { power: result.power }),
-            logTail: result.logTail || streamLogText(this.streamSnapshot),
-            artifacts: result.artifacts,
-            ...(error === undefined ? {} : { error })
-        });
-        this.streamEntryId = undefined;
+        this.runStreamController.finishRunHistory(status, result, error);
     }
 
     /** Blocking fallback used when the streaming start request fails. */
