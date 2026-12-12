@@ -508,9 +508,6 @@ export function customProjectFindings(state: OpenFOAMCustomState, build = false)
             if (!mesh.revision || !fluid || !solid || fluid === solid || !surface) {
                 findings.push(finding('Read the Gmsh patches for different fluid and solid volumes and a named shared interface.', 'mesh'));
             }
-            if ((state.processes ?? 1) !== 1) {
-                findings.push(finding('Named fluid–solid meshes use one OpenFOAM process.', 'processes'));
-            }
         }
         const properties: [string, keyof OpenFOAMSolidLayer][] = [
             ['Solid density', 'density'],

@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from ffn_fields import export_run_field, export_run_frame, list_run_fields  # noqa: E402
 from ffn_service import run_case, run_case_stream
 from openfoam_analysis import measure_run_patch, measure_surface_history
-from openfoam_cht import interface_history
+from openfoam_cht import cht_region_names, interface_history
 from openfoam_custom import (
     _prepare_festim_overlay,
     build_custom_case,
@@ -52,6 +52,7 @@ from openfoam_custom import (
     inspect_gmsh,
     prepare_festim,
     sample_case,
+    write_decomposition,
 )
 from openfoam_heating import map_block_heating
 from openfoam_sampling import sample_run
@@ -603,6 +604,52 @@ def conjugate_channel_state(ranks=1):
     }
 
 
+def test_cht_decomposition_writes_one_dict_per_discovered_region(tmp_path):
+    case = tmp_path / "case"
+    for region in ("coolantMesh", "coverMesh"):
+        (case / "constant" / region / "polyMesh").mkdir(parents=True)
+    (case / "constant/regionProperties").write_text(
+        "regions (fluid (coolantMesh) solid (coverMesh));"
+    )
+    assert cht_region_names(case) == ["coolantMesh", "coverMesh"]
+
+    write_decomposition(case, "chtMultiRegionFoam", 3)
+
+    for relative in (
+        "system/decomposeParDict",
+        "system/coolantMesh/decomposeParDict",
+        "system/coverMesh/decomposeParDict",
+    ):
+        text = (case / relative).read_text()
+        assert "numberOfSubdomains 3;" in text
+        assert "method simple;" in text
+        assert "n (3 1 1)" in text
+    assert not (case / "system/fluid/decomposeParDict").exists()
+    assert not (case / "system/solid/decomposeParDict").exists()
+
+
+def test_cht_decomposition_falls_back_to_fluid_and_solid_without_region_properties(tmp_path):
+    case = tmp_path / "case"
+    case.mkdir()
+
+    write_decomposition(case, "chtMultiRegionFoam", 2)
+
+    for region in ("fluid", "solid"):
+        text = (case / f"system/{region}/decomposeParDict").read_text()
+        assert "numberOfSubdomains 2;" in text
+        assert "n (2 1 1)" in text
+
+
+def test_single_region_decomposition_writes_only_the_top_level_dict(tmp_path):
+    case = tmp_path / "case"
+    case.mkdir()
+
+    write_decomposition(case, "icoFoam", 4)
+
+    assert "numberOfSubdomains 4;" in (case / "system/decomposeParDict").read_text()
+    assert not (case / "system/fluid").exists()
+
+
 @pytest.mark.skipif(
     os.environ.get("NUKE_E2E_OPENFOAM_CHT") != "1",
     reason="Requires OpenFOAM with conjugate heat transfer and MPI.",
@@ -742,7 +789,8 @@ def test_conjugate_channel_balances_heat_and_continues(tmp_path, ranks):
     os.environ.get("NUKE_E2E_OPENFOAM_CAD") != "1",
     reason="Requires CAD Gmsh export and the OpenFOAM conjugate solver.",
 )
-def test_cad_conjugate_mesh_solves_and_checks_groups(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_cad_conjugate_mesh_solves_and_checks_groups(tmp_path, monkeypatch, ranks):
     repository = Path(__file__).resolve().parents[4]
     monkeypatch.syspath_prepend(str(repository / "extensions/nuke-cad/python"))
     pytest.importorskip("build123d")
@@ -758,7 +806,7 @@ def test_cad_conjugate_mesh_solves_and_checks_groups(tmp_path, monkeypatch):
     source = tmp_path / "channel.nuke-cad"
     cad = build_document(str(source), export_mesh=True, export_dagmc=False, export_xdmf=False)
     assert cad["success"] and cad["meshSuccess"], cad.get("meshError")
-    state = conjugate_channel_state()
+    state = conjugate_channel_state(ranks)
     mesh = state["mesh"] = {
         "kind": "gmsh",
         "file": cad["meshPath"],
@@ -790,6 +838,13 @@ def test_cad_conjugate_mesh_solves_and_checks_groups(tmp_path, monkeypatch):
     case = tmp_path / "case"
     result = run_case({"projectFile": str(project)})
     assert result["success"], result
+    if ranks > 1:
+        for region in ("fluid", "solid"):
+            text = (case / f"system/{region}/decomposeParDict").read_text()
+            assert f"numberOfSubdomains {ranks};" in text
+        assert (case / "log.decomposePar").is_file()
+        assert (case / "log.reconstructPar").is_file()
+        assert not list(case.glob("processor*"))
     heat = interface_history(case)
     assert [row["time"] for row in heat] == [0.05, 0.1]
     # Reference for this CAD geometry, material setup and 0.1 s write with v2606.

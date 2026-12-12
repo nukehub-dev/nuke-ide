@@ -32,12 +32,21 @@
  */
 
 import type {
+    OpenFOAMCaseCopyLastEditEntry,
     OpenFOAMCaseCopyPreviewResult,
     OpenFOAMCaseCopyRecord,
+    OpenFOAMCaseEditApplyEntry,
     OpenFOAMCaseEditApplyResult,
-    OpenFOAMCaseEditPreviewResult
+    OpenFOAMCaseEditPreviewResult,
+    OpenFOAMCaseEditRestoreEntry,
+    OpenFOAMCaseEditScalar
 } from '../../common/openfoam-case-copy';
-import { OPENFOAM_CASE_COPY_SUPPORTED_ENTRY, OPENFOAM_CASE_COPY_SUPPORTED_FILE } from '../../common/openfoam-case-copy';
+import {
+    isOpenFOAMCaseEditKey,
+    openFOAMCaseEditValueProblem,
+    OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
+    OPENFOAM_CASE_COPY_SUPPORTED_FILE
+} from '../../common/openfoam-case-copy';
 import { OPENFOAM_PROJECT_SUFFIX } from '../../common/openfoam-state-schema';
 import type { OpenFOAMFinding } from '../../common/openfoam-state-schema';
 
@@ -82,14 +91,140 @@ export function caseCopyDestinationProblem(destination: string | undefined): str
     return undefined;
 }
 
-/** Parse the replacement input as a positive finite end time. */
-export function parseEndTimeInput(value: string): number | undefined {
+/** Parse replacement input as a plain finite number token, when present. */
+function parseNumericToken(value: string): number | undefined {
     const text = value.trim();
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
         return undefined;
     }
     const parsed = Number(text);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Parse the replacement input for `key` under the shared per-entry rules. */
+export function parseCaseEditValueInput(key: string, value: string): number | undefined {
+    const parsed = parseNumericToken(value);
+    return parsed !== undefined && openFOAMCaseEditValueProblem(key, parsed) === undefined ? parsed : undefined;
+}
+
+/** Parse the replacement input as a positive finite end time. */
+export function parseEndTimeInput(value: string): number | undefined {
+    return parseCaseEditValueInput(OPENFOAM_CASE_COPY_SUPPORTED_ENTRY, value);
+}
+
+/** Validation message for replacement text, worded as the Node helper words it. */
+export function caseEditValueProblem(key: string, value: string): string | undefined {
+    const parsed = parseNumericToken(value);
+    return openFOAMCaseEditValueProblem(key, parsed ?? Number.NaN);
+}
+
+/** One editable dictionary entry row: current value plus proposed text. */
+export interface OpenFOAMCaseEditEntryRow {
+    /** Direct entry key. */
+    key: string;
+    /** Current numeric value from the preview. */
+    currentValue: number;
+    /** Current token text from the preview. */
+    currentToken: string;
+    /** Proposed replacement text; starts at the current token. */
+    proposedValue: string;
+}
+
+/**
+ * Derive editable rows from a preview: every covered entry with its
+ * current value and proposed text (the previewed replacement when the
+ * preview planned one, otherwise the current token).
+ */
+export function deriveCaseEditEntryRows(preview: OpenFOAMCaseEditPreviewResult | undefined): OpenFOAMCaseEditEntryRow[] {
+    if (preview === undefined) {
+        return [];
+    }
+    if (preview.entries !== undefined) {
+        return preview.entries
+            .filter((entry) => isOpenFOAMCaseEditKey(entry.key) && Number.isFinite(entry.beforeValue) && typeof entry.before === 'string')
+            .map((entry) => ({
+                key: entry.key,
+                currentValue: entry.beforeValue,
+                currentToken: entry.before,
+                proposedValue: entry.after ?? entry.before
+            }));
+    }
+    if (preview.entry !== undefined && Number.isFinite(preview.beforeValue) && typeof preview.before === 'string') {
+        return [
+            {
+                key: preview.entry,
+                currentValue: preview.beforeValue as number,
+                currentToken: preview.before,
+                proposedValue: preview.after ?? preview.before
+            }
+        ];
+    }
+    return [];
+}
+
+/** Overlay preserved proposed texts (keyed by entry) onto derived rows. */
+export function mergeCaseEditEntryRows(
+    rows: readonly OpenFOAMCaseEditEntryRow[],
+    proposedByKey: Readonly<Record<string, string>>
+): OpenFOAMCaseEditEntryRow[] {
+    return rows.map((row) => ({ ...row, proposedValue: proposedByKey[row.key] ?? row.proposedValue }));
+}
+
+/** Changed-only proposed texts keyed by entry, for preserving drafts across reloads. */
+export function changedCaseEditProposedByKey(rows: readonly OpenFOAMCaseEditEntryRow[]): Record<string, string> {
+    const proposedByKey: Record<string, string> = {};
+    for (const row of rows) {
+        if (row.proposedValue.trim() !== row.currentToken) {
+            proposedByKey[row.key] = row.proposedValue;
+        }
+    }
+    return proposedByKey;
+}
+
+/**
+ * Collect the changed rows into preview edits. Returns the first problem
+ * in Node wording, including the `endTime`/`startTime` ordering rule, or
+ * an empty edit list when nothing changed.
+ */
+export function collectCaseEditChanges(rows: readonly OpenFOAMCaseEditEntryRow[]): {
+    edits: OpenFOAMCaseEditScalar[];
+    problem?: string;
+} {
+    const edits: OpenFOAMCaseEditScalar[] = [];
+    const effective = new Map<string, number>();
+    for (const row of rows) {
+        effective.set(row.key, row.currentValue);
+    }
+    for (const row of rows) {
+        const parsed = parseCaseEditValueInput(row.key, row.proposedValue);
+        if (parsed !== undefined && parsed !== row.currentValue) {
+            effective.set(row.key, parsed);
+        }
+    }
+    for (const row of rows) {
+        if (row.proposedValue.trim() === row.currentToken) {
+            continue;
+        }
+        const parsed = parseCaseEditValueInput(row.key, row.proposedValue);
+        if (parsed === undefined) {
+            return { edits: [], problem: caseEditValueProblem(row.key, row.proposedValue) };
+        }
+        if (parsed === row.currentValue) {
+            continue;
+        }
+        edits.push({ key: row.key, value: parsed });
+    }
+    const endTime = effective.get(OPENFOAM_CASE_COPY_SUPPORTED_ENTRY);
+    const startTime = effective.get('startTime');
+    if (
+        edits.some((edit) => edit.key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY || edit.key === 'startTime') &&
+        endTime !== undefined &&
+        startTime !== undefined &&
+        endTime <= startTime
+    ) {
+        return { edits: [], problem: `endTime must be later than startTime ${String(startTime)}.` };
+    }
+    return { edits };
 }
 
 /** True when the preview resolved a usable bounded input set. */
@@ -109,18 +244,64 @@ export function caseEditCanApply(preview: OpenFOAMCaseEditPreviewResult | undefi
     contentHash: string;
     afterValue: number;
 } {
+    if (
+        preview === undefined ||
+        !preview.success ||
+        preview.readyToApply !== true ||
+        typeof preview.copyRevision !== 'string' ||
+        typeof preview.contentHash !== 'string' ||
+        preview.file !== OPENFOAM_CASE_COPY_SUPPORTED_FILE
+    ) {
+        return false;
+    }
+    if (preview.entries !== undefined) {
+        return (
+            preview.entries.length > 0 &&
+            preview.entries.every(
+                (entry) =>
+                    isOpenFOAMCaseEditKey(entry.key) &&
+                    entry.span !== undefined &&
+                    typeof entry.afterValue === 'number' &&
+                    entry.diff !== undefined
+            )
+        );
+    }
     return (
-        preview !== undefined &&
-        preview.success &&
-        preview.readyToApply === true &&
         preview.diff !== undefined &&
         preview.span !== undefined &&
-        typeof preview.copyRevision === 'string' &&
-        typeof preview.contentHash === 'string' &&
         typeof preview.afterValue === 'number' &&
-        preview.file === OPENFOAM_CASE_COPY_SUPPORTED_FILE &&
-        preview.entry === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY
+        preview.entry !== undefined &&
+        isOpenFOAMCaseEditKey(preview.entry)
     );
+}
+
+/** Apply entries (`key`, value, previewed span) for a complete preview. */
+export function buildCaseEditApplyEntries(preview: OpenFOAMCaseEditPreviewResult | undefined): OpenFOAMCaseEditApplyEntry[] | undefined {
+    if (!caseEditCanApply(preview)) {
+        return undefined;
+    }
+    if (preview.entries !== undefined) {
+        return preview.entries.map((entry) => ({
+            key: entry.key,
+            value: entry.afterValue as number,
+            span: entry.span as NonNullable<typeof entry.span>
+        }));
+    }
+    return [{ key: preview.entry as string, value: preview.afterValue, span: preview.span }];
+}
+
+/** Entries recorded by the last approved edit, synthesizing the legacy shape. */
+export function caseEditLastEditEntries(record: OpenFOAMCaseCopyRecord | undefined): OpenFOAMCaseCopyLastEditEntry[] {
+    const lastEdit = record?.lastEdit;
+    if (lastEdit === undefined) {
+        return [];
+    }
+    return lastEdit.entries ?? [{ key: lastEdit.entry, previousValue: lastEdit.previousValue, currentValue: lastEdit.currentValue }];
+}
+
+/** Restore entries (`key`, previous token) for the recorded last edit. */
+export function buildCaseEditRestoreEntries(record: OpenFOAMCaseCopyRecord | undefined): OpenFOAMCaseEditRestoreEntry[] {
+    return caseEditLastEditEntries(record).map((entry) => ({ key: entry.key, previousValue: entry.previousValue }));
 }
 
 /** True when a recoverable previous revision is recorded. */

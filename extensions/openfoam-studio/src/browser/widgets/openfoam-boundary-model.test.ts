@@ -91,8 +91,5 @@ describe('boundary assignments', () => {
         const draft: OpenFOAMCustomCase = { ...newCustomCase('Channel'), solver: 'chtMultiRegionFoam', mesh };
         const swapped = { ...mesh, regional: { ...mesh.regional, fluid: 'cover', solid: 'water' } };
         expect(boundaryGeometryKey(draft)).not.toEqual(boundaryGeometryKey({ ...draft, mesh: swapped }));
-        expect(customProjectFindings({ ...draft, processes: 2 }, true).map(({ message }) => message)).toContain(
-            'Named fluid–solid meshes use one OpenFOAM process.'
-        );
     });
 });

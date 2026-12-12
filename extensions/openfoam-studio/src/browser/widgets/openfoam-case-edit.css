@@ -139,6 +139,11 @@
     outline: none;
 }
 
+.openfoam-case-edit-widget-body .openfoam-case-edit-entry-input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
 .openfoam-case-edit-summary {
     display: grid;
     grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);

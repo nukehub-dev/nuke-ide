@@ -29,10 +29,11 @@
  * Dockable editable-copy panel for imported OpenFOAM cases.
  *
  * The panel follows the active project. It previews a managed copy of an
- * imported external case, opens the saved copy, previews one
- * `system/controlDict` `endTime` change, applies it, and restores the one
- * recoverable previous revision. All paths and writes stay in the Node
- * backend; this widget only sends the opaque copy id and expected hashes.
+ * imported external case, opens the saved copy, previews changes to the
+ * direct numeric entries in `system/controlDict`, applies them, and
+ * restores the one recoverable previous revision. All paths and writes
+ * stay in the Node backend; this widget only sends the opaque copy id
+ * and expected hashes. Editing never launches a solver.
  *
  * @module openfoam-studio/browser/widgets
  */
@@ -45,7 +46,8 @@ import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { URI } from '@theia/core/lib/common/uri';
 import { FileDialogService } from '@theia/filesystem/lib/browser';
-import { NukeEmptyState, NukeSection } from 'nuke-essentials/lib/theme/browser/components';
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
+import { NukeEmptyState, NukeFormRow, NukeSection, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type {
     OpenFOAMCaseCopyPreviewResult,
     OpenFOAMCaseCopyRecord,
@@ -53,29 +55,32 @@ import type {
     OpenFOAMCaseEditApplyResult,
     OpenFOAMCaseEditPreviewResult
 } from '../../common/openfoam-case-copy';
-import {
-    OPENFOAM_CASE_COPY_FEATURE,
-    OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-    OPENFOAM_CASE_COPY_SUPPORTED_FILE
-} from '../../common/openfoam-case-copy';
+import { OPENFOAM_CASE_COPY_FEATURE, OPENFOAM_CASE_COPY_SUPPORTED_FILE } from '../../common/openfoam-case-copy';
 import { isCustomProject } from '../../common/openfoam-custom-state';
 import type { OpenFOAMFinding } from '../../common/openfoam-state-schema';
 import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { OpenFOAMStateManager } from '../openfoam-state-manager';
 import {
+    buildCaseEditApplyEntries,
+    buildCaseEditRestoreEntries,
     caseCopyCanCreate,
     caseCopyDestinationProblem,
     caseCopyFolderName,
     caseCopySkipLabel,
     caseEditCanApply,
     caseEditFindingText,
+    caseEditLastEditEntries,
     caseEditNeedsRefresh,
+    changedCaseEditProposedByKey,
+    collectCaseEditChanges,
     defaultCaseCopyDestination,
+    deriveCaseEditEntryRows,
     formatCaseCopyFootprint,
     hasRecoverablePrevious,
     joinFolder,
-    parseEndTimeInput,
-    shortCaseCopyRevision
+    mergeCaseEditEntryRows,
+    shortCaseCopyRevision,
+    type OpenFOAMCaseEditEntryRow
 } from './openfoam-case-edit-model';
 import './openfoam-case-edit.css';
 
@@ -90,6 +95,20 @@ type Busy = 'copy-preview' | 'copy-create' | 'edit-inspect' | 'edit-preview' | '
 
 function errorText(result: { findings: OpenFOAMFinding[]; error?: string }, fallback: string): string {
     return caseEditFindingText(result.findings) ?? result.error ?? fallback;
+}
+
+/** Time-valued entries shown with their unit in the panel. */
+const TIME_ENTRY_KEYS = new Set(['endTime', 'startTime', 'deltaT']);
+
+function entryUnit(key: string): string {
+    return TIME_ENTRY_KEYS.has(key) ? ' s' : '';
+}
+
+function describeAppliedEntries(result: OpenFOAMCaseEditApplyResult): string {
+    if (result.entries !== undefined && result.entries.length > 0) {
+        return result.entries.map((entry) => `${entry.key} ${entry.value}${entryUnit(entry.key)}`).join(', ');
+    }
+    return `${result.entry ?? 'the entry'} ${result.value ?? '—'}`;
 }
 
 /** Dockable editable-copy widget. */
@@ -115,14 +134,11 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
     protected destination = '';
     protected copyPreview?: OpenFOAMCaseCopyPreviewResult;
     protected copyResult?: OpenFOAMCaseCopyResult;
-    protected replacement = '';
+    protected entryRows: OpenFOAMCaseEditEntryRow[] = [];
     protected editPreview?: OpenFOAMCaseEditPreviewResult;
     protected restorePreview?: OpenFOAMCaseEditPreviewResult;
     protected applied?: OpenFOAMCaseEditApplyResult;
-    protected currentValue?: number;
-    protected currentHash?: string;
     protected currentRevision?: string;
-    protected currentStartTime?: number;
     protected notice?: Notice;
     protected busy?: Busy;
     protected conflict = false;
@@ -201,12 +217,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             this.notice = undefined;
             this.busy = undefined;
             this.inspectedCopy = undefined;
-            this.currentValue = undefined;
-            this.currentHash = undefined;
+            this.entryRows = [];
             this.currentRevision = undefined;
-            this.currentStartTime = undefined;
             this.destination = '';
-            this.replacement = '';
         }
         if (project === undefined) {
             this.destination = '';
@@ -228,7 +241,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
         this.refresh();
     }
 
-    protected async loadCopyState(): Promise<void> {
+    protected async loadCopyState(preserveProposedByKey?: Readonly<Record<string, string>>): Promise<void> {
         const copyId = this.copyId;
         if (copyId === undefined) {
             return;
@@ -238,8 +251,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
         try {
             const result = await this.frontendService.previewCaseEdit({
                 copyId,
-                file: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
-                entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY
+                file: OPENFOAM_CASE_COPY_SUPPORTED_FILE
             });
             if (this.copyId !== copyId || this.isDisposed) {
                 return;
@@ -249,10 +261,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                 return;
             }
             this.copyRecord = result.record ?? this.copyRecord;
-            this.currentValue = result.beforeValue;
-            this.currentHash = result.contentHash;
+            const rows = deriveCaseEditEntryRows(result);
+            this.entryRows = preserveProposedByKey === undefined ? rows : mergeCaseEditEntryRows(rows, preserveProposedByKey);
             this.currentRevision = result.copyRevision;
-            this.currentStartTime = result.startTime;
         } catch (error) {
             if (this.copyId === copyId) {
                 this.notice = { tone: 'error', text: `Could not read the copied case: ${String(error)}` };
@@ -387,9 +398,14 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             this.refresh();
             return;
         }
-        const value = parseEndTimeInput(this.replacement);
-        if (value === undefined) {
-            this.notice = { tone: 'error', text: 'Enter a positive finite end time.' };
+        const { edits, problem } = collectCaseEditChanges(this.entryRows);
+        if (problem !== undefined) {
+            this.notice = { tone: 'error', text: problem };
+            this.refresh();
+            return;
+        }
+        if (edits.length === 0) {
+            this.notice = { tone: 'info', text: 'Enter a value different from the current value for at least one entry.' };
             this.refresh();
             return;
         }
@@ -402,8 +418,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             const result = await this.frontendService.previewCaseEdit({
                 copyId,
                 file: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
-                entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-                replacement: value
+                edits
             });
             if (this.copyId !== copyId) {
                 return;
@@ -411,9 +426,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             this.editPreview = result;
             this.copyRecord = result.record ?? this.copyRecord;
             if (!result.success) {
-                this.notice = { tone: 'error', text: errorText(result, 'The end-time change is blocked.') };
+                this.notice = { tone: 'error', text: errorText(result, 'The change is blocked.') };
             } else if (!caseEditCanApply(result)) {
-                this.notice = { tone: 'info', text: 'Enter a value different from the current end time.' };
+                this.notice = { tone: 'info', text: 'Enter values different from the current values.' };
             }
         } catch (error) {
             this.editPreview = undefined;
@@ -427,8 +442,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
     protected async applyEdit(): Promise<void> {
         const copyId = this.copyId;
         const preview = this.editPreview;
-        if (copyId === undefined || !caseEditCanApply(preview)) {
-            this.notice = { tone: 'error', text: 'Preview a complete end-time change before applying it.' };
+        const entries = buildCaseEditApplyEntries(preview);
+        if (copyId === undefined || preview === undefined || entries === undefined) {
+            this.notice = { tone: 'error', text: 'Preview a complete change before applying it.' };
             this.refresh();
             return;
         }
@@ -438,11 +454,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             const result = await this.frontendService.applyCaseEdit({
                 copyId,
                 file: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
-                entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-                expectedRevision: preview.copyRevision,
-                expectedContentHash: preview.contentHash,
-                span: preview.span,
-                replacement: preview.afterValue
+                expectedRevision: preview.copyRevision as string,
+                expectedContentHash: preview.contentHash as string,
+                entries
             });
             if (!result.success) {
                 this.conflict = caseEditNeedsRefresh(result);
@@ -456,10 +470,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             this.editPreview = undefined;
             this.restorePreview = undefined;
             this.conflict = false;
-            this.replacement = '';
             this.notice = {
                 tone: 'info',
-                text: `Saved endTime ${result.value ?? '—'} in the owned copy. The previous value ${result.previousValue ?? '—'} remains recoverable.`
+                text: `Saved ${describeAppliedEntries(result)} in the owned copy. The previous values remain recoverable.`
             };
             await this.loadCopyState();
         } catch (error) {
@@ -472,15 +485,15 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
 
     protected async previewRestore(): Promise<void> {
         const copyId = this.copyId;
-        const lastEdit = this.copyRecord?.lastEdit;
-        if (copyId === undefined || lastEdit === undefined) {
+        const recorded = caseEditLastEditEntries(this.copyRecord);
+        if (copyId === undefined || recorded.length === 0) {
             this.notice = { tone: 'error', text: 'There is no recoverable previous value for this copy.' };
             this.refresh();
             return;
         }
-        const value = Number(lastEdit.previousValue);
-        if (!Number.isFinite(value) || value <= 0) {
-            this.notice = { tone: 'error', text: 'The recorded previous value cannot be validated.' };
+        const edits = recorded.map((entry) => ({ key: entry.key, value: Number(entry.previousValue) }));
+        if (edits.some((edit) => !Number.isFinite(edit.value))) {
+            this.notice = { tone: 'error', text: 'A recorded previous value cannot be validated.' };
             this.refresh();
             return;
         }
@@ -492,8 +505,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             const result = await this.frontendService.previewCaseEdit({
                 copyId,
                 file: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
-                entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-                replacement: value
+                edits
             });
             if (this.copyId !== copyId) {
                 return;
@@ -523,8 +535,20 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             reverse.contentHash === undefined ||
             lastEdit === undefined
         ) {
-            this.notice = { tone: 'error', text: 'Preview the reverse edit before restoring the previous value.' };
+            this.notice = { tone: 'error', text: 'Preview the reverse edit before restoring the previous values.' };
             this.refresh();
+            return;
+        }
+        const restoreEntries = buildCaseEditRestoreEntries(this.copyRecord);
+        const confirmed = await new ConfirmDialog({
+            title: 'Restore previous revision?',
+            msg:
+                `Restore ${restoreEntries.map((entry) => `${entry.key} ${entry.previousValue}`).join(', ')} ` +
+                'in the owned copy? The current dictionary bytes are replaced with the backed-up previous revision.',
+            ok: 'Restore',
+            cancel: 'Cancel'
+        }).open();
+        if (confirmed !== true || this.copyId !== copyId || this.isDisposed) {
             return;
         }
         this.busy = 'restore-apply';
@@ -533,11 +557,10 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             const result = await this.frontendService.restoreCaseEdit({
                 copyId,
                 file: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
-                entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
                 expectedRevision: reverse.copyRevision,
                 expectedContentHash: reverse.contentHash,
                 expectedPreviousHash: lastEdit.previousHash,
-                expectedPreviousValue: lastEdit.previousValue
+                entries: restoreEntries
             });
             if (!result.success) {
                 this.conflict = caseEditNeedsRefresh(result);
@@ -551,7 +574,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             this.restorePreview = undefined;
             this.editPreview = undefined;
             this.conflict = false;
-            this.notice = { tone: 'info', text: `Restored the previous endTime ${result.value ?? '—'} in the owned copy.` };
+            this.notice = { tone: 'info', text: `Restored previous values (${describeAppliedEntries(result)}) in the owned copy.` };
             await this.loadCopyState();
         } catch (error) {
             this.notice = { tone: 'error', text: `The previous value was not restored: ${String(error)}` };
@@ -566,8 +589,9 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
         this.applied = undefined;
         this.restorePreview = undefined;
         this.notice = undefined;
-        await this.loadCopyState();
-        if (this.replacement.trim().length > 0) {
+        const preserved = changedCaseEditProposedByKey(this.entryRows);
+        await this.loadCopyState(preserved);
+        if (collectCaseEditChanges(this.entryRows).edits.length > 0) {
             await this.previewEdit();
         } else {
             this.refresh();
@@ -613,20 +637,27 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
     }
 
     protected renderDiff(preview: OpenFOAMCaseEditPreviewResult, label: string): React.ReactNode {
-        if (preview.diff === undefined) {
+        const diffs =
+            preview.entries?.flatMap((entry) => (entry.diff === undefined ? [] : [{ key: entry.key, diff: entry.diff }])) ??
+            (preview.diff === undefined ? [] : [{ key: preview.entry ?? 'entry', diff: preview.diff }]);
+        if (diffs.length === 0) {
             return undefined;
         }
         return (
-            <div className="openfoam-case-edit-diff" role="group" aria-label={label}>
-                <div className="openfoam-case-edit-diff-line is-before">
-                    <span className="openfoam-case-edit-line-number">{preview.diff.line}</span>
-                    <code>- {preview.diff.beforeLine}</code>
-                </div>
-                <div className="openfoam-case-edit-diff-line is-after">
-                    <span className="openfoam-case-edit-line-number">{preview.diff.line}</span>
-                    <code>+ {preview.diff.afterLine}</code>
-                </div>
-            </div>
+            <>
+                {diffs.map(({ key, diff }) => (
+                    <div key={key} className="openfoam-case-edit-diff" role="group" aria-label={`${label}: ${key}`}>
+                        <div className="openfoam-case-edit-diff-line is-before">
+                            <span className="openfoam-case-edit-line-number">{diff.line}</span>
+                            <code>- {diff.beforeLine}</code>
+                        </div>
+                        <div className="openfoam-case-edit-diff-line is-after">
+                            <span className="openfoam-case-edit-line-number">{diff.line}</span>
+                            <code>+ {diff.afterLine}</code>
+                        </div>
+                    </div>
+                ))}
+            </>
         );
     }
 
@@ -720,8 +751,11 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
     protected renderEdit(): React.ReactNode {
         const busy = this.busy !== undefined;
         const record = this.copyRecord;
-        const current = this.currentValue ?? (record?.lastEdit === undefined ? undefined : Number(record.lastEdit.currentValue));
         const lastEdit = record?.lastEdit;
+        const recordedEntries = caseEditLastEditEntries(record);
+        const changes = collectCaseEditChanges(this.entryRows);
+        const endTimeRow = this.entryRows.find((row) => row.key === 'endTime');
+        const startTimeRow = this.entryRows.find((row) => row.key === 'startTime');
         const openTarget = this.copyId !== undefined && this.copyId !== this.stateManager.projectPath;
         return (
             <>
@@ -748,45 +782,65 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                         </div>
                     )}
                 </NukeSection>
-                <NukeSection title="End time" icon="symbol-numeric" className="openfoam-section">
-                    <p className="openfoam-hint">
-                        <code>{OPENFOAM_CASE_COPY_SUPPORTED_FILE}</code> · direct top-level entry · seconds
-                    </p>
-                    <dl className="openfoam-case-edit-summary">
-                        <dt>Current end time</dt>
-                        <dd>
-                            {current ?? '—'} s{this.currentStartTime !== undefined && <span> (startTime {this.currentStartTime} s)</span>}
-                        </dd>
-                    </dl>
-                    <label className="openfoam-case-edit-field">
-                        <span>New end time</span>
-                        <input
-                            type="text"
-                            inputMode="decimal"
-                            value={this.replacement}
-                            disabled={busy}
-                            onChange={(event) => {
-                                this.replacement = event.target.value;
-                                this.editPreview = undefined;
-                                this.conflict = false;
-                                this.refresh();
-                            }}
-                            aria-label="New controlDict endTime"
-                        />
-                    </label>
+                <NukeSection title="Dictionary entries" icon="symbol-numeric" className="openfoam-section">
+                    <Tooltip
+                        content="Only direct top-level numeric entries in system/controlDict can be edited. Time entries are in seconds; editing never starts a solver."
+                        position="bottom"
+                    >
+                        <p className="openfoam-hint">
+                            <code>{OPENFOAM_CASE_COPY_SUPPORTED_FILE}</code> · direct top-level numeric entries · time in seconds
+                        </p>
+                    </Tooltip>
+                    {endTimeRow !== undefined && (
+                        <dl className="openfoam-case-edit-summary">
+                            <dt>Current end time</dt>
+                            <dd>
+                                {endTimeRow.currentToken} s
+                                {startTimeRow !== undefined && <span> (startTime {startTimeRow.currentToken} s)</span>}
+                            </dd>
+                        </dl>
+                    )}
+                    {this.entryRows.length === 0 && (
+                        <p className="openfoam-hint">No direct numeric entries were found in the dictionary.</p>
+                    )}
+                    {this.entryRows.map((row) => (
+                        <NukeFormRow key={row.key} label={row.key} hint={`current ${row.currentToken}${entryUnit(row.key)}`}>
+                            <input
+                                type="text"
+                                inputMode="decimal"
+                                className="theia-input openfoam-case-edit-entry-input"
+                                value={row.proposedValue}
+                                disabled={busy}
+                                onChange={(event) => {
+                                    this.entryRows = this.entryRows.map((candidate) =>
+                                        candidate.key === row.key ? { ...candidate, proposedValue: event.target.value } : candidate
+                                    );
+                                    this.editPreview = undefined;
+                                    this.conflict = false;
+                                    this.refresh();
+                                }}
+                                aria-label={`New ${row.key} value`}
+                            />
+                        </NukeFormRow>
+                    ))}
+                    {changes.problem !== undefined && (
+                        <p className="openfoam-hint" role="alert">
+                            {changes.problem}
+                        </p>
+                    )}
                     <div className="openfoam-action-row">
                         <button
                             type="button"
                             className="theia-button primary"
-                            disabled={busy || parseEndTimeInput(this.replacement) === undefined}
+                            disabled={busy || changes.problem !== undefined || changes.edits.length === 0}
                             onClick={() => void this.previewEdit()}
                         >
                             {this.busy === 'edit-preview' ? 'Previewing change…' : 'Preview change'}
                         </button>
                     </div>
-                    {this.editPreview?.success === true && this.editPreview.diff !== undefined && (
+                    {this.editPreview?.success === true && this.editPreview.entries?.some((entry) => entry.diff !== undefined) && (
                         <div className="openfoam-case-edit-preview">
-                            {this.renderDiff(this.editPreview, 'Before and after endTime')}
+                            {this.renderDiff(this.editPreview, 'Before and after the dictionary entries')}
                             <p className="openfoam-hint">
                                 Content hash <code>{shortCaseCopyRevision(this.editPreview.contentHash)}</code> · revision{' '}
                                 <code>{shortCaseCopyRevision(this.editPreview.copyRevision)}</code>
@@ -808,8 +862,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                     {this.applied !== undefined && this.applied.success && (
                         <div className="openfoam-case-edit-applied" role="status">
                             <p>
-                                Saved <strong>endTime {this.applied.value ?? '—'}</strong>. Previous value{' '}
-                                <strong>{this.applied.previousValue ?? '—'}</strong> remains recoverable.
+                                Saved <strong>{describeAppliedEntries(this.applied)}</strong>. Previous values remain recoverable.
                             </p>
                         </div>
                     )}
@@ -820,8 +873,15 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                             One previous revision is kept privately with the copy. Restore re-reads and validates the current bytes first.
                         </p>
                         <dl className="openfoam-case-edit-summary">
-                            <dt>Previous end time</dt>
-                            <dd>{lastEdit.previousValue} s</dd>
+                            {recordedEntries.map((entry) => (
+                                <React.Fragment key={entry.key}>
+                                    <dt>Previous {entry.key}</dt>
+                                    <dd>
+                                        {entry.previousValue}
+                                        {entryUnit(entry.key)}
+                                    </dd>
+                                </React.Fragment>
+                            ))}
                             <dt>Previous hash</dt>
                             <dd>
                                 <code>{shortCaseCopyRevision(lastEdit.previousHash)}</code>
@@ -829,7 +889,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                         </dl>
                         {this.restorePreview?.success === true && this.restorePreview.diff !== undefined ? (
                             <div className="openfoam-case-edit-preview">
-                                {this.renderDiff(this.restorePreview, 'Before and after restoring the previous endTime')}
+                                {this.renderDiff(this.restorePreview, 'Before and after restoring the previous revision')}
                                 <div className="openfoam-action-row">
                                     <button
                                         type="button"
@@ -837,7 +897,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                                         disabled={busy}
                                         onClick={() => void this.confirmRestore()}
                                     >
-                                        {this.busy === 'restore-apply' ? 'Restoring previous value…' : 'Confirm restore'}
+                                        {this.busy === 'restore-apply' ? 'Restoring previous values…' : 'Confirm restore'}
                                     </button>
                                     <button
                                         type="button"
@@ -860,7 +920,7 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
                                     disabled={busy}
                                     onClick={() => void this.previewRestore()}
                                 >
-                                    {this.busy === 'restore-preview' ? 'Previewing restore…' : 'Restore previous value'}
+                                    {this.busy === 'restore-preview' ? 'Previewing restore…' : 'Restore previous values'}
                                 </button>
                             </div>
                         )}

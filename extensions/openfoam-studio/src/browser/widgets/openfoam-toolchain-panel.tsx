@@ -32,7 +32,9 @@
  * discovery-only candidates. It never probes, registers, validates, pins, or
  * removes anything itself: each enabled control forwards to its host callback.
  * A candidate is shown as ready only when the host supplied a ready health
- * result; an unchecked active toolchain stays visibly unchecked.
+ * result, or the shared environment-check snapshot probed that candidate's
+ * recorded source script this session; an unchecked active toolchain stays
+ * visibly unchecked.
  *
  * @module openfoam-studio/browser/widgets
  */
@@ -40,6 +42,7 @@
 import * as React from '@theia/core/shared/react';
 import { NukeBadge, NukeEmptyState, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import type { NukeToolchainDescriptor, NukeToolchainHealthResult, NukeToolchainResolution } from 'nuke-core/lib/common';
+import type { FfnEnvironmentStatus } from '../../common/openfoam-studio-protocol';
 import {
     OPENFOAM_TOOLCHAIN_MANAGED_ROOT,
     OPENFOAM_TOOLCHAIN_STATUS_LABELS,
@@ -66,6 +69,13 @@ export interface OpenFOAMToolchainPanelProps {
     projectToolchainId?: string;
     /** Fresh validation result for {@link selectedId}, or for {@link currentId} when nothing is selected. */
     health?: NukeToolchainHealthResult;
+    /**
+     * Latest shared environment-check snapshot (the Case card probe, as
+     * published by `OpenFOAMToolchainStatusService`). A row inherits its
+     * health only when the snapshot probed that row's recorded source script;
+     * {@link health} wins for its row.
+     */
+    environmentStatus?: FfnEnvironmentStatus;
     /** Why the resolver chose {@link currentId}. */
     provenance?: NukeToolchainResolution['provenance'];
     /** Hide the panel title when the host already supplies one, as in a dialog. */
@@ -152,6 +162,9 @@ function PanelButton({ label, enabled, reason, hint, primary = false, busy = fal
 }
 
 function checkedText(active: OpenFOAMToolchainActive): string {
+    if (active.healthSource === 'environment-check') {
+        return `${active.healthLabel} · environment check this session`;
+    }
     const checked = formatOpenFOAMToolchainCheckedAt(active.checkedAt);
     if (active.health === 'unknown' || checked === undefined) {
         return active.health === 'unknown' ? 'Not checked in this session' : active.healthLabel;
@@ -539,10 +552,20 @@ export function OpenFOAMToolchainPanel(props: OpenFOAMToolchainPanelProps): Reac
                 selectedId: props.selectedId,
                 projectToolchainId: props.projectToolchainId,
                 health: props.health,
+                environmentStatus: props.environmentStatus,
                 provenance: props.provenance,
                 busy: props.busy
             }),
-        [props.toolchains, props.currentId, props.selectedId, props.projectToolchainId, props.health, props.provenance, props.busy]
+        [
+            props.toolchains,
+            props.currentId,
+            props.selectedId,
+            props.projectToolchainId,
+            props.health,
+            props.environmentStatus,
+            props.provenance,
+            props.busy
+        ]
     );
     const selectRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
     const orderedViews = React.useMemo(() => [...model.registered, ...model.detected], [model.registered, model.detected]);

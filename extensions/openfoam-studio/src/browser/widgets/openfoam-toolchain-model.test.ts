@@ -32,6 +32,7 @@ import type {
     NukeToolchainHealthState,
     NukeToolchainPlatform
 } from 'nuke-core/lib/common';
+import type { FfnEnvironmentStatus } from '../../common/openfoam-studio-protocol';
 import {
     OPENFOAM_TOOLCHAIN_STATUS_LABELS,
     OPENFOAM_TOOLCHAIN_STATUS_TONES,
@@ -81,6 +82,22 @@ function detected(overrides: Partial<NukeToolchainDescriptor> = {}): NukeToolcha
 
 function health(state: NukeToolchainHealthState, findings: NukeToolchainHealthResult['findings'] = []): NukeToolchainHealthResult {
     return { state, findings, checkedAt: '2026-12-09T10:30:00.000Z' };
+}
+
+function environmentStatus(overrides: Partial<FfnEnvironmentStatus> = {}): FfnEnvironmentStatus {
+    return {
+        success: true,
+        ready: true,
+        bashrc: '/opt/OpenFOAM-v2606/etc/bashrc',
+        ffnAvailable: true,
+        openfoamAvailable: true,
+        solverAvailable: true,
+        foamlibAvailable: true,
+        mpiAvailable: true,
+        missing: [],
+        findings: [],
+        ...overrides
+    };
 }
 
 describe('OpenFOAM toolchain model', () => {
@@ -468,6 +485,119 @@ describe('OpenFOAM toolchain model', () => {
         expect(formatOpenFOAMToolchainCheckedAt('2026-12-09T10:30:00.000Z')).toBe('2026-12-09 10:30:00 UTC');
         expect(formatOpenFOAMToolchainCheckedAt('not-a-date')).toBeUndefined();
         expect(formatOpenFOAMToolchainCheckedAt(undefined)).toBeUndefined();
+    });
+
+    it('shows the shared environment check for the active toolchain it probed, without inventing a validation', () => {
+        const activeDescriptor = descriptor({ health: 'unknown', validatedAt: undefined });
+        const model = buildOpenFOAMToolchainModel({
+            toolchains: [activeDescriptor],
+            currentId: activeDescriptor.id,
+            environmentStatus: environmentStatus(),
+            hostPlatform: LINUX
+        });
+        expect(model.active.health).toBe('ready');
+        expect(model.active.healthLabel).toBe('Ready');
+        expect(model.active.healthSource).toBe('environment-check');
+        expect(model.active.ready).toBe(true);
+        expect(model.active.checkedAt).toBeUndefined();
+        expect(model.active.view?.healthDetail).toBe("Ready in this session's environment check.");
+        expect(model.active.view?.actions['use-for-project'].enabled).toBe(true);
+        expect(model.active.view?.actions['use-globally'].enabled).toBe(true);
+    });
+
+    it('shows a non-ready environment check for the active toolchain it probed', () => {
+        const activeDescriptor = descriptor({ health: 'unknown', validatedAt: undefined });
+        const model = buildOpenFOAMToolchainModel({
+            toolchains: [activeDescriptor],
+            currentId: activeDescriptor.id,
+            environmentStatus: environmentStatus({
+                ready: false,
+                solverAvailable: false,
+                missing: ['GeN-Foam'],
+                findings: [{ severity: 'error', code: 'openfoam.missing-solver', message: 'GeN-Foam is not on PATH.' }]
+            }),
+            hostPlatform: LINUX
+        });
+        expect(model.active.health).toBe('incomplete');
+        expect(model.active.healthSource).toBe('environment-check');
+        expect(model.active.ready).toBe(false);
+        expect(model.active.view?.healthDetail).toContain("Incomplete in this session's environment check");
+        expect(model.active.findings.map((finding) => finding.code)).toEqual(['openfoam.missing-solver']);
+    });
+
+    it('does not attribute an environment check that probed another installation or none at all', () => {
+        const activeDescriptor = descriptor({ health: 'unknown', validatedAt: undefined });
+        for (const status of [
+            environmentStatus({ bashrc: '/elsewhere/OpenFOAM-v2606/etc/bashrc' }),
+            environmentStatus({ bashrc: undefined })
+        ]) {
+            const model = buildOpenFOAMToolchainModel({
+                toolchains: [activeDescriptor],
+                currentId: activeDescriptor.id,
+                environmentStatus: status,
+                hostPlatform: LINUX
+            });
+            expect(model.active.health).toBe('unknown');
+            expect(model.active.healthSource).toBe('none');
+            expect(model.active.ready).toBe(false);
+            expect(model.active.view?.healthDetail).toContain('Not checked in this session');
+        }
+    });
+
+    it('keeps a live Validate result ahead of the environment-check snapshot', () => {
+        const activeDescriptor = descriptor({ health: 'unknown', validatedAt: undefined });
+        const model = buildOpenFOAMToolchainModel({
+            toolchains: [activeDescriptor],
+            currentId: activeDescriptor.id,
+            health: health('incomplete', [
+                { severity: 'error', code: 'openfoam.missing-openfoam', message: 'Source the OpenFOAM environment.' }
+            ]),
+            environmentStatus: environmentStatus(),
+            hostPlatform: LINUX
+        });
+        expect(model.active.health).toBe('incomplete');
+        expect(model.active.healthSource).toBe('validate');
+        expect(model.active.ready).toBe(false);
+        expect(model.active.checkedAt).toBe('2026-12-09T10:30:00.000Z');
+    });
+
+    it('distinguishes the registered record from a live check for an unchecked active toolchain', () => {
+        const activeDescriptor = descriptor({ health: 'ready' });
+        const model = buildOpenFOAMToolchainModel({
+            toolchains: [activeDescriptor],
+            currentId: activeDescriptor.id,
+            hostPlatform: LINUX
+        });
+        expect(model.active.health).toBe('unknown');
+        expect(model.active.healthSource).toBe('none');
+        expect(model.active.ready).toBe(false);
+        expect(model.active.view?.healthDetail).toContain('Not checked in this session');
+        expect(model.active.view?.healthDetail).toContain('the registered record says Ready');
+        expect(model.active.view?.healthDetail).toContain('last checked 2026-12-02 00:00:00 UTC');
+    });
+
+    it('disambiguates same-named toolchains in display without renaming stored descriptors', () => {
+        const manual = descriptor({
+            id: 'manual',
+            label: 'OpenFOAM-v2606',
+            root: '/home/user/openfoam/OpenFOAM-v2606',
+            paths: { bashrc: '/home/user/openfoam/OpenFOAM-v2606/etc/bashrc' }
+        });
+        const managed = descriptor({
+            id: 'managed',
+            label: 'OpenFOAM-v2606',
+            root: '/home/user/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606',
+            paths: { bashrc: '/home/user/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-v2606/etc/bashrc' },
+            payload: { openfoamManaged: true }
+        });
+        const unique = descriptor({ id: 'unique', label: 'Other toolchain' });
+        const model = buildOpenFOAMToolchainModel({ toolchains: [manual, managed, unique], hostPlatform: LINUX });
+        const byId = (id: string) => model.registered.find((view) => view.id === id);
+        expect(byId('manual')?.label).toBe('OpenFOAM-v2606 · openfoam');
+        expect(byId('managed')?.label).toBe('OpenFOAM-v2606 · src · Managed');
+        expect(byId('unique')?.label).toBe('Other toolchain');
+        expect(byId('manual')?.descriptor.label).toBe('OpenFOAM-v2606');
+        expect(byId('managed')?.descriptor.label).toBe('OpenFOAM-v2606');
     });
 
     it('publishes the shared status badge labels and tones', () => {

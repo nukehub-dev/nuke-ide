@@ -38,6 +38,13 @@
  * (or `payload.registered: false`). A persisted manifest omits the hint and is
  * treated as Registered.
  *
+ * A live Validate result is authoritative for its row. Failing that, the
+ * shared environment-check snapshot supplies health only to a row whose
+ * recorded `etc/bashrc` the snapshot actually probed; its source is reported
+ * as `environment-check` so it never reads as a toolchain validation. The
+ * active row without either stays unchecked, even when its registered record
+ * was ready in an earlier session.
+ *
  * @module openfoam-studio/browser/widgets
  */
 
@@ -51,7 +58,8 @@ import {
     type NukeToolchainPlatform,
     type NukeToolchainResolution
 } from 'nuke-core/lib/common';
-import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
+import { isManagedOpenFOAMToolchain, mapOpenFOAMEnvironmentToHealth } from '../../common/openfoam-toolchain';
+import type { FfnEnvironmentStatus } from '../../common/openfoam-studio-protocol';
 
 /** Provider id owned by OpenFOAM Studio. */
 export const OPENFOAM_TOOLCHAIN_PROVIDER = 'openfoam-studio';
@@ -67,6 +75,16 @@ export type OpenFOAMToolchainTone = 'ok' | 'warning' | 'error' | 'muted' | 'info
 
 /** Candidate group shown by the panel. */
 export type OpenFOAMToolchainGroupId = 'registered' | 'detected';
+
+/**
+ * Where a row's displayed health came from.
+ *
+ * `validate` is a live toolchain Validate result, `environment-check` is the
+ * shared environment probe attributed by matching `etc/bashrc`, `recorded`
+ * is the persisted manifest health of a non-active row, and `none` means no
+ * live result backs the row.
+ */
+export type OpenFOAMToolchainHealthSource = 'validate' | 'environment-check' | 'recorded' | 'none';
 
 /** One enabled or blocked panel action. */
 export type OpenFOAMToolchainActionId = 'validate' | 'use-for-project' | 'use-globally' | 'remove' | 'register';
@@ -213,6 +231,7 @@ export interface OpenFOAMToolchainView {
     health: NukeToolchainHealthState;
     healthLabel: string;
     healthTone: OpenFOAMToolchainTone;
+    healthSource: OpenFOAMToolchainHealthSource;
     checkedAt?: string;
     healthDetail: string;
     ready: boolean;
@@ -249,6 +268,7 @@ export interface OpenFOAMToolchainActive {
     health: NukeToolchainHealthState;
     healthLabel: string;
     healthTone: OpenFOAMToolchainTone;
+    healthSource: OpenFOAMToolchainHealthSource;
     checkedAt?: string;
     versionsLabel: string;
     platformBackendLabel: string;
@@ -282,6 +302,12 @@ export interface OpenFOAMToolchainModelInput {
     selectedId?: string;
     projectToolchainId?: string;
     health?: NukeToolchainHealthResult;
+    /**
+     * Latest shared environment-check snapshot (the Case card probe). It is
+     * attributed only to a row whose recorded `etc/bashrc` matches the
+     * snapshot's probed source script; a Validate result for the row wins.
+     */
+    environmentStatus?: FfnEnvironmentStatus;
     provenance?: NukeToolchainResolution['provenance'];
     busy?: boolean;
     /** Backend platform when the host knows it; the panel leaves it unset rather than guessing from the browser. */
@@ -730,36 +756,71 @@ function buildView(
     const selected = input.selectedId !== undefined && id === input.selectedId;
     const projectPinned = input.projectToolchainId !== undefined && id === input.projectToolchainId;
     // The latest validation belongs to the selected row, or to the active row
-    // when there is no valid selection. A live check is authoritative. Without
-    // one, an active entry stays unchecked even when its stored manifest says
-    // ready; a non-active row may show the health recorded at validation.
+    // when there is no valid selection. A live check is authoritative. Failing
+    // that, the shared environment-check snapshot counts only for the row
+    // whose recorded source script it probed — the same attribution the Case
+    // card makes. Without either, an active entry stays unchecked even when
+    // its stored manifest says ready; a non-active row may show the health
+    // recorded at validation.
     const freshHealth = id === healthTargetId ? input.health : undefined;
+    const snapshotBashrc = safeString(input.environmentStatus?.bashrc);
+    const rowBashrc = valid ? openFOAMToolchainBashrc(descriptor) : undefined;
+    // The snapshot carries no check timestamp, so only its mapped state and
+    // findings are used; never invent a checked-at time for it.
+    const snapshotHealth =
+        valid && input.environmentStatus !== undefined && snapshotBashrc !== undefined && rowBashrc === snapshotBashrc
+            ? mapOpenFOAMEnvironmentToHealth(input.environmentStatus)
+            : undefined;
+    const healthSource: OpenFOAMToolchainHealthSource = !valid
+        ? 'none'
+        : freshHealth !== undefined
+          ? 'validate'
+          : snapshotHealth !== undefined
+            ? 'environment-check'
+            : current
+              ? 'none'
+              : 'recorded';
     const health: NukeToolchainHealthState = !valid
         ? 'broken'
         : freshHealth !== undefined
           ? freshHealth.state
-          : current
-            ? 'unknown'
-            : descriptor.health;
-    const checkedAt = valid ? (freshHealth?.checkedAt ?? (current ? undefined : descriptor.validatedAt)) : undefined;
+          : snapshotHealth !== undefined
+            ? snapshotHealth.state
+            : current
+              ? 'unknown'
+              : descriptor.health;
+    const checkedAt = valid ? (freshHealth?.checkedAt ?? (healthSource === 'recorded' ? descriptor.validatedAt : undefined)) : undefined;
     const healthLabel = valid ? openFOAMToolchainHealthLabel(health) : 'Invalid descriptor';
     const healthTone = valid ? openFOAMToolchainHealthTone(health) : 'error';
     const compatibility = openFOAMToolchainCompatibility(descriptor, input.hostPlatform);
     const versions = valid ? openFOAMToolchainVersionEntries(descriptor.versions) : [];
-    const findings: OpenFOAMToolchainFindingView[] = valid ? (freshHealth?.findings ?? []).map(findingView) : [invalidFinding()];
+    const findings: OpenFOAMToolchainFindingView[] = valid
+        ? (freshHealth?.findings ?? snapshotHealth?.findings ?? []).map(findingView)
+        : [invalidFinding()];
     const warnings = valid ? (descriptor.warnings ?? []).filter((warning) => warning.trim().length > 0) : [];
     const checkedLabel = formatOpenFOAMToolchainCheckedAt(checkedAt);
+    const recordedCheckedLabel = formatOpenFOAMToolchainCheckedAt(valid ? descriptor.validatedAt : undefined);
     const healthDetail = !valid
         ? 'This entry cannot be used until it is re-registered with a valid descriptor.'
         : freshHealth !== undefined
           ? checkedLabel === undefined
               ? 'Checked in this session.'
               : `Checked ${checkedLabel}.`
-          : current
-            ? 'Not checked in this session. Run Validate before selecting it.'
-            : checkedLabel === undefined
-              ? 'No validation result is recorded.'
-              : `Recorded health; last checked ${checkedLabel}.`;
+          : snapshotHealth !== undefined
+            ? health === 'ready'
+                ? "Ready in this session's environment check."
+                : `${healthLabel} in this session's environment check. Run Validate for the toolchain findings.`
+            : current
+              ? descriptor.health !== 'unknown'
+                  ? recordedCheckedLabel === undefined
+                      ? `Not checked in this session; the registered record says ${openFOAMToolchainHealthLabel(descriptor.health)}. Run Validate before selecting it.`
+                      : `Not checked in this session; the registered record says ${openFOAMToolchainHealthLabel(
+                            descriptor.health
+                        )} · last checked ${recordedCheckedLabel}. Run Validate before selecting it.`
+                  : 'Not checked in this session. Run Validate before selecting it.'
+              : checkedLabel === undefined
+                ? 'No validation result is recorded.'
+                : `Recorded health; last checked ${checkedLabel}.`;
     const ready = valid && compatibility.compatible && !compatibility.registrationOnly && health === 'ready';
 
     return {
@@ -776,6 +837,7 @@ function buildView(
         health,
         healthLabel,
         healthTone,
+        healthSource,
         checkedAt,
         healthDetail,
         ready,
@@ -837,6 +899,7 @@ function activeSummary(
             health: 'unknown',
             healthLabel: openFOAMToolchainHealthLabel('unknown'),
             healthTone: 'muted',
+            healthSource: 'none',
             versionsLabel: 'Version not recorded',
             platformBackendLabel: 'Unknown platform',
             warnings: [],
@@ -856,6 +919,7 @@ function activeSummary(
         health: view.health,
         healthLabel: view.healthLabel,
         healthTone: view.healthTone,
+        healthSource: view.healthSource,
         ...(view.checkedAt === undefined ? {} : { checkedAt: view.checkedAt }),
         versionsLabel: view.versionsLabel,
         platformBackendLabel: view.platformBackendLabel,
@@ -869,6 +933,53 @@ function activeSummary(
     };
 }
 
+/** Parent segment of a toolchain root, for telling same-named trees apart. */
+function rootParentSegment(root: unknown): string | undefined {
+    const value = safeString(root);
+    if (value === undefined) {
+        return undefined;
+    }
+    const segments = value.split(/[\\/]+/).filter((segment) => segment.length > 0);
+    return segments.length >= 2 ? segments[segments.length - 2] : undefined;
+}
+
+/**
+ * Disambiguate display labels shared by several rows.
+ *
+ * Registration derives labels from the tree name, so two installs can share
+ * one. Stored descriptors are never renamed; only the view label gains the
+ * root's parent segment (and `Managed` for a provider-managed tree), which
+ * the row's root line already shows in full.
+ */
+function disambiguateDuplicateLabels(views: readonly OpenFOAMToolchainView[]): void {
+    const byLabel = new Map<string, OpenFOAMToolchainView[]>();
+    for (const view of views) {
+        const key = view.label.toLowerCase();
+        const group = byLabel.get(key) ?? [];
+        group.push(view);
+        byLabel.set(key, group);
+    }
+    for (const group of byLabel.values()) {
+        if (group.length < 2) {
+            continue;
+        }
+        for (const view of group) {
+            const parts: string[] = [];
+            const parent = rootParentSegment(view.descriptor.root);
+            if (parent !== undefined) {
+                parts.push(parent);
+            }
+            if (view.managed) {
+                parts.push('Managed');
+            }
+            if (parts.length === 0) {
+                parts.push(view.detected ? 'Detected' : 'Registered');
+            }
+            view.label = `${view.label} · ${parts.join(' · ')}`;
+        }
+    }
+}
+
 /** Build the complete panel model from the shared descriptors and selection. */
 export function buildOpenFOAMToolchainModel(input: OpenFOAMToolchainModelInput): OpenFOAMToolchainModel {
     const descriptors = Array.isArray(input.toolchains) ? input.toolchains : [];
@@ -876,6 +987,7 @@ export function buildOpenFOAMToolchainModel(input: OpenFOAMToolchainModelInput):
     const validSelection = input.selectedId !== undefined && ids.includes(input.selectedId) ? input.selectedId : undefined;
     const healthTargetId = validSelection ?? input.currentId;
     const views = descriptors.map((descriptor) => buildView(descriptor, input, healthTargetId));
+    disambiguateDuplicateLabels(views);
     const registered = views.filter((view) => view.group === 'registered').sort(compareToolchains);
     const detected = views.filter((view) => view.group === 'detected').sort(compareToolchains);
     const activeView = input.currentId === undefined ? undefined : views.find((view) => view.id === input.currentId);

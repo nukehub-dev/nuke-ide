@@ -26,15 +26,15 @@ The copy records skipped time directories, processor trees, output and unrelated
 
 Copied bytes and encoding are preserved. The source case is read-only throughout: its files, project document, and tree digest do not change when the copy is created, edited, or restored.
 
-## Edit the end time
+## Edit dictionary values
 
-Only a direct, literal `endTime` entry in `system/controlDict` is supported by this pilot.
+Any direct, literal numeric entry in `system/controlDict` can be edited — `endTime`, `deltaT`, `writeInterval`, and similar scalar settings — up to 64 entries per change. Entries defined exactly once at the top level with a plain numeric value are listed with their current values.
 
-1. Enter a positive finite end time and select **Preview change**.
-2. Review the before/after diff. The preview binds the copy revision, the canonical relative file, the current content hash, the token span, and the replacement.
-3. Select **Apply to copy**. Studio re-reads the dictionary, verifies the expected hash and span, stages the previous bytes privately, and replaces the file atomically.
+1. Enter new values for the entries you want to change and select **Preview change**.
+2. Review the before/after diff. The preview binds the copy revision, the canonical relative file, the current content hash, each entry's token span, and the replacements.
+3. Select **Apply to copy**. Studio re-reads the dictionary, verifies the expected hash and spans, stages the previous bytes privately, and replaces the file atomically.
 
-Unrelated bytes, comments, encoding, and LF or CRLF line endings are preserved. Studio blocks the edit when the dictionary has duplicate or ambiguous `endTime` keys, a nested-only entry, an `endTime` defined by an include or macro, preprocessor conditionals that make the active entry ambiguous, an invalid numeric value, a binary or oversized file, an unsupported encoding, or a malformed structure. In each blocked case the copied dictionary and the source file keep their hashes.
+Values must be finite numbers (`endTime` and `deltaT` must be positive), and the effective `endTime` must stay greater than `startTime`. Unrelated bytes, comments, encoding, and LF or CRLF line endings are preserved. Studio blocks an entry when the dictionary has duplicate or ambiguous keys, a nested-only entry, a value defined by an include or macro, preprocessor conditionals that make the active entry ambiguous, an invalid numeric value, a binary or oversized file, an unsupported encoding, or a malformed structure. In each blocked case the copied dictionary and the source file keep their hashes.
 
 A top-level include that cannot be resolved inside the copy also blocks the edit. The external reference and copied text remain available for inspection.
 
@@ -48,7 +48,7 @@ After a successful restore, the copied dictionary returns to the previous bytes 
 
 ## Limitations
 
-- The pilot edits only `system/controlDict` `endTime`. Other dictionaries, arbitrary keys, includes, macros, and scripts are not edited.
+- Edits are limited to simple numeric entries in `system/controlDict` (up to 64 per change). Other dictionaries, nested or non-numeric entries, includes, macros, and scripts are not edited.
 - The imported source is never edited. Running the imported case, interpreting code directives, and NukeAI writes remain outside this workflow.
 - A copy that fails verification stays in private staging or is cleaned up; it is never shown as a usable project.
 - One previous revision is recoverable. Preparing a second approved write replaces the older recoverable revision with the immediately previous one.

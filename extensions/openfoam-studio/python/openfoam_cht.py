@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -38,6 +39,27 @@ FLUID = "fluid"
 SOLID = "solid"
 EXTERIOR = "solidExterior"
 INTERFACE = ("fluid_to_solid", "solid_to_fluid")
+_REGION_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
+
+
+def cht_region_names(case: Path) -> list[str]:
+    """Mesh region names declared by a case, falling back to fluid and solid.
+
+    ``constant/regionProperties`` lists each region mesh in parentheses, as in
+    ``regions (fluid (fluid) solid (solid));``. Named Gmsh builds normalize their
+    groups to those names; meshes present on disk take precedence so a stale or
+    partial declaration never invents a region the mesh does not contain.
+    """
+    names: list[str] = []
+    properties = case / "constant/regionProperties"
+    if properties.is_file():
+        text = properties.read_text(encoding="utf-8", errors="replace")
+        for group in re.findall(r"\(([^()]*)\)", text):
+            for name in group.split():
+                if _REGION_NAME.fullmatch(name) and name not in names:
+                    names.append(name)
+    present = [name for name in names if (case / "constant" / name / "polyMesh").is_dir()]
+    return present or names or [FLUID, SOLID]
 
 
 def _boundary_condition(method, temperature):

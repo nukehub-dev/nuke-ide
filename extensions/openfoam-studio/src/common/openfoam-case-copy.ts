@@ -31,9 +31,10 @@
  * An imported external case stays a read-only reference. **Make editable
  * copy** writes a separate `.nuke-openfoam` project whose external `source`
  * is the copied case root and whose `editableCopy` ownership record proves
- * which bytes Studio copied. The pilot previews one direct
- * `system/controlDict` `endTime` value, applies it atomically, and restores
- * the previous bytes. All filesystem work happens in the Node backend; the
+ * which bytes Studio copied. Edits preview direct top-level numeric entries
+ * in `system/controlDict` (the legacy single `endTime` request shape still
+ * works), apply atomically against the previewed hashes, and restore the
+ * previous bytes. All filesystem work happens in the Node backend; the
  * browser only sends the opaque copied project id and the expected hashes.
  *
  * @module openfoam-studio/common
@@ -47,10 +48,10 @@ export const OPENFOAM_CASE_COPY_RECORD_VERSION = 1;
 /** Relative directory that holds the copied case inputs. */
 export const OPENFOAM_CASE_COPY_CASE_ROOT = 'case';
 
-/** The one dictionary the pilot can edit. */
+/** The one dictionary the editable copy can edit. */
 export const OPENFOAM_CASE_COPY_SUPPORTED_FILE = 'system/controlDict';
 
-/** The one direct entry the pilot can edit. */
+/** Legacy primary entry mirrored by the single-entry result fields. */
 export const OPENFOAM_CASE_COPY_SUPPORTED_ENTRY = 'endTime';
 
 /** Private directory that keeps the recoverable previous file revision. */
@@ -58,13 +59,15 @@ export const OPENFOAM_CASE_COPY_BACKUP_PREFIX = '.editable-copy/backups/';
 
 /** Feature and bound limits shared by the backend and the edit panel. */
 export const OPENFOAM_CASE_COPY_FEATURE = {
-    /** The pilot is available; later work can gate the entry points on this flag. */
+    /** Editable copies are available; entry points can gate on this flag. */
     editableCopy: true,
     recordVersion: OPENFOAM_CASE_COPY_RECORD_VERSION,
     caseRoot: OPENFOAM_CASE_COPY_CASE_ROOT,
     supportedFile: OPENFOAM_CASE_COPY_SUPPORTED_FILE,
     supportedEntry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-    /** `endTime` is written in seconds for the supported serial fixture. */
+    /** Largest number of scalar entries one preview/apply request may change. */
+    maxEditsPerRequest: 64,
+    /** Time-valued entries are written in seconds for the supported serial fixture. */
     unit: 's',
     /** Largest dictionary the tokenizer accepts. */
     maxFileBytes: 2 * 1024 * 1024,
@@ -107,16 +110,34 @@ export interface OpenFOAMCaseCopyInput {
     size: number;
 }
 
-/** The one recoverable previous edit kept beside a copied case. */
-export interface OpenFOAMCaseCopyLastEdit {
-    /** Relative dictionary that was edited. */
-    file: string;
+/** One entry changed by the last approved edit. */
+export interface OpenFOAMCaseCopyLastEditEntry {
     /** Direct entry that was edited. */
-    entry: string;
+    key: string;
     /** Token text before the edit. */
     previousValue: string;
     /** Token text after the edit. */
     currentValue: string;
+}
+
+/** The one recoverable previous edit kept beside a copied case. */
+export interface OpenFOAMCaseCopyLastEdit {
+    /** Relative dictionary that was edited. */
+    file: string;
+    /**
+     * Primary entry that was edited (`endTime` when it was part of the edit,
+     * otherwise the first edited entry). Kept for single-entry readers.
+     */
+    entry: string;
+    /** Primary token text before the edit. */
+    previousValue: string;
+    /** Primary token text after the edit. */
+    currentValue: string;
+    /**
+     * Every entry the approved edit changed, including the primary one.
+     * Absent on records written before multi-entry edits.
+     */
+    entries?: OpenFOAMCaseCopyLastEditEntry[];
     /** SHA-256 of the whole dictionary before the edit. */
     previousHash: string;
     /** SHA-256 of the whole dictionary after the edit. */
@@ -232,21 +253,37 @@ export interface OpenFOAMCaseCopyResult {
     copiedBytes?: number;
 }
 
-/** Address of one supported dictionary entry inside an owned copy. */
+/** One requested scalar change inside an owned copy. */
+export interface OpenFOAMCaseEditScalar {
+    /** Direct top-level entry key in `system/controlDict`. */
+    key: string;
+    /** Replacement numeric value; must be finite and non-negative. */
+    value: number;
+}
+
+/** Address of the editable dictionary inside an owned copy. */
 export interface OpenFOAMCaseEditTarget {
     /** Opaque copy id returned by the copy operation. */
     copyId: string;
     /** Case-root-relative dictionary; only `system/controlDict` is supported. */
     file: string;
-    /** Direct entry; only `endTime` is supported. */
-    entry: string;
+    /**
+     * Legacy single-entry key. Omit when `edits`/`entries` carry the keys;
+     * used only by the legacy `replacement` and inspect-one shapes.
+     */
+    entry?: string;
 }
 
-/** Request to preview one reversible scalar edit. */
+/** Request to preview reversible scalar edits. */
 export interface OpenFOAMCaseEditPreviewRequest extends OpenFOAMCaseEditTarget {
     /**
-     * Replacement value. Omit to inspect the current value and ownership
+     * Requested changes. Omit to inspect the editable entries and ownership
      * record without preparing a diff.
+     */
+    edits?: OpenFOAMCaseEditScalar[];
+    /**
+     * Legacy replacement for the single `entry` key. Kept so existing
+     * single-`endTime` requests keep working.
      */
     replacement?: number;
 }
@@ -271,6 +308,24 @@ export interface OpenFOAMCaseEditDiff {
     before: string;
     /** Replacement token text. */
     after: string;
+}
+
+/** Preview of one direct numeric entry and its planned change, if any. */
+export interface OpenFOAMCaseEditEntryPreview {
+    /** Direct entry key. */
+    key: string;
+    /** Byte span of the current token. */
+    span: OpenFOAMCaseEditSpan;
+    /** Current token text. */
+    before: string;
+    /** Current numeric value. */
+    beforeValue: number;
+    /** Replacement token text when this entry was requested to change. */
+    after?: string;
+    /** Replacement numeric value when this entry was requested to change. */
+    afterValue?: number;
+    /** One-line before/after display diff when the value changes. */
+    diff?: OpenFOAMCaseEditDiff;
 }
 
 /** Preview result. Applying requires every returned identity field. */
@@ -311,20 +366,49 @@ export interface OpenFOAMCaseEditPreviewResult {
     record?: OpenFOAMCaseCopyRecord;
     /** Display diff when a replacement was requested. */
     diff?: OpenFOAMCaseEditDiff;
+    /**
+     * Every editable entry the preview covered: the requested edits, the
+     * legacy single entry, or every direct numeric entry on an inspect.
+     * The scalar fields above mirror the primary (`endTime` when present,
+     * otherwise first) entry for single-entry readers.
+     */
+    entries?: OpenFOAMCaseEditEntryPreview[];
     /** True when the preview carries everything an apply needs. */
     readyToApply?: boolean;
 }
 
-/** Request to apply one previewed edit. */
+/** One previewed change to apply, bound to its previewed token span. */
+export interface OpenFOAMCaseEditApplyEntry {
+    /** Direct entry key. */
+    key: string;
+    /** Validated replacement numeric value. */
+    value: number;
+    /** Token span returned by the preview. */
+    span: OpenFOAMCaseEditSpan;
+}
+
+/** Request to apply previewed edits. */
 export interface OpenFOAMCaseEditApplyRequest extends OpenFOAMCaseEditTarget {
     /** Copy revision returned by the preview. */
     expectedRevision: string;
     /** Dictionary hash returned by the preview. */
     expectedContentHash: string;
-    /** Token span returned by the preview. */
-    span: OpenFOAMCaseEditSpan;
-    /** Validated positive finite replacement. */
-    replacement: number;
+    /** Previewed changes to apply. Omit only for the legacy single shape below. */
+    entries?: OpenFOAMCaseEditApplyEntry[];
+    /** Token span returned by the preview (legacy single-entry shape). */
+    span?: OpenFOAMCaseEditSpan;
+    /** Validated replacement for `entry` (legacy single-entry shape). */
+    replacement?: number;
+}
+
+/** One entry an apply or restore actually changed. */
+export interface OpenFOAMCaseEditAppliedEntry {
+    /** Direct entry key. */
+    key: string;
+    /** Numeric value stored by the operation. */
+    value: number;
+    /** Numeric value before the operation. */
+    previousValue: number;
 }
 
 /** Apply or restore result. */
@@ -353,8 +437,18 @@ export interface OpenFOAMCaseEditApplyResult {
     previousValue?: number;
     /** Previous dictionary hash, when a previous revision remains. */
     previousHash?: string;
+    /** Every entry the operation changed; scalar fields mirror the primary. */
+    entries?: OpenFOAMCaseEditAppliedEntry[];
     /** Updated last-edit metadata; absent after a restore. */
     lastEdit?: OpenFOAMCaseCopyLastEdit;
+}
+
+/** One recorded previous token a restore must reproduce. */
+export interface OpenFOAMCaseEditRestoreEntry {
+    /** Direct entry key. */
+    key: string;
+    /** Previous token text shown by the reverse preview. */
+    previousValue: string;
 }
 
 /** Request to restore the one recoverable previous dictionary. */
@@ -365,8 +459,13 @@ export interface OpenFOAMCaseEditRestoreRequest extends OpenFOAMCaseEditTarget {
     expectedContentHash: string;
     /** Previous dictionary hash shown by the reverse preview. */
     expectedPreviousHash: string;
-    /** Previous token text shown by the reverse preview. */
-    expectedPreviousValue: string;
+    /**
+     * Previous token texts for every recorded entry. Required when the
+     * recorded edit changed several entries.
+     */
+    entries?: OpenFOAMCaseEditRestoreEntry[];
+    /** Previous token text shown by the reverse preview (legacy single shape). */
+    expectedPreviousValue?: string;
 }
 
 /** Restore result; shares the apply result shape. */
@@ -396,6 +495,39 @@ export function isOpenFOAMNumericToken(value: unknown): value is string {
 /** True for a supported dictionary/entry pair. */
 export function isOpenFOAMEditableCopyTarget(file: unknown, entry: unknown): boolean {
     return file === OPENFOAM_CASE_COPY_SUPPORTED_FILE && entry === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY;
+}
+
+/** True when a value matches the dictionary entry identifier rules. */
+export function isOpenFOAMCaseEditKey(value: unknown): value is string {
+    return typeof value === 'string' && value.length >= 1 && value.length <= 128 && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(value);
+}
+
+/** Entries whose value must stay strictly positive. */
+const OPENFOAM_CASE_EDIT_POSITIVE_KEYS = new Set(['endTime', 'deltaT']);
+
+/** True when an entry's value must be positive rather than merely non-negative. */
+export function openFOAMCaseEditEntryRequiresPositiveValue(key: string): boolean {
+    return OPENFOAM_CASE_EDIT_POSITIVE_KEYS.has(key);
+}
+
+/**
+ * Message when a proposed scalar value is not editable for `key`, or
+ * undefined when it is. Shared by the Node edit helper and the browser
+ * panel so both report the same wording.
+ */
+export function openFOAMCaseEditValueProblem(key: string, value: unknown): string | undefined {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY ? 'Enter a positive finite end time.' : `Enter a finite number for ${key}.`;
+    }
+    if (OPENFOAM_CASE_EDIT_POSITIVE_KEYS.has(key)) {
+        if (value > 0) {
+            return undefined;
+        }
+        return key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY
+            ? 'Enter a positive finite end time.'
+            : `${key} must be a positive finite number.`;
+    }
+    return value >= 0 ? undefined : `${key} must be a finite number greater than or equal to 0.`;
 }
 
 /** Validate the additive ownership record stored on an external project. */
@@ -509,7 +641,7 @@ export function validateOpenFOAMCaseCopyRecord(value: unknown): OpenFOAMFinding[
     }
     if (record.lastEdit !== undefined) {
         const edit = record.lastEdit;
-        if (!isOpenFOAMEditableCopyTarget(edit?.file, edit?.entry)) {
+        if (edit?.file !== OPENFOAM_CASE_COPY_SUPPORTED_FILE || !isOpenFOAMCaseEditKey(edit?.entry)) {
             push('openfoam.invalid-case-copy', 'The editable-copy last edit targets an unsupported dictionary.', 'editableCopy.lastEdit');
         }
         if (
@@ -523,6 +655,36 @@ export function validateOpenFOAMCaseCopyRecord(value: unknown): OpenFOAMFinding[
             !Number.isFinite(Date.parse(edit.appliedAt))
         ) {
             push('openfoam.invalid-case-copy', 'The editable-copy last-edit metadata is invalid.', 'editableCopy.lastEdit');
+        }
+        if (edit?.entries !== undefined) {
+            const entries = edit.entries;
+            const keys = new Set<string>();
+            const entriesValid =
+                Array.isArray(entries) &&
+                entries.length >= 1 &&
+                entries.length <= OPENFOAM_CASE_COPY_FEATURE.maxEditsPerRequest &&
+                entries.every((entry) => {
+                    if (
+                        !entry ||
+                        typeof entry !== 'object' ||
+                        Array.isArray(entry) ||
+                        !isOpenFOAMCaseEditKey(entry.key) ||
+                        keys.has(entry.key) ||
+                        !isOpenFOAMNumericToken(entry.previousValue) ||
+                        !isOpenFOAMNumericToken(entry.currentValue)
+                    ) {
+                        return false;
+                    }
+                    keys.add(entry.key);
+                    return true;
+                }) &&
+                entries.some(
+                    (entry) =>
+                        entry.key === edit.entry && entry.previousValue === edit.previousValue && entry.currentValue === edit.currentValue
+                );
+            if (!entriesValid) {
+                push('openfoam.invalid-case-copy', 'The editable-copy last-edit entries are invalid.', 'editableCopy.lastEdit.entries');
+            }
         }
     }
     return findings;

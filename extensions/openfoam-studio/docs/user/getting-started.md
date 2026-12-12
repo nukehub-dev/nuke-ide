@@ -142,7 +142,7 @@ From a saved CAD document, open the **OpenFOAM Case** panel and choose **Send fl
 
 1. Save the draft when prompted and select **Read named groups**. Choose the **Fluid volume group**, **Solid volume group**, and **Interface surface group**, then select **Read patches**.
 2. Assign the fluid inlet, outlet, and remaining patch roles. Use **Open boundary preview** to check the paired interface. **Solid material** supplies the density, heat capacity, conductivity, initial temperature, and exterior temperature for all exposed solid patches.
-3. Select **Build case** to check both regions and then run with **MPI processes** set to 1. The project runtime needs the Gmsh Python package, `gmshToFoam`, `splitMeshRegions`, and `checkMesh`. Results provides regional fields, interface heat history, and continuation at a common write.
+3. Select **Build case** to check both regions, then run locally with **MPI processes** set as needed (named meshes decompose per region). The project runtime needs the Gmsh Python package, `gmshToFoam`, `splitMeshRegions`, and `checkMesh`. Results provides regional fields, interface heat history, and continuation at a common write.
 
 The draft keeps the source path, group selections, units, and verified mesh revision. Each attempt keeps its own mesh copy. Read the patches again after exporting a replacement mesh. [CAD mesh export](../../../nuke-cad/docs/user/getting-started.md#openfoam-case-scaffolding)
 

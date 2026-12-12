@@ -163,6 +163,12 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
     @inject(OpenFOAMToolchainService)
     protected readonly toolchainService?: OpenFOAMToolchainService;
 
+    // NOTE: the generic toolchain registry is deliberately NOT injected here.
+    // The OpenFOAM provider depends on this service, and the registry builds
+    // contributions (including that provider) during its own initialization;
+    // injecting the registry here recurses at app startup. The dashboard
+    // widget, constructed on demand, injects it instead.
+
     /**
      * Resolve a spawn's explicit overrides, project runtime, project toolchain
      * pin, global bashrc, then the managed current toolchain.

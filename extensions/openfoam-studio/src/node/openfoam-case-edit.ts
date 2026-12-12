@@ -26,13 +26,15 @@
 // *****************************************************************************
 
 /**
- * Reversible scalar edit for an owned OpenFOAM case copy.
+ * Reversible scalar edits for an owned OpenFOAM case copy.
  *
- * Only a direct, literal `endTime` in `system/controlDict` is supported. The
- * tokenizer keeps character and byte spans so unrelated bytes, comments,
- * encoding, and LF/CRLF stay untouched. Apply and restore re-read the file,
- * verify the preview's copy revision and content hash, stage the previous
- * bytes privately, and replace the dictionary atomically.
+ * Only direct, literal top-level numeric entries in `system/controlDict`
+ * are supported; the legacy single-`endTime` request shape still works.
+ * The tokenizer keeps character and byte spans so unrelated bytes,
+ * comments, encoding, and LF/CRLF stay untouched. Apply and restore
+ * re-read the file, verify the preview's copy revision, content hash, and
+ * per-entry spans, stage the previous bytes privately, and replace the
+ * dictionary atomically. One previous revision remains recoverable.
  *
  * @module openfoam-studio/node
  */
@@ -42,9 +44,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
     isOpenFOAMCaseCopyRecord,
+    isOpenFOAMCaseEditKey,
     isOpenFOAMCaseRelativePath,
-    isOpenFOAMEditableCopyTarget,
     isOpenFOAMNumericToken,
+    openFOAMCaseEditEntryRequiresPositiveValue,
+    openFOAMCaseEditValueProblem,
     OPENFOAM_CASE_COPY_BACKUP_PREFIX,
     OPENFOAM_CASE_COPY_CASE_ROOT,
     OPENFOAM_CASE_COPY_FEATURE,
@@ -52,9 +56,11 @@ import {
     OPENFOAM_CASE_COPY_SUPPORTED_FILE,
     type OpenFOAMCaseCopyLastEdit,
     type OpenFOAMCaseCopyRecord,
+    type OpenFOAMCaseEditApplyEntry,
     type OpenFOAMCaseEditApplyRequest,
     type OpenFOAMCaseEditApplyResult,
     type OpenFOAMCaseEditDiff,
+    type OpenFOAMCaseEditEntryPreview,
     type OpenFOAMCaseEditPreviewRequest,
     type OpenFOAMCaseEditPreviewResult,
     type OpenFOAMCaseEditRestoreRequest,
@@ -549,73 +555,165 @@ function includesDefineEntry(
     return { defined, unresolved };
 }
 
-function findEndTime(copy: OwnedCopy, dictionary: DictionaryFile, findings: OpenFOAMFinding[]): { entry: ParsedEntry; startTime?: number } {
-    const entry = OPENFOAM_CASE_COPY_SUPPORTED_ENTRY;
+function assertNoConditionals(dictionary: DictionaryFile): void {
     if (dictionary.parsed.conditionals.length > 0) {
         throw new EditBlocked(
-            `${dictionary.relative} uses preprocessor conditionals; Studio cannot prove one active ${entry}.`,
+            `${dictionary.relative} uses preprocessor conditionals; Studio cannot prove one active value per entry.`,
             'openfoam.edit-conditional-directive'
         );
     }
-    const top = dictionary.parsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === entry);
+}
+
+/** Probe key no parsed entry can carry, used only to scan include resolution. */
+const INCLUDE_PROBE_KEY = '\u0000include-probe';
+
+function hasUnresolvedTopLevelIncludes(copy: OwnedCopy, dictionary: DictionaryFile): boolean {
+    return includesDefineEntry(copy, dictionary.absolute, dictionary.parsed, INCLUDE_PROBE_KEY, new Set([dictionary.absolute]), 8)
+        .unresolved;
+}
+
+/**
+ * Resolve one requested entry to its single literal top-level token, or
+ * throw the same blocked reasons the single-`endTime` helper produced.
+ */
+function resolveEntry(copy: OwnedCopy, dictionary: DictionaryFile, key: string): ParsedEntry {
+    const top = dictionary.parsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === key);
     if (top.length > 1) {
         throw new EditBlocked(
-            `${dictionary.relative} defines ${entry} ${top.length} times; studio cannot choose one value.`,
+            `${dictionary.relative} defines ${key} ${top.length} times; studio cannot choose one value.`,
             'openfoam.edit-duplicate-entry'
         );
     }
-    const includes = includesDefineEntry(copy, dictionary.absolute, dictionary.parsed, entry, new Set([dictionary.absolute]), 8);
+    const includes = includesDefineEntry(copy, dictionary.absolute, dictionary.parsed, key, new Set([dictionary.absolute]), 8);
     if (includes.defined) {
-        throw new EditBlocked(`${entry} is also defined by a local include in ${dictionary.relative}.`, 'openfoam.edit-include-defined');
+        throw new EditBlocked(`${key} is also defined by a local include in ${dictionary.relative}.`, 'openfoam.edit-include-defined');
     }
     if (top.length === 0) {
-        if (dictionary.parsed.entries.some((candidate) => candidate.key === entry)) {
-            throw new EditBlocked(`${entry} is not a direct top-level entry in ${dictionary.relative}.`, 'openfoam.edit-not-top-level');
+        if (dictionary.parsed.entries.some((candidate) => candidate.key === key)) {
+            throw new EditBlocked(`${key} is not a direct top-level entry in ${dictionary.relative}.`, 'openfoam.edit-not-top-level');
         }
         if (dictionary.parsed.includes.some((include) => include.depth === 0) || includes.unresolved) {
             throw new EditBlocked(
-                `${entry} may be defined by an include in ${dictionary.relative}. Edit a dictionary with one literal ${entry}.`,
+                `${key} may be defined by an include in ${dictionary.relative}. Edit a dictionary with one literal ${key}.`,
                 'openfoam.edit-include-defined'
             );
         }
-        throw new EditBlocked(`${dictionary.relative} has no direct ${entry} entry.`, 'openfoam.edit-missing-entry');
+        throw new EditBlocked(`${dictionary.relative} has no direct ${key} entry.`, 'openfoam.edit-missing-entry');
     }
     const found = top[0];
     if (!isOpenFOAMNumericToken(found.value)) {
         if (/[$#`]/.test(found.value)) {
-            throw new EditBlocked(`${entry} uses an include, macro, or directive instead of a number.`, 'openfoam.edit-macro-defined');
+            throw new EditBlocked(`${key} uses an include, macro, or directive instead of a number.`, 'openfoam.edit-macro-defined');
         }
-        throw new EditBlocked(`${entry} is not a single numeric value.`, 'openfoam.edit-invalid-value');
+        throw new EditBlocked(`${key} is not a single numeric value.`, 'openfoam.edit-invalid-value');
     }
     const value = Number(found.value);
-    if (!Number.isFinite(value) || value <= 0) {
-        throw new EditBlocked(`${entry} must be positive and finite.`, 'openfoam.edit-invalid-value');
+    if (!Number.isFinite(value)) {
+        throw new EditBlocked(`${key} must be finite.`, 'openfoam.edit-invalid-value');
+    }
+    if (openFOAMCaseEditEntryRequiresPositiveValue(key) && value <= 0) {
+        throw new EditBlocked(`${key} must be positive and finite.`, 'openfoam.edit-invalid-value');
     }
     if (includes.unresolved) {
         throw new EditBlocked(
-            `${dictionary.relative} has an include that cannot be resolved. Studio cannot verify the active ${entry}.`,
+            `${dictionary.relative} has an include that cannot be resolved. Studio cannot verify the active ${key}.`,
             'openfoam.edit-include-unresolved'
         );
     }
-    const startEntries = dictionary.parsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === 'startTime');
-    let startTime: number | undefined;
-    if (startEntries.length === 1 && isOpenFOAMNumericToken(startEntries[0].value)) {
-        const candidate = Number(startEntries[0].value);
-        if (Number.isFinite(candidate)) {
-            startTime = candidate;
+    return found;
+}
+
+/** The one literal numeric top-level entry for `key`, when it is readable that way. */
+function uniqueNumericEntry(dictionary: DictionaryFile, key: string): { entry: ParsedEntry; value: number } | undefined {
+    const top = dictionary.parsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === key);
+    if (top.length !== 1 || !isOpenFOAMNumericToken(top[0].value)) {
+        return undefined;
+    }
+    const value = Number(top[0].value);
+    return Number.isFinite(value) ? { entry: top[0], value } : undefined;
+}
+
+function findStartTime(dictionary: DictionaryFile): number | undefined {
+    return uniqueNumericEntry(dictionary, 'startTime')?.value;
+}
+
+/**
+ * Every entry an inspect preview may offer: a single direct top-level
+ * numeric token, defined once, not supplied by an include, and readable
+ * under the per-entry sign rule. Callers check conditionals and unresolved
+ * includes first.
+ */
+function listEditableEntries(copy: OwnedCopy, dictionary: DictionaryFile): ParsedEntry[] {
+    const counts = new Map<string, number>();
+    for (const candidate of dictionary.parsed.entries) {
+        if (candidate.depth === 0) {
+            counts.set(candidate.key, (counts.get(candidate.key) ?? 0) + 1);
         }
     }
-    if (startTime !== undefined && value <= startTime) {
-        findings.push(
-            finding(
-                'warning',
-                'openfoam.edit-end-time-before-start',
-                `${dictionary.relative} has endTime ${found.value}, which is not later than startTime ${startEntries[0].value}.`,
-                dictionary.relative
-            )
+    const listed: ParsedEntry[] = [];
+    for (const candidate of dictionary.parsed.entries) {
+        if (candidate.depth !== 0 || counts.get(candidate.key) !== 1 || !isOpenFOAMCaseEditKey(candidate.key)) {
+            continue;
+        }
+        if (!isOpenFOAMNumericToken(candidate.value)) {
+            continue;
+        }
+        const value = Number(candidate.value);
+        if (!Number.isFinite(value) || (openFOAMCaseEditEntryRequiresPositiveValue(candidate.key) && value <= 0)) {
+            continue;
+        }
+        const includes = includesDefineEntry(
+            copy,
+            dictionary.absolute,
+            dictionary.parsed,
+            candidate.key,
+            new Set([dictionary.absolute]),
+            8
         );
+        if (!includes.defined) {
+            listed.push(candidate);
+        }
     }
-    return { entry: found, ...(startTime === undefined ? {} : { startTime }) };
+    return listed;
+}
+
+/** Effective `endTime`/`startTime` pair after the requested edits are overlaid. */
+function effectiveTimePair(dictionary: DictionaryFile, requested: ReadonlyMap<string, number>): { endTime?: number; startTime?: number } {
+    const endTime =
+        requested.get(OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) ?? uniqueNumericEntry(dictionary, OPENFOAM_CASE_COPY_SUPPORTED_ENTRY)?.value;
+    const startTime = requested.get('startTime') ?? findStartTime(dictionary);
+    return {
+        ...(endTime === undefined ? {} : { endTime }),
+        ...(startTime === undefined ? {} : { startTime })
+    };
+}
+
+function assertEndTimeAfterStartTime(effective: { endTime?: number; startTime?: number }): void {
+    if (effective.endTime !== undefined && effective.startTime !== undefined && effective.endTime <= effective.startTime) {
+        throw new EditBlocked(`endTime must be later than startTime ${String(effective.startTime)}.`, 'openfoam.edit-start-time');
+    }
+}
+
+function warnWhenEndTimeNotAfterStartTime(
+    dictionary: DictionaryFile,
+    findings: OpenFOAMFinding[],
+    effective: { endTime?: number; startTime?: number }
+): void {
+    if (effective.endTime === undefined || effective.startTime === undefined || effective.endTime > effective.startTime) {
+        return;
+    }
+    const end = uniqueNumericEntry(dictionary, OPENFOAM_CASE_COPY_SUPPORTED_ENTRY);
+    const start = uniqueNumericEntry(dictionary, 'startTime');
+    findings.push(
+        finding(
+            'warning',
+            'openfoam.edit-end-time-before-start',
+            `${dictionary.relative} has endTime ${end?.entry.value ?? String(effective.endTime)}, which is not later than startTime ${
+                start?.entry.value ?? String(effective.startTime)
+            }.`,
+            dictionary.relative
+        )
+    );
 }
 
 function byteOffset(text: string, characterOffset: number): number {
@@ -644,15 +742,139 @@ function diffFor(dictionary: DictionaryFile, entry: ParsedEntry, replacement: st
     };
 }
 
-function replacementText(value: unknown): string {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-        throw new EditBlocked('Enter a positive finite end time.', 'openfoam.edit-invalid-number');
+function assertSupportedFile(file: unknown): void {
+    if (file !== OPENFOAM_CASE_COPY_SUPPORTED_FILE) {
+        throw new EditBlocked(
+            `Only ${OPENFOAM_CASE_COPY_SUPPORTED_FILE} supports preview and apply in this pilot.`,
+            'openfoam.edit-unsupported-file'
+        );
+    }
+}
+
+function replacementTextFor(key: string, value: unknown): string {
+    const problem = openFOAMCaseEditValueProblem(key, value);
+    if (problem !== undefined) {
+        throw new EditBlocked(problem, 'openfoam.edit-invalid-number');
     }
     const text = String(value);
     if (!isOpenFOAMNumericToken(text)) {
-        throw new EditBlocked('Enter a plain positive number.', 'openfoam.edit-invalid-number');
+        throw new EditBlocked(`Enter a plain finite number for ${key}.`, 'openfoam.edit-invalid-number');
     }
     return text;
+}
+
+interface ValidatedScalar {
+    key: string;
+    value: number;
+    text: string;
+}
+
+/**
+ * Structural checks shared by every edit list: bounded size, identifier
+ * keys, and no key repeated within one request. Values are validated by
+ * the caller at the point the single-entry helper validated them.
+ */
+function validateEditList(raw: unknown): { key: string; value: unknown }[] {
+    if (!Array.isArray(raw) || raw.length === 0) {
+        throw new EditBlocked('Select at least one entry to change.', 'openfoam.edit-invalid-request');
+    }
+    if (raw.length > OPENFOAM_CASE_COPY_FEATURE.maxEditsPerRequest) {
+        throw new EditBlocked(
+            `One request can change at most ${OPENFOAM_CASE_COPY_FEATURE.maxEditsPerRequest} entries.`,
+            'openfoam.edit-invalid-request'
+        );
+    }
+    const seen = new Set<string>();
+    return raw.map((item) => {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+            throw new EditBlocked('Each requested entry must name a key and a value.', 'openfoam.edit-invalid-request');
+        }
+        const candidate = item as { key?: unknown; value?: unknown };
+        if (!isOpenFOAMCaseEditKey(candidate.key)) {
+            throw new EditBlocked('The requested entry name is invalid.', 'openfoam.edit-invalid-request');
+        }
+        if (seen.has(candidate.key)) {
+            throw new EditBlocked(`The request edits ${candidate.key} more than once.`, 'openfoam.edit-duplicate-key');
+        }
+        seen.add(candidate.key);
+        return { key: candidate.key, value: candidate.value };
+    });
+}
+
+/**
+ * Normalize a preview request to validated edits, or undefined for an
+ * inspect. The legacy `{entry, replacement}` shape becomes one edit.
+ */
+function normalizePreviewEdits(request: OpenFOAMCaseEditPreviewRequest): ValidatedScalar[] | undefined {
+    if (request.edits !== undefined) {
+        return validateEditList(request.edits).map(({ key, value }) => ({
+            key,
+            value: value as number,
+            text: replacementTextFor(key, value)
+        }));
+    }
+    if (request.replacement !== undefined) {
+        const key = request.entry ?? OPENFOAM_CASE_COPY_SUPPORTED_ENTRY;
+        if (!isOpenFOAMCaseEditKey(key)) {
+            throw new EditBlocked('The requested entry name is invalid.', 'openfoam.edit-invalid-request');
+        }
+        return [{ key, value: request.replacement, text: replacementTextFor(key, request.replacement) }];
+    }
+    return undefined;
+}
+
+interface ValidatedApplyEdit {
+    key: string;
+    value: unknown;
+    span: OpenFOAMCaseEditSpan;
+}
+
+function validSpan(span: unknown): OpenFOAMCaseEditSpan | undefined {
+    if (span === null || typeof span !== 'object' || Array.isArray(span)) {
+        return undefined;
+    }
+    const candidate = span as { start?: unknown; end?: unknown };
+    return Number.isSafeInteger(candidate.start) && Number.isSafeInteger(candidate.end)
+        ? { start: candidate.start as number, end: candidate.end as number }
+        : undefined;
+}
+
+/**
+ * Normalize an apply request to its edits with previewed spans. The
+ * legacy `{entry, span, replacement}` shape becomes one edit.
+ */
+function normalizeApplyEdits(request: OpenFOAMCaseEditApplyRequest): ValidatedApplyEdit[] {
+    if (request.entries !== undefined) {
+        if (!Array.isArray(request.entries) || request.entries.length === 0) {
+            throw new EditBlocked('Select at least one entry to change.', 'openfoam.edit-invalid-request');
+        }
+        const structural = validateEditList(request.entries.map((entry) => ({ key: entry?.key, value: entry?.value })));
+        return structural.map(({ key, value }, index) => {
+            const span = validSpan((request.entries as OpenFOAMCaseEditApplyEntry[])[index]?.span);
+            if (span === undefined) {
+                throw new EditBlocked(
+                    'The entry token moved after the preview. Refresh and prepare a new diff.',
+                    'openfoam.edit-stale-preview',
+                    true
+                );
+            }
+            return { key, value, span };
+        });
+    }
+    const key = request.entry ?? OPENFOAM_CASE_COPY_SUPPORTED_ENTRY;
+    if (!isOpenFOAMCaseEditKey(key)) {
+        throw new EditBlocked('The requested entry name is invalid.', 'openfoam.edit-invalid-request');
+    }
+    const span = validSpan(request.span);
+    if (span === undefined || request.replacement === undefined) {
+        throw new EditBlocked('Preview a complete change before applying it.', 'openfoam.edit-stale-preview', true);
+    }
+    return [{ key, value: request.replacement, span }];
+}
+
+/** The entry mirrored by the legacy scalar result fields. */
+function primaryEntryPreview(entries: OpenFOAMCaseEditEntryPreview[]): OpenFOAMCaseEditEntryPreview | undefined {
+    return entries.find((entry) => entry.key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) ?? entries[0];
 }
 
 function failPreview(error: unknown): OpenFOAMCaseEditPreviewResult {
@@ -677,25 +899,21 @@ function failApply(error: unknown): OpenFOAMCaseEditApplyResult {
 }
 
 /**
- * Preview the current value and one validated replacement.
+ * Preview the editable entries and any validated replacements.
  *
- * Omitting `replacement` inspects the copy without preparing a diff.
+ * Omitting edits inspects the copy without preparing a diff: with a
+ * legacy `entry` it resolves that one entry, otherwise it lists every
+ * direct numeric entry. The legacy single-entry request still works.
  */
 export function previewOpenFOAMCaseEdit(request: OpenFOAMCaseEditPreviewRequest): OpenFOAMCaseEditPreviewResult {
     try {
         if (!OPENFOAM_CASE_COPY_FEATURE.editableCopy) {
             throw new EditBlocked('Editable copies are not enabled in this build.', 'openfoam.edit-disabled');
         }
-        if (!isOpenFOAMEditableCopyTarget(request.file, request.entry)) {
-            throw new EditBlocked(
-                `Only ${OPENFOAM_CASE_COPY_SUPPORTED_FILE} ${OPENFOAM_CASE_COPY_SUPPORTED_ENTRY} is supported.`,
-                'openfoam.edit-unsupported-file'
-            );
-        }
+        assertSupportedFile(request.file);
         const copy = resolveOwnedCopy(request.copyId);
         const dictionary = readDictionary(copy, request.file);
         const findings: OpenFOAMFinding[] = [];
-        const { entry, startTime } = findEndTime(copy, dictionary, findings);
         const manifestInput = copy.record.inputs.find((input) => input.path === dictionary.relative);
         if (manifestInput !== undefined && manifestInput.sha256 !== dictionary.hash) {
             findings.push(
@@ -707,42 +925,88 @@ export function previewOpenFOAMCaseEdit(request: OpenFOAMCaseEditPreviewRequest)
                 )
             );
         }
-        const span = spanFor(dictionary, entry);
-        const beforeValue = Number(entry.value);
-        let replacement: string | undefined;
-        let afterValue: number | undefined;
-        let diff: OpenFOAMCaseEditDiff | undefined;
-        if (request.replacement !== undefined) {
-            replacement = replacementText(request.replacement);
-            afterValue = Number(replacement);
-            if (startTime !== undefined && afterValue <= startTime) {
-                throw new EditBlocked(`endTime must be later than startTime ${String(startTime)}.`, 'openfoam.edit-start-time', false);
+        assertNoConditionals(dictionary);
+        const edits = normalizePreviewEdits(request);
+        const requested = new Map<string, number>((edits ?? []).map((edit) => [edit.key, edit.value]));
+        const startTime = findStartTime(dictionary);
+        let entryPreviews: OpenFOAMCaseEditEntryPreview[];
+        if (edits !== undefined) {
+            entryPreviews = edits.map((edit) => {
+                const parsed = resolveEntry(copy, dictionary, edit.key);
+                const entryPreview: OpenFOAMCaseEditEntryPreview = {
+                    key: edit.key,
+                    span: spanFor(dictionary, parsed),
+                    before: parsed.value,
+                    beforeValue: Number(parsed.value),
+                    after: edit.text,
+                    afterValue: edit.value
+                };
+                if (edit.text === parsed.value) {
+                    findings.push(
+                        finding('info', 'openfoam.edit-unchanged', `${edit.key} already has the requested value.`, dictionary.relative)
+                    );
+                } else {
+                    entryPreview.diff = diffFor(dictionary, parsed, edit.text);
+                }
+                return entryPreview;
+            });
+            if (requested.has(OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) || requested.has('startTime')) {
+                assertEndTimeAfterStartTime(effectiveTimePair(dictionary, requested));
             }
-            if (replacement === entry.value) {
-                findings.push(
-                    finding('info', 'openfoam.edit-unchanged', 'The replacement matches the current end time.', dictionary.relative)
+        } else if (request.entry !== undefined) {
+            if (!isOpenFOAMCaseEditKey(request.entry)) {
+                throw new EditBlocked('The requested entry name is invalid.', 'openfoam.edit-invalid-request');
+            }
+            const parsed = resolveEntry(copy, dictionary, request.entry);
+            entryPreviews = [
+                {
+                    key: request.entry,
+                    span: spanFor(dictionary, parsed),
+                    before: parsed.value,
+                    beforeValue: Number(parsed.value)
+                }
+            ];
+            warnWhenEndTimeNotAfterStartTime(dictionary, findings, effectiveTimePair(dictionary, requested));
+        } else {
+            if (hasUnresolvedTopLevelIncludes(copy, dictionary)) {
+                throw new EditBlocked(
+                    `${dictionary.relative} has an include that cannot be resolved. Studio cannot verify the editable entries.`,
+                    'openfoam.edit-include-unresolved'
                 );
-            } else {
-                diff = diffFor(dictionary, entry, replacement);
             }
+            entryPreviews = listEditableEntries(copy, dictionary).map((parsed) => ({
+                key: parsed.key,
+                span: spanFor(dictionary, parsed),
+                before: parsed.value,
+                beforeValue: Number(parsed.value)
+            }));
+            warnWhenEndTimeNotAfterStartTime(dictionary, findings, effectiveTimePair(dictionary, requested));
         }
+        const primary = primaryEntryPreview(entryPreviews);
         return {
             success: true,
             findings,
             copyId: copy.copyId,
             file: dictionary.relative,
-            entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
+            ...(primary === undefined
+                ? {}
+                : {
+                      entry: primary.key,
+                      span: primary.span,
+                      before: primary.before,
+                      beforeValue: primary.beforeValue,
+                      ...(primary.after === undefined
+                          ? {}
+                          : { replacement: primary.after, after: primary.after, afterValue: primary.afterValue }),
+                      ...(primary.diff === undefined ? {} : { diff: primary.diff })
+                  }),
             copyRevision: copy.record.revision,
             contentHash: dictionary.hash,
-            span,
-            ...(replacement === undefined ? {} : { replacement, after: replacement, afterValue }),
-            before: entry.value,
-            beforeValue,
             ...(startTime === undefined ? {} : { startTime }),
             unit: OPENFOAM_CASE_COPY_FEATURE.unit,
             record: copy.record,
-            ...(diff === undefined ? {} : { diff }),
-            readyToApply: replacement !== undefined && diff !== undefined
+            entries: entryPreviews,
+            readyToApply: edits !== undefined && entryPreviews.every((entry) => entry.diff !== undefined)
         };
     } catch (error) {
         return failPreview(error);
@@ -1039,8 +1303,9 @@ function updatedRecord(
 }
 
 /**
- * Apply one previewed edit. A stale hash, span, or copy revision fails
- * without changing the dictionary.
+ * Apply the previewed edits. A stale hash, span, or copy revision fails
+ * without changing the dictionary. The legacy single-entry shape applies
+ * as a one-entry edit.
  */
 export function applyOpenFOAMCaseEdit(request: OpenFOAMCaseEditApplyRequest): OpenFOAMCaseEditApplyResult {
     let lock: { release(): void } | undefined;
@@ -1050,12 +1315,7 @@ export function applyOpenFOAMCaseEdit(request: OpenFOAMCaseEditApplyRequest): Op
         if (!OPENFOAM_CASE_COPY_FEATURE.editableCopy) {
             throw new EditBlocked('Editable copies are not enabled in this build.', 'openfoam.edit-disabled');
         }
-        if (!isOpenFOAMEditableCopyTarget(request.file, request.entry)) {
-            throw new EditBlocked(
-                `Only ${OPENFOAM_CASE_COPY_SUPPORTED_FILE} ${OPENFOAM_CASE_COPY_SUPPORTED_ENTRY} is supported.`,
-                'openfoam.edit-unsupported-file'
-            );
-        }
+        assertSupportedFile(request.file);
         copy = resolveOwnedCopy(request.copyId);
         if (request.expectedRevision !== copy.record.revision) {
             throw new EditBlocked(
@@ -1073,42 +1333,73 @@ export function applyOpenFOAMCaseEdit(request: OpenFOAMCaseEditApplyRequest): Op
                 true
             );
         }
+        assertNoConditionals(dictionary);
         const findings: OpenFOAMFinding[] = [];
-        const { entry, startTime } = findEndTime(copy, dictionary, findings);
-        const currentSpan = spanFor(dictionary, entry);
-        if (
-            !Number.isSafeInteger(request.span.start) ||
-            !Number.isSafeInteger(request.span.end) ||
-            request.span.start !== currentSpan.start ||
-            request.span.end !== currentSpan.end
-        ) {
-            throw new EditBlocked(
-                'The end-time token moved after the preview. Refresh and prepare a new diff.',
-                'openfoam.edit-stale-preview',
-                true
-            );
+        const edits = normalizeApplyEdits(request);
+        interface ResolvedApplyEdit {
+            key: string;
+            value: number;
+            text: string;
+            previousText: string;
+            previousValue: number;
+            span: OpenFOAMCaseEditSpan;
         }
-        const replacement = replacementText(request.replacement);
-        if (startTime !== undefined && Number(replacement) <= startTime) {
-            throw new EditBlocked(`endTime must be later than startTime ${String(startTime)}.`, 'openfoam.edit-start-time');
+        const ownedCopy = copy;
+        const currentDictionary = dictionary;
+        const resolved: ResolvedApplyEdit[] = edits.map((edit) => {
+            const parsed = resolveEntry(ownedCopy, currentDictionary, edit.key);
+            const currentSpan = spanFor(currentDictionary, parsed);
+            if (edit.span.start !== currentSpan.start || edit.span.end !== currentSpan.end) {
+                throw new EditBlocked(
+                    `The ${edit.key} token moved after the preview. Refresh and prepare a new diff.`,
+                    'openfoam.edit-stale-preview',
+                    true
+                );
+            }
+            const text = replacementTextFor(edit.key, edit.value);
+            return {
+                key: edit.key,
+                value: Number(text),
+                text,
+                previousText: parsed.value,
+                previousValue: Number(parsed.value),
+                span: currentSpan
+            };
+        });
+        const requested = new Map<string, number>(resolved.map((edit) => [edit.key, edit.value]));
+        if (requested.has(OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) || requested.has('startTime')) {
+            assertEndTimeAfterStartTime(effectiveTimePair(dictionary, requested));
         }
-        if (replacement === entry.value) {
-            throw new EditBlocked('The replacement matches the current end time. Enter a different value.', 'openfoam.edit-unchanged');
+        for (const edit of resolved) {
+            if (edit.text === edit.previousText) {
+                throw new EditBlocked(`${edit.key} already has the requested value. Enter a different value.`, 'openfoam.edit-unchanged');
+            }
         }
-        const buffer = Buffer.concat([
-            dictionary.buffer.subarray(0, currentSpan.start),
-            Buffer.from(replacement, 'utf8'),
-            dictionary.buffer.subarray(currentSpan.end)
-        ]);
+        const descending = [...resolved].sort((a, b) => b.span.start - a.span.start);
+        let buffer = dictionary.buffer;
+        let splicedFrom = Number.POSITIVE_INFINITY;
+        for (const edit of descending) {
+            if (edit.span.end > splicedFrom) {
+                throw new EditBlocked(
+                    'The previewed entry tokens overlap. Refresh and prepare a new diff.',
+                    'openfoam.edit-stale-preview',
+                    true
+                );
+            }
+            buffer = Buffer.concat([buffer.subarray(0, edit.span.start), Buffer.from(edit.text, 'utf8'), buffer.subarray(edit.span.end)]);
+            splicedFrom = edit.span.start;
+        }
+        const primary = resolved.find((edit) => edit.key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) ?? resolved[0];
         const backup = backupFilePath(copy, randomUUID() + '.bak');
         fs.writeFileSync(backup.absolute, dictionary.buffer, { mode: 0o600, flag: 'wx' });
         replaceFileAtomically(dictionary.absolute, buffer, dictionary.mode, dictionary.hash);
         const now = new Date().toISOString();
         const lastEdit: OpenFOAMCaseCopyLastEdit = {
             file: dictionary.relative,
-            entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
-            previousValue: entry.value,
-            currentValue: replacement,
+            entry: primary.key,
+            previousValue: primary.previousText,
+            currentValue: primary.text,
+            entries: resolved.map((edit) => ({ key: edit.key, previousValue: edit.previousText, currentValue: edit.text })),
             previousHash: dictionary.hash,
             currentHash: sha256(buffer),
             backup: backup.relative,
@@ -1143,12 +1434,13 @@ export function applyOpenFOAMCaseEdit(request: OpenFOAMCaseEditApplyRequest): Op
             findings,
             copyId: copy.copyId,
             file: dictionary.relative,
-            entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
+            entry: primary.key,
             copyRevision: nextRecord.revision,
             contentHash: lastEdit.currentHash,
-            value: Number(replacement),
-            previousValue: Number(entry.value),
+            value: primary.value,
+            previousValue: primary.previousValue,
             previousHash: dictionary.hash,
+            entries: resolved.map((edit) => ({ key: edit.key, value: edit.value, previousValue: edit.previousValue })),
             lastEdit
         };
     } catch (error) {
@@ -1171,7 +1463,10 @@ function externalState(copy: OwnedCopy): Extract<OpenFOAMProjectState, { kind: '
  * Restore the one recoverable previous revision.
  *
  * The caller previews the reverse edit first and submits the exact current
- * revision and hash together with the previous hash and token.
+ * revision and hash together with the previous hash and the previous
+ * token of every recorded entry. Restoring replaces the dictionary with
+ * the backed-up bytes, so every recorded entry returns together. Records
+ * written before multi-entry edits restore through the legacy fields.
  */
 export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest): OpenFOAMCaseEditApplyResult {
     let lock: { release(): void } | undefined;
@@ -1179,12 +1474,7 @@ export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest)
         if (!OPENFOAM_CASE_COPY_FEATURE.editableCopy) {
             throw new EditBlocked('Editable copies are not enabled in this build.', 'openfoam.edit-disabled');
         }
-        if (!isOpenFOAMEditableCopyTarget(request.file, request.entry)) {
-            throw new EditBlocked(
-                `Only ${OPENFOAM_CASE_COPY_SUPPORTED_FILE} ${OPENFOAM_CASE_COPY_SUPPORTED_ENTRY} is supported.`,
-                'openfoam.edit-unsupported-file'
-            );
-        }
+        assertSupportedFile(request.file);
         const copy = resolveOwnedCopy(request.copyId);
         if (request.expectedRevision !== copy.record.revision) {
             throw new EditBlocked(
@@ -1198,18 +1488,39 @@ export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest)
         if (lastEdit === undefined) {
             throw new EditBlocked('There is no recoverable previous revision for this copy.', 'openfoam.edit-restore-unavailable');
         }
-        if (
-            lastEdit.file !== request.file ||
-            lastEdit.currentHash !== request.expectedContentHash ||
-            lastEdit.previousHash !== request.expectedPreviousHash ||
-            lastEdit.previousValue !== request.expectedPreviousValue
-        ) {
-            throw new EditBlocked(
+        const recordedEntries = lastEdit.entries ?? [
+            { key: lastEdit.entry, previousValue: lastEdit.previousValue, currentValue: lastEdit.currentValue }
+        ];
+        const staleRestore = (): EditBlocked =>
+            new EditBlocked(
                 'The previous revision no longer matches the approved edit. Refresh and prepare a new diff.',
                 'openfoam.edit-stale-preview',
                 true
             );
+        if (
+            lastEdit.file !== request.file ||
+            lastEdit.currentHash !== request.expectedContentHash ||
+            lastEdit.previousHash !== request.expectedPreviousHash
+        ) {
+            throw staleRestore();
         }
+        if (request.entry !== undefined && !recordedEntries.some((entry) => entry.key === request.entry)) {
+            throw staleRestore();
+        }
+        if (request.entries !== undefined) {
+            const requestedEntries = validateEditList(request.entries.map((entry) => ({ key: entry?.key, value: entry?.previousValue })));
+            if (
+                requestedEntries.length !== recordedEntries.length ||
+                requestedEntries.some(
+                    (entry) => !recordedEntries.some((recorded) => recorded.key === entry.key && recorded.previousValue === entry.value)
+                )
+            ) {
+                throw staleRestore();
+            }
+        } else if (recordedEntries.length !== 1 || recordedEntries[0].previousValue !== request.expectedPreviousValue) {
+            throw staleRestore();
+        }
+        const primaryRecorded = recordedEntries.find((entry) => entry.key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY) ?? recordedEntries[0];
         const dictionary = readDictionary(copy, request.file);
         if (dictionary.hash !== request.expectedContentHash) {
             throw new EditBlocked(
@@ -1219,9 +1530,16 @@ export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest)
             );
         }
         const findings: OpenFOAMFinding[] = [];
-        const { entry } = findEndTime(copy, dictionary, findings);
-        if (entry.value !== lastEdit.currentValue) {
-            throw new EditBlocked('The current end-time value no longer matches the approved edit.', 'openfoam.edit-stale-preview', true);
+        assertNoConditionals(dictionary);
+        for (const recorded of recordedEntries) {
+            const current = resolveEntry(copy, dictionary, recorded.key);
+            if (current.value !== recorded.currentValue) {
+                throw new EditBlocked(
+                    `The current ${recorded.key} value no longer matches the approved edit.`,
+                    'openfoam.edit-stale-preview',
+                    true
+                );
+            }
         }
         const backup = resolveBackup(copy, lastEdit.backup);
         const backupBuffer = fs.readFileSync(backup);
@@ -1241,14 +1559,14 @@ export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest)
         } catch {
             throw new EditBlocked('The recoverable previous revision cannot be validated.', 'openfoam.edit-restore-unavailable');
         }
-        const previousEntries = backupParsed.entries.filter(
-            (candidate) => candidate.depth === 0 && candidate.key === OPENFOAM_CASE_COPY_SUPPORTED_ENTRY
-        );
-        if (previousEntries.length !== 1 || previousEntries[0].value !== lastEdit.previousValue) {
-            throw new EditBlocked(
-                'The recoverable previous revision does not contain the expected end time.',
-                'openfoam.edit-restore-unavailable'
-            );
+        for (const recorded of recordedEntries) {
+            const previousEntries = backupParsed.entries.filter((candidate) => candidate.depth === 0 && candidate.key === recorded.key);
+            if (previousEntries.length !== 1 || previousEntries[0].value !== recorded.previousValue) {
+                throw new EditBlocked(
+                    `The recoverable previous revision does not contain the expected ${recorded.key} value.`,
+                    'openfoam.edit-restore-unavailable'
+                );
+            }
         }
         replaceFileAtomically(dictionary.absolute, backupBuffer, dictionary.mode, dictionary.hash);
         const now = new Date().toISOString();
@@ -1273,12 +1591,17 @@ export function restoreOpenFOAMCaseEdit(request: OpenFOAMCaseEditRestoreRequest)
             findings,
             copyId: copy.copyId,
             file: dictionary.relative,
-            entry: OPENFOAM_CASE_COPY_SUPPORTED_ENTRY,
+            entry: primaryRecorded.key,
             copyRevision: nextRecord.revision,
             contentHash: lastEdit.previousHash,
-            value: Number(lastEdit.previousValue),
-            previousValue: Number(lastEdit.currentValue),
-            previousHash: lastEdit.currentHash
+            value: Number(primaryRecorded.previousValue),
+            previousValue: Number(primaryRecorded.currentValue),
+            previousHash: lastEdit.currentHash,
+            entries: recordedEntries.map((recorded) => ({
+                key: recorded.key,
+                value: Number(recorded.previousValue),
+                previousValue: Number(recorded.currentValue)
+            }))
         };
     } catch (error) {
         return failApply(error);

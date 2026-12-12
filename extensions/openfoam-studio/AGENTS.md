@@ -105,8 +105,9 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `openfoam-thermal-energy-budget-model.ts`; the dashboard owns wiring and report projection. Attempt details and the
   HTML/JSON report show the same portable runtime and integrated-energy sections; no machine paths enter either.
 - Editable copies are additive `editableCopy` records on an external project. A Node helper stages a bounded serial
-  input set and publishes atomically; the edit helper tokenizes `system/controlDict`, previews one direct `endTime`
-  span, blocks unresolved top-level includes, applies against expected hashes, and restores one previous revision.
+  input set and publishes atomically; the edit helper tokenizes `system/controlDict`, previews per-entry spans for
+  direct numeric entries (≤64 per change, legacy single-`endTime` requests still work), blocks unresolved
+  top-level includes, applies against expected hashes, and restores one previous revision.
   The imported source stays read-only.
   See `docs/user/editable-copies.md`.
 - The dockable `openfoam-run-monitor` widget charts residual and Courant history from attempt-owned logs through the
@@ -138,7 +139,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Boundary previews use region and patch name as the selection identity. Gmsh assignments preserve verified roles and require review
   after geometry changes. See `docs/dev/architecture.md`.
 - The fluid–solid profile checks both regions and saves interface heat history. CAD handoffs keep source units and mesh revision.
-  Named meshes run in serial. Continuation requires matching fluid and solid fields. See `docs/dev/python-backends.md`.
+  Named meshes support local MPI with per-region decomposition. Continuation requires matching fields. See `docs/dev/python-backends.md`.
 - Remote attempts freeze the generated custom case and pin its SSH target. IDE-local profiles configure SSH and optional Slurm,
   plus an optional transfer timeout (60–86400s, default 1800) applied to stage/fetch only.
   Downloads keep the selected time and preserve the remote outcome, and verify a worker-generated SHA-256 manifest before

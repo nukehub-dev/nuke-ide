@@ -47,6 +47,7 @@ import type {
 import type { OpenFOAMCaseState, OpenFOAMNuclearDataProvenance, OpenFOAMSolver } from '../../common/openfoam-state-schema';
 import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
 import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
+import type { NukeToolchainInstallPlan, NukeToolchainManualInstallStep, NukeToolchainScriptInstallStep } from 'nuke-core/lib/common';
 import {
     formatFfnVersion,
     formatFissionGasRelease,
@@ -243,18 +244,126 @@ export function shellQuotePosix(value: string): string {
     return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Script steps of one install plan carrying a usable (non-blank) script. */
+function planScriptSteps(plan: NukeToolchainInstallPlan | undefined): NukeToolchainScriptInstallStep[] {
+    if (plan === undefined || !Array.isArray(plan.steps)) {
+        return [];
+    }
+    return plan.steps.filter(
+        (step): step is NukeToolchainScriptInstallStep =>
+            step.kind === 'script' && typeof step.script === 'string' && step.script.trim().length > 0
+    );
+}
+
+/** Manual steps of one install plan. */
+function planManualSteps(plan: NukeToolchainInstallPlan | undefined): NukeToolchainManualInstallStep[] {
+    if (plan === undefined || !Array.isArray(plan.steps)) {
+        return [];
+    }
+    return plan.steps.filter((step): step is NukeToolchainManualInstallStep => step.kind === 'manual');
+}
+
+/** Prefix every line of one guidance text as a shell comment. */
+function commentLines(text: string): string[] {
+    return text.split('\n').map((line) => (line.trim().length > 0 ? `# ${line}` : '#'));
+}
+
+/** String arguments of one script step, tolerating a malformed plan. */
+function planScriptArgs(step: NukeToolchainScriptInstallStep): string[] {
+    return Array.isArray(step.args) ? step.args.filter((arg) => typeof arg === 'string') : [];
+}
+
+/**
+ * Render one install plan as a copyable shell snippet, or `undefined` when the
+ * plan carries no usable step and the caller should use the legacy lookup.
+ *
+ * Script steps become one quoted `bash` line each; manual steps become
+ * comments, so a manual-only plan yields guidance only and never a runnable
+ * command.
+ */
+function installCommandFromPlan(plan: NukeToolchainInstallPlan): string | undefined {
+    const scriptSteps = planScriptSteps(plan);
+    const manualSteps = planManualSteps(plan);
+    if (scriptSteps.length === 0 && manualSteps.length === 0) {
+        return undefined;
+    }
+    const lines: string[] = [];
+    for (const step of scriptSteps) {
+        if (typeof step.description === 'string' && step.description.trim().length > 0) {
+            lines.push(...commentLines(step.description));
+        }
+        const args = planScriptArgs(step)
+            .map((arg) => shellQuotePosix(arg))
+            .join(' ');
+        lines.push(`bash ${shellQuotePosix(step.script)}${args.length > 0 ? ` ${args}` : ''}`);
+    }
+    for (const step of manualSteps) {
+        if (typeof step.description === 'string' && step.description.trim().length > 0) {
+            lines.push(...commentLines(step.description));
+        }
+        if (typeof step.instructions === 'string' && step.instructions.trim().length > 0) {
+            lines.push(...commentLines(step.instructions));
+        }
+    }
+    return lines.join('\n');
+}
+
+/**
+ * Terminal launch arguments for the managed installer.
+ *
+ * A plan with a script step launches its first script step as
+ * `bash <script> <args...>` (raw, unquoted: the terminal runner owns the
+ * words). A manual-only plan launches nothing and returns `undefined`, even
+ * when a fallback installer is supplied. Only a missing or step-free plan
+ * falls back to the legacy path-based arguments built from the installer
+ * lookup, including the macOS flag the dashboard previously added itself.
+ */
+export function openfoamInstallTerminalArgs(
+    plan: NukeToolchainInstallPlan | undefined,
+    fallback?: Pick<OpenFOAMToolchainInstaller, 'scriptPath' | 'pythonCommand'> & { allowMacOS?: boolean }
+): string[] | undefined {
+    const [scriptStep] = planScriptSteps(plan);
+    if (scriptStep !== undefined) {
+        return ['bash', scriptStep.script, ...planScriptArgs(scriptStep)];
+    }
+    if (plan !== undefined && planManualSteps(plan).length > 0) {
+        return undefined;
+    }
+    const script = fallback?.scriptPath?.trim();
+    if (script === undefined || script.length === 0) {
+        return undefined;
+    }
+    const python = fallback?.pythonCommand?.trim();
+    return [
+        'bash',
+        script,
+        ...(python !== undefined && python.length > 0 ? ['--python', python] : []),
+        ...(fallback?.allowMacOS === true ? ['--allow-macos'] : [])
+    ];
+}
+
 /**
  * Copyable source-install command for the selected environment.
  *
- * Uses the locally resolved installer script (probe result or the
- * probe-free `getToolchainInstaller` lookup) and never pipes a remote
- * script into a shell. When no local script can be resolved, returns
- * guidance comments instead of a runnable remote command.
+ * When an install plan is supplied it wins: script steps render as quoted
+ * `bash` lines and manual steps as guidance comments (see
+ * {@link installCommandFromPlan}). Without a usable plan, uses the locally
+ * resolved installer script (probe result or the probe-free
+ * `getToolchainInstaller` lookup) and never pipes a remote script into a
+ * shell. When no local script can be resolved, returns guidance comments
+ * instead of a runnable remote command.
  */
 export function openfoamInstallCommand(
     status: FfnEnvironmentStatus | undefined,
-    installer?: Pick<OpenFOAMToolchainInstaller, 'scriptPath' | 'pythonCommand'>
+    installer?: Pick<OpenFOAMToolchainInstaller, 'scriptPath' | 'pythonCommand'>,
+    plan?: NukeToolchainInstallPlan
 ): string {
+    if (plan !== undefined) {
+        const fromPlan = installCommandFromPlan(plan);
+        if (fromPlan !== undefined) {
+            return fromPlan;
+        }
+    }
     const python = status?.pythonCommand?.trim() || installer?.pythonCommand?.trim();
     const args = python !== undefined && python.length > 0 ? ` --python ${shellQuotePosix(python)}` : '';
     const script = status?.installerScriptPath?.trim() || installer?.scriptPath?.trim();

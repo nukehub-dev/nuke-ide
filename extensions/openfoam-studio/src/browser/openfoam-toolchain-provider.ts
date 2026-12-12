@@ -42,12 +42,14 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { OS } from '@theia/core/lib/common/os';
 import type {
+    NukeToolchainContribution,
     NukeToolchainDescriptor,
     NukeToolchainFinding,
     NukeToolchainHealthResult,
     NukeToolchainInstallPlan,
     NukeToolchainOperationResult,
     NukeToolchainProvider,
+    NukeToolchainRegistry,
     NukeToolchainResolution,
     NukeToolchainResolveRequest
 } from 'nuke-core/lib/common';
@@ -61,8 +63,13 @@ function unavailableFinding(message: string): NukeToolchainFinding {
 
 /** Resolve one provider selection without substituting a different version. */
 @injectable()
-export class OpenFOAMToolchainProvider implements NukeToolchainProvider {
+export class OpenFOAMToolchainProvider implements NukeToolchainProvider, NukeToolchainContribution {
     readonly id = OPENFOAM_TOOLCHAIN_PROVIDER_ID;
+
+    /** Register this provider with the generic nuke-core toolchain registry. */
+    registerToolchains(registry: NukeToolchainRegistry): void {
+        registry.register(this);
+    }
 
     @inject(OpenFOAMFrontendService)
     protected readonly openfoam: OpenFOAMFrontendService;

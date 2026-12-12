@@ -39,7 +39,7 @@
  */
 
 import * as React from '@theia/core/shared/react';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
@@ -63,7 +63,13 @@ import { URI } from '@theia/core/lib/common/uri';
 import { FileDialogService, OpenFileDialogProps, SaveFileDialogProps } from '@theia/filesystem/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
-import { NukeCoreService, NukeCoreStatusBarVisibility, NukeCoreStatusBarVisibilityService, NukeEnvironment } from 'nuke-core/lib/common';
+import {
+    NukeCoreService,
+    NukeCoreStatusBarVisibility,
+    NukeCoreStatusBarVisibilityService,
+    NukeEnvironment,
+    NukeToolchainRegistry as NukeToolchainRegistryToken
+} from 'nuke-core/lib/common';
 import { EnvironmentActionsHelper } from 'nuke-core/lib/browser/services';
 import type { NukeContextRunState } from 'nuke-core/lib/common/nuke-capability-protocol';
 import {
@@ -168,6 +174,7 @@ import {
     nuclearSourceCards,
     OPENFOAM_DASHBOARD_TABS,
     openfoamInstallCommand,
+    openfoamInstallTerminalArgs,
     provenanceRows,
     referenceCardReason,
     residualBars,
@@ -198,14 +205,8 @@ import {
     validateTemplateProjectFields
 } from './openfoam-template-parameters';
 import type { OpenFOAMTemplateParameterValues } from './openfoam-template-parameters';
-import {
-    createRunStreamSnapshot,
-    isTerminalStreamStatus,
-    reduceRunEvents,
-    streamLogText,
-    streamResiduals,
-    summaryFromRun
-} from './openfoam-run-stream';
+import { createRunStreamSnapshot, reduceRunEvents, streamLogText, streamResiduals, summaryFromRun } from './openfoam-run-stream';
+import { OpenFOAMDashboardRunStreamController } from './openfoam-dashboard-run-stream-controller';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 import { defaultCaseNameForTemplate, fallbackBuildableTemplates, OpenFOAMNewProjectDialog } from './openfoam-new-project-dialog';
 import { customProjectFindings, isCustomProject, newCustomCase } from '../../common/openfoam-custom-state';
@@ -251,9 +252,9 @@ import { upsertOpenFOAMDerivedView, type OpenFOAMDerivedViewDescriptor } from '.
 import { OpenFOAMDerivedViewWidget } from './openfoam-derived-view-widget';
 import { OpenFOAMToolchainPanel } from './openfoam-toolchain-panel';
 import { OpenFOAMGuide } from './openfoam-guide';
-import { isManagedOpenFOAMToolchain } from '../../common/openfoam-toolchain';
+import { isManagedOpenFOAMToolchain, OPENFOAM_TOOLCHAIN_PROVIDER_ID } from '../../common/openfoam-toolchain';
 import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
-import type { NukeToolchainHealthResult } from 'nuke-core/lib/common';
+import type { NukeToolchainHealthResult, NukeToolchainInstallPlanResult, NukeToolchainRegistry } from 'nuke-core/lib/common';
 import { OPENFOAM_TOOLCHAIN_AUTO, OPENFOAM_TOOLCHAIN_PREFERENCE } from '../openfoam-studio-preferences';
 import { OpenFOAMToolchainService } from '../openfoam-toolchain-service';
 import { normalizeViewerState } from 'nuke-visualizer/lib/browser/viewer-core/viewer-state';
@@ -458,6 +459,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     @inject(OpenFOAMToolchainStatusService)
     protected readonly toolchainStatus: OpenFOAMToolchainStatusService;
 
+    // Injected here rather than into OpenFOAMFrontendService: the provider
+    // depends on the frontend service, and the registry constructs its
+    // contributions during initialization — injecting it there recurses.
+    // This widget is created on demand, after the registry singleton exists.
+    @inject(NukeToolchainRegistryToken)
+    @optional()
+    protected readonly toolchainRegistry?: NukeToolchainRegistry;
+
     @inject(OpenFOAMUiContextService)
     protected readonly uiContext: OpenFOAMUiContextService;
 
@@ -543,7 +552,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected runStartedAt?: number;
     /** Deduplicates an identical run-gate toast across tab and run-start checks. */
     private lastRunGateNotice?: { text: string; at: number };
-    protected runTimer?: number;
     protected runHistory: OpenFOAMRunHistoryEntry[] = [];
     protected selectedRunId?: string;
 
@@ -552,11 +560,37 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     private recovery?: { runId: string; busy?: boolean; timeId?: string; detail?: string };
     protected streamActive = false;
     protected streamCancelling = false;
-    protected streamPollTimer?: number;
     protected streamPollFailures = 0;
     protected streamNextSequence = 0;
     protected streamSnapshot: OpenFOAMRunStreamSnapshot = createRunStreamSnapshot();
     protected streamEntryId?: string;
+
+    /** Poll loop and run-refresh timers for the streamed run; state stays here. */
+    private readonly runStreamController = new OpenFOAMDashboardRunStreamController({
+        fetchStreamEvents: (request) => this.frontendService.runCaseStreamEvents(request),
+        getJobId: () => this.streamJobId,
+        isActive: () => this.streamActive,
+        getNextSequence: () => this.streamNextSequence,
+        setNextSequence: (sequence) => {
+            this.streamNextSequence = sequence;
+        },
+        getPollFailures: () => this.streamPollFailures,
+        setPollFailures: (failures) => {
+            this.streamPollFailures = failures;
+        },
+        applyStreamEvents: (events) => this.applyStreamEvents(events),
+        notifyPollFailure: (error) => {
+            this.statusMessage = {
+                tone: 'info',
+                text: `Live progress is unavailable (${this.errorMessage(error)}). Reconnecting to the solver…`
+            };
+        },
+        notifyPollRecovered: () => {
+            this.statusMessage = { tone: 'info', text: 'Live progress restored.' };
+        },
+        finishRunStream: (result, jobId) => this.finishRunStream(result, jobId),
+        refresh: () => this.refresh()
+    });
 
     /** Latest results summary. */
     protected summaryResult?: SummarizeFfnResultsResult;
@@ -1957,11 +1991,40 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.refresh();
     }
 
+    /**
+     * Ask the generic toolchain registry for the OpenFOAM install plan.
+     *
+     * Pure and fail-closed: executes nothing. When no registry is bound or the
+     * provider has no plan, the result carries no plan so callers fall back to
+     * the path-based installer lookup from `getToolchainInstaller()`.
+     */
+    protected async toolchainInstallPlan(): Promise<NukeToolchainInstallPlanResult> {
+        const unavailable = (message: string): NukeToolchainInstallPlanResult => ({
+            success: false,
+            findings: [{ severity: 'error', code: 'openfoam.toolchain-install-plan-unavailable', message }]
+        });
+        const registry = this.toolchainRegistry;
+        if (registry?.planToolchainInstall === undefined) {
+            return unavailable('The OpenFOAM toolchain install plan is not available in this build.');
+        }
+        try {
+            return (
+                (await registry.planToolchainInstall(OPENFOAM_TOOLCHAIN_PROVIDER_ID)) ??
+                unavailable('The OpenFOAM toolchain install plan is not available in this build.')
+            );
+        } catch {
+            return unavailable('The OpenFOAM toolchain install plan could not be prepared in this build.');
+        }
+    }
+
     /** Copy the source-install command for the selected environment. */
     protected async copyInstallCommand(): Promise<void> {
         try {
             const installer = await this.frontendService.getToolchainInstaller();
-            await this.clipboard.writeText(openfoamInstallCommand(this.environment, installer));
+            const planResult = await this.toolchainInstallPlan();
+            await this.clipboard.writeText(
+                openfoamInstallCommand(this.environment, installer, planResult.success ? planResult.plan : undefined)
+            );
             await this.messageService.info('Copied the foamForNuclear source-install commands.', { timeout: 4000 });
         } catch (error) {
             await this.messageService.error(`Could not copy the install command: ${this.errorMessage(error)}`, { timeout: 6000 });
@@ -1972,8 +2035,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected async installToolchainInTerminal(): Promise<void> {
         try {
             const installer = await this.frontendService.getToolchainInstaller();
-            const script = installer.scriptPath?.trim();
-            if (script === undefined || script.length === 0) {
+            const planResult = await this.toolchainInstallPlan();
+            const args = openfoamInstallTerminalArgs(planResult.success ? planResult.plan : undefined, {
+                scriptPath: installer.scriptPath,
+                pythonCommand: installer.pythonCommand,
+                allowMacOS: OS.type() === OS.Type.OSX
+            });
+            if (args === undefined) {
                 await this.messageService.error('The OpenFOAM installer script is not available in this build.');
                 return;
             }
@@ -1987,13 +2055,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             if (confirmed !== action) {
                 return;
             }
-            const python = installer.pythonCommand?.trim();
-            const args = [
-                'bash',
-                script,
-                ...(python !== undefined && python.length > 0 ? ['--python', python] : []),
-                ...(OS.type() === OS.Type.OSX ? ['--allow-macos'] : [])
-            ];
             void this.environmentActions
                 .runCommandInTerminal({
                     title: 'Install OpenFOAM Toolchain',
@@ -2297,55 +2358,17 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Schedule the next bounded poll while the stream is active. */
     protected scheduleStreamPoll(): void {
-        this.stopStreamPolling();
-        if (!this.streamActive) {
-            return;
-        }
-        this.streamPollTimer = window.setTimeout(() => void this.pollRunStream(), this.streamPollFailures > 2 ? 3000 : 600);
+        this.runStreamController.schedulePoll();
     }
 
     /** Poll once and either reschedule or finish the run. */
     protected async pollRunStream(): Promise<void> {
-        const jobId = this.streamJobId;
-        if (jobId === undefined || !this.streamActive) {
-            return;
-        }
-        let result: RunFfnStreamEventsResult;
-        try {
-            result = await this.frontendService.runCaseStreamEvents({ jobId, after: this.streamNextSequence });
-        } catch (error) {
-            if (this.streamJobId === jobId) {
-                this.handleStreamPollFailure(error);
-            }
-            return;
-        }
-        if (this.streamJobId !== jobId) {
-            return;
-        }
-        const hadFailures = this.streamPollFailures > 0;
-        this.streamPollFailures = 0;
-        this.applyStreamEvents(result.events);
-        this.streamNextSequence = Math.max(this.streamNextSequence, result.nextSequence);
-        if (hadFailures) {
-            this.statusMessage = { tone: 'info', text: 'Live progress restored.' };
-        }
-        if (result.success && (result.hasMore || !isTerminalStreamStatus(result.status))) {
-            this.scheduleStreamPoll();
-            this.refresh();
-            return;
-        }
-        this.finishRunStream(result, jobId);
+        await this.runStreamController.pollOnce();
     }
 
     /** Keep the solver running while the dashboard reconnects. */
     protected handleStreamPollFailure(error: unknown): void {
-        this.streamPollFailures++;
-        this.statusMessage = {
-            tone: 'info',
-            text: `Live progress is unavailable (${this.errorMessage(error)}). Reconnecting to the solver…`
-        };
-        this.scheduleStreamPoll();
-        this.refresh();
+        this.runStreamController.handlePollFailure(error);
     }
 
     /** Finish a streamed run from a terminal poll result. */
@@ -2496,23 +2519,16 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected startRunTimer(): void {
-        this.stopRunTimer();
-        this.runTimer = window.setInterval(() => this.refresh(), 1000);
+        this.runStreamController.startRunTimer();
     }
 
     protected stopRunTimer(): void {
-        if (this.runTimer !== undefined) {
-            window.clearInterval(this.runTimer);
-            this.runTimer = undefined;
-        }
+        this.runStreamController.stopRunTimer();
     }
 
     /** Stop the stream polling timer without changing the job state. */
     protected stopStreamPolling(): void {
-        if (this.streamPollTimer !== undefined) {
-            window.clearTimeout(this.streamPollTimer);
-            this.streamPollTimer = undefined;
-        }
+        this.runStreamController.stopPolling();
     }
 
     /** Read k-eff, power, residuals, and artifacts from the built case. */
@@ -5937,7 +5953,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 {this.toolchainSetupOffered() && (
                                     <button
                                         type="button"
-                                        className="theia-button primary"
+                                        className={`theia-button ${this.toolchainSetupEmphasized() ? 'primary' : 'secondary'}`}
                                         onClick={() => void this.installToolchainInTerminal()}
                                     >
                                         <i className="codicon codicon-cloud-download" aria-hidden="true" />{' '}
@@ -6715,6 +6731,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                 selectedId={selected}
                 projectToolchainId={this.projectToolchainId()}
                 health={selected === undefined ? undefined : this.toolchainHealth.get(selected)}
+                environmentStatus={this.toolchainStatus.status}
                 provenance={this.toolchainResolution?.runtime?.provenance}
                 compactHeader
                 busy={this.toolchainBusy}
@@ -6750,6 +6767,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     /** The managed setup action is available for a fresh install or a managed repair. */
     protected toolchainSetupOffered(): boolean {
         return this.toolchainInstallOffered() || this.toolchainRepairOffered();
+    }
+
+    /**
+     * Whether the managed setup action deserves primary emphasis: a fresh
+     * install always does, but a repair does not when the active toolchain
+     * already probes ready (e.g. an older registered tree is in use).
+     */
+    protected toolchainSetupEmphasized(): boolean {
+        if (!this.toolchainRepairOffered()) {
+            return true;
+        }
+        const activeReady = this.toolchainStatus.status?.ready === true || this.toolchainResolution?.runtime?.descriptor.health === 'ready';
+        return !activeReady;
     }
 
     /** Label the managed setup action for the current toolchain state. */
@@ -6811,7 +6841,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         >
                             <button
                                 type="button"
-                                className="theia-button primary openfoam-action-button"
+                                className={`theia-button ${this.toolchainSetupEmphasized() ? 'primary' : 'secondary'} openfoam-action-button`}
                                 aria-label={this.toolchainSetupLabel()}
                                 onClick={() => void this.installToolchainInTerminal()}
                             >

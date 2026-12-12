@@ -42,7 +42,7 @@ from time import time as _wall_time
 from ffn_fields import _owned_directory, read_case_blocks
 from openfoam_boundaries import boundary_preview, mesh_revision
 from openfoam_cht import SOLVER as CHT_SOLVER
-from openfoam_cht import build_cht_case
+from openfoam_cht import build_cht_case, cht_region_names
 from openfoam_mesh_inspection import (
     CELL_ID_ARRAY,
     MAX_ARTIFACT_BYTES,
@@ -461,7 +461,8 @@ def write_decomposition(case, solver, ranks):
     )
     _write(case, "system/decomposeParDict", data)
     if solver == CHT_SOLVER:
-        for region in ("fluid", "solid"):
+        # decomposePar -allRegions reads one dictionary per mesh region.
+        for region in cht_region_names(case):
             _write(case, f"system/{region}/decomposeParDict", data)
 
 
@@ -511,8 +512,6 @@ def build_custom_case(
 
         return build_thermal_benchmark_case(case, state)
     if state["solver"] == CHT_SOLVER:
-        if mesh["kind"] == "gmsh" and state.get("processes", 1) != 1:
-            raise ValueError("Named fluid–solid meshes use one OpenFOAM process.")
         return build_cht_case(case, state, patches, args, project_directory)
     _control(case, state)
     if mesh["kind"] == "block":

@@ -58,6 +58,13 @@ function providerWith(service: Partial<OpenFOAMFrontendService>): OpenFOAMToolch
 }
 
 describe('OpenFOAMToolchainProvider', () => {
+    it('registers itself with the generic toolchain registry', () => {
+        const provider = providerWith({});
+        const register = vi.fn();
+        provider.registerToolchains({ register } as never);
+        expect(register).toHaveBeenCalledWith(provider);
+    });
+
     it('lists descriptors from the frontend service', async () => {
         const listToolchains = vi.fn(async () => ({
             success: true,

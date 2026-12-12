@@ -66,7 +66,7 @@ A project or global choice is replaced by selecting another toolchain. Removing 
 
 Findings carry a severity, a stable `openfoam.*` or `nuke.*` code, a message, and sometimes the affected field or path. Warnings that do not block validation stay visible on the active card. Fix the reported issue and select **Validate** again.
 
-An active toolchain with no current health result reads **Not checked in this session**, even when its stored manifest was ready when it was registered. Only a ready health result enables **Use for this project** and **Use globally**; a recorded result is shown as recorded, while the active row waits for a fresh validation.
+An active toolchain with no current health result reads **Not checked in this session**, even when its stored manifest was ready when it was registered. The dashboard's environment check counts as a session validation for the toolchain it probed (matched by its `etc/bashrc`): such rows read as ready from the environment check and enable the pin actions. An explicit **Validate** always takes precedence, a recorded result is shown as recorded, and only a ready health result enables **Use for this project** and **Use globally**.
 
 ## Updates and rollback
 

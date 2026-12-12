@@ -26,6 +26,7 @@
 // *****************************************************************************
 
 import { describe, expect, it } from 'vitest';
+import type { NukeToolchainInstallPlan } from 'nuke-core/lib/common';
 import type { FfnEnvironmentStatus, FfnTemplateDescriptor } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
 import { createDefaultOpenFOAMState } from '../../common/openfoam-state-schema';
@@ -45,6 +46,7 @@ import {
     nuclearSourceCards,
     OPENFOAM_DASHBOARD_TABS,
     openfoamInstallCommand,
+    openfoamInstallTerminalArgs,
     referenceCardReason,
     residualBars,
     shellQuotePosix,
@@ -192,6 +194,116 @@ describe('environmentChecklist', () => {
         expect(command).not.toContain('curl');
         expect(command).not.toContain('| bash');
         expect(command).not.toContain('raw.githubusercontent.com');
+    });
+});
+
+describe('toolchain install plan commands', () => {
+    const SCRIPT_PLAN: NukeToolchainInstallPlan = {
+        provider: 'openfoam-studio',
+        steps: [
+            {
+                kind: 'script',
+                description: 'Install or repair ESI OpenFOAM v2606 under ~/.nuke-ide/toolchains/openfoam-studio/src',
+                script: "/opt/it's nuke/install_openfoam_toolchain.sh",
+                args: ['--python', "/opt/it's env/bin/python", '--allow-macos']
+            },
+            {
+                kind: 'manual',
+                description: 'Register and validate the installed tree',
+                instructions: 'When the terminal installer exits, reopen Manage toolchains, select Refresh, then Validate.'
+            }
+        ]
+    };
+
+    const MANUAL_PLAN: NukeToolchainInstallPlan = {
+        provider: 'openfoam-studio',
+        steps: [
+            {
+                kind: 'manual',
+                description: 'Install the managed OpenFOAM toolchain',
+                instructions:
+                    'Use Manage toolchains > Install in terminal from a build that bundles the managed installer, ' +
+                    'or run extensions/openfoam-studio/python/install_openfoam_toolchain.sh from a NukeIDE checkout in a terminal.'
+            }
+        ]
+    };
+
+    it('copies the quoted script step with its quoted args, ahead of the legacy lookup', () => {
+        const command = openfoamInstallCommand(
+            status({ installerScriptPath: '/probe/install.sh' }),
+            { scriptPath: '/fallback/install.sh', pythonCommand: '/fallback/python' },
+            SCRIPT_PLAN
+        );
+        expect(command).toContain(
+            `bash '/opt/it'\\''s nuke/install_openfoam_toolchain.sh' '--python' '/opt/it'\\''s env/bin/python' '--allow-macos'`
+        );
+        expect(command).toContain('# Install or repair ESI OpenFOAM v2606 under ~/.nuke-ide/toolchains/openfoam-studio/src');
+        expect(command).toContain('# When the terminal installer exits, reopen Manage toolchains, select Refresh, then Validate.');
+        expect(command).not.toContain('/probe/install.sh');
+        expect(command).not.toContain('/fallback/install.sh');
+    });
+
+    it('launches the first script step raw for the terminal runner', () => {
+        expect(openfoamInstallTerminalArgs(SCRIPT_PLAN)).toEqual([
+            'bash',
+            "/opt/it's nuke/install_openfoam_toolchain.sh",
+            '--python',
+            "/opt/it's env/bin/python",
+            '--allow-macos'
+        ]);
+    });
+
+    it('renders a manual-only plan as guidance comments with no runnable command', () => {
+        const command = openfoamInstallCommand(
+            status({ installerScriptPath: '/probe/install.sh' }),
+            { scriptPath: '/fallback/install.sh' },
+            MANUAL_PLAN
+        );
+        expect(command).toContain('# Install the managed OpenFOAM toolchain');
+        expect(command).toContain('extensions/openfoam-studio/python/install_openfoam_toolchain.sh');
+        expect(command.split('\n').every((line) => line.startsWith('#'))).toBe(true);
+        expect(command).not.toContain('bash ');
+        expect(command).not.toContain('/probe/install.sh');
+    });
+
+    it('launches nothing for a manual-only plan, even with a fallback installer', () => {
+        expect(
+            openfoamInstallTerminalArgs(MANUAL_PLAN, {
+                scriptPath: '/fallback/install.sh',
+                pythonCommand: '/fallback/python',
+                allowMacOS: true
+            })
+        ).toBeUndefined();
+    });
+
+    it('keeps the legacy copied command unchanged when the plan is missing', () => {
+        const probed = status({ installerScriptPath: '/opt/nuke/install_openfoam_toolchain.sh' });
+        expect(openfoamInstallCommand(probed, undefined, undefined)).toBe(openfoamInstallCommand(probed));
+        expect(openfoamInstallCommand(probed, undefined, undefined)).toContain("bash '/opt/nuke/install_openfoam_toolchain.sh'");
+        expect(openfoamInstallCommand(undefined, undefined, undefined)).toContain('could not be located in this build');
+    });
+
+    it('builds legacy terminal args from the installer lookup when the plan is missing', () => {
+        expect(
+            openfoamInstallTerminalArgs(undefined, {
+                scriptPath: '/opt/nuke/install_openfoam_toolchain.sh',
+                pythonCommand: '/env/bin/python',
+                allowMacOS: true
+            })
+        ).toEqual(['bash', '/opt/nuke/install_openfoam_toolchain.sh', '--python', '/env/bin/python', '--allow-macos']);
+        expect(openfoamInstallTerminalArgs(undefined, { scriptPath: '/opt/nuke/install_openfoam_toolchain.sh' })).toEqual([
+            'bash',
+            '/opt/nuke/install_openfoam_toolchain.sh'
+        ]);
+        expect(openfoamInstallTerminalArgs(undefined, {})).toBeUndefined();
+        expect(openfoamInstallTerminalArgs(undefined)).toBeUndefined();
+    });
+
+    it('falls back to the legacy behavior for a step-free plan', () => {
+        const emptyPlan: NukeToolchainInstallPlan = { provider: 'openfoam-studio', steps: [] };
+        const probed = status({ installerScriptPath: '/probe/install.sh' });
+        expect(openfoamInstallCommand(probed, undefined, emptyPlan)).toBe(openfoamInstallCommand(probed));
+        expect(openfoamInstallTerminalArgs(emptyPlan, { scriptPath: '/fallback/install.sh' })).toEqual(['bash', '/fallback/install.sh']);
     });
 });
 
