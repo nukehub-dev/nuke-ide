@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: same-mesh unstructured tallies import as DG0 source checkpoints with rate, scale, and units, falling back to uniform on mismatch
 - festim-studio: OpenFOAM velocity, temperature, turbulent viscosity, and source fields import same-mesh with CFD-derived diffusivity
 - festim-studio: the CFD field handoff dialog gains Explain CFD import with AI from bounded preview evidence
+- festim-studio: Mesh → From CAD gains Explain CAD import with AI, and case summaries list resolvable entry ids for AI authoring
 - festim-studio: FESTIM joins the environment health checks and the bundled container image
 - festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
 - festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
@@ -78,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
 - nuke-ai: FESTIM finding-fix and run-insight tools are available in chat, with read-only MCP previews and no MCP apply path
 - nuke-ai: chat falls back to a ready model when no default is configured, so Ask AI prompt actions work in fresh sessions
+- nuke-ai: chat session naming uses the same ready-model fallback, and fallback-served sessions show the serving model
 - nuke-ai: preview and apply OpenMC→FESTIM handoffs; preview is MCP read-only, apply is confirmed and never MCP
 - nuke-ai: the opt-in MCP endpoint serves up to 30 read-only tools, including FESTIM and docs, with no apply, run, or write path
 - nuke-cad: CAD Ask AI adds selection, feature, template, and two-step FESTIM prompts plus a confirmed mesh-to-handoff capability
@@ -126,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
 - openmc-studio: completed statepoints offer Send to OpenFOAM Studio when the optional extension is installed, prefilling the handoff dialog
+- openmc-studio: the Simulation tab gains Explain this run with AI (k-eff and entropy trends, tally warnings)
 - openmc-studio: validation, CSG, DAGMC, tally, and comparison add Ask AI, Explain, and Fix with AI, with previews in the AI review panel
 - openmc-studio: Ask AI groups settings, sources, materials, and tallies into one setup plan with one confirmation and one plan-level undo
 - openmc-studio: the Simulation Dashboard opens to templates, project open, and XML import when no project is active
