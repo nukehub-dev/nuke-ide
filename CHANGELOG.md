@@ -154,6 +154,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notify instead of pinning inline text
 - openfoam-studio: local run timeout is a user setting (`openfoamStudio.runTimeoutSeconds`, default 3600s, up to 7 days)
 - openfoam-studio: sweeps freeze the configured run timeout at creation, and remote profiles gain a transfer timeout (default 1800s)
+- openfoam-studio: named Gmsh fluid–solid cases support local MPI with per-region decomposition
+- openfoam-studio: editable case copies edit any simple numeric `controlDict` entry, not only `endTime`
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
@@ -198,11 +200,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: the ARC blanket-sector wedge cut faces are no-flux symmetry planes, with plasma-facing and outer fluxes reported
   separately
 - festim-studio: CFD field handoff refuses fields it cannot verify instead of copying mismatched dofs
+- festim-studio: New Project numeric parameters display very large and small values in scientific notation
 - nuke-cad: 2D microstructure facet XDMF uses line topology that DOLFINx/FESTIM read
 - nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
 - nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
 - nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
+- nuke-core: Nuke Tools tiles wrap labels at word boundaries instead of breaking them mid-word
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
@@ -228,6 +232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verifies the OpenFOAM tarball checksum
 - openfoam-studio: remote downloads verify a SHA-256 manifest before publishing, stopped remote working directories can be cleaned
   up, and stale-run detection is no longer fooled by reused PIDs
+- openfoam-studio: the toolchain dialog reflects the session environment check, and Repair is de-emphasized while the active
+  toolchain is ready
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that
