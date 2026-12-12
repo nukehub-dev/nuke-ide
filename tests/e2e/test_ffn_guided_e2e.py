@@ -187,6 +187,7 @@ def test_guided_case_builds_runs_and_summarizes(tmp_path: Path) -> None:
     built = ffn_service.build_case(
         {
             "outputDirectory": str(tmp_path),
+            "workingDirectory": str(tmp_path),
             "projectName": "ffn-guided-e2e",
             "templateId": "slab-1d-1g",
             "parameters": {},

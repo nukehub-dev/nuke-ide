@@ -385,6 +385,111 @@ def test_openmc_handoff_preview_and_apply(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
+def test_openmc_multizone_fixture_discovers_and_previews_zones(tmp_path: Path) -> None:
+    """Build a real two-zone OpenMC model in tmp and map both zones end to end.
+
+    Skips cleanly in the minimal profile: needs ``openmc`` and
+    ``foamForNuclear`` importable (run under the full-profile interpreter,
+    e.g. via ``NUKE_TEST_PYTHON``) and ``OPENMC_CROSS_SECTIONS`` pointing at
+    a cross-section library containing H1.
+    """
+    openmc = pytest.importorskip("openmc", reason="e2e requires the full OpenMC profile")
+    pytest.importorskip("foamForNuclear", reason="e2e requires foamForNuclear")
+    cross_sections = os.environ.get("OPENMC_CROSS_SECTIONS")
+    if not cross_sections or not Path(cross_sections).is_file():
+        pytest.skip(
+            "OPENMC_CROSS_SECTIONS not set — point it at a cross_sections.xml "
+            "(see openmc.org data libraries)"
+        )
+    # The openmc executable must be discoverable for Model.run(): put the
+    # running interpreter's bin directory first on PATH (sibling of python).
+    bin_dir = str(Path(sys.executable).parent)
+    if (Path(bin_dir) / "openmc").is_file() and bin_dir not in os.environ.get("PATH", "").split(
+        os.pathsep
+    ):
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+
+    from foamForNuclear.openmcTools import MultiGroupXS, MultiGroupXSManager
+
+    material_a = openmc.Material(name="mat-a")
+    material_a.set_density("g/cm3", 1.0)
+    material_a.add_nuclide("H1", 1.0)
+    material_b = openmc.Material(name="mat-b")
+    material_b.set_density("g/cm3", 0.05)
+    material_b.add_nuclide("H1", 1.0)
+    materials = openmc.Materials([material_a, material_b])
+
+    box = openmc.model.RectangularPrism(10, 10, boundary_type="reflective")
+    z_lo = openmc.ZPlane(z0=-5, boundary_type="reflective")
+    z_hi = openmc.ZPlane(z0=5, boundary_type="reflective")
+    y_plane = openmc.YPlane(y0=0)
+    cell_a = openmc.Cell(name="cell-a", fill=material_a, region=-y_plane & -box & +z_lo & -z_hi)
+    cell_b = openmc.Cell(name="cell-b", fill=material_b, region=+y_plane & -box & +z_lo & -z_hi)
+    geometry = openmc.Geometry([cell_a, cell_b])
+
+    settings = openmc.Settings()
+    settings.run_mode = "fixed source"
+    settings.particles = 500
+    settings.batches = 5
+    settings.source = openmc.IndependentSource(space=openmc.stats.Point((0.0, 0.0, 0.0)))
+
+    energy_groups = openmc.mgxs.EnergyGroups([0, 0.625, 20e6])
+    delayed_groups = [1, 2, 3, 4, 5, 6]
+    manager = MultiGroupXSManager(geometry.root_universe, energy_groups, delayed_groups)
+    for cell, zone in ((cell_a, "zone-a"), (cell_b, "zone-b")):
+        manager.AddDomain(MultiGroupXS(cell, energy_groups, delayed_groups, genfoamName=zone))
+    tallies = openmc.Tallies()
+    manager.AddToTallies(tallies)
+
+    model = openmc.Model(geometry=geometry, materials=materials, settings=settings, tallies=tallies)
+    model_dir = tmp_path / "openmc-model"
+    model_dir.mkdir()
+    model.export_to_xml(str(model_dir))
+    model.run(cwd=str(model_dir))
+    statepoints = sorted(model_dir.glob("statepoint.*.h5"))
+    assert statepoints, "OpenMC run produced no statepoint"
+    statepoint = statepoints[-1]
+    assert (model_dir / "model.xml").is_file()
+
+    discovered = ffn_service.discover_openmc_domains(
+        {"modelDirectory": str(model_dir), "statepointPath": str(statepoint)}
+    )
+    assert discovered["success"] is True, discovered.get("error")
+    domain_names = {entry["domain"] for entry in discovered["domains"]}
+    assert {"cell-a", "cell-b"} <= domain_names
+
+    project = _write_project(tmp_path)
+    preview = ffn_service.preview_openmc_nuclear_data(
+        {
+            "projectFile": str(project),
+            "statepointPath": str(statepoint),
+            "modelDirectory": str(model_dir),
+            "energyGroups": [0, 0.625, 20e6],
+            "delayedGroups": delayed_groups,
+            "zones": [
+                {"domain": "cell-a", "domainType": "cell", "zone": "zone-a", "fuelFraction": 1},
+                {"domain": "cell-b", "domainType": "cell", "zone": "zone-b", "fuelFraction": 0},
+            ],
+        }
+    )
+    assert preview["success"] is True, preview.get("error")
+    assert [zone["zone"] for zone in preview["zones"]] == ["zone-a", "zone-b"]
+    ranges = {}
+    for zone in preview["zones"]:
+        assert zone["energyGroups"] == 2
+        assert zone["precGroups"] == 6
+        for key in ("removalXS", "nuFissionXS", "diffusionCoefficient"):
+            summary = zone[key]
+            assert math.isfinite(summary["min"])
+            assert math.isfinite(summary["max"])
+            assert math.isfinite(summary["mean"])
+            assert summary["min"] <= summary["mean"] <= summary["max"]
+        ranges[zone["zone"]] = zone["removalXS"]
+    # Distinct zone densities map to distinct removal ranges per zone.
+    assert ranges["zone-a"]["mean"] != pytest.approx(ranges["zone-b"]["mean"])
+
+
+@pytest.mark.e2e
 @pytest.mark.skipif(
     not HANDOFF_GATE,
     reason=(
