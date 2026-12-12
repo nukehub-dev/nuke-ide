@@ -2543,7 +2543,10 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         this.statusMessage = undefined;
         this.refresh();
         try {
-            const result = await this.frontendService.summarizeResults({ caseDirectory });
+            const result = await this.frontendService.summarizeResults({
+                caseDirectory,
+                ...(this.stateManager.projectPath === undefined ? {} : { projectFile: this.stateManager.projectPath })
+            });
             if (this.summaryCaseDirectory() !== caseDirectory) {
                 return false;
             }

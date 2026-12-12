@@ -2244,4 +2244,24 @@ describe('summarizeResults owned-run gate', () => {
         expect(built.success).toBe(true);
         expect(built.keff).toBe(1.02);
     });
+
+    it('summarizes a case recorded by the explicit project file elsewhere on disk', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-summary-recorded-'));
+        scriptedDirs.push(root);
+        const recordedCase = path.join(root, 'fixtures-case');
+        fs.mkdirSync(recordedCase, { recursive: true });
+        const projectDir = path.join(root, 'project');
+        fs.mkdirSync(projectDir, { recursive: true });
+        const state = createDefaultOpenFOAMState();
+        state.artifacts = { ...state.artifacts, caseDirectory: recordedCase };
+        const project = path.join(projectDir, 'recorded.nuke-openfoam');
+        fs.writeFileSync(project, JSON.stringify({ version: '0.1.0', state }, undefined, 2));
+        const script = path.join(root, 'summary.js');
+        fs.writeFileSync(script, `console.log(JSON.stringify({ success: true, keff: 0.99736, artifacts: [], findings: [] }));`);
+        const service = new ScriptedStreamService(script, process.execPath);
+
+        const recorded = await service.summarizeResults({ caseDirectory: recordedCase, projectFile: project });
+        expect(recorded.success).toBe(true);
+        expect(recorded.keff).toBe(0.99736);
+    });
 });

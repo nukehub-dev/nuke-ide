@@ -3194,8 +3194,25 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
      * `state.artifacts.caseDirectory`, so that sibling record is accepted too
      * (only when no project file was supplied explicitly).
      */
+    /** Whether a project file records `caseDirectory` as its built case directory. */
+    protected projectRecordsCaseDirectory(candidateProject: string, resolved: string): boolean {
+        try {
+            const stat = fs.statSync(candidateProject);
+            if (!stat.isFile() || stat.size > 16 * 1024 * 1024) {
+                return false;
+            }
+            const parsed = JSON.parse(fs.readFileSync(candidateProject, 'utf8')) as {
+                state?: { artifacts?: { caseDirectory?: unknown } };
+            };
+            const recorded = parsed.state?.artifacts?.caseDirectory;
+            return typeof recorded === 'string' && fs.realpathSync(path.resolve(recorded)) === resolved;
+        } catch {
+            return false;
+        }
+    }
+
     protected unownedSummaryCaseError(caseDirectory: unknown, projectFile?: string): string | undefined {
-        const reject = 'Summarize requires a case directory owned by a saved run of this project.';
+        const reject = 'Summarize requires a case directory owned by a saved run or recorded by this project.';
         if (typeof caseDirectory !== 'string' || !caseDirectory.trim()) {
             return reject;
         }
@@ -3236,22 +3253,14 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             } catch {
                 // An unreadable candidate simply does not own the directory.
             }
+            if (this.projectRecordsCaseDirectory(candidate, resolved)) {
+                return undefined;
+            }
         }
         if (typeof projectFile !== 'string' || !projectFile.trim()) {
             const siblingProject = path.join(path.dirname(resolved), `${path.basename(resolved)}.nuke-openfoam`);
-            try {
-                const stat = fs.statSync(siblingProject);
-                if (stat.isFile() && stat.size <= 16 * 1024 * 1024) {
-                    const parsed = JSON.parse(fs.readFileSync(siblingProject, 'utf8')) as {
-                        state?: { artifacts?: { caseDirectory?: unknown } };
-                    };
-                    const recorded = parsed.state?.artifacts?.caseDirectory;
-                    if (typeof recorded === 'string' && fs.realpathSync(path.resolve(recorded)) === resolved) {
-                        return undefined;
-                    }
-                }
-            } catch {
-                // No sibling project record: the directory stays unowned.
+            if (this.projectRecordsCaseDirectory(siblingProject, resolved)) {
+                return undefined;
             }
         }
         return reject;
