@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: New Project offers eleven validated starters plus blank, replacing permeator-probe and monoblock-permeation
 - festim-studio: the 3D layered component starter copies its bundled tetrahedral mesh into the workspace and opens runnable
 - festim-studio: 3D monoblock starter uses the task 08 mesh and heat solve, three materials, two LTE interfaces, and per-volume fields
+- festim-studio: ARC blanket sector (3D) starter uses a bundled 10° ARC V3A FLiBe mesh with a transient tritium source and VTKHDF playback
 - festim-studio: Mesh → From CAD meshes the active CAD document or imports a `.festim-mesh.json` handoff into a tagged 3D project
 - festim-studio: a Quick Start guide, starter gallery, wrapped tab bar, and Results checklist Fix actions walk first-time users to a run
 - festim-studio: Quick Start and validation findings sit below the tab header, and Results has its own run guide
@@ -105,9 +106,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: region manifests mark internal surfaces as FESTIM interfaces with two volume references
 - nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
 - nuke-cad: Example projects adds a full 360° tokamak with 12 TF coils, patterned inner legs, and a full-torus build
+- nuke-cad: Example projects adds an ARC V3A 10° blanket-sector sample with FLiBe, tungsten, shield, and outer-wall layers
 - nuke-docs: consistent sidebar names/order, full-width search, focus-returning screenshot previews, and an optional Ask AI page action
 - nuke-docs: NukeAI searches and reads the shipped docs, cites the page and heading, and keeps the lookup read-only
 - nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
+- nuke-visualizer: Playback opens large VTKHDF series with hundreds of steps without an extraction buffer failure
+- nuke-visualizer: Playback keeps a translucent boundary shell with adjustable point opacity, and Points shading exposes interior volume nodes with log-scale fields
+- nuke-visualizer: time-series Playback gains play/pause with 0.5×–4× speed, and clipped tetrahedral volumes show a colored cross-section heatmap
 - nuke-visualizer: XDMF/VTKHDF/VTX field viewers probe point/line values across every exported time with CSV export
 - nuke-visualizer: active-view context and prompt actions give NukeAI the dataset, tab, selection, color-by, camera, and probe state
 - nuke-visualizer: view recipes replay color-by, camera, clip, probe, compare, and capture steps with one confirmation for writes
@@ -139,6 +144,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
 - openfoam-studio: the Case tab focuses on the active project, and readiness rows name the interpreter, source script, or remote host
+- openfoam-studio: thermal and OpenMC heating forms share aligned grids, run and remote actions sit in bordered footers, and blocked runs notify instead of pinning inline text
 - openmc-studio: the dashboard header uses the official colored OpenMC mark
 - openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
 - openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown

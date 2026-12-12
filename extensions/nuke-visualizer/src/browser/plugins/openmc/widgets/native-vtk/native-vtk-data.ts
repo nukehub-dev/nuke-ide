@@ -386,6 +386,12 @@ export interface NativeVtkModel {
     triangleCells?: Uint32Array;
     /** Cells skipped while triangulating (non-surface volumetric or unknown types). */
     nonTriangleCells?: number;
+    /** Volumetric cells rendered through their extracted boundary faces. */
+    volumeCells?: number;
+    /** Four node indices per tetrahedron (volume slice source). */
+    tetrahedra?: Uint32Array;
+    /** Original cell index per tetrahedron (cell-data colors). */
+    tetraCells?: Uint32Array;
     /** Data-array names skipped (string-typed XML arrays, never numeric data). */
     skippedArrays?: string[];
 }
@@ -1092,6 +1098,7 @@ export async function parseNativeVtkXml(text: string): Promise<NativeVtkModel> {
 
 /** VTK cell type ids triangulated here (triangle + polygon/quad fans). */
 const VTK_TRIANGLE = 5;
+const VTK_TETRA = 10;
 const VTK_POLYGON = 7;
 const VTK_QUAD = 9;
 
@@ -1257,6 +1264,8 @@ export async function parseUnstructuredGridXml(text: string): Promise<NativeVtkM
     const triangleCells: number[] = [];
     const segments: number[] = [];
     const segmentCells: number[] = [];
+    const tetrahedra: number[] = [];
+    const tetraCells: number[] = [];
     let nonTriangleCells = 0;
     const cellCount = types.length;
     for (let c = 0; c < cellCount; c++) {
@@ -1275,6 +1284,9 @@ export async function parseUnstructuredGridXml(text: string): Promise<NativeVtkM
         };
         if (type === VTK_TRIANGLE && ids.length === 3) {
             pushTriangle(ids[0], ids[1], ids[2]);
+        } else if (type === VTK_TETRA && ids.length >= 4) {
+            tetrahedra.push(ids[0], ids[1], ids[2], ids[3]);
+            tetraCells.push(c);
         } else if ((type === VTK_POLYGON || type === VTK_QUAD) && ids.length >= 3) {
             for (let k = 1; k + 1 < ids.length; k++) {
                 pushTriangle(ids[0], ids[k], ids[k + 1]);
@@ -1294,6 +1306,8 @@ export async function parseUnstructuredGridXml(text: string): Promise<NativeVtkM
         cellArrays,
         triangles: triangles.length > 0 ? new Uint32Array(triangles) : undefined,
         triangleCells: triangleCells.length > 0 ? new Uint32Array(triangleCells) : undefined,
+        tetrahedra: tetrahedra.length > 0 ? new Uint32Array(tetrahedra) : undefined,
+        tetraCells: tetraCells.length > 0 ? new Uint32Array(tetraCells) : undefined,
         nonTriangleCells,
         skippedArrays
     };
@@ -1981,6 +1995,9 @@ export function parseLegacyVtkAscii(text: string, retainVolumeCellFaces = false)
     /** Boundary-face counts for volumetric cells, keyed by sorted corner ids. */
     const volumeFaceCounts = new Map<string, { readonly ids: number[]; count: number; readonly cell: number }>();
     let nonTriangleCells = 0;
+    let volumeCells = 0;
+    const tetrahedra: number[] = [];
+    const tetraCells: number[] = [];
     const pushTriangle = (tri: number[], cell: number): void => {
         triangles.push(tri[0], tri[1], tri[2]);
         triangleCells.push(cell);
@@ -2140,6 +2157,11 @@ export function parseLegacyVtkAscii(text: string, retainVolumeCellFaces = false)
             }
             const faces = legacyVolumeFaces(type, ids);
             if (faces) {
+                volumeCells++;
+                if ((type === 10 || type === 24) && ids.length >= 4) {
+                    tetrahedra.push(ids[0], ids[1], ids[2], ids[3]);
+                    tetraCells.push(cell);
+                }
                 // Volumetric cells render through their outer boundary: count
                 // every face, then emit only faces that no neighboring cell
                 // shares. Internal faces never reach the surface mesh.
@@ -2207,7 +2229,10 @@ export function parseLegacyVtkAscii(text: string, retainVolumeCellFaces = false)
         cellArrays,
         triangles: triangles.length > 0 ? new Uint32Array(triangles) : undefined,
         triangleCells: triangleCells.length > 0 ? new Uint32Array(triangleCells) : undefined,
+        tetrahedra: tetrahedra.length > 0 ? new Uint32Array(tetrahedra) : undefined,
+        tetraCells: tetraCells.length > 0 ? new Uint32Array(tetraCells) : undefined,
         nonTriangleCells,
+        volumeCells,
         skippedArrays: []
     };
 }

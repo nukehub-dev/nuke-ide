@@ -92,6 +92,17 @@
     accent-color: var(--theia-focusBorder);
 }
 
+.openmc-output-viewer-step-speed {
+    min-width: 64px;
+}
+
+.openmc-output-viewer-step-speed-trigger {
+    height: 26px;
+    min-width: 64px;
+    padding: 0 6px;
+    font-size: 12px;
+}
+
 .openmc-output-viewer-step-label {
     font-size: 12px;
     color: var(--theia-descriptionForeground);

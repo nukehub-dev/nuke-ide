@@ -55,11 +55,12 @@ test('New CAD Document picker lists example projects and cancels cleanly', async
 
     const samples = picker.locator('.cad-template-sample');
     const exampleSection = picker.locator('.cad-template-section').filter({ hasText: 'Example projects' });
-    await expect(samples).toHaveCount(6);
+    await expect(samples).toHaveCount(7);
     for (const [name, badge] of [
         ['Pincell demo', 'Fast'],
         ['Tokamak sector (180°)', 'Large model'],
         ['Tokamak (full 360°)', 'Large model'],
+        ['ARC blanket sector (10°)', 'Large model'],
         ['Full W7-X stellarator', 'External'],
         ['W7-X generator (parametric)', 'External'],
         ['W7-X coil shape study (native)', 'Fast']

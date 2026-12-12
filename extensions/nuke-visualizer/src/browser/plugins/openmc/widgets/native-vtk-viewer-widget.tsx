@@ -33,6 +33,7 @@ import { Message, Widget } from '@theia/core/lib/browser';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import URI from '@theia/core/lib/common/uri';
 import { CommandRegistry, MessageService } from '@theia/core/lib/common';
+import { Emitter } from '@theia/core/lib/common/event';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { Tooltip, ViewBadge, ViewerNavBar, ViewCube } from 'nuke-essentials/lib/theme/browser/components';
 import type { ViewerNavAction, ViewCubeHandle } from 'nuke-essentials/lib/theme/browser/components';
@@ -166,6 +167,7 @@ import {
     ClipPlanesState,
     createClipPlanesState,
     setAllClipEnabled,
+    CLIP_AXES,
     toThreePlaneParamsArray,
     updateAxisClip,
     type AxisClipState
@@ -442,6 +444,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     protected rangeMode: ColorRangeMode = 'auto';
     protected customRange: [number, number] | undefined;
     protected shading: ViewerShadingMode = DEFAULT_VIEWER_SHADING_MODE;
+    /** True once a caller explicitly sets the shading (saved view, props, menu). */
+    private shadingExplicit = false;
+    private readonly viewerSettingsChanged = new Emitter<void>();
+    readonly onDidChangeViewerSettings = this.viewerSettingsChanged.event;
     protected clip: ClipPlanesState = createClipPlanesState();
     /** Active X/Y/Z tab of the header clip control (per-axis settings persist). */
     protected clipTab: ClipAxis = 'X';
@@ -530,6 +536,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private clipCaps = true;
     private clipCapGroup: THREE.Group | undefined;
     private clipCapKey: string | undefined;
+    /** Heatmap cross-section for a clipped tetrahedral volume. */
+    private volumeSlice: THREE.Mesh | undefined;
     /** Find Data dialog + transient query selection (viewport state, never document state). */
     private findDataOpen = false;
     private findDataSelection: { association: FindDataAssociation; name: string; indices: Uint32Array } | undefined;
@@ -717,7 +725,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.scalarBarVisible = props.scalarBarVisible;
             chromeChanged = true;
         }
-        if (props.shading !== undefined && isViewerShadingMode(props.shading) && props.shading !== this.shading) {
+        if (props.shading !== undefined && isViewerShadingMode(props.shading)) {
+            this.shadingExplicit = true;
             this.shading = props.shading;
             displayChanged = true;
         }
@@ -827,6 +836,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         if (colorsChanged || displayChanged || clipChanged || chromeChanged || warpChanged || thresholdChanged || glyphChanged) {
             this.update();
+            this.viewerSettingsChanged.fire();
         }
         if (colorsChanged) {
             // Comparison shared-range input: the active array's data range,
@@ -3549,6 +3559,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.dropComparisonRangeSubscription();
         this.comparisonView = undefined;
         this.comparisonUnion = undefined;
+        this.clearVolumeSlice();
+        this.viewerSettingsChanged.dispose();
         this.teardownRenderer();
         super.dispose();
     }
@@ -3713,6 +3725,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // A fresh dataset drops a stale source layer (callers re-layer it
         // explicitly, DAGMC manifest parity).
         this.clearTallySource();
+        this.clearVolumeSlice();
+        // A surface extracted from a volumetric dataset is only the outer
+        // boundary; FEM concentration fields often hold zero there. Default
+        // to the full source-node cloud so the interior field is visible;
+        // the Shaded mode still shows the extracted surface.
+        if (!this.shadingExplicit && (model.volumeCells ?? 0) > 0) {
+            this.shading = 'points';
+            this.pointSize = Math.max(this.pointSize, 5);
+            this.viewerSettingsChanged.fire();
+        }
         this.dataGroup = new THREE.Group();
         this.voxelLayout = undefined;
         if (model.triangles && model.triangles.length > 0) {
@@ -3725,7 +3747,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             const mesh = this.buildTriangleMesh(positions);
             this.dataGroup.add(mesh);
             this.rebuildEdgeOverlays(this.dataGroup, mesh.geometry);
-            this.dataGroup.add(this.buildTrianglePoints(positions));
+            // Volume datasets keep every source node here, not just the
+            // extracted boundary corners: `points` shading then shows the
+            // interior field (exterior facets of a FEM concentration field
+            // often sit on a zero boundary condition).
+            this.dataGroup.add(this.buildVolumePoints(model));
         } else if (model.segments) {
             // Line datasets also carry a point cloud over the same vertices
             // (shared position buffer, zero-copy) so `points` shading mode has
@@ -3886,12 +3912,18 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         group.add(this.buildEdgeOverlay(meshGeometry, 'feature-edges'));
     }
 
-    /** Corner points over triangle data (shares the corner buffer); shown in `points` mode. */
-    private buildTrianglePoints(positions: Float32Array): THREE.Points {
+    /**
+     * Point cloud over every source node of a triangle dataset; shown in
+     * `points` mode. Value arrays index the source nodes, so this is the
+     * interior view for FEM volume meshes whose extracted boundary carries
+     * a boundary-condition value.
+     */
+    private buildVolumePoints(model: NativeVtkModel): THREE.Points {
+        const positions = this.decimatedPositions(model);
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.length), 3));
-        geometry.userData = { role: 'mesh-points' };
+        geometry.userData = { role: 'volume-points' };
         const material = new THREE.PointsMaterial({
             size: this.pointSize,
             vertexColors: true,
@@ -4306,6 +4338,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 const role = child.geometry.userData?.['role'];
                 if (role === 'grid-points') {
                     child.visible = this.volumeVisible && flags.pointsOnly;
+                } else if (role === 'volume-points') {
+                    child.visible = flags.pointsOnly;
                 } else {
                     child.visible = role === 'line-points' || role === 'mesh-points' ? flags.pointsOnly : true;
                 }
@@ -4342,6 +4376,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             }
         });
         this.rebuildClipCaps(planes);
+        this.rebuildVolumeSlice();
         this.applyVolumeClipBox();
     }
 
@@ -4357,6 +4392,160 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.clipCapGroup = undefined;
     }
 
+    private clearVolumeSlice(): void {
+        if (!this.volumeSlice) {
+            return;
+        }
+        this.scene?.remove(this.volumeSlice);
+        this.volumeSlice.geometry.dispose();
+        (this.volumeSlice.material as THREE.Material).dispose();
+        this.volumeSlice = undefined;
+    }
+
+    /**
+     * Colored cross-section through a tetrahedral volume at the first enabled
+     * axis clip. The exterior surface of a FEM field is often a zero-boundary
+     * shell; the cut plane is the continuous heatmap of the interior values.
+     * Only point-array values interpolate; cell arrays use the tetra value.
+     */
+    private rebuildVolumeSlice(): void {
+        this.clearVolumeSlice();
+        const model = this.model;
+        if (!model?.tetrahedra || model.tetrahedra.length < 4 || !this.clipCaps) {
+            return;
+        }
+        const axis = CLIP_AXES.find((entry) => this.clip[entry].enabled);
+        if (!axis) {
+            return;
+        }
+        const bounds = this.clipBounds();
+        if (!bounds) {
+            return;
+        }
+        const axisIndex = axis === 'X' ? 0 : axis === 'Y' ? 1 : 2;
+        const state = this.clip[axis];
+        const planeValue = bounds.min[axisIndex] + state.fraction * (bounds.max[axisIndex] - bounds.min[axisIndex]);
+        const sign = state.invert ? -1 : 1;
+        const normal = new THREE.Vector3(axisIndex === 0 ? sign : 0, axisIndex === 1 ? sign : 0, axisIndex === 2 ? sign : 0);
+        const constant = -sign * planeValue;
+        const positions = this.scenePositions();
+        const tetra = model.tetrahedra;
+        const tetraCells = model.tetraCells;
+        const tetraCount = Math.floor(tetra.length / 4);
+        const selection = parseColorBy(this.colorBy);
+        const array = selection && selection.kind !== 'solid' ? this.findArray(selection.kind, selection.name) : undefined;
+        const mapping = array ? this.scalarMappingFor(array) : undefined;
+        const solid = new THREE.Color(this.solidColor);
+        const solidRgb: readonly [number, number, number] = [solid.r, solid.g, solid.b];
+        const sample = (node: number): number | undefined =>
+            array ? tupleScalar(array.values, array.components, node, mapping?.component ?? MAGNITUDE_COMPONENT) : undefined;
+        const cellScalar = (tetraIndex: number): number | undefined => {
+            if (!array || array.association !== 'cell' || !tetraCells) {
+                return undefined;
+            }
+            const cell = tetraCells[tetraIndex];
+            return cell === undefined
+                ? undefined
+                : tupleScalar(array.values, array.components, cell, mapping?.component ?? MAGNITUDE_COMPONENT);
+        };
+        const colorOf = (scalar: number | undefined): readonly [number, number, number] => {
+            if (scalar === undefined || !mapping) {
+                return solidRgb;
+            }
+            return mapScalar(scalar, mapping) ?? solidRgb;
+        };
+        const outPositions: number[] = [];
+        const outColors: number[] = [];
+        const edges: readonly [number, number][] = [
+            [0, 1],
+            [0, 2],
+            [0, 3],
+            [1, 2],
+            [1, 3],
+            [2, 3]
+        ];
+        const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+        for (let tet = 0; tet < tetraCount; tet++) {
+            const ids = [tetra[tet * 4], tetra[tet * 4 + 1], tetra[tet * 4 + 2], tetra[tet * 4 + 3]];
+            const distances: number[] = [];
+            let positive = 0;
+            let negative = 0;
+            for (let corner = 0; corner < 4; corner++) {
+                const node = ids[corner];
+                const p = corners[corner].set(positions[node * 3] ?? 0, positions[node * 3 + 1] ?? 0, positions[node * 3 + 2] ?? 0);
+                const distance = normal.dot(p) + constant;
+                distances.push(distance);
+                if (distance >= 0) {
+                    positive++;
+                } else {
+                    negative++;
+                }
+            }
+            if (positive === 0 || negative === 0) {
+                continue;
+            }
+            const scalarFallback = cellScalar(tet);
+            const points: { point: THREE.Vector3; scalar: number | undefined }[] = [];
+            for (const [a, b] of edges) {
+                const da = distances[a];
+                const db = distances[b];
+                if (da === 0 || db === 0 || da * db > 0) {
+                    continue;
+                }
+                const t = da / (da - db);
+                const pa = corners[a];
+                const pb = corners[b];
+                const point = new THREE.Vector3().lerpVectors(pa, pb, t);
+                const sa = sample(ids[a]);
+                const sb = sample(ids[b]);
+                const scalar = sa !== undefined && sb !== undefined && array?.association === 'point' ? sa + (sb - sa) * t : scalarFallback;
+                points.push({ point, scalar });
+            }
+            if (points.length < 3) {
+                continue;
+            }
+            const center = new THREE.Vector3();
+            for (const entry of points) {
+                center.add(entry.point);
+            }
+            center.multiplyScalar(1 / points.length);
+            const u = new THREE.Vector3(1, 0, 0);
+            if (Math.abs(normal.x) > 0.9) {
+                u.set(0, 1, 0);
+            }
+            u.crossVectors(normal, u).normalize();
+            const v = new THREE.Vector3().crossVectors(normal, u).normalize();
+            points.sort((left, right) => {
+                const leftOffset = left.point.clone().sub(center);
+                const rightOffset = right.point.clone().sub(center);
+                return Math.atan2(leftOffset.dot(v), leftOffset.dot(u)) - Math.atan2(rightOffset.dot(v), rightOffset.dot(u));
+            });
+            for (let at = 1; at + 1 < points.length; at++) {
+                for (const entry of [points[0], points[at], points[at + 1]]) {
+                    outPositions.push(entry.point.x, entry.point.y, entry.point.z);
+                    outColors.push(...colorOf(entry.scalar));
+                }
+            }
+        }
+        if (outPositions.length === 0) {
+            return;
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(outColors, 3));
+        const material = new THREE.MeshBasicMaterial({
+            vertexColors: true,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = 0;
+        this.volumeSlice = mesh;
+        this.scene?.add(mesh);
+    }
+
     /**
      * Rebuild solid caps for every enabled clip plane from the unclipped
      * triangle soup. Caps use the solid color and follow the same opacity;
@@ -4364,6 +4553,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * soups produce no cap (the hollow cut remains).
      */
     private rebuildClipCaps(planes: readonly THREE.Plane[]): void {
+        // A tetrahedral volume gets a colored cross-section from
+        // rebuildVolumeSlice instead of the solid surface cap.
+        if ((this.model?.tetrahedra?.length ?? 0) > 0) {
+            this.clearClipCaps();
+            return;
+        }
         const model = this.model;
         const key =
             this.clipCaps && model?.triangles

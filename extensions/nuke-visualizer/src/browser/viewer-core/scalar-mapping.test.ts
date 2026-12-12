@@ -111,10 +111,12 @@ describe('resolveEffectiveRange', () => {
 });
 
 describe('logScaleAvailable', () => {
-    it('requires a strictly positive range', () => {
+    it('accepts a positive maximum and floors a non-positive minimum', () => {
         expect(logScaleAvailable([0.1, 10])).toBe(true);
-        expect(logScaleAvailable([0, 10])).toBe(false);
-        expect(logScaleAvailable([-5, 10])).toBe(false);
+        expect(logScaleAvailable([0, 10])).toBe(true);
+        expect(logScaleAvailable([-5, 10])).toBe(true);
+        expect(logScaleAvailable([0, 0])).toBe(false);
+        expect(logScaleAvailable([5, 5])).toBe(false);
     });
 });
 
@@ -134,6 +136,14 @@ describe('mapScalar', () => {
     it('maps the linear range ends to the map ends', () => {
         expect(mapScalar(0, mapping())).toEqual([0, 0, 0.5625]);
         expect(mapScalar(10, mapping())).toEqual([0.5, 0, 0]);
+    });
+
+    it('floors a non-positive log range and keeps positive values mappable', () => {
+        const log = mapping({ range: [-5, 100], logScale: true });
+        expect(mapScalar(0, log)).toBeNull();
+        expect(mapScalar(-1, log)).toBeNull();
+        expect(mapScalar(1, log)).not.toBeNull();
+        expect(mapScalar(100, log)).toEqual(mapScalar(10, mapping()));
     });
 
     it('inverts the map on demand', () => {

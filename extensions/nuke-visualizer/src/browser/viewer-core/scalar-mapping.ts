@@ -119,9 +119,20 @@ export function resolveEffectiveRange(
     return [dataRange[0], dataRange[1]];
 }
 
-/** Log scaling needs a strictly positive range. */
+/** A log scale needs a positive maximum; a non-positive minimum uses a positive floor. */
 export function logScaleAvailable(range: readonly [number, number]): boolean {
-    return range[0] > 0 && range[1] > 0;
+    return range[1] > 0 && range[1] > range[0];
+}
+
+/**
+ * Positive lower bound a log mapping uses. A range with zeros or tiny
+ * numerical negatives (common in FEM concentration fields) gets a floor
+ * derived from the maximum instead of disabling the control.
+ */
+export function logRange(range: readonly [number, number]): readonly [number, number] {
+    const max = range[1];
+    const min = range[0] > 0 ? range[0] : Math.max(max * 1e-9, Number.MIN_VALUE);
+    return [min, max];
 }
 
 /** Normalize `value` into [0, 1] over `range` (clamped); a degenerate range maps to 0. */
@@ -146,7 +157,7 @@ export function mapScalar(value: number, mapping: ScalarMapping): RgbColor | nul
         if (!logScaleAvailable(mapping.range) || value <= 0) {
             return mapping.definition.nanColor;
         }
-        const [min, max] = mapping.range;
+        const [min, max] = logRange(mapping.range);
         t = normalizeToRange(Math.log(value), [Math.log(min), Math.log(max)]);
     } else {
         t = normalizeToRange(value, mapping.range);

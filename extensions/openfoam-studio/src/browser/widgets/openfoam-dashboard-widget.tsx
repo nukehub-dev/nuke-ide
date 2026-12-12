@@ -540,6 +540,8 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected runResult?: RunFfnCaseResult;
     protected runBusy = false;
     protected runStartedAt?: number;
+    /** Deduplicates an identical run-gate toast across tab and run-start checks. */
+    private lastRunGateNotice?: { text: string; at: number };
     protected runTimer?: number;
     protected runHistory: OpenFOAMRunHistoryEntry[] = [];
     protected selectedRunId?: string;
@@ -1041,6 +1043,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             busy: this.runBusy,
             otherActionBusy: this.buildBusy || this.summarizeBusy || this.sweepBusy
         });
+    }
+
+    /** Report a blocked run gate once instead of pinning it inside the card. */
+    protected noticeRunGate(reason: string | undefined): void {
+        if (reason === undefined) {
+            return;
+        }
+        const now = Date.now();
+        if (this.lastRunGateNotice?.text === reason && now - this.lastRunGateNotice.at < 4000) {
+            return;
+        }
+        this.lastRunGateNotice = { text: reason, at: now };
+        void this.messageService.info(reason, { timeout: 5000 });
     }
 
     /** Results-summary gate for the active, built template. */
@@ -1675,6 +1690,9 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         this.activeTab = tabId;
+        if (tabId === 'run') {
+            this.noticeRunGate(this.activeRunGate().reason);
+        }
         if (tabId !== 'case') {
             this.caseFocus = undefined;
         }
@@ -2085,6 +2103,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             return;
         }
         this.runBusy = true;
+        this.noticeRunGate('Wait for the current operation.');
         this.runResult = undefined;
         this.summaryResult = undefined;
         this.selectedSavedRunId = undefined;
@@ -5074,12 +5093,19 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                         readiness={local}
                         actions={{
                             onChoosePython: () => this.chooseProjectPython(),
-                            onReviewSource: () => this.reviewOpenFoamSource(),
-                            onCheckAgain: () => this.recheckCustomRuntime()
+                            onReviewSource: () => this.reviewOpenFoamSource()
                         }}
                     />
-                    {reason && local.state === 'ready' && <p className="openfoam-hint">{reason}</p>}
-                    <div className="openfoam-form-footer">
+                    <div className="openfoam-form-footer openfoam-run-footer">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            aria-label="Check again for Run locally"
+                            disabled={this.customProbe.state === 'checking'}
+                            onClick={() => void this.recheckCustomRuntime()}
+                        >
+                            Check again
+                        </button>
                         <button
                             type="button"
                             className="theia-button secondary"
@@ -5109,14 +5135,18 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                                 Cancel run
                             </button>
                         ) : (
-                            <button
-                                type="button"
-                                className="theia-button primary"
-                                disabled={!!reason}
-                                onClick={() => void this.runGuidedCase()}
-                            >
-                                Run case
-                            </button>
+                            <Tooltip content={reason ?? 'Run the case locally'} position="top">
+                                <span className="openfoam-tooltip-target">
+                                    <button
+                                        type="button"
+                                        className="theia-button primary"
+                                        disabled={!!reason}
+                                        onClick={() => void this.runGuidedCase()}
+                                    >
+                                        Run case
+                                    </button>
+                                </span>
+                            </Tooltip>
                         )}
                     </div>
                 </NukeSection>

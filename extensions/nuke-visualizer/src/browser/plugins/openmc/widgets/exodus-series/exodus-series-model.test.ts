@@ -119,6 +119,27 @@ describe('parseExodusSeries', () => {
         expect(parsed.arrays).toHaveLength(3);
     });
 
+    it('parses an optional boundary surface and rejects out-of-range triangles', () => {
+        const parsed = parseExodusSeries({
+            ...makeSeries(),
+            surface: {
+                positions: [
+                    [0, 0, 0],
+                    [1, 0, 0],
+                    [0, 1, 0]
+                ],
+                triangles: [[0, 1, 2]]
+            }
+        });
+        expect(parsed.surface?.triangles).toEqual([[0, 1, 2]]);
+        expect(() =>
+            parseExodusSeries({
+                ...makeSeries(),
+                surface: { positions: [[0, 0, 0]], triangles: [[0, 1, 2]] }
+            })
+        ).toThrow(ExodusSeriesModelError);
+    });
+
     it('rejects step-count mismatch', () => {
         const series = makeSeries();
         expect(() => parseExodusSeries({ ...series, nSteps: 2 })).toThrow(ExodusSeriesModelError);
@@ -214,7 +235,7 @@ describe('slider presentation', () => {
     it('formats step labels', () => {
         const series = makeSeries();
         expect(formatStepLabel(series, 0)).toBe('Step 1 of 3 · t=0');
-        expect(formatStepLabel(series, 99)).toBe('Step 3 of 3 · t=2.5');
+        expect(formatStepLabel(series, 99)).toBe('Step 3 of 3 · t=2.50');
         expect(formatStepLabel({ ...series, steps: [], nSteps: 0 }, 0)).toBe('No steps');
     });
 

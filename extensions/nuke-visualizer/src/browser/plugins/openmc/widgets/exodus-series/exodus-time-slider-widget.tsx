@@ -39,11 +39,13 @@ import type { ViewCubeHandle } from 'nuke-essentials/lib/theme/browser/component
 import { COLORMAP_NAMES, ColormapName, getColormap, isColormapName } from '../../../../viewer-core/colormaps';
 import { getPointSpriteTexture } from '../../../../viewer-core/point-sprite';
 import {
+    ColorRangeMode,
     formatRangeValue,
     logScaleAvailable,
     MAGNITUDE_COMPONENT,
     mapScalar,
     mappingToCssGradient,
+    resolveEffectiveRange,
     ScalarMapping
 } from '../../../../viewer-core/scalar-mapping';
 import {
@@ -66,6 +68,7 @@ import {
     colorByOptions,
     ExodusSeriesModelError,
     ExodusSeriesPayload,
+    ExodusSeriesSurface,
     formatStepLabel,
     hasColorByArray,
     parseExodusSeries,
@@ -124,6 +127,9 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     protected toolbar: ViewerToolbarState = { ...createDefaultToolbarState(), showScalarBar: true };
     protected invert = false;
     protected logScale = false;
+    protected pointOpacity = 0.92;
+    protected rangeMode: ColorRangeMode = 'auto';
+    protected customRange: [number, number] | undefined;
     protected isLoading = false;
     protected error: string | undefined;
     protected exportPhase: 'idle' | 'confirming' | 'recording' = 'idle';
@@ -139,6 +145,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     private scene: THREE.Scene | undefined;
     private camera: THREE.PerspectiveCamera | undefined;
     private points: THREE.Points | undefined;
+    private shell: THREE.Mesh | undefined;
+    private shellEdges: THREE.LineSegments | undefined;
     private grid: THREE.GridHelper | undefined;
     private gizmo: ViewCubeHandle | null = null;
     private orbitControls: OrbitControlsHandle | undefined;
@@ -238,6 +246,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         try {
             const series = parseExodusSeries(JSON.parse(text));
             this.series = series;
+            this.rangeMode = 'auto';
+            this.customRange = undefined;
             this.stepIndex = clampStepIndex(0, series.nSteps);
             const options = colorByOptions(series);
             const colorBy = hasColorByArray(series, this.toolbar.colorBy) ? this.toolbar.colorBy : (options[1] ?? SOLID_COLOR);
@@ -306,6 +316,26 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         this.update();
     }
 
+    /** Auto or custom color range; instant, no reload. */
+    setRange(range: 'auto' | readonly [number, number]): void {
+        if (range === 'auto') {
+            this.rangeMode = 'auto';
+            this.customRange = undefined;
+        } else {
+            this.rangeMode = 'custom';
+            this.customRange = [range[0], range[1]];
+        }
+        this.refreshScene();
+        this.update();
+    }
+
+    /** Point-cloud opacity; applies instantly. */
+    setPointOpacity(opacity: number): void {
+        this.pointOpacity = Math.min(1, Math.max(0.05, opacity));
+        this.refreshScene();
+        this.update();
+    }
+
     /** Canvas background color; applies instantly. */
     setBackground(background: string): void {
         this.toolbar = updateToolbarState(this.toolbar, { background });
@@ -342,6 +372,7 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
             this.series && arrayName
                 ? (arrayRange(this.series, arrayName) ?? stepValueRange(this.series, this.stepIndex, arrayName))
                 : undefined;
+        const effectiveRange = dataRange ? resolveEffectiveRange(this.rangeMode, dataRange, this.customRange) : undefined;
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -355,9 +386,21 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
                 options: [...COLORMAP_NAMES],
                 disabled: solid,
                 invert: this.invert,
-                logScale: { value: this.logScale, disabled: !logScaleAvailable(dataRange ?? [0, 0]) }
+                logScale: { value: this.logScale, disabled: !effectiveRange || !logScaleAvailable(effectiveRange) }
             },
+            ...(arrayName && dataRange && effectiveRange
+                ? {
+                      range: {
+                          mode: this.rangeMode,
+                          min: effectiveRange[0],
+                          max: effectiveRange[1],
+                          dataMin: dataRange[0],
+                          dataMax: dataRange[1]
+                      }
+                  }
+                : {}),
             scalarBar: { visible: this.toolbar.showScalarBar },
+            opacity: { value: this.pointOpacity, min: 0.05, max: 1, step: 0.05 },
             background: { value: this.toolbar.background },
             step:
                 this.series !== undefined && this.series.nSteps > 0
@@ -370,6 +413,9 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     applyViewerSettings(patch: ViewerSettingsPatch): void {
         if (patch.snap !== undefined) {
             this.snapViewerTo(viewerSnapDirection(patch.snap));
+        }
+        if (patch.range !== undefined) {
+            this.setRange(patch.range);
         }
         if (patch.colorBy !== undefined) {
             this.setColorBy(patch.colorBy);
@@ -388,6 +434,9 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         }
         if (patch.logScale !== undefined) {
             this.setLogScale(patch.logScale);
+        }
+        if (patch.opacity !== undefined) {
+            this.setPointOpacity(patch.opacity);
         }
         if (patch.background !== undefined) {
             this.setBackground(patch.background);
@@ -950,7 +999,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         }
         const colorBy = parseColorBy(this.toolbar.colorBy);
         const arrayName = colorBy.kind === 'solid' ? undefined : colorBy.arrayName;
-        const range = arrayName ? stepValueRange(series, this.stepIndex, arrayName) : undefined;
+        const dataRange = arrayName ? stepValueRange(series, this.stepIndex, arrayName) : undefined;
+        const range = dataRange ? resolveEffectiveRange(this.rangeMode, dataRange, this.customRange) : undefined;
         const summary = arrayName ? step.values[arrayName] : undefined;
         const definition = getColormap(this.toolbar.colormap);
         const mapping: ScalarMapping | undefined =
@@ -1093,6 +1143,7 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         this.orbitControls = undefined;
         this.clearPoints();
         this.clearGrid();
+        this.disposeShell();
         if (this.renderer) {
             this.renderer.dispose();
             this.renderer.domElement.remove();
@@ -1110,6 +1161,86 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
             (this.points.material as THREE.Material).dispose();
             this.points = undefined;
         }
+    }
+
+    private disposeShell(): void {
+        if (!this.scene) {
+            return;
+        }
+        if (this.shell) {
+            this.scene.remove(this.shell);
+            this.shell.geometry.dispose();
+            (this.shell.material as THREE.Material).dispose();
+            this.shell = undefined;
+        }
+        if (this.shellEdges) {
+            this.scene.remove(this.shellEdges);
+            this.shellEdges.geometry.dispose();
+            (this.shellEdges.material as THREE.Material).dispose();
+            this.shellEdges = undefined;
+        }
+    }
+
+    /** Translucent boundary shell behind the point cloud; undefined without surface data. */
+    private buildShell(surface: ExodusSeriesSurface | undefined): THREE.Mesh | undefined {
+        if (!this.scene || !surface || surface.triangles.length === 0 || surface.positions.length === 0) {
+            return undefined;
+        }
+        const positions = new Float32Array(surface.positions.length * 3);
+        for (let index = 0; index < surface.positions.length; index++) {
+            const point = surface.positions[index];
+            positions[index * 3] = point[0];
+            positions[index * 3 + 1] = point[1];
+            positions[index * 3 + 2] = point[2];
+        }
+        const indices = new Uint32Array(surface.triangles.length * 3);
+        for (let index = 0; index < surface.triangles.length; index++) {
+            const triangle = surface.triangles[index];
+            indices[index * 3] = triangle[0];
+            indices[index * 3 + 1] = triangle[1];
+            indices[index * 3 + 2] = triangle[2];
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        geometry.userData = { role: 'series-shell' };
+        const material = new THREE.MeshBasicMaterial({
+            color: 0x8ea4c8,
+            transparent: true,
+            opacity: 0.16,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = 0;
+        const edgePositions: number[] = [];
+        const seen = new Set<string>();
+        for (const triangle of surface.triangles) {
+            for (let at = 0; at < 3; at++) {
+                const a = triangle[at];
+                const b = triangle[(at + 1) % 3];
+                const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+                if (seen.has(key)) {
+                    continue;
+                }
+                seen.add(key);
+                const pa = surface.positions[a];
+                const pb = surface.positions[b];
+                edgePositions.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]);
+            }
+        }
+        const edgeGeometry = new THREE.BufferGeometry();
+        edgeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(edgePositions, 3));
+        const edgeMaterial = new THREE.LineBasicMaterial({
+            color: 0x9fb4d8,
+            transparent: true,
+            opacity: 0.18,
+            depthWrite: false
+        });
+        this.shellEdges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+        this.shellEdges.renderOrder = 2;
+        this.scene.add(this.shellEdges);
+        return mesh;
     }
 
     private clearGrid(): void {
@@ -1164,6 +1295,12 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         }
         this.clearPoints();
         this.clearGrid();
+        this.disposeShell();
+        const surfaceShell = this.buildShell(series.surface);
+        if (surfaceShell) {
+            this.shell = surfaceShell;
+            this.scene.add(surfaceShell);
+        }
         const positions = stepPositions(series, this.stepIndex);
         if (positions.length === 0) {
             this.renderedStep = this.stepIndex;
@@ -1175,11 +1312,13 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         geometry.setAttribute('color', new THREE.BufferAttribute(this.vertexColors(series, positions.length / 3), 3));
         // Small clouds are hard to read at the dense-mesh default; enlarge
         // them without turning large meshes into a solid sheet of points.
-        const pointSize = positions.length / 3 <= 256 ? 6 : 3;
+        const pointCount = positions.length / 3;
+        const pointSize = pointCount <= 256 ? 8 : pointCount <= 20_000 ? 5 : 3;
         const material = new THREE.PointsMaterial({
             size: pointSize,
             vertexColors: true,
             transparent: true,
+            opacity: this.pointOpacity,
             sizeAttenuation: false,
             map: getPointSpriteTexture() ?? null
         });
@@ -1242,7 +1381,8 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
         const colorBy = parseColorBy(this.toolbar.colorBy);
         const arrayName = colorBy.kind === 'solid' ? undefined : colorBy.arrayName;
         const samples = arrayName ? stepValueSamples(series, this.stepIndex, arrayName) : [];
-        const range = arrayName ? (arrayRange(series, arrayName) ?? stepValueRange(series, this.stepIndex, arrayName)) : undefined;
+        const dataRange = arrayName ? (arrayRange(series, arrayName) ?? stepValueRange(series, this.stepIndex, arrayName)) : undefined;
+        const range = dataRange ? resolveEffectiveRange(this.rangeMode, dataRange, this.customRange) : undefined;
         const definition = getColormap(this.toolbar.colormap) ?? getColormap('Viridis');
         if (!arrayName || samples.length === 0 || !range || !definition) {
             for (let i = 0; i < count; i++) {

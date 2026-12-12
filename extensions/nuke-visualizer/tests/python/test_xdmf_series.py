@@ -176,6 +176,34 @@ def test_max_steps_and_max_points_cap_the_payload(tmp_path, monkeypatch):
     assert len(series["steps"][0]["mesh"]["nodes"]) == 2
 
 
+def test_series_surface_triangulates_a_tetra_boundary():
+    mesh = {
+        "points": np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        "cells": [(10, np.array([[0, 1, 2, 3]], dtype=np.int64))],
+    }
+
+    surface = xdmf._series_surface(mesh)
+
+    assert surface is not None
+    assert len(surface["positions"]) == 4
+    assert len(surface["triangles"]) == 4
+    assert {tuple(sorted(triangle)) for triangle in surface["triangles"]} == {
+        (0, 1, 2),
+        (0, 1, 3),
+        (0, 2, 3),
+        (1, 2, 3),
+    }
+
+
+def test_series_surface_skips_non_tetrahedral_cells():
+    mesh = {
+        "points": np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        "cells": [(5, np.array([[0, 1, 2]], dtype=np.int64))],
+    }
+
+    assert xdmf._series_surface(mesh) is None
+
+
 def test_malformed_xml_raises_xdmf_error(tmp_path, monkeypatch):
     _install_no_h5py_access(monkeypatch)
     path = tmp_path / "broken.xdmf"

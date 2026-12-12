@@ -1453,6 +1453,58 @@ def _series_steps_for_xdmf(path: Path) -> tuple[dict, list[float], list[dict]]:
     return mesh, times, steps
 
 
+#: Boundary-surface caps for the shared time-series payload.
+MAX_SERIES_SURFACE_TRIANGLES = 100_000
+MAX_SERIES_SURFACE_NODES = 50_000
+
+
+def _series_surface(mesh):
+    """Boundary triangles for tetrahedral mesh data, or ``None``.
+
+    The native time-series viewer renders a translucent shell behind its
+    point cloud when this is present. Node indices are remapped to the
+    surface-only position list so the payload stays bounded; other cell
+    types (hexa/wedge/pyramid) fall back to the point cloud.
+    """
+    faces = {}
+    for vtk_id, conn in mesh.get("cells") or []:
+        if int(vtk_id) != 10:  # VTK_TETRA
+            continue
+        try:
+            blocks = np.asarray(conn, dtype=np.int64)
+        except (TypeError, ValueError):
+            continue
+        if blocks.ndim != 2 or blocks.shape[1] < 4:
+            continue
+        for row in blocks:
+            for a, b, c in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+                tri = tuple(sorted((int(row[a]), int(row[b]), int(row[c]))))
+                if len(set(tri)) != 3:
+                    continue
+                entry = faces.get(tri)
+                if entry is None:
+                    faces[tri] = [tri, 1]
+                else:
+                    entry[1] += 1
+    boundary = [entry[0] for entry in faces.values() if entry[1] == 1]
+    if not boundary or len(boundary) > MAX_SERIES_SURFACE_TRIANGLES:
+        return None
+    points = np.asarray(mesh.get("points"), dtype=float)
+    if points.ndim != 2 or points.shape[1] < 3:
+        return None
+    used = sorted({index for tri in boundary for index in tri})
+    if not used or len(used) > MAX_SERIES_SURFACE_NODES:
+        return None
+    remap = {index: at for at, index in enumerate(used)}
+    return {
+        "positions": [
+            [float(points[index, 0]), float(points[index, 1]), float(points[index, 2])]
+            for index in used
+        ],
+        "triangles": [[remap[index] for index in tri] for tri in boundary],
+    }
+
+
 def extract_xdmf_series(path, max_steps=None, max_points=DEFAULT_MAX_POINTS):
     """Extract an XDMF/VTKHDF/VTX time series to a JSON-safe dict.
 
@@ -1525,7 +1577,16 @@ def extract_xdmf_series(path, max_steps=None, max_points=DEFAULT_MAX_POINTS):
         {"name": name, "location": "cell", "range": _global_range(steps, name)}
         for name in cell_names
     ]
-    return {"sourceFile": str(source), "nSteps": int(len(steps)), "arrays": arrays, "steps": steps}
+    payload = {
+        "sourceFile": str(source),
+        "nSteps": int(len(steps)),
+        "arrays": arrays,
+        "steps": steps,
+    }
+    surface = _series_surface(mesh)
+    if surface is not None:
+        payload["surface"] = surface
+    return payload
 
 
 # ---------------------------------------------------------------------------

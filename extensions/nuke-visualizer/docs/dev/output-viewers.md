@@ -125,8 +125,10 @@ The contribution creates `XdmfViewerWidget` (`src/browser/output-viewer/xdmf-vie
 lands. More than one step adds a **Playback** header action; clicking it extracts the full series with
 `base.xdmf-series` and opens `ExodusTimeSliderWidget` (title `Time Series: <file>`). A single-step file shows no
 action, and a failed probe leaves the native viewer untouched with an inline header notice. The series payload is
-the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`), so color-by, global ranges, and the
-animation export are reused unchanged. Conversion failure lands in the tab’s error panel (`failPendingLoad`).
+the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`); an optional `surface`
+(`positions`, `triangles`) adds the translucent boundary shell and volume meshes keep every source node in the
+latest-step viewer’s `Points` shading. Color-by, global ranges, and the animation export are reused unchanged.
+Conversion failure lands in the tab’s error panel (`failPendingLoad`).
 
 Every loaded field export also shows **Field probe** in the same header. The props-only `FieldProbeDialog`
 (`output-viewer/field-probe-dialog.tsx` + `field-probe-model.ts`) edits a point or line (default 20 samples,

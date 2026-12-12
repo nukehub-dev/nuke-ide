@@ -35,7 +35,9 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Example projects (`src/common/sample-projects.ts` + generated JSON) clone complete
   documents into a dirty unsaved store via `CadDocumentStore.createSampleDocument`;
   the full W7-X entry downloads (or takes a local) MIT-licensed STEP and stores it
-  in `<document>.parts/` (never bundled). See `docs/user/gui-modeler.md` and `samples/README.md`.
+  in `<document>.parts/` (never bundled). The ARC V3A 10° blanket-sector sample is generated
+  from `tests/e2e/assets/arc_sector.nuke-cad`; it is a five-body revolution approximation with
+  overlap warnings. See `docs/user/gui-modeler.md` and `samples/README.md`.
 - The W7-X generator (`src/common/w7x-generator.ts` + `samples/w7x/w7x_geometry.json`)
   plans 10 coil + 5 shell imported bodies and 55 assembly instances; it is valid-only at
   the validated five modules, and the committed asset is metadata, never the 47 MB STEP.

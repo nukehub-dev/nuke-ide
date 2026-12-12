@@ -24,6 +24,7 @@ shared module object.
 | `gui_assembly_grid_plate.json`    | 19.0 KB | Generated from `tests/e2e/assets/gui_assembly_grid_plate.nuke-cad` (nuclear component-template fixture).    |
 | `tokamak_with_divertor.json`      | 404 KB  | Generated from `tests/e2e/assets/tokamak_with_divertor.nuke-cad` (in-repo GUI-authored fixture).            |
 | `tokamak_full.json`               | 404 KB  | Generated from `tests/e2e/assets/tokamak_full.nuke-cad` (in-repo GUI-authored full-360° fixture).           |
+| `arc_sector.json`                 | 1.1 MB  | Generated from `tests/e2e/assets/arc_sector.nuke-cad` (Paramak ARC V3A 10° sector).                         |
 | `w7x/w7x_geometry.json`           | 6.5 KB  | Committed W7-X inventory metadata (10 coil shapes, 5 shells, source hash); not generated.                   |
 | `w7x/w7x_study.json`              | 2.5 KB  | Committed measured 4/5/6-module coil-study reports (same source hash); not generated.                       |
 | `w7x/w7x_coils.json`              | 67 KB   | Committed 10 coil centerlines + reference metrics for the native shape study; not generated.                |
@@ -56,6 +57,13 @@ metadata derived from the MIT-licensed STEP, never the STEP itself. The native
 **W7-X coil shape study** card uses it to build 10 editable `coilSweep` bodies
 and 50 assembly instances with no external download or `.parts` folder.
 
+The **ARC blanket sector (10°)** document is generated from
+`paramak.arc_from_2026_paper` profiles (MIT): five revolved layers (FLiBe
+blanket, FLiBe first wall, tungsten first wall, neutron shield, outer blanket
+wall) through a 10° sector. It is an approximate geometry, not the paper's
+companion OpenFOAM mesh; the layers overlap and need trims for a clean
+simulation export.
+
 ## Provenance and attribution
 
 - **Pincell demo** — authored in this repository as a three-body GUI document
@@ -74,6 +82,9 @@ and 50 assembly instances with no external download or `.parts` folder.
   assembly grid plate are authored by
   `src/browser/document/gui-build-nuclear.test.ts`; no external asset is
   included.
+- **ARC blanket sector (10°)** — generated from the Paramak ARC V3A model
+  (`paramak.arc_from_2026_paper`, MIT); approximate FLiBe/tungsten layering with
+  no coils, materials, or flow-path surfaces.
 - **Tokamak sector (180°) / Tokamak (full 360°)** — both documents are authored
   in this repository (`src/browser/document/gui-build-tokamak.test.ts`) by
   rebuilding the Paramak `tokamak_with_pf_tf_magnets_divertor` reference model

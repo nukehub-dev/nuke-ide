@@ -70,14 +70,15 @@ Studio the same way you would a script build.
 
    - **Example projects** holds complete sample documents instead of presets:
 
-   | Example project                 | What you get                                                                                                                                                           | Badge       |
-   | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-   | **Pincell demo**                | Three labeled bodies (fuel, clad, moderator) with parametric sketch dimensions.                                                                                        | Fast        |
-   | **Tokamak sector (180°)**       | 23-body neutronics-friendly sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                              | Large model |
-   | **Tokamak (full 360°)**         | 22-body full torus with 12 TF coils, full-ring inner-leg patterns, and no symmetry wedge.                                                                              | Large model |
-   | **Full W7-X stellarator**       | ~47 MB MIT-licensed reactor-scaled Proxima Fusion STEP, downloaded or chosen locally and stored in the project folder as one frozen assembly reference.                | External    |
-   | **W7-X generator (parametric)** | 15 editable imported bodies (10 exact coil shapes + 5 shells) placed as 55 assembly instances; needs the same external STEP and the validated five-module layout only. | External    |
-   | **W7-X coil shape study**       | 10 editable native `coilSweep` bodies × 5 modules (50 instances) from committed centerlines; no STEP, approximate reference geometry, simulation export disabled.      | Fast        |
+   | Example project                 | What you get                                                                                                                                                                              | Badge       |
+   | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+   | **Pincell demo**                | Three labeled bodies (fuel, clad, moderator) with parametric sketch dimensions.                                                                                                           | Fast        |
+   | **Tokamak sector (180°)**       | 23-body neutronics-friendly sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                                                 | Large model |
+   | **Tokamak (full 360°)**         | 22-body full torus with 12 TF coils, full-ring inner-leg patterns, and no symmetry wedge.                                                                                                 | Large model |
+   | **ARC blanket sector (10°)**    | Five revolved layers from Paramak's ARC V3A profiles: FLiBe blanket, FLiBe first wall, tungsten wall, neutron shield, and outer blanket wall. Approximate; layers overlap and need trims. | Large model |
+   | **Full W7-X stellarator**       | ~47 MB MIT-licensed reactor-scaled Proxima Fusion STEP, downloaded or chosen locally and stored in the project folder as one frozen assembly reference.                                   | External    |
+   | **W7-X generator (parametric)** | 15 editable imported bodies (10 exact coil shapes + 5 shells) placed as 55 assembly instances; needs the same external STEP and the validated five-module layout only.                    | External    |
+   | **W7-X coil shape study**       | 10 editable native `coilSweep` bodies × 5 modules (50 instances) from committed centerlines; no STEP, approximate reference geometry, simulation export disabled.                         | Fast        |
 
    A component or bundled example first asks where to save the new `.nuke-cad`
    file, writes an editable copy there, and opens it. The two external W7-X

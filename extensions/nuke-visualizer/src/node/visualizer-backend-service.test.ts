@@ -101,7 +101,7 @@ function serviceWith(result: ExecResult): { service: VisualizerBackendServiceImp
             fake.detectCalls.push(requirements);
             return { command: 'python-with-xdmf' };
         },
-        executeScript: async (script: string, args: string[], options?: { requirements?: unknown }) => {
+        executeScript: async (script: string, args: string[], options?: { requirements?: unknown; maxBuffer?: number }) => {
             fake.calls.push({ script, args, options });
             return result;
         }
@@ -122,6 +122,7 @@ describe('VisualizerBackendServiceImpl field series RPC', () => {
         expect(fake.calls[0].script).toBe('/python/server.py');
         expect(fake.calls[0].args).toEqual(['base.xdmf-series', '--file', '/tmp/field.xdmf', '--max-steps', '2', '--max-points', '50']);
         expect(fake.calls[0].options?.requirements).toBe(XDMF_REQUIREMENTS);
+        expect((fake.calls[0].options as { maxBuffer?: number } | undefined)?.maxBuffer).toBe(256 * 1024 * 1024);
     });
 
     it('omits the optional caps when the caller leaves them undefined', async () => {

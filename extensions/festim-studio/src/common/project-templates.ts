@@ -54,6 +54,7 @@ export type FestimProjectTemplateType =
     | 'tds-1d'
     | 'permeation-barrier'
     | 'arc-blanket'
+    | 'arc-blanket-sector'
     | 'simple-permeation'
     | 'heat-transfer'
     | 'pumped-interspace'
@@ -68,6 +69,9 @@ export const CAD_3D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/cad-component-3d';
 
 /** Workspace-relative directory the task 08 monoblock starter mesh is materialized into. */
 export const MONOBLOCK_3D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/monoblock-3d';
+
+/** Workspace-relative directory the ARC V3A blanket-sector starter mesh is materialized into. */
+export const ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/arc-blanket-sector';
 
 /** Workspace-relative directory the 2D unit-square starter mesh is materialized into. */
 export const UNIT_SQUARE_2D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/unit-square-2d';
@@ -105,6 +109,9 @@ export interface FestimProjectTemplate {
 export function templateMeshDirectory(id: string): string | undefined {
     if (id === 'monoblock-3d') {
         return MONOBLOCK_3D_TEMPLATE_MESH_DIRECTORY;
+    }
+    if (id === 'arc-blanket-sector') {
+        return ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY;
     }
     if (id === 'cad-component-3d' || id === 'first-wall-benchmark') {
         return CAD_3D_TEMPLATE_MESH_DIRECTORY;
@@ -560,6 +567,67 @@ function buildArcBlanket(parameters: FestimProjectTemplateParameters): FestimSta
     state.exports = [
         { id: 1, kind: 'Profile1D', speciesId: 1, filename: 'profile.csv' },
         { id: 2, kind: 'SpeciesExport', speciesId: 1, filename: 'tritium.vtkhdf', format: 'vtkhdf' }
+    ];
+    return state;
+}
+
+/**
+ * ARC V3A blanket sector: the Paramak 10-degree FLiBe blanket mesh with a
+ * transient tritium source and a zero-concentration exterior. This is the 3D
+ * geometry starter; the 1D cylindrical `arc-blanket` remains the fast screen.
+ */
+function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): FestimState {
+    const temperature = numericParameter(parameters, 'temperatureK', 900, 300, 1500);
+    const finalTime = numericParameter(parameters, 'finalTimeS', 1800, 60, 7200);
+    const sourceScale = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
+    const state = baseState('ARC blanket sector — 3D');
+    state.metadata.description =
+        'ARC V3A 10-degree FLiBe blanket sector: bundled 3D mesh, transient tritium source, zero-concentration exterior, and VTKHDF time-series output.';
+    state.mesh = [
+        {
+            id: 1,
+            kind: 'xdmf',
+            name: 'ARC V3A blanket sector',
+            coordinateSystem: 'cartesian',
+            meshDimension: 3,
+            volumeFile: `${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/volume.xdmf`,
+            facetFile: `${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/facet.xdmf`,
+            meshName: 'Grid',
+            volumeMeshtagsName: 'Grid',
+            surfaceMeshtagsName: 'Grid'
+        }
+    ];
+    state.materials = [
+        {
+            id: 1,
+            name: 'FLiBe',
+            d0: 6.75e-6,
+            eD: 0.615,
+            thermalConductivity: 1.0
+        }
+    ];
+    state.subdomains = [
+        { id: 1, kind: 'volume', name: 'FLiBe blanket', materialId: 1 },
+        { id: 1, kind: 'surface', name: 'exterior' }
+    ];
+    state.species = [{ id: 1, name: 'T', mobile: true }];
+    state.initialConditions = [{ id: 1, kind: 'concentration', volumeId: 1, speciesId: 1, value: 0 }];
+    state.temperature = [{ id: 1, kind: 'constant', value: temperature }];
+    state.sources = [{ id: 1, kind: 'particle', value: sourceScale, volumeId: 1, speciesId: 1 }];
+    state.settings.transient = true;
+    state.settings.finalTime = finalTime;
+    state.settings.stepsize = {
+        initialValue: 1,
+        growthFactor: 1.15,
+        cutbackFactor: 0.85,
+        targetNbIterations: 4,
+        maxStepsize: 30
+    };
+    state.boundaryConditions = [{ id: 1, kind: 'fixed-concentration', subdomainId: 1, speciesId: 1, value: 0 }];
+    state.exports = [
+        { id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'tritium.vtkhdf', format: 'vtkhdf' },
+        { id: 2, kind: 'TotalVolume', speciesId: 1, volumeId: 1, filename: 'inventory.csv' },
+        { id: 3, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'exterior_flux.csv' }
     ];
     return state;
 }
@@ -1311,6 +1379,24 @@ export const FESTIM_PROJECT_TEMPLATE_DEFINITIONS: ReadonlyArray<Omit<FestimProje
         requires: 'Needs a Python environment with FESTIM and DOLFINx to run.'
     },
     {
+        id: 'arc-blanket-sector',
+        name: 'ARC blanket sector (3D)',
+        description: 'ARC V3A 10° FLiBe blanket sector with a transient tritium source and a zero-concentration exterior.',
+        icon: 'codicon codicon-globe',
+        badge: '3D',
+        whatYouGet: [
+            'Bundled 10° ARC V3A FLiBe blanket mesh',
+            'Transient tritium generation source',
+            'VTKHDF time series, inventory, and exterior flux'
+        ],
+        parameters: [
+            { key: 'temperatureK', label: 'Temperature', unit: 'K', default: 900, min: 300, max: 1500, step: 10 },
+            { key: 'finalTimeS', label: 'Final time', unit: 's', default: 1800, min: 60, max: 7200, step: 60 },
+            { key: 'sourceScale', label: 'Tritium source', unit: 'm^-3 s^-1', default: 1e18, min: 1e15, max: 1e22, step: 1e15 }
+        ],
+        requires: 'Needs a Python environment with FESTIM, DOLFINx, and h5py to run.'
+    },
+    {
         id: 'simple-permeation',
         name: 'Simple permeation',
         description: '1D slab with a Sieverts upstream, zero downstream, and a 100 s permeation transient.',
@@ -1446,6 +1532,8 @@ export function buildFestimProjectTemplate(id: string, parameters: FestimProject
             return buildPermeationBarrier(parameters);
         case 'arc-blanket':
             return buildArcBlanket(parameters);
+        case 'arc-blanket-sector':
+            return buildArcBlanketSector(parameters);
         case 'simple-permeation':
             return buildSimplePermeation(parameters);
         case 'heat-transfer':
@@ -1488,6 +1576,11 @@ export function previewFestimProjectTemplate(id: string, parameters: FestimProje
             const inner = numericParameter(parameters, 'innerRadiusMm', 10, 5, 50);
             const outer = numericParameter(parameters, 'outerRadiusMm', 20, 10, 100);
             return `PbLi cylinder · ${inner}–${outer} mm · cylindrical blanket`;
+        }
+        case 'arc-blanket-sector': {
+            const finalTime = numericParameter(parameters, 'finalTimeS', 1800, 60, 7200);
+            const source = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
+            return `ARC V3A 10° FLiBe blanket · ${finalTime} s transient · source ${source.toExponential(1)} m^-3 s^-1`;
         }
         case 'simple-permeation': {
             const thickness = numericParameter(parameters, 'thicknessUm', 300, 10, 1000);

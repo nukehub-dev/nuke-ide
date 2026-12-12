@@ -532,10 +532,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                 readiness={readiness}
                 actions={{
                     onChoosePython,
-                    onReviewSource,
-                    onEditRemote: focusProfile,
-                    onTestConnection: () => void testConnection(),
-                    onCheckAgain: recheck
+                    onReviewSource
                 }}
             />
             <div className="openfoam-form-grid">
@@ -645,7 +642,24 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                     ))}
                 </div>
             )}
-            <div className="openfoam-form-footer">
+            <div className="openfoam-form-footer openfoam-remote-footer">
+                <button
+                    type="button"
+                    className="theia-button secondary"
+                    aria-label="Edit remote profile for Run remotely"
+                    onClick={focusProfile}
+                >
+                    Edit remote profile
+                </button>
+                <button
+                    type="button"
+                    className="theia-button secondary"
+                    aria-label="Check again for Run remotely"
+                    disabled={!ready || pending || batchActive || recheck === undefined}
+                    onClick={() => recheck?.()}
+                >
+                    Check again
+                </button>
                 <button
                     type="button"
                     className="theia-button secondary"
@@ -665,6 +679,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                 <button
                     type="button"
                     className="theia-button secondary"
+                    aria-label="Test connection for Run remotely"
                     disabled={!!problem || !ready || pending || batchActive || !solver || Boolean(currentCheck && !currentCheck.result)}
                     onClick={() => void testConnection()}
                 >
@@ -717,7 +732,7 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                             </NukeFormRow>
                         )}
                     </div>
-                    <div className="openfoam-form-footer">
+                    <div className="openfoam-form-footer openfoam-remote-footer">
                         <button
                             type="button"
                             className="theia-button secondary"

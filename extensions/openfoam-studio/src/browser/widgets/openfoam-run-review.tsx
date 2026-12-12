@@ -371,29 +371,6 @@ export function OpenFOAMRunReview({
                     </div>
                 </dl>
 
-                {(primary !== undefined || onAskReview !== undefined) && (
-                    <div className="openfoam-action-row openfoam-review-primary">
-                        {primary !== undefined && (
-                            <button
-                                type="button"
-                                className="theia-button primary"
-                                disabled={primary.handler === undefined}
-                                onClick={primary.handler}
-                            >
-                                {primary.action.label}
-                            </button>
-                        )}
-                        {onAskReview !== undefined && (
-                            <button type="button" className="theia-button secondary" onClick={onAskReview}>
-                                Review with NukeAI
-                            </button>
-                        )}
-                        {primary !== undefined && review.nextAction.kind !== 'run' && (
-                            <span className="openfoam-hint">The existing Run action stays available after this step is resolved.</span>
-                        )}
-                    </div>
-                )}
-
                 {review.groups.length === 0 ? (
                     <p className="openfoam-hint">No setup, runtime, mesh, or solver findings were reported for these inputs.</p>
                 ) : review.blockers.length > 0 ? (
@@ -421,6 +398,29 @@ export function OpenFOAMRunReview({
                                 );
                             })}
                         </ul>
+                    </div>
+                )}
+
+                {(primary !== undefined || onAskReview !== undefined) && (
+                    <div className="openfoam-action-row openfoam-review-footer">
+                        {primary !== undefined && (
+                            <button
+                                type="button"
+                                className="theia-button primary"
+                                disabled={primary.handler === undefined}
+                                onClick={primary.handler}
+                            >
+                                {primary.action.label}
+                            </button>
+                        )}
+                        {onAskReview !== undefined && (
+                            <button type="button" className="theia-button secondary" onClick={onAskReview}>
+                                Review with NukeAI
+                            </button>
+                        )}
+                        {primary !== undefined && review.nextAction.kind !== 'run' && (
+                            <span className="openfoam-hint">The existing Run action stays available after this step is resolved.</span>
+                        )}
                     </div>
                 )}
             </div>

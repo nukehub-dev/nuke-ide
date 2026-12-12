@@ -53,8 +53,8 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   skipped with warnings. A payload `quality` summary crossing CAD thresholds adds one advisory warning without blocking
   the scaffold. Mesh → **From CAD** offers
   both, plus a button that runs nuke-cad's `Mesh for FESTIM`. The 3D starters embed their meshes in
-  `src/common/cad-component-3d-mesh.ts` and `src/common/monoblock-3d-mesh.ts` (generated from `resources/cad-component-3d/`
-  and `resources/monoblock-3d/`) and materialize them with `FileService`, so they work before an environment is selected.
+  `src/common/cad-component-3d-mesh.ts`, `src/common/monoblock-3d-mesh.ts`, and `src/common/arc-blanket-sector-mesh.ts`
+  (generated from `resources/cad-component-3d/`, `resources/monoblock-3d/`, and `resources/arc-blanket-sector/`) and materialize them with `FileService`, so they work before an environment is selected.
   The 2D unit-square fixture embeds in `src/common/unit-square-2d-mesh.ts` (from `resources/unit-square-2d/`) and
   materializes to `festim-meshes/unit-square-2d/` the same way; the 2D microstructure fixture embeds in
   `src/common/microstructure-2d-mesh.ts` (from `resources/microstructure-2d/`) and materializes to
@@ -316,14 +316,15 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   path, bounded selection, run, and validation state. Unsaved projects omit `activeDocument` (the neutral shape needs a
   path) while still reporting `hasFestimCase`. See `docs/dev/ai-capabilities.md`.
 - Project templates (`src/common/project-templates.ts`) are pure `buildFestimProjectTemplate` starters (1D TDS, permeation
-  barrier, ARC blanket, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D
+  barrier, ARC blanket, ARC blanket sector 3D, simple permeation, heat transfer, pumped interspace, advection-diffusion, microstructure 2D, 3D
   layered component, 3D monoblock, first-wall tile benchmark) pinned with `FESTIM_TEMPLATE_REF`; the starters open validated.
   `templateMeshDirectory` maps the heat and advection-diffusion cards to `festim-meshes/unit-square-2d`, the microstructure
   card to `festim-meshes/microstructure-2d`, and the 3D cards to their mesh directories; `templateRequiresBundledMesh` gates
   materialization for all of them. The benchmark is a 20 s outgassing case with a committed
   inventory reference checked by the opt-in full-profile e2e at 2%; the picker marks it with a `Benchmark` badge. The 3D
   layered component and benchmark share `src/common/cad-component-3d-mesh.ts`; the task 08 monoblock uses
-  `src/common/monoblock-3d-mesh.ts`; the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
+  `src/common/monoblock-3d-mesh.ts`; the ARC blanket sector uses `src/common/arc-blanket-sector-mesh.ts` from
+  `resources/arc-blanket-sector/` (Paramak 10° FLiBe blanket); the heat and advection-diffusion cards share `src/common/unit-square-2d-mesh.ts`; the
   microstructure card embeds `src/common/microstructure-2d-mesh.ts` from `resources/microstructure-2d/` (six-grain Voronoi,
   volume tags 1/2, facet tags 1/2). The `widgets/new-project/` picker
   adds a blank card, editable parameters, and the gallery; the dialog fixes its height and scrolls the card

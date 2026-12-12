@@ -910,7 +910,7 @@ function HeatedFlowEditor({
         <>
             <NukeSection title="Thermal properties and heat source" icon="flame" className="openfoam-section">
                 <p className="openfoam-hint">The solver uses constant fluid properties and k–ω SST turbulence.</p>
-                <div data-openfoam-field="thermal" tabIndex={-1} className="openfoam-form-grid">
+                <div data-openfoam-field="thermal" tabIndex={-1} className="openfoam-form-grid openfoam-thermal-grid">
                     {THERMAL_INPUTS.filter(([name]) => !state.heating || name !== 'powerDensity').map(([name, label]) => (
                         <NukeFormRow key={name} label={label}>
                             <input
@@ -935,7 +935,7 @@ function HeatedFlowEditor({
                         </NukeFormRow>
                     ))}
                 </div>
-                <div className="openfoam-form-grid">
+                <div className="openfoam-form-grid openfoam-thermal-profile">
                     <NukeFormRow label="Inlet temperature profile">
                         <NukeSelect
                             ariaLabel="Inlet temperature profile"
@@ -1005,7 +1005,7 @@ function HeatedFlowEditor({
                             ? 'Its bounds must match the CFD block.'
                             : 'Build the tetrahedral Gmsh case first, then preview overlap with the checked mesh.'}
                     </p>
-                    <div data-openfoam-field="heating" tabIndex={-1} className="openfoam-form-grid">
+                    <div data-openfoam-field="heating" tabIndex={-1} className="openfoam-form-grid openfoam-heating-grid">
                         <NukeFormRow label="Statepoint path">
                             <div className="openfoam-vector-input">
                                 <input

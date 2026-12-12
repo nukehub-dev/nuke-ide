@@ -120,7 +120,11 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   **Viewer Settings**; generic viewers keep Solid Color. See `docs/dev/output-viewers.md`.
 - Field playback: `XdmfViewerWidget` keeps the full-resolution latest step, probes `getFieldSeries`, and shows a
   **Playback** header action for >1 step (opens the time-series widget); probe failure keeps the viewer open with an
-  inline notice. Static files never show the action.
+  inline notice. Static files never show the action. Tetrahedral series carry an optional boundary `surface`; the
+  playback draws a translucent shell and `Points` shading in the latest-step view uses every source node (interior
+  fields stay visible when the extracted boundary is a zero-condition surface). `TimeStepControls` owns in-viewer
+  play/pause and 0.5×–4× speed; clipped tetra volumes render a colored cross-section heatmap from the retained
+  tetra connectivity instead of the solid surface cap.
 - Field probes: every loaded field shows **Field probe**; `getFieldProbe` runs `base.xdmf-probe` (`probe_xdmf_field`,
   full-resolution nearest-node samples at every step) and the props-only `FieldProbeDialog` owns the point/line form,
   temporal table, and CSV (`point,x,y,z,time,array,value`). Cell arrays skip with a finding; VTX reports one step.

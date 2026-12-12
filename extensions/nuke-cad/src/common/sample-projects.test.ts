@@ -36,7 +36,8 @@ describe('example projects', () => {
         for (const [fixtureName, sampleName] of [
             ['gui_pincell.nuke-cad', 'gui_pincell.json'],
             ['tokamak_with_divertor.nuke-cad', 'tokamak_with_divertor.json'],
-            ['tokamak_full.nuke-cad', 'tokamak_full.json']
+            ['tokamak_full.nuke-cad', 'tokamak_full.json'],
+            ['arc_sector.nuke-cad', 'arc_sector.json']
         ]) {
             const fixture = path.resolve(__dirname, '..', '..', 'tests', 'e2e', 'assets', fixtureName);
             const sample = path.resolve(__dirname, 'samples', sampleName);
@@ -45,7 +46,7 @@ describe('example projects', () => {
     });
 
     it('ships unique, described samples', () => {
-        expect(SAMPLE_PROJECTS).toHaveLength(6);
+        expect(SAMPLE_PROJECTS).toHaveLength(7);
         expect(new Set(SAMPLE_PROJECTS.map((sample) => sample.id)).size).toBe(SAMPLE_PROJECTS.length);
         for (const sample of SAMPLE_PROJECTS) {
             expect(sample.name.length).toBeGreaterThan(0);
@@ -53,6 +54,7 @@ describe('example projects', () => {
         }
         expect(SAMPLE_PROJECTS.map((sample) => sample.badge)).toEqual([
             'Fast',
+            'Large model',
             'Large model',
             'Large model',
             'External',
@@ -69,6 +71,17 @@ describe('example projects', () => {
             const result = validateNukeCadDocument(sample.document);
             expect(result.valid, `${sample.id}: ${result.issues.map((i) => `${i.path}: ${i.message}`).join('; ')}`).toBe(true);
         }
+    });
+
+    it('ships the five-body ARC blanket sector', () => {
+        const sample = getSampleProject('arc-sector')!;
+        expect(sample.name).toBe('ARC blanket sector (10°)');
+        expect(sample.document!.bodies).toHaveLength(5);
+        expect(sample.document!.features).toHaveLength(5);
+        const revolve = sample.document!.features.find((feature) => feature.type === 'revolve');
+        expect(revolve?.params).toMatchObject({ angle: 10, axis: 'z' });
+        expect(sample.document!.bodies.map((body) => body.label)).toContain('FLiBe blanket');
+        expect(sample.warning).toContain('Paramak');
     });
 
     it('ships the three-body pincell demo', () => {

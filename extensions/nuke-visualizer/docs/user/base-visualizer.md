@@ -124,7 +124,7 @@ _Viewer Settings keeps display controls, clipping, measurement, and saved views 
 | **Color By**   | Choose a data array (e.g., temperature, flux) or "Solid Color"                                                                                                       |
 | **Component**  | For multi-component arrays: Magnitude or a single component (X / Y / Z)                                                                                              |
 | **Color Map**  | Full ParaView preset list (34 maps — Viridis, Cool to Warm, Jet, RdBu, …)                                                                                            |
-| **Invert/Log** | Reverse the colormap, or map values log-scaled (needs a positive range)                                                                                              |
+| **Invert/Log** | Reverse the colormap, or map values log-scaled; a zero or tiny-negative minimum uses a positive floor                                                                |
 | **Range**      | Auto (data range) or a custom min/max the colormap clamps to                                                                                                         |
 | **Threshold**  | Hide cells whose active-array value falls outside a min/max window (row appears beside Range)                                                                        |
 | **Scalar Bar** | Toggle the floating color-legend card (array name, gradient, min/max) on/off; when on, **Title** overrides the array name and **Vertical labels** stacks the min/max |
@@ -418,11 +418,21 @@ viewer (the viewer shows that step’s values, with the step times reported in
 the conversion log). When the file carries more than one exported time, the
 field viewer header also shows **Playback** (**Time series**): it
 opens the shared time-series viewer with every step sorted by simulation
-time, the same first/prev/slider/next/last controls, species color-by, and
-WebM animation export as the Exodus viewer. Playback uses the decimated series
+time, the same first/prev/slider/next/last controls, a **Play/Pause** button with
+0.5×–4× speed, species color-by, and WebM animation export as the Exodus viewer. Playback uses the decimated series
 payload, so keep the native latest-step viewer open for clip/slice work and
-full-resolution values. Static files never show the action; if the series
-probe fails, the native viewer stays open and the header names the reason.
+full-resolution values. Volume exports with tetrahedral cells add a translucent
+boundary shell behind the playback points, so the 3D shape stays readable while
+the interior nodes carry the colors; **Viewer Settings → Opacity** thins or strengthens the point cloud, and **Log** spreads a field
+whose range contains zeros or tiny numerical negatives. In the full-resolution
+viewer, volume-derived surfaces open in **Shading → Points**, which shows every
+source node (not just the extracted boundary) and is the way to inspect the
+interior of a FEM volume whose exterior facets sit on a zero boundary
+condition; switch to **Shaded** to see the extracted surface itself. Clipping a
+tetrahedral volume (**Clip → X/Y/Z**) fills the cut with a colored cross-section
+heatmap instead of a solid cap, so the interior field reads as a continuous slice. Static files never show the
+action; if the series probe fails, the native viewer stays open and the header
+names the reason.
 
 ### Field probes
 
