@@ -64,7 +64,14 @@ import { NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-se
 import { OpenFOAMStateManager, cloneOpenFOAMState } from '../openfoam-state-manager';
 import { OpenFOAMFrontendService } from '../openfoam-studio-frontend-service';
 import { OpenFOAMToolchainStatusService } from '../openfoam-toolchain-status';
-import { createDefaultOpenFOAMState, validateOpenFOAMState } from '../../common/openfoam-state-schema';
+import { createDefaultOpenFOAMState, OPENFOAM_MAX_PROCESSES, validateOpenFOAMState } from '../../common/openfoam-state-schema';
+import {
+    OPENFOAM_SWEEP_MAX_VARIANTS,
+    OPENFOAM_SWEEP_PARAMETERS,
+    resolveSweepTimeoutSeconds,
+    type ListFfnSweepsResult,
+    type SavedFfnSweep
+} from '../../common/openfoam-sweep';
 import type { OpenFOAMCaseState, OpenFOAMFinding } from '../../common/openfoam-state-schema';
 import type { OpenFOAMExactWrite } from '../../common/openfoam-evidence';
 import type { FfnEnvironmentStatus, FfnTemplateParameter, SavedFfnRun } from '../../common/openfoam-studio-protocol';
@@ -108,6 +115,8 @@ export const OPENFOAM_READ_STUDY_CAPABILITY = 'nuke.openfoam.readStudy';
 export const OPENFOAM_READ_ENGINEERING_EVIDENCE_CAPABILITY = 'nuke.openfoam.readEngineeringEvidence';
 export const OPENFOAM_PREVIEW_RUN_PLAN_CAPABILITY = 'nuke.openfoam.previewRunPlan';
 export const OPENFOAM_PREVIEW_VIEW_RECIPE_CAPABILITY = 'nuke.openfoam.previewViewRecipe';
+export const OPENFOAM_READ_SWEEP_CAPABILITY = 'nuke.openfoam.readSweep';
+export const OPENFOAM_PREVIEW_READINESS_FIXES_CAPABILITY = 'nuke.openfoam.previewReadinessFixes';
 
 /** Stable finding codes for captured evidence and proposal failures. */
 const EVIDENCE_UNAVAILABLE = 'openfoam.evidence-unavailable';
@@ -116,6 +125,9 @@ const UNKNOWN_REVIEW_FINDING = 'openfoam.unknown-review-finding';
 const RUN_PLAN_SCOPE = 'openfoam.run-plan-scope';
 const INVALID_RUN_PLAN_CHANGE = 'openfoam.invalid-run-plan-change';
 const UNAVAILABLE_VIEW_TARGET = 'openfoam.unavailable-view-target';
+const MISSING_SWEEP = 'openfoam.missing-sweep';
+const SWEEP_UNAVAILABLE = 'openfoam.sweep-unavailable';
+const INVALID_READINESS_FIX_REQUEST = 'openfoam.invalid-readiness-fix-request';
 
 /** Run-plan fields the assistant may propose, with their display labels and units. */
 const RUN_PLAN_FIELDS = [
@@ -197,6 +209,15 @@ interface OpenFOAMTemplateParameterProposal {
 
 const CUSTOM_EDIT_FIELDS = ['endTime', 'deltaT', 'writeInterval', 'processes', 'viscosity', 'outletPressure'] as const;
 
+/** One concrete readiness fix proposed for the existing preview machinery. */
+interface OpenFOAMReadinessFix {
+    readonly field: string;
+    readonly label: string;
+    readonly before?: string | number | boolean;
+    readonly after: string | number | boolean;
+    readonly reason: string;
+}
+
 interface CustomProposal {
     before: OpenFOAMProjectState;
     create: boolean;
@@ -231,6 +252,21 @@ interface OpenFOAMRunStatusData {
     readonly residualCount?: number;
     readonly logTail?: string;
     readonly startedAt?: string;
+    /** Latest saved attempt, only when the session snapshot has no run. */
+    readonly lastSavedAttempt?: OpenFOAMSavedAttemptSummary;
+}
+
+/** Bounded summary of the latest saved attempt (no filesystem paths). */
+interface OpenFOAMSavedAttemptSummary {
+    readonly id: string;
+    readonly label?: string;
+    readonly status: string;
+    readonly templateId?: string;
+    readonly solver?: string;
+    readonly startedAt: string;
+    readonly finishedAt?: string;
+    readonly keff?: number;
+    readonly power?: number;
 }
 
 /** One read-only diagnosis check. */
@@ -256,6 +292,22 @@ function readString(record: Record<string, unknown>, key: string): string | unde
 /** Read a finite number. */
 function finiteNumber(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Read one numeric template-parameter value from its editable representation. */
+function descriptorNumber(values: OpenFOAMTemplateParameterValues, key: string): number | undefined {
+    const raw = values[key];
+    if (typeof raw === 'boolean' || raw === undefined) {
+        return undefined;
+    }
+    const numeric = Number(raw);
+    return Number.isFinite(numeric) ? numeric : undefined;
+}
+
+/** Creation order of one saved sweep; unparsable stamps sort first. */
+function sweepCreatedOrder(sweep: SavedFfnSweep): number {
+    const created = Date.parse(sweep.createdAt);
+    return Number.isFinite(created) ? created : 0;
 }
 
 /** Find the first input key that a capability does not accept. */
@@ -808,6 +860,38 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
             when: whenDashboard,
             invoke: (input) => this.guard(() => this.createProject(input))
         });
+
+        registry.register({
+            id: OPENFOAM_READ_SWEEP_CAPABILITY,
+            title: 'Explain a saved OpenFOAM sweep',
+            description:
+                'Read one saved sweep for the active project: its frozen plan (parameter, values, processes, timeout, baseline) and bounded per-variant outcomes with the key metric each latest attempt reported. Pass sweepId only when the user named a sweep; otherwise the most recent saved sweep is read. Read-only; never starts or retries a variant.',
+            category: ['OpenFOAM', 'Sweep'],
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    sweepId: { type: 'string', description: 'Optional saved sweep id. Omit to read the most recent saved sweep.' }
+                },
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.readSweep(input))
+        });
+
+        registry.register({
+            id: OPENFOAM_PREVIEW_READINESS_FIXES_CAPABILITY,
+            title: 'Preview OpenFOAM readiness fixes',
+            description:
+                'From the current validation and readiness findings, propose concrete parameter fixes and preview them through the existing template/custom preview machinery, returning the usual before/after changeSet and proposal id. Fixes the preview machinery cannot apply (toolchain registration or repair, source script, Python/MPI installation, remote profile) are returned as manual guidance text and are never executed. Writes nothing.',
+            category: ['OpenFOAM', 'Case'],
+            inputSchema: emptyInput,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: whenDashboard,
+            invoke: (input) => this.guard(() => this.previewReadinessFixes(input))
+        });
     }
 
     /** Run a handler and convert any thrown error into a failed result. */
@@ -893,9 +977,19 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                 return 'The last OpenFOAM run was cancelled.';
             case 'idle':
             default:
-                return status.checked
-                    ? 'The last OpenFOAM run is idle.'
-                    : 'No OpenFOAM run has started in this session. Build the case and start a run from the Run tab.';
+                if (status.checked) {
+                    return 'The last OpenFOAM run is idle.';
+                }
+                if (status.lastSavedAttempt !== undefined) {
+                    const saved = status.lastSavedAttempt;
+                    const label = saved.label !== undefined ? ` (${saved.label})` : '';
+                    const metrics =
+                        saved.keff !== undefined
+                            ? ` with k-eff ${saved.keff}${saved.power !== undefined ? ` and power ${saved.power}` : ''}`
+                            : '';
+                    return `No run is active in this session; the last saved OpenFOAM run${label} ${saved.status}${metrics}.`;
+                }
+                return 'No OpenFOAM run has started in this session. Build the case and start a run from the Run tab.';
         }
     }
 
@@ -1176,12 +1270,54 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
     /** Report the bounded run context. */
     async getRunStatus(): Promise<NukeCapabilityResult> {
-        const data = this.runStatusData();
+        const data = await this.runStatusWithSavedAttempt();
         return {
             ok: true,
             message: this.describeRun(data),
             data
         };
+    }
+
+    /**
+     * Snapshot run status, falling back to the latest saved attempt when the
+     * session snapshot has no run (e.g. the dashboard was reopened on the Case
+     * tab). Saved attempts are read through the existing inventory only.
+     */
+    private async runStatusWithSavedAttempt(): Promise<OpenFOAMRunStatusData> {
+        const data = this.runStatusData();
+        if (data.checked) {
+            return data;
+        }
+        const saved = await this.latestSavedAttemptSummary();
+        return saved === undefined ? data : { ...data, lastSavedAttempt: saved };
+    }
+
+    /** Bounded summary of the most recent saved attempt, or undefined. */
+    private async latestSavedAttemptSummary(): Promise<OpenFOAMSavedAttemptSummary | undefined> {
+        const project = this.stateManager.projectPath;
+        if (!this.stateManager.hasProject || project === undefined) {
+            return undefined;
+        }
+        try {
+            const inventory = await this.frontendService.listSavedRuns(project);
+            if (!inventory.success || inventory.runs.length === 0 || this.stateManager.projectPath !== project) {
+                return undefined;
+            }
+            const latest = [...inventory.runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+            return {
+                id: latest.id,
+                ...(latest.displayName !== undefined ? { label: latest.displayName.slice(0, 128) } : {}),
+                status: latest.status,
+                ...(latest.templateId !== undefined ? { templateId: latest.templateId } : {}),
+                ...(latest.solver !== undefined ? { solver: latest.solver } : {}),
+                startedAt: latest.startedAt,
+                ...(latest.finishedAt !== undefined ? { finishedAt: latest.finishedAt } : {}),
+                ...(typeof latest.result?.keff === 'number' ? { keff: latest.result.keff } : {}),
+                ...(typeof latest.result?.power === 'number' ? { power: latest.result.power } : {})
+            };
+        } catch {
+            return undefined;
+        }
     }
 
     private async scopedRun(input: unknown, current: () => Promise<NukeCapabilityResult>): Promise<NukeCapabilityResult> {
@@ -1427,6 +1563,432 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                 'This study evidence expired or belongs to another project. Open the study again from Studio.'
             )
         );
+    }
+
+    /**
+     * Read one saved sweep: its frozen plan plus bounded per-variant outcomes
+     * from the latest attempt of each variant. An omitted sweepId reads the
+     * most recent saved sweep; a missing or unreadable sweep is a structured
+     * failure, never a guess. Read-only: variants are never started or retried.
+     */
+    async readSweep(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, ['sweepId']);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(SWEEP_UNAVAILABLE, `Unknown input field "${unknown.slice(0, 64)}". Provide sweepId only.`);
+        }
+        const sweepId = boundText(readString(record, 'sweepId'), 200);
+        const projectFile = this.stateManager.projectPath;
+        if (!this.stateManager.hasProject || projectFile === undefined) {
+            return this.evidenceFailure(
+                MISSING_SWEEP,
+                'Open and save an OpenFOAM project before reading a saved sweep.',
+                sweepId !== undefined ? { sweepId } : {}
+            );
+        }
+        if (typeof this.frontendService.listSweeps !== 'function') {
+            return this.evidenceFailure(SWEEP_UNAVAILABLE, 'Saved sweeps cannot be listed in this build.');
+        }
+        let listed: ListFfnSweepsResult;
+        try {
+            listed = await this.frontendService.listSweeps(projectFile);
+        } catch {
+            return this.evidenceFailure(SWEEP_UNAVAILABLE, 'The saved sweeps for this project could not be read.');
+        }
+        if (this.stateManager.projectPath !== projectFile) {
+            return this.evidenceFailure(EVIDENCE_STALE, 'The active project changed while reading the sweep.');
+        }
+        if (listed?.success !== true) {
+            const listedFindings = boundFindings(listed?.findings ?? [], 8);
+            return this.evidenceFailure(
+                SWEEP_UNAVAILABLE,
+                'The saved sweeps for this project could not be read.',
+                listedFindings.length > 0 ? { findings: listedFindings } : {}
+            );
+        }
+        const sweeps = Array.isArray(listed.sweeps) ? listed.sweeps : [];
+        if (sweeps.length === 0) {
+            return this.evidenceFailure(MISSING_SWEEP, 'This project has no saved sweeps.', sweepId !== undefined ? { sweepId } : {});
+        }
+        const selected =
+            sweepId !== undefined
+                ? sweeps.find((sweep) => sweep.id === sweepId)
+                : [...sweeps].sort((left, right) => sweepCreatedOrder(left) - sweepCreatedOrder(right)).at(-1);
+        if (selected === undefined) {
+            return this.evidenceFailure(MISSING_SWEEP, `No saved sweep with id ${sweepId ?? ''} exists in this project.`, {
+                sweepId,
+                availableSweepIds: sweeps
+                    .slice(0, 8)
+                    .map((sweep) => boundText(sweep.id, 200))
+                    .filter((id): id is string => id !== undefined)
+            });
+        }
+        return this.describeSweep(selected, sweeps, sweepId !== undefined ? 'sweepId' : 'mostRecent');
+    }
+
+    /** Bounded frozen-plan and per-variant payload for one saved sweep. */
+    private describeSweep(
+        sweep: SavedFfnSweep,
+        allSweeps: readonly SavedFfnSweep[],
+        selectedBy: 'sweepId' | 'mostRecent'
+    ): NukeCapabilityResult {
+        const spec = OPENFOAM_SWEEP_PARAMETERS[sweep.parameter] ?? { label: String(sweep.parameter), unit: '' };
+        const ordered = [...(Array.isArray(sweep.variants) ? sweep.variants : [])].sort((left, right) => left.index - right.index);
+        const bounded = ordered.slice(0, OPENFOAM_SWEEP_MAX_VARIANTS);
+        let succeeded = 0;
+        let failed = 0;
+        let running = 0;
+        let pending = 0;
+        for (const variant of ordered) {
+            const status = variant.attempts.at(-1)?.status ?? 'queued';
+            if (status === 'succeeded') {
+                succeeded += 1;
+            } else if (status === 'failed' || status === 'interrupted' || status === 'cancelled') {
+                failed += 1;
+            } else if (status === 'running') {
+                running += 1;
+            } else {
+                pending += 1;
+            }
+        }
+        const processes = finiteNumber(sweep.processes);
+        const baselineIndex = finiteNumber(sweep.baselineIndex);
+        const targetTime = finiteNumber(sweep.targetTime);
+        const baseCells = finiteNumber(sweep.baseCells);
+        const verification = sweep.verification;
+        return {
+            ok: true,
+            message: `Read the frozen ${spec.label} sweep with ${ordered.length} variant${ordered.length === 1 ? '' : 's'}: ${succeeded} succeeded, ${failed} failed, ${running + pending} not completed.`,
+            data: {
+                selectedBy,
+                plan: {
+                    sweepId: boundText(sweep.id, 200),
+                    createdAt: boundText(sweep.createdAt, 64),
+                    parameter: boundText(sweep.parameter, 64),
+                    parameterLabel: spec.label,
+                    ...(spec.unit.length > 0 ? { unit: spec.unit } : {}),
+                    values: bounded.map((variant) => finiteNumber(variant.value)),
+                    ...(processes !== undefined ? { processes: Math.floor(processes) } : {}),
+                    timeoutSeconds: resolveSweepTimeoutSeconds(sweep.timeoutSeconds),
+                    ...(baselineIndex !== undefined ? { baselineIndex: Math.floor(baselineIndex) } : {}),
+                    ...(boundText(sweep.baseName, 200) !== undefined ? { baseName: boundText(sweep.baseName, 200) } : {}),
+                    ...(boundText(sweep.customSolver, 64) !== undefined ? { customSolver: sweep.customSolver } : {}),
+                    ...(targetTime !== undefined ? { targetTime } : {}),
+                    ...(baseCells !== undefined ? { baseCells: Math.floor(baseCells) } : {})
+                },
+                variants: bounded.map((variant) => this.describeSweepVariant(variant)),
+                counts: { variants: ordered.length, succeeded, failed, running, pending },
+                ...(verification !== undefined
+                    ? {
+                          verification: {
+                              quantity: boundText(verification.quantity, 64),
+                              timeId: boundText(verification.timeId, 64),
+                              ...(finiteNumber(verification.tolerance) !== undefined ? { tolerance: verification.tolerance } : {}),
+                              additionalQuantities: (verification.additional ?? [])
+                                  .slice(0, 4)
+                                  .map((metric) => boundText(metric.quantity, 64))
+                                  .filter((quantity): quantity is string => quantity !== undefined)
+                          }
+                      }
+                    : {}),
+                otherSweeps: allSweeps
+                    .filter((candidate) => candidate.id !== sweep.id)
+                    .slice(0, 8)
+                    .map((candidate) => ({
+                        sweepId: boundText(candidate.id, 200),
+                        parameter: boundText(candidate.parameter, 64),
+                        createdAt: boundText(candidate.createdAt, 64),
+                        variants: Array.isArray(candidate.variants) ? candidate.variants.length : 0
+                    })),
+                truncated: ordered.length > bounded.length
+            }
+        };
+    }
+
+    /** Bounded outcome of one sweep variant from its latest attempt. */
+    private describeSweepVariant(variant: SavedFfnSweep['variants'][number]): Record<string, unknown> {
+        const attempts = Array.isArray(variant.attempts) ? variant.attempts : [];
+        const latest = attempts.at(-1);
+        const keff = finiteNumber(latest?.keff);
+        const power = finiteNumber(latest?.power);
+        const deltaKeff = finiteNumber(variant.deltaKeff);
+        const cfd = latest?.cfdMetrics;
+        const cfdMetrics: Record<string, number> = {};
+        for (const key of ['time', 'pressureDrop', 'outletTemperature', 'peakTemperature'] as const) {
+            const value = finiteNumber(cfd?.[key]);
+            if (value !== undefined) {
+                cfdMetrics[key] = value;
+            }
+        }
+        const error = boundText(latest?.error, 256);
+        return {
+            index: variant.index,
+            value: finiteNumber(variant.value),
+            status: latest?.status ?? 'queued',
+            attempts: attempts.length,
+            ...(boundText(latest?.runId, 200) !== undefined ? { runId: latest?.runId } : {}),
+            ...(keff !== undefined ? { keff } : {}),
+            ...(power !== undefined ? { power } : {}),
+            ...(deltaKeff !== undefined ? { deltaKeff } : {}),
+            ...(Object.keys(cfdMetrics).length > 0 ? { cfdMetrics } : {}),
+            ...(error !== undefined ? { error } : {})
+        };
+    }
+
+    /**
+     * Preview concrete readiness fixes through the existing template/custom
+     * preview machinery. Only settings that machinery already applies become
+     * changeSet edits; toolchain, source-script, Python/MPI installation, and
+     * remote-profile findings are returned as manual guidance, never executed.
+     * The preview itself writes nothing; applying the returned proposal id
+     * stays the confirmed, undoable step.
+     */
+    async previewReadinessFixes(input: unknown): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const unknown = unknownInputField(record, []);
+        if (unknown !== undefined) {
+            return this.evidenceFailure(
+                INVALID_READINESS_FIX_REQUEST,
+                `Unknown input field "${unknown.slice(0, 64)}". Provide no arguments.`
+            );
+        }
+        if (!this.stateManager.hasProject) {
+            return { ok: false, message: NO_PROJECT_MESSAGE };
+        }
+        const state = this.stateManager.getState();
+        const fixes: OpenFOAMReadinessFix[] = [];
+        const extraGuidance: string[] = [];
+        let findings: OpenFOAMFinding[];
+        if (isCustomProject(state)) {
+            findings = [...customProjectFindings(state, state.kind === 'custom')];
+            if (state.kind === 'custom') {
+                fixes.push(...this.customReadinessFixes(state));
+            } else {
+                extraGuidance.push(
+                    'External cases are read-only references. Open an editable copy or a .nuke-openfoam project to change parameters; NukeAI cannot edit the imported case.'
+                );
+            }
+        } else {
+            findings = [...validateOpenFOAMState(state)];
+            const resolution = await this.resolveTemplateCard(state.templateId);
+            if (resolution.ok) {
+                findings.push(...validateTemplateParameters(resolution.card, templateParameterValuesFromState(state, resolution.card)));
+                fixes.push(...this.templateReadinessFixes(state, resolution.card));
+                if (this.mpiUnavailableInToolchain() && state.run.processes > 1 && !fixes.some(({ field }) => field === 'processes')) {
+                    extraGuidance.push(
+                        'MPI processes in the run settings is above 1 but MPI is unavailable in the checked toolchain. Set MPI processes to 1 in the Run tab, or install an MPI runtime and check again.'
+                    );
+                }
+            } else {
+                if (resolution.finding.code === REFERENCE_ONLY_TEMPLATE) {
+                    findings.push(resolution.finding);
+                }
+                extraGuidance.push(resolution.finding.suggestion ?? resolution.finding.message);
+            }
+        }
+        const environment = this.environmentSummary();
+        if (environment.checked && !environment.ready) {
+            const missing = environment.missing.slice(0, 8).join(', ');
+            extraGuidance.push(
+                `The OpenFOAM toolchain is not ready${missing.length > 0 ? ` (missing: ${missing})` : ''}. Register or repair the toolchain from Environment > Manage toolchains, or fix the OpenFOAM source script (etc/bashrc), then check again. NukeAI cannot register a toolchain, repair an install, or edit the source script.`
+            );
+        }
+        const manualGuidance = this.readinessManualGuidance(findings, new Set(fixes.map(({ field }) => field)), extraGuidance);
+        const counts = summarizeOpenFOAMFindings(findings);
+        if (fixes.length === 0) {
+            const bounded = boundFindings(findings);
+            return {
+                ok: true,
+                message:
+                    counts.errors > 0
+                        ? 'No readiness parameter fix can be previewed for the current findings. The manual guidance lists the steps that remain.'
+                        : 'No readiness findings need a parameter fix.',
+                data: { fixes, manualGuidance, findings: bounded, counts, previewed: false, writes: false },
+                ...(findings.length > bounded.length ? { warnings: [`Findings truncated to ${bounded.length}.`] } : {})
+            };
+        }
+        const parameters: Record<string, TemplateParameterInputValue> = {};
+        for (const fix of fixes) {
+            parameters[fix.field] = fix.after;
+        }
+        const preview = await this.previewTemplateParameters({ parameters });
+        if (!preview.ok) {
+            const previewData = readRecord(preview.data);
+            const previewFindings = Array.isArray(previewData.findings) ? (previewData.findings as OpenFOAMFinding[]) : [];
+            return {
+                ok: false,
+                message: preview.message ?? 'The readiness fixes could not be previewed.',
+                data: {
+                    fixes,
+                    manualGuidance,
+                    findings: boundFindings([...findings, ...previewFindings]),
+                    counts,
+                    previewed: false,
+                    writes: false
+                }
+            };
+        }
+        return {
+            ok: true,
+            message: `Previewed ${fixes.length} readiness fix${fixes.length === 1 ? '' : 'es'}. Nothing was written; review the change set, confirm to apply, and undo stays available in this session.`,
+            data: {
+                fixes,
+                manualGuidance,
+                findings: boundFindings(findings),
+                counts,
+                proposalId: preview.handle,
+                previewed: true,
+                writes: false
+            },
+            changeSet: preview.changeSet,
+            handle: preview.handle,
+            nextActions: preview.nextActions
+        };
+    }
+
+    /** Concrete custom-case fixes the existing custom preview can apply. */
+    private customReadinessFixes(state: OpenFOAMCustomCase): OpenFOAMReadinessFix[] {
+        const fixes = new Map<string, OpenFOAMReadinessFix>();
+        const missing = this.environmentSummary().missing.join(' ').toLowerCase();
+        const mpiUnavailable = /(^|[^a-z])mpi([^a-z]|$)|mpirun|decomposepar|reconstructpar/.test(missing);
+        const processes = state.processes;
+        if (processes !== undefined) {
+            let after: number | undefined;
+            let reason = '';
+            if (!Number.isFinite(processes) || !Number.isInteger(processes) || processes < 1) {
+                after = 1;
+                reason = `MPI processes must be a whole number between 1 and ${OPENFOAM_MAX_PROCESSES}; propose 1.`;
+            } else if (processes > OPENFOAM_MAX_PROCESSES) {
+                after = OPENFOAM_MAX_PROCESSES;
+                reason = `MPI processes ${processes} exceeds the cap of ${OPENFOAM_MAX_PROCESSES}; propose the capped value.`;
+            }
+            if (mpiUnavailable && (after ?? processes) > 1) {
+                after = 1;
+                reason =
+                    'MPI processes set to 1 because MPI tools (mpirun, decomposePar, or reconstructPar) are unavailable in the checked runtime; install MPI to run in parallel.';
+            }
+            if (after !== undefined && after !== processes) {
+                fixes.set('processes', { field: 'processes', label: 'MPI processes', before: processes, after, reason });
+            }
+        }
+        const endTime = finiteNumber(state.endTime);
+        if (endTime !== undefined && endTime > 0) {
+            const deltaT = finiteNumber(state.deltaT);
+            if (deltaT !== undefined && deltaT > 0 && deltaT > endTime) {
+                fixes.set('deltaT', {
+                    field: 'deltaT',
+                    label: 'deltaT',
+                    before: deltaT,
+                    after: endTime,
+                    reason: 'The time step must fit within the run duration; propose the end time as the largest fitting time step.'
+                });
+            }
+            const writeInterval = finiteNumber(state.writeInterval);
+            if (writeInterval !== undefined && writeInterval > 0 && writeInterval > endTime) {
+                fixes.set('writeInterval', {
+                    field: 'writeInterval',
+                    label: 'writeInterval',
+                    before: writeInterval,
+                    after: endTime,
+                    reason: 'The write interval must fit within the run duration; propose the end time so at least the final write is reached.'
+                });
+            }
+        }
+        return [...fixes.values()];
+    }
+
+    /** Concrete template fixes the existing descriptor preview can apply. */
+    private templateReadinessFixes(state: OpenFOAMCaseState, card: OpenFOAMTemplateCard): OpenFOAMReadinessFix[] {
+        const fixes = new Map<string, OpenFOAMReadinessFix>();
+        const values = templateParameterValuesFromState(state, card);
+        const parameters = card.parameters ?? [];
+        for (const parameter of parameters) {
+            if (parameter.kind !== 'integer' && parameter.kind !== 'number') {
+                continue;
+            }
+            const current = descriptorNumber(values, parameter.key);
+            if (current === undefined) {
+                continue;
+            }
+            let after: number | undefined;
+            let reason = '';
+            if (parameter.max !== undefined && current > parameter.max) {
+                after = parameter.kind === 'integer' ? Math.floor(parameter.max) : parameter.max;
+                reason = `${parameter.label} is ${current}, above its maximum ${parameter.max}; propose the capped value.`;
+            } else if (parameter.kind === 'integer' && parameter.min !== undefined && current < parameter.min) {
+                after = Math.ceil(parameter.min);
+                reason = `${parameter.label} is ${current}, below its minimum ${parameter.min}; propose the minimum value.`;
+            }
+            if (after !== undefined && after !== current) {
+                fixes.set(parameter.key, { field: parameter.key, label: parameter.label, before: current, after, reason });
+            }
+        }
+        const processesParameter = parameters.find((parameter) => parameter.key === 'processes');
+        const processes = descriptorNumber(values, 'processes');
+        if (processesParameter !== undefined && processes !== undefined && processes > 1 && this.mpiUnavailableInToolchain()) {
+            fixes.set('processes', {
+                field: 'processes',
+                label: processesParameter.label,
+                before: processes,
+                after: 1,
+                reason: 'MPI processes set to 1 because MPI (or decomposePar) is unavailable in the checked toolchain; install MPI to run in parallel.'
+            });
+        }
+        const endTime = descriptorNumber(values, 'endTime');
+        if (endTime !== undefined && endTime > 0) {
+            for (const key of ['deltaT', 'writeInterval'] as const) {
+                const parameter = parameters.find((candidate) => candidate.key === key);
+                const current = descriptorNumber(values, key);
+                if (parameter !== undefined && current !== undefined && current > endTime) {
+                    fixes.set(key, {
+                        field: key,
+                        label: parameter.label,
+                        before: current,
+                        after: endTime,
+                        reason: `${parameter.label} exceeds the end time; propose the end time so it fits within the run duration.`
+                    });
+                }
+            }
+        }
+        return [...fixes.values()];
+    }
+
+    /** Whether the last guided toolchain probe reported MPI tools unavailable. */
+    private mpiUnavailableInToolchain(): boolean {
+        const status = this.toolchainStatus.status;
+        return status !== undefined && (status.mpiAvailable === false || status.decomposeParAvailable === false);
+    }
+
+    /** Manual steps for findings no previewable fix covers, bounded and deduplicated. */
+    private readinessManualGuidance(
+        findings: readonly OpenFOAMFinding[],
+        fixedFields: ReadonlySet<string>,
+        extra: readonly string[]
+    ): string[] {
+        const guidance: string[] = [];
+        const seen = new Set<string>();
+        const push = (text: string | undefined): void => {
+            const bounded = boundText(text, MAX_FINDING_MESSAGE);
+            if (bounded === undefined || seen.has(bounded) || guidance.length >= 8) {
+                return;
+            }
+            seen.add(bounded);
+            guidance.push(bounded);
+        };
+        for (const entry of extra) {
+            push(entry);
+        }
+        for (const finding of findings) {
+            if (finding.severity !== 'error') {
+                continue;
+            }
+            const field = finding.path?.split('.').at(-1);
+            if ((finding.path !== undefined && fixedFields.has(finding.path)) || (field !== undefined && fixedFields.has(field))) {
+                continue;
+            }
+            push(finding.suggestion ?? finding.message);
+        }
+        return guidance;
     }
 
     /**
@@ -1947,8 +2509,18 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
 
     /** Explain the run with read-only log observations. */
     async explainRun(): Promise<NukeCapabilityResult> {
-        const data = this.runStatusData();
-        const findings = boundFindings(this.analyzeRunLog(data.logTail, data.runState), 20);
+        const data = await this.runStatusWithSavedAttempt();
+        const savedFindings =
+            data.lastSavedAttempt?.status === 'failed'
+                ? [
+                      finding(
+                          'error',
+                          'openfoam.run-failed',
+                          `The last saved OpenFOAM run (${data.lastSavedAttempt.label ?? data.lastSavedAttempt.id}) failed. Open it in Results to review its log.`
+                      )
+                  ]
+                : [];
+        const findings = boundFindings([...savedFindings, ...this.analyzeRunLog(data.logTail, data.runState)], 20);
         return {
             ok: true,
             message: this.describeRun(data),

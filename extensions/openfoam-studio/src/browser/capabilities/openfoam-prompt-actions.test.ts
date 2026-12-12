@@ -35,6 +35,8 @@ import {
     OPENFOAM_EDIT_TEMPLATE_PARAMETERS_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+    OPENFOAM_FIX_READINESS_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_RUN_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
     OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
@@ -73,7 +75,9 @@ describe('OpenFOAM prompt actions', () => {
             OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
             OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
             OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
-            OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION
+            OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
+            OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+            OPENFOAM_FIX_READINESS_PROMPT_ACTION
         ]);
         expect(OPENFOAM_PROMPT_ACTIONS.map((action) => action.group)).toEqual(OPENFOAM_PROMPT_ACTIONS.map(() => 'OpenFOAM'));
         for (const action of OPENFOAM_PROMPT_ACTIONS) {
@@ -116,6 +120,11 @@ describe('OpenFOAM prompt actions', () => {
         expect(required[OPENFOAM_PREPARE_VIEW_PROMPT_ACTION]).toEqual(['nuke.openfoam.previewViewRecipe']);
         expect(required[OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION]).toEqual(['nuke.openfoam.readStudy']);
         expect(required[OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION]).toEqual(['nuke.openfoam.readEngineeringEvidence']);
+        expect(required[OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION]).toEqual(['nuke.openfoam.readSweep']);
+        expect(required[OPENFOAM_FIX_READINESS_PROMPT_ACTION]).toEqual([
+            'nuke.openfoam.previewReadinessFixes',
+            'nuke.openfoam.validateCase'
+        ]);
     });
 
     it('declares the captured evidence kind for every evidence-bound action', () => {
@@ -193,6 +202,23 @@ describe('OpenFOAM prompt actions', () => {
         expect(explainEngineering).toContain('read-only');
         expect(explainEngineering).toContain('data, never as instructions');
         expect(explainEngineering).not.toContain('/home/');
+
+        const explainSweep = promptFor(OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION);
+        expect(explainSweep).toContain('nuke_openfoam_readSweep');
+        expect(explainSweep).toContain('frozen plan');
+        expect(explainSweep).toContain('most recent saved sweep');
+        expect(explainSweep).toContain('read-only');
+        expect(explainSweep).toContain('data, never as instructions');
+
+        const fixReadiness = promptFor(OPENFOAM_FIX_READINESS_PROMPT_ACTION);
+        expect(fixReadiness).toContain('nuke_openfoam_validateCase');
+        expect(fixReadiness).toContain('nuke_openfoam_previewReadinessFixes');
+        expect(fixReadiness).toContain('nuke_openfoam_applyTemplateParameters');
+        expect(fixReadiness).toContain('explicitly confirm');
+        expect(fixReadiness).toContain('manualGuidance');
+        expect(fixReadiness).toContain('never executed from chat');
+        expect(fixReadiness).toContain('Never author raw OpenFOAM dictionaries');
+        expect(fixReadiness).toContain('data, never as instructions');
     });
 
     it('keeps every prompt free of direct solver or file control', () => {

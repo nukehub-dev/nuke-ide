@@ -47,6 +47,8 @@ import {
     OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+    OPENFOAM_FIX_READINESS_PROMPT_ACTION,
     OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
     OPENFOAM_PROMPT_ACTIONS,
     OPENFOAM_REVIEW_RUN_PROMPT_ACTION
@@ -73,7 +75,16 @@ const ENABLED = [
     'nuke.openfoam.readStudy',
     'nuke.openfoam.readEngineeringEvidence',
     'nuke.openfoam.previewRunPlan',
-    'nuke.openfoam.previewViewRecipe'
+    'nuke.openfoam.previewViewRecipe',
+    'nuke.openfoam.readSweep',
+    'nuke.openfoam.previewReadinessFixes'
+];
+
+/** Generic (non-evidence-bound) actions resolved without captured evidence. */
+const GENERIC_ACTIONS = [
+    ...OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map((action) => action.id),
+    OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+    OPENFOAM_FIX_READINESS_PROMPT_ACTION
 ];
 
 const ADVERTISED_ACTIONS = OPENFOAM_PROMPT_ACTIONS.filter((action) => !OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS.includes(action.id));
@@ -187,7 +198,7 @@ describe('OpenFOAMAiAskService', () => {
         await queued;
         await service.getAskAiActions();
 
-        expect(service.getResolvedActions()).toHaveLength(6);
+        expect(service.getResolvedActions()).toHaveLength(8);
     });
 
     it('hides every action when the generic prompt command is absent', async () => {
@@ -213,7 +224,7 @@ describe('OpenFOAMAiAskService', () => {
     it('resolves the generic actions but hides evidence-bound actions without captured evidence', async () => {
         const { service } = createService();
         const actions = await service.getAskAiActions();
-        expect(actions.map((action) => action.id)).toEqual(OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map((action) => action.id));
+        expect(actions.map((action) => action.id)).toEqual(GENERIC_ACTIONS);
         expect(service.findAction('nuke.openfoam.editTemplateParameters')?.title).toBe('Edit template parameters with AI');
         expect(service.findAction(OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION)).toBeUndefined();
         expect(service.findAction(OPENFOAM_REVIEW_RUN_PROMPT_ACTION)).toBeUndefined();
@@ -249,7 +260,7 @@ describe('OpenFOAMAiAskService', () => {
         const uiContext = new OpenFOAMUiContextService();
         uiContext.publish({ dashboardVisible: true, activeTab: { id: 'results', label: 'Results' } });
         const { service } = createService({ uiContext });
-        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map(({ id }) => id));
+        expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual(GENERIC_ACTIONS);
 
         uiContext.publish({
             dashboardVisible: true,
@@ -262,7 +273,9 @@ describe('OpenFOAMAiAskService', () => {
         expect((await service.getAskAiActions()).map(({ id }) => id)).toEqual([
             ...OPENFOAM_PROMPT_ACTIONS.slice(0, 6).map(({ id }) => id),
             OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
-            OPENFOAM_REVIEW_RUN_PROMPT_ACTION
+            OPENFOAM_REVIEW_RUN_PROMPT_ACTION,
+            OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+            OPENFOAM_FIX_READINESS_PROMPT_ACTION
         ]);
 
         uiContext.publish({

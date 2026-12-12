@@ -115,6 +115,7 @@ import {
     OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_FINDING_PROMPT_ACTION,
     OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION,
+    OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
     OPENFOAM_PREPARE_VIEW_PROMPT_ACTION,
     OPENFOAM_REVIEW_RUN_PROMPT_ACTION
 } from '../capabilities/openfoam-prompt-actions';
@@ -1679,6 +1680,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         const response = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION, { id: evidenceId, kind: 'study' });
         if (!response.ok) {
             await this.messageService.warn(response.message ?? 'NukeAI could not explain the study.', { timeout: 6000 });
+        }
+    }
+
+    /** Ask NukeAI to explain the saved sweep through the generic prompt action. */
+    protected async askAboutSweep(): Promise<void> {
+        const result = await this.askAi.executeAskAiAction(OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not explain the sweep.', { timeout: 6000 });
         }
     }
 
@@ -10333,6 +10342,13 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     <div className="openfoam-action-row">
                         <button type="button" className="theia-button secondary" onClick={() => void this.askAboutMeshStudy()}>
                             Explain this mesh study with NukeAI
+                        </button>
+                    </div>
+                )}
+                {sweep && this.askAiActions.some(({ id }) => id === OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION) && (
+                    <div className="openfoam-action-row">
+                        <button type="button" className="theia-button secondary" onClick={() => void this.askAboutSweep()}>
+                            Explain this sweep with NukeAI
                         </button>
                     </div>
                 )}

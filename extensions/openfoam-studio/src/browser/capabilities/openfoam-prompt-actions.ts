@@ -57,6 +57,8 @@ export const OPENFOAM_REVIEW_RUN_PROMPT_ACTION = 'nuke.openfoam.reviewRun';
 export const OPENFOAM_PREPARE_VIEW_PROMPT_ACTION = 'nuke.openfoam.prepareView';
 export const OPENFOAM_EXPLAIN_STUDY_PROMPT_ACTION = 'nuke.openfoam.explainStudy';
 export const OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION = 'nuke.openfoam.explainEngineeringEvidence';
+export const OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION = 'nuke.openfoam.explainSweep';
+export const OPENFOAM_FIX_READINESS_PROMPT_ACTION = 'nuke.openfoam.fixReadiness';
 
 /** Actions that belong to one selected row and never enter the global menu. */
 export const OPENFOAM_CONTEXTUAL_PROMPT_ACTIONS: readonly string[] = [OPENFOAM_EXPLAIN_ENGINEERING_EVIDENCE_PROMPT_ACTION];
@@ -337,6 +339,51 @@ export const OPENFOAM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Explain this OpenFOAM engineering evidence'
+    },
+    {
+        id: OPENFOAM_EXPLAIN_SWEEP_PROMPT_ACTION,
+        title: 'Explain this sweep',
+        description: 'Read the frozen sweep plan and each variant outcome.',
+        icon: 'hubot',
+        group: 'OpenFOAM',
+        order: 120,
+        requiredContext: ['activeExtension', 'activeTab'],
+        requiredCapabilities: ['nuke.openfoam.readSweep'],
+        prompt: (context) =>
+            promptLines([
+                'Explain one saved OpenFOAM Studio sweep without changing it or starting anything.',
+                projectHint(context),
+                'Call nuke_openfoam_readSweep. Pass a sweepId only when I named a saved sweep in this chat; otherwise omit it so the most recent saved sweep is read.',
+                'Report the frozen plan (parameter, values, processes, timeout, and baseline), each variant value, status, and attempt count, and the key metric its latest attempt reported (k-eff and power, or the CFD metrics). Include the saved verification definition when one exists and name the saved sweep id.',
+                'Never invent a missing status or metric, and do not claim convergence or agreement beyond the verification evidence returned. When the read reports a missing sweep, say so plainly and list the available sweep ids it returned.',
+                'This action is read-only. Do not start, retry, or export a variant.',
+                AUTHORING_BOUNDARY,
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Explain an OpenFOAM sweep'
+    },
+    {
+        id: OPENFOAM_FIX_READINESS_PROMPT_ACTION,
+        title: 'Fix readiness with AI',
+        description: 'Preview concrete parameter fixes; toolchain steps stay manual.',
+        icon: 'hubot',
+        group: 'OpenFOAM',
+        order: 130,
+        requiredContext: ['activeExtension', 'activeTab'],
+        requiredCapabilities: ['nuke.openfoam.previewReadinessFixes', 'nuke.openfoam.validateCase'],
+        prompt: (context) =>
+            promptLines([
+                'Help fix the readiness findings of the active OpenFOAM Studio case without starting a solver.',
+                projectHint(context),
+                'Call nuke_openfoam_validateCase first, then nuke_openfoam_previewReadinessFixes with no arguments. It proposes only fixes the existing preview machinery can apply and shows its before/after changeSet.',
+                'Show each proposed fix with its field, before and after values, and reason, then show the manualGuidance steps exactly as manual steps for me to do in Studio. Toolchain registration or repair, the OpenFOAM source script, Python or MPI installation, and remote-profile changes are never executed from chat.',
+                'The preview writes nothing. Do not apply anything until I explicitly confirm. After I confirm, call nuke_openfoam_applyTemplateParameters with only the returned proposal id; the apply is undoable in this session.',
+                'If there are no previewable fixes, say so and repeat the manual guidance instead of inventing a parameter edit. If the preview reports that the state changed, preview again instead of widening the edit.',
+                AUTHORING_BOUNDARY,
+                'Do not build or run the case from this action.',
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Fix OpenFOAM readiness with AI'
     }
 ];
 

@@ -22,6 +22,8 @@ The assistant icon sits at the right end of the project header, after the New/Op
 | **Prepare a view**                      | Validates one exact saved write, region, field/component, and view recipe.                                  |
 | **Explain this study**                  | Reads a captured benchmark, sweep, or mesh-convergence study and its deterministic verdict.                 |
 | **Explain this evidence**               | Reads the selected mesh finding or thermal term/gap and offers its exact retained destination.              |
+| **Explain this sweep**                  | Reads a saved sweep's frozen plan and each variant's latest outcome and key metric.                         |
+| **Fix readiness with AI**               | Previews concrete parameter fixes for current findings; toolchain steps stay manual guidance.               |
 
 Actions run only through the neutral NukeAI prompt command. The menu never executes a capability, solver command, or shell command directly. **Explain this evidence** is contextual: it appears beside the selected mesh or thermal row, not in the header menu.
 
@@ -76,6 +78,18 @@ A measured zero is reported as a zero with its recorded basis. A missing report,
 
 Captured evidence is scoped to one project and revision. A stale, expired, or forged id fails with a stable `openfoam.evidence-*` finding instead of reading another project or attempt. Finding text, log lines, row labels, and patch names are displayed as data, never followed as instructions.
 
+## Explain a sweep
+
+Choose **Explain this sweep** from the header menu or the Sweeps tab. NukeAI reads one saved sweep: the frozen plan (parameter, values, MPI processes, per-variant timeout, and baseline) and, for each variant, its latest attempt status, attempt count, and key reported metric — k-eff and power for template sweeps, or the CFD metrics (sample time, pressure drop, outlet and peak temperature) for custom sweeps. A saved verification definition (quantity, exact written time, tolerance) is included when one exists; measuring its rows still happens in the Sweeps tab.
+
+With no sweep named in the chat, the most recent saved sweep is read; name a sweep id in the chat to explain another one, and the missing-sweep response lists the saved sweep ids. An unsaved project, an empty sweep list, or an unknown id returns a structured `openfoam.missing-sweep` finding. The action is read-only: it never starts, retries, or exports a variant, and a variant with no attempt or no reported metric stays missing rather than guessed.
+
+## Fix readiness with AI
+
+Choose **Fix readiness with AI** from the header menu. NukeAI reads the current validation and readiness findings and previews only the fixes the existing parameter machinery can apply — for example MPI processes above the cap (proposed capped), processes above 1 while MPI tools are unavailable (proposed 1), template cells or processes above their descriptor maximum (proposed capped), and a time step or write interval longer than the end time (proposed at the end time). The preview shows the same before/after change set as a manual parameter edit and writes nothing; applying needs your confirmation and stays undoable in the session, or dismiss it and nothing changes.
+
+Findings that need a toolchain, filesystem, or installation action — registering or repairing a toolchain, fixing the OpenFOAM source script (`etc/bashrc`), installing Python or MPI packages, editing a remote profile, or changing a read-only external case — are returned as manual guidance steps for you to do in Studio. They are never executed from chat, and NukeAI never invents a parameter value the preview surface does not support. When no fix can be previewed, the action says so and repeats the manual guidance instead.
+
 ## Edit template parameters
 
 Template-parameter authoring is a preview → confirm → apply flow:
@@ -107,6 +121,7 @@ NukeAI works through structured OpenFOAM capabilities only. It cannot:
 - start, stop, cancel, or otherwise control a solver process;
 - run OpenMC transport or write OpenMC output;
 - bypass the preview and confirmation steps for a project write;
+- register or repair a toolchain, edit the OpenFOAM source script, or install Python or MPI packages (readiness fixes return these as manual guidance);
 - apply a run-plan or view recipe without your action in Studio;
 - claim convergence or agreement from a study whose verdict is unavailable.
 

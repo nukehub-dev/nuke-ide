@@ -536,14 +536,16 @@ test.describe('openfoam studio', () => {
         await expect(recentMenu).not.toHaveAttribute('open', '');
         const menu = page.getByRole('menu', { name: 'Ask AI about this case' });
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole('menuitem')).toHaveCount(6);
+        await expect(menu.getByRole('menuitem')).toHaveCount(8);
         for (const title of [
             'Summarize the case',
             'Validate the case',
             'Explain the last run',
             'Diagnose the last run',
             'Edit template parameters with AI',
-            'Create a project with AI'
+            'Create a project with AI',
+            'Explain this sweep',
+            'Fix readiness with AI'
         ]) {
             await expect(menu.getByRole('menuitem', { name: title })).toBeVisible();
         }

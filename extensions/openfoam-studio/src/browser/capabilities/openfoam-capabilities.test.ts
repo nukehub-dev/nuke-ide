@@ -48,6 +48,7 @@ import { OpenFOAMUiContextService } from './openfoam-ui-context-service';
 import { openFOAMAttemptRevision, openFOAMProjectRevision, openFOAMStudyRevision } from './openfoam-evidence-context';
 
 import { newCustomCase } from '../../common/openfoam-custom-state';
+import type { ListFfnSweepsResult, SavedFfnSweep } from '../../common/openfoam-sweep';
 import type { NukeCapability, NukeCapabilityRegistry } from 'nuke-core/lib/common/nuke-capability-protocol';
 
 vi.mock('@theia/filesystem/lib/browser/file-service', () => ({ FileService: Symbol('FileService') }));
@@ -199,7 +200,11 @@ function fakeStateManager(
     };
 }
 
-function fakeFrontend(templates: readonly FfnTemplateDescriptor[] | Error, runs: readonly SavedFfnRun[] = []): OpenFOAMFrontendService {
+function fakeFrontend(
+    templates: readonly FfnTemplateDescriptor[] | Error,
+    runs: readonly SavedFfnRun[] = [],
+    sweepResult?: ListFfnSweepsResult
+): OpenFOAMFrontendService {
     return {
         listTutorials: async () => {
             if (templates instanceof Error) {
@@ -208,6 +213,7 @@ function fakeFrontend(templates: readonly FfnTemplateDescriptor[] | Error, runs:
             return { success: true, templates: [...templates], findings: [] };
         },
         listSavedRuns: async () => ({ success: true, runs: [...runs], findings: [] }),
+        listSweeps: async () => sweepResult ?? { success: true, sweeps: [], findings: [] },
         buildCase: vi.fn(),
         runCase: vi.fn(),
         runCaseStream: vi.fn(),
@@ -281,6 +287,8 @@ function createHarness(
         templates?: readonly FfnTemplateDescriptor[] | Error;
         toolchain?: OpenFOAMToolchainStatusService;
         runs?: readonly SavedFfnRun[];
+        sweeps?: readonly SavedFfnSweep[];
+        sweepResult?: ListFfnSweepsResult;
     } = {}
 ): {
     capabilities: OpenFOAMCapabilities;
@@ -294,7 +302,11 @@ function createHarness(
     const uiContext = new OpenFOAMUiContextService();
     const toolchain = options.toolchain ?? new OpenFOAMToolchainStatusService();
     const undo = fakeUndoService();
-    const frontend = fakeFrontend(options.templates ?? TEMPLATES, options.runs);
+    const frontend = fakeFrontend(
+        options.templates ?? TEMPLATES,
+        options.runs,
+        options.sweepResult ?? { success: true, sweeps: [...(options.sweeps ?? [])], findings: [] }
+    );
     const capabilities = new OpenFOAMCapabilities(state.manager, frontend, toolchain, uiContext, undo.service);
     return { capabilities, state, uiContext, toolchain, undo, frontend };
 }
@@ -561,6 +573,43 @@ describe('OpenFOAMCapabilities', () => {
             'run',
             'log'
         ]);
+        harness.uiContext.dispose();
+    });
+
+    it('falls back to the latest saved attempt when the snapshot has no run', async () => {
+        const runs = [
+            {
+                id: 'run-old',
+                status: 'succeeded',
+                startedAt: '2026-01-01T00:00:00.000Z',
+                snapshotFile: 'old.json',
+                result: { success: true, keff: 0.99, power: 10, logTail: '', artifacts: [] }
+            },
+            {
+                id: 'run-new',
+                status: 'failed',
+                startedAt: '2026-02-01T00:00:00.000Z',
+                finishedAt: '2026-02-01T00:05:00.000Z',
+                snapshotFile: 'new.json',
+                displayName: 'Channel baseline',
+                templateId: 'slab-1d-1g',
+                result: { success: false, logTail: '', artifacts: [] }
+            }
+        ] as unknown as SavedFfnRun[];
+        const harness = createHarness({ path: '/workspace/cases/slab.nuke-openfoam', runs });
+
+        const status = await harness.capabilities.getRunStatus();
+        expect(status.data).toMatchObject({
+            checked: false,
+            lastSavedAttempt: { id: 'run-new', status: 'failed', label: 'Channel baseline', templateId: 'slab-1d-1g' }
+        });
+        expect(status.message).toContain('last saved OpenFOAM run');
+        expect(status.message).toContain('failed');
+
+        const explained = await harness.capabilities.explainRun();
+        const findings = (explained.data as { findings: { code: string }[] }).findings;
+        expect(findings.map((entry) => entry.code)).toContain('openfoam.run-failed');
+
         harness.uiContext.dispose();
     });
 
@@ -1206,13 +1255,324 @@ describe('OpenFOAMCapabilities', () => {
         harness.uiContext.dispose();
     });
 
+    it('reads the frozen plan and per-variant outcomes of the most recent saved sweep', async () => {
+        const older: SavedFfnSweep = {
+            id: 'sweep-0',
+            createdAt: '2026-01-01T00:00:00Z',
+            parameter: 'inletTemperature',
+            processes: 1,
+            baseName: 'FFTF',
+            variants: [{ index: 0, value: 600, attempts: [{ runId: 'run-old', status: 'succeeded', keff: 0.99, power: 90 }] }]
+        };
+        const latest: SavedFfnSweep = {
+            id: 'sweep-1',
+            createdAt: '2026-01-02T00:00:00Z',
+            parameter: 'fuelFraction',
+            processes: 2,
+            timeoutSeconds: 7200,
+            baseName: 'Slab',
+            baselineIndex: 0,
+            variants: [
+                { index: 0, value: 0.2, deltaKeff: 0, attempts: [{ runId: 'run-1', status: 'succeeded', keff: 1.01, power: 100 }] },
+                {
+                    index: 1,
+                    value: 0.4,
+                    attempts: [
+                        { runId: 'run-2', status: 'failed', error: 'solver exited early' },
+                        { runId: 'run-3', status: 'succeeded', keff: 1.03, power: 110 }
+                    ]
+                },
+                { index: 2, value: 0.6, attempts: [] }
+            ],
+            verification: { quantity: 'pressureDrop', timeId: '1', tolerance: 5 }
+        };
+        const cfd: SavedFfnSweep = {
+            id: 'sweep-cfd',
+            createdAt: '2026-01-03T00:00:00Z',
+            parameter: 'meshRefinement',
+            processes: 1,
+            baseName: 'Channel',
+            customSolver: 'icoFoam',
+            variants: [
+                {
+                    index: 0,
+                    value: 1,
+                    attempts: [
+                        {
+                            runId: 'run-cfd',
+                            status: 'succeeded',
+                            cfdMetrics: { time: 0.4, pressureDrop: 12.5, outletTemperature: 300, peakTemperature: 320 }
+                        }
+                    ]
+                }
+            ]
+        };
+        const harness = createHarness({ path: '/workspace/cases/slab.nuke-openfoam', sweeps: [older, latest] });
+        const before = JSON.stringify(harness.state.getState());
+        const result = await harness.capabilities.readSweep({});
+        expect(result.ok).toBe(true);
+        expect(result.data).toMatchObject({
+            selectedBy: 'mostRecent',
+            plan: {
+                sweepId: 'sweep-1',
+                parameter: 'fuelFraction',
+                parameterLabel: 'Fuel fraction',
+                values: [0.2, 0.4, 0.6],
+                processes: 2,
+                timeoutSeconds: 7200,
+                baselineIndex: 0,
+                baseName: 'Slab'
+            },
+            counts: { variants: 3, succeeded: 2, failed: 0, running: 0, pending: 1 },
+            verification: { quantity: 'pressureDrop', timeId: '1', tolerance: 5 },
+            otherSweeps: [{ sweepId: 'sweep-0', parameter: 'inletTemperature', variants: 1 }]
+        });
+        const variants = (result.data as { variants: Record<string, unknown>[] }).variants;
+        expect(variants[1]).toMatchObject({
+            index: 1,
+            value: 0.4,
+            status: 'succeeded',
+            attempts: 2,
+            runId: 'run-3',
+            keff: 1.03,
+            power: 110
+        });
+        expect(variants[2]).toMatchObject({ index: 2, value: 0.6, status: 'queued', attempts: 0 });
+        expect(JSON.stringify(harness.state.getState())).toBe(before);
+        expect(harness.frontend.buildCase).not.toHaveBeenCalled();
+        expect(harness.frontend.runCaseStream).not.toHaveBeenCalled();
+
+        expect(await harness.capabilities.readSweep({ sweepId: 'sweep-0' })).toMatchObject({
+            ok: true,
+            data: { selectedBy: 'sweepId', plan: { sweepId: 'sweep-0' } }
+        });
+
+        const cfdHarness = createHarness({ path: '/workspace/cases/channel.nuke-openfoam', sweeps: [cfd] });
+        const cfdResult = await cfdHarness.capabilities.readSweep({ sweepId: 'sweep-cfd' });
+        expect(cfdResult.ok).toBe(true);
+        expect((cfdResult.data as { variants: Record<string, unknown>[] }).variants[0]).toMatchObject({
+            status: 'succeeded',
+            cfdMetrics: { time: 0.4, pressureDrop: 12.5, peakTemperature: 320 }
+        });
+        expect(cfdResult.data).toMatchObject({
+            plan: { parameter: 'meshRefinement', parameterLabel: 'Mesh refinement factor', customSolver: 'icoFoam' }
+        });
+        harness.uiContext.dispose();
+        cfdHarness.uiContext.dispose();
+    });
+
+    it('fails a missing or unreadable sweep with a structured finding', async () => {
+        const harness = createHarness({ path: '/workspace/cases/slab.nuke-openfoam' });
+        const empty = await harness.capabilities.readSweep({});
+        expect(empty).toMatchObject({ ok: false, data: { code: 'openfoam.missing-sweep' } });
+        expect((empty.data as { findings: { code: string }[] }).findings[0].code).toBe('openfoam.missing-sweep');
+
+        const unsaved = createHarness({ sweeps: [] });
+        expect(await unsaved.capabilities.readSweep({ sweepId: 'sweep-1' })).toMatchObject({
+            ok: false,
+            data: { code: 'openfoam.missing-sweep', sweepId: 'sweep-1' }
+        });
+
+        const failing = createHarness({
+            path: '/workspace/cases/slab.nuke-openfoam',
+            sweepResult: {
+                success: false,
+                sweeps: [],
+                findings: [{ severity: 'error', code: 'openfoam.sweep-store', message: 'The sweep store is unreadable.' }]
+            }
+        });
+        const unreadable = await failing.capabilities.readSweep({});
+        expect(unreadable).toMatchObject({ ok: false, data: { code: 'openfoam.sweep-unavailable' } });
+        expect((unreadable.data as { findings: { code: string }[] }).findings[0].code).toBe('openfoam.sweep-store');
+
+        const unknownField = await harness.capabilities.readSweep({ sweep: 'sweep-1' });
+        expect(unknownField).toMatchObject({ ok: false, data: { code: 'openfoam.sweep-unavailable' } });
+        harness.uiContext.dispose();
+        unsaved.uiContext.dispose();
+        failing.uiContext.dispose();
+    });
+
+    it('previews custom readiness fixes, then applies and undoes them through the existing proposal', async () => {
+        const project = '/workspace/channel.nuke-openfoam';
+        const draft = {
+            ...newCustomCase('Channel'),
+            solver: 'icoFoam' as const,
+            mesh: {
+                kind: 'block' as const,
+                size: [0.5, 0.1, 0.1] as [number, number, number],
+                cells: [10, 5, 5] as [number, number, number]
+            },
+            endTime: 0.4,
+            deltaT: 0.5,
+            writeInterval: 0.1,
+            processes: 128
+        };
+        const harness = createHarness({ state: draft as unknown as OpenFOAMCaseState, path: project });
+        harness.uiContext.publish({
+            dashboardVisible: true,
+            environmentChecked: true,
+            environmentReady: false,
+            environmentMissing: ['mpirun', 'decomposePar']
+        });
+        const before = JSON.stringify(harness.state.getState());
+        const result = await harness.capabilities.previewReadinessFixes({});
+        expect(result.ok).toBe(true);
+        expect(result.data).toMatchObject({
+            previewed: true,
+            writes: false,
+            fixes: [
+                { field: 'processes', before: 128, after: 1 },
+                { field: 'deltaT', before: 0.5, after: 0.4 }
+            ]
+        });
+        expect((result.data as { fixes: { reason: string }[] }).fixes[0].reason).toContain('MPI');
+        expect((result.data as { manualGuidance: string[] }).manualGuidance).toEqual(
+            expect.arrayContaining([expect.stringContaining('Manage toolchains')])
+        );
+        expect(result.changeSet?.changes).toMatchObject([
+            { path: 'processes', after: 1 },
+            { path: 'deltaT', after: 0.4 }
+        ]);
+        expect(result.changeSet?.applyCapability).toBe(OPENFOAM_APPLY_TEMPLATE_PARAMETERS_CAPABILITY);
+        expect(JSON.stringify(harness.state.getState())).toBe(before);
+        expect(harness.state.isDirty()).toBe(false);
+
+        const applied = await harness.capabilities.applyTemplateParameters({ proposalId: result.handle });
+        expect(applied.ok).toBe(true);
+        expect(applied.undoToken).toBeDefined();
+        expect(harness.state.getState()).toMatchObject({ processes: 1, deltaT: 0.4 });
+        expect(await harness.undo.undo(applied.undoToken!)).toMatchObject({ ok: true });
+        expect(harness.state.getState()).toMatchObject({ processes: 128, deltaT: 0.5 });
+        expect(harness.frontend.buildCase).not.toHaveBeenCalled();
+        expect(harness.frontend.runCaseStream).not.toHaveBeenCalled();
+        harness.uiContext.dispose();
+    });
+
+    it('caps custom processes at the maximum when MPI is available', async () => {
+        const draft = {
+            ...newCustomCase('Channel'),
+            solver: 'icoFoam' as const,
+            mesh: {
+                kind: 'block' as const,
+                size: [0.5, 0.1, 0.1] as [number, number, number],
+                cells: [10, 5, 5] as [number, number, number]
+            },
+            endTime: 1,
+            deltaT: 0.1,
+            writeInterval: 0.5,
+            processes: 128
+        };
+        const harness = createHarness({ state: draft as unknown as OpenFOAMCaseState, path: '/workspace/channel.nuke-openfoam' });
+        harness.uiContext.publish({ dashboardVisible: true, environmentChecked: true, environmentReady: true, environmentMissing: [] });
+        const result = await harness.capabilities.previewReadinessFixes({});
+        expect(result.ok).toBe(true);
+        expect(result.data).toMatchObject({ fixes: [{ field: 'processes', before: 128, after: 64 }] });
+        expect(result.changeSet?.changes).toMatchObject([{ path: 'processes', after: 64 }]);
+        harness.uiContext.dispose();
+    });
+
+    it('returns manual guidance without a preview when no parameter fix is available', async () => {
+        const draft = {
+            ...newCustomCase('Channel'),
+            solver: 'icoFoam' as const,
+            mesh: {
+                kind: 'block' as const,
+                size: [0.5, 0.1, 0.1] as [number, number, number],
+                cells: [10, 5, 5] as [number, number, number]
+            },
+            patches: [
+                { name: 'inlet', role: 'inlet' as const },
+                { name: 'outlet', role: 'outlet' as const },
+                { name: 'walls', role: 'wall' as const }
+            ],
+            viscosity: 1e-5,
+            initialVelocity: [0, 0, 0] as [number, number, number],
+            inletVelocity: [1, 0, 0] as [number, number, number],
+            initialPressure: 101325,
+            outletPressure: 101325,
+            endTime: 1,
+            deltaT: -1,
+            writeInterval: 0.5
+        };
+        const harness = createHarness({ state: draft as unknown as OpenFOAMCaseState, path: '/workspace/channel.nuke-openfoam' });
+        harness.uiContext.publish({
+            dashboardVisible: true,
+            environmentChecked: true,
+            environmentReady: false,
+            environmentMissing: ['blockMesh']
+        });
+        const before = JSON.stringify(harness.state.getState());
+        const result = await harness.capabilities.previewReadinessFixes({});
+        expect(result).toMatchObject({ ok: true, data: { fixes: [], previewed: false, writes: false } });
+        expect(result.handle).toBeUndefined();
+        expect(result.changeSet).toBeUndefined();
+        const data = result.data as { manualGuidance: string[] };
+        expect(data.manualGuidance).toContainEqual(expect.stringContaining('Time step must be positive.'));
+        expect(data.manualGuidance).toContainEqual(expect.stringContaining('Manage toolchains'));
+        expect(JSON.stringify(harness.state.getState())).toBe(before);
+        expect(await harness.capabilities.previewReadinessFixes({ processes: 1 })).toMatchObject({
+            ok: false,
+            data: { code: 'openfoam.invalid-readiness-fix-request' }
+        });
+        harness.uiContext.dispose();
+    });
+
+    it('previews capped template readiness fixes and applies them with undo', async () => {
+        const templates: FfnTemplateDescriptor[] = [
+            {
+                id: 'slab-1d-1g',
+                name: 'Guided 1D reactor slab',
+                kind: 'guided',
+                description: 'One-group neutron diffusion in a 1D slab.',
+                buildable: true,
+                solver: 'GeN-Foam',
+                parameters: [
+                    { key: 'cells', label: 'Axial cells', kind: 'integer', defaultValue: 150, min: 1, max: 5000 },
+                    { key: 'endTime', label: 'End time', kind: 'number', unit: 's', defaultValue: 1, min: 0.001 },
+                    { key: 'deltaT', label: 'Time step', kind: 'number', unit: 's', defaultValue: 0.1, min: 0.001 },
+                    { key: 'writeInterval', label: 'Write interval', kind: 'number', unit: 's', defaultValue: 0.5, min: 0.001 },
+                    { key: 'processes', label: 'MPI processes', kind: 'integer', defaultValue: 1, min: 1, max: 64 }
+                ]
+            }
+        ];
+        const state = createDefaultOpenFOAMState('slab-1d-1g');
+        setTemplateParameters(state, { cells: 9000, endTime: 2, deltaT: 3, writeInterval: 5, processes: 128 });
+        const harness = createHarness({ state, path: '/workspace/cases/slab.nuke-openfoam', templates });
+        harness.toolchain.publish(environmentStatus({ ready: true, mpiAvailable: false, decomposeParAvailable: false }));
+        const before = JSON.stringify(harness.state.getState());
+        const result = await harness.capabilities.previewReadinessFixes({});
+        expect(result.ok).toBe(true);
+        expect(result.data).toMatchObject({
+            fixes: [
+                { field: 'cells', before: 9000, after: 5000 },
+                { field: 'processes', before: 128, after: 1 },
+                { field: 'deltaT', before: 3, after: 2 },
+                { field: 'writeInterval', before: 5, after: 2 }
+            ]
+        });
+        expect(result.changeSet?.changes).toMatchObject([
+            { path: 'metadata.templateParameters.cells', after: '5000' },
+            { path: 'metadata.templateParameters.processes', after: '1' },
+            { path: 'metadata.templateParameters.deltaT', after: '2' },
+            { path: 'metadata.templateParameters.writeInterval', after: '2' }
+        ]);
+        expect(JSON.stringify(harness.state.getState())).toBe(before);
+
+        const applied = await harness.capabilities.applyTemplateParameters({ proposalId: result.handle });
+        expect(applied.ok).toBe(true);
+        expect(templateParametersOf(harness.state.getState())).toMatchObject({ cells: 5000, processes: 1, deltaT: 2, writeInterval: 2 });
+        expect(await harness.undo.undo(applied.undoToken!)).toMatchObject({ ok: true });
+        expect(templateParametersOf(harness.state.getState())).toMatchObject({ cells: 9000, processes: 128 });
+        harness.uiContext.dispose();
+    });
+
     it('registers every capability with the dashboard gate and confirmation contract', () => {
         const harness = createHarness();
         const register = vi.fn();
         harness.capabilities.registerCapabilities({ register } as never);
 
         const capabilities = register.mock.calls.map((call) => call[0]);
-        expect(capabilities).toHaveLength(14);
+        expect(capabilities).toHaveLength(16);
         for (const capability of capabilities) {
             expect(capability.id.startsWith('nuke.openfoam.')).toBe(true);
             expect(capability.when({ workspaceRoots: [], activeExtension: 'openmc-studio' })).toBe(false);

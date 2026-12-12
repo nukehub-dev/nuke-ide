@@ -175,8 +175,9 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   dashboard outcomes (saved/opened/built/finished/failed) report through Theia notifications, not
   inline boxes. Docked-panel notices (monitor/outline/mesh/case-edit/sub-panels) stay panel-local
   as unboxed captions/alerts. Build file lists stay informational.
-- NukeAI boundary (`src/browser/capabilities/`): read-only case, environment, and run inspection plus
-  structured template, blank draft, parameter, and named boundary previews with confirmation and scoped session undo. Results passes bounded
+- NukeAI boundary (`src/browser/capabilities/`): read-only case, environment, sweep, and run inspection (run status/explain fall
+  back to the latest saved attempt when the session snapshot has no run) plus structured template, blank draft, parameter, readiness-fix,
+  and named boundary previews with confirmation and scoped session undo. Results passes bounded
   evidence for a specific saved attempt. AI tools stay within declared case fields and never launch solver processes.
   `OpenFOAMUiContextService` publishes the bounded dashboard snapshot and the context contribution omits
   OpenFOAM actions when the dashboard is closed. Commands use the `nuke.openfoam.*` namespace; the dashboard

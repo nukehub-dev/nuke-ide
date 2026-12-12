@@ -1039,7 +1039,7 @@ test('OpenFOAM Studio dashboard', async ({ page }) => {
         const askMenu = page.locator('.nuke-ask-ai-menu-popup');
         await expect(askMenu).toBeVisible();
         await expect(askMenu).toHaveAttribute('role', 'menu');
-        await expect(askMenu.getByRole('menuitem')).toHaveCount(6);
+        await expect(askMenu.getByRole('menuitem')).toHaveCount(8);
         await page.mouse.move(10, 10);
         await page.setViewportSize({ width: 1440, height: 1100 });
         await dashboard.locator('.openfoam-tab-panel').evaluate((element) => (element.scrollTop = 0));
