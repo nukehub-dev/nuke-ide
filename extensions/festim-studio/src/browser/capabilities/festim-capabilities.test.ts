@@ -42,6 +42,9 @@ import { validateCapability } from 'nuke-core/lib/browser/capabilities/nuke-capa
 import type { NukeUndoEntry, NukeUndoService } from 'nuke-core/lib/browser/capabilities/nuke-undo-service';
 import { FestimActiveCase, FestimCapabilities, festimValuesEqual, tailLogText, triageFestimLog } from './festim-capabilities';
 import type { FestimAiChangeHistory } from './festim-ai-change-history';
+import { FestimCfdExplainContextService } from './festim-cfd-explain-context';
+import { buildCfdExplainEvidence, createCfdHandoffForm } from '../widgets/festim-dashboard/tabs/cfd-handoff-model';
+import type { CfdHandoffPreviewResult } from '../../common/festim-protocol';
 import { FestimChangeProposalService } from './festim-change-proposal-service';
 import { createDefaultFestimState, FestimState } from '../../common/festim-state-schema';
 import type { FestimStateManager } from '../festim-state-manager';
@@ -122,7 +125,8 @@ function stateWiredCapabilities(
     proposalService?: FestimChangeProposalService,
     undoService?: NukeUndoService,
     fileService?: FileService,
-    changeHistory?: FestimAiChangeHistory
+    changeHistory?: FestimAiChangeHistory,
+    cfdExplainContext?: FestimCfdExplainContextService
 ): FestimCapabilities {
     const activeCase = new FestimActiveCase();
     return new FestimCapabilities(
@@ -131,8 +135,32 @@ function stateWiredCapabilities(
         fileService,
         proposalService ?? new FestimChangeProposalService(),
         undoService ?? new FakeUndoService(),
-        changeHistory
+        changeHistory,
+        cfdExplainContext
     );
+}
+
+function cfdPreviewFixture(): CfdHandoffPreviewResult {
+    return {
+        success: true,
+        inspection: {
+            success: true,
+            times: [2.5],
+            regions: ['default'],
+            cellType: 'hexahedron',
+            cellCount: 512,
+            fields: ['U', 'T', 'nut'],
+            patches: [{ name: 'inlet', type: 'patch', tag: 1 }],
+            warnings: []
+        },
+        fields: [
+            { role: 'velocity', name: 'U', unit: 'm/s', min: 0, max: 1, mean: 0.5 },
+            { role: 'diffusivity', name: 'D_eff', unit: 'm^2/s', min: 1e-7, max: 2e-7, mean: 1.5e-7 }
+        ],
+        patches: [{ name: 'inlet', type: 'patch', tag: 1 }],
+        findings: [{ severity: 'warning', category: 'materials', code: 'cfd.multi-species', message: 'Check the species.' }],
+        changes: [{ path: 'mesh.0', description: 'Attach the CFD XDMF mesh' }]
+    };
 }
 
 const context: NukeCapabilityContext = { workspaceRoots: ['/workspace'] };
@@ -165,6 +193,7 @@ describe('festim capabilities', () => {
             'nuke.festim.explainFinding',
             'nuke.festim.summarizeRun',
             'nuke.festim.compareRuns',
+            'nuke.festim.explainCfdImport',
             'nuke.festim.previewFestimChange',
             'nuke.festim.applyFestimChange',
             'nuke.festim.previewMaterialChange',
@@ -201,6 +230,46 @@ describe('festim capabilities', () => {
         }
     });
 
+    it('explainCfdImport returns structured failure without an active preview and bounded evidence with one', async () => {
+        const state = createDefaultFestimState();
+        state.materials.push({ id: 1, name: 'FLiBe', d0: 1e-7, eD: 0.2, solubilityLaw: 'sievert' });
+        state.species.push({ id: 1, name: 'H', mobile: true });
+        state.subdomains.push({ id: 1, kind: 'volume', materialId: 1 });
+        const cfdExplainContext = new FestimCfdExplainContextService();
+        const capabilities = capabilitiesById(
+            stateWiredCapabilities(state, '/workspace/case.nuke-festim', undefined, undefined, undefined, undefined, cfdExplainContext)
+        );
+
+        const missing = await capabilities.get('nuke.festim.explainCfdImport')!.invoke({}, context);
+        expect(missing.ok).toBe(false);
+        expect(missing.message).toContain('No CFD handoff preview is active');
+        expect(missing.data).toEqual({ previewActive: false });
+
+        const withInput = await capabilities.get('nuke.festim.explainCfdImport')!.invoke({ preview: {} }, context);
+        expect(withInput.ok).toBe(false);
+        expect(withInput.message).toContain('takes no inputs');
+
+        const form = createCfdHandoffForm(state);
+        form.casePath = '/home/user/secret/channel.foam';
+        form.sourceTime = '2.5';
+        cfdExplainContext.setEvidence(buildCfdExplainEvidence(cfdPreviewFixture(), form, state));
+
+        const explained = await capabilities.get('nuke.festim.explainCfdImport')!.invoke({}, context);
+        expect(explained.ok).toBe(true);
+        expect(explained.message).toContain('channel.foam');
+        expect(explained.message).toContain('same-mesh verified');
+        const data = explained.data as { previewActive: boolean; evidence: { caseFile: string; patches: unknown[] } };
+        expect(data.previewActive).toBe(true);
+        expect(data.evidence.caseFile).toBe('channel.foam');
+        expect(JSON.stringify(data)).not.toContain('/home/user/secret');
+        expect(data.evidence.patches).toHaveLength(1);
+
+        cfdExplainContext.clear();
+        const cleared = await capabilities.get('nuke.festim.explainCfdImport')!.invoke({}, context);
+        expect(cleared.ok).toBe(false);
+        expect(cleared.data).toEqual({ previewActive: false });
+    });
+
     it('returns ok:false before a case is loaded', async () => {
         const capabilities = capabilitiesById(createCapabilities());
         for (const id of [
@@ -209,7 +278,8 @@ describe('festim capabilities', () => {
             'nuke.festim.getRunStatus',
             'nuke.festim.diagnoseRun',
             'nuke.festim.summarizeRun',
-            'nuke.festim.compareRuns'
+            'nuke.festim.compareRuns',
+            'nuke.festim.explainCfdImport'
         ]) {
             const result = await capabilities.get(id)!.invoke({}, context);
             expect(result).toEqual({ ok: false, message: 'No FESTIM case loaded' });

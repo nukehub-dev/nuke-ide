@@ -51,6 +51,7 @@ import type {
 } from '../../../../common/festim-protocol';
 import {
     buildCfdApplyRequest,
+    buildCfdExplainEvidence,
     buildCfdPreviewRequest,
     cfdApplyBlockedReason,
     cfdFieldOptions,
@@ -64,6 +65,7 @@ import {
     summarizeCfdPreview,
     validateCfdHandoffForm,
     type CfdFieldRole,
+    type FestimCfdExplainEvidence,
     type CfdHandoffForm,
     type CfdSourceKind
 } from './cfd-handoff-model';
@@ -100,6 +102,13 @@ export interface CfdHandoffDialogProps {
     onOpenMaterials?(): void;
     /** Install the optional OpenFOAM reader stack through the Nuke Core installer. */
     onInstallDependencies?(): Promise<boolean>;
+    /**
+     * Explain the current preview with NukeAI. The host publishes the bounded
+     * evidence (see `buildCfdExplainEvidence`) for the read-only
+     * `nuke.festim.explainCfdImport` capability and dispatches the matching
+     * prompt action; the button hides when the host does not wire this.
+     */
+    onExplainWithAi?(evidence: FestimCfdExplainEvidence): void | Promise<void>;
 }
 
 /** Severity order for grouped preview findings. */
@@ -490,6 +499,17 @@ export function CfdHandoffDialog(props: CfdHandoffDialogProps): React.ReactEleme
         } finally {
             requestInFlight.current = false;
             setBusy(undefined);
+        }
+    };
+
+    const explainWithAi = async (): Promise<void> => {
+        if (preview === undefined || props.onExplainWithAi === undefined) {
+            return;
+        }
+        try {
+            await props.onExplainWithAi(buildCfdExplainEvidence(preview, form, props.state));
+        } catch (explainError) {
+            setError(explainError instanceof Error ? explainError.message : String(explainError));
         }
     };
 
@@ -946,6 +966,21 @@ export function CfdHandoffDialog(props: CfdHandoffDialogProps): React.ReactEleme
                         <p className="festim-hint">Preview the import to see field ranges, patches, findings, and the planned changes.</p>
                     ) : (
                         <CfdHandoffPreviewDetails preview={preview} />
+                    )}
+                    {preview !== undefined && props.onExplainWithAi !== undefined && (
+                        <div className="festim-inline-controls festim-cfd-explain">
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                onClick={() => void explainWithAi()}
+                                disabled={busy !== undefined}
+                            >
+                                Explain CFD import
+                            </button>
+                            <span className="festim-hint">
+                                Ask NukeAI to explain this preview from its field ranges, D_eff inputs, patch mapping, and findings.
+                            </span>
+                        </div>
                     )}
                     {missingDependency && props.onInstallDependencies !== undefined && (
                         <div className="festim-inline-controls festim-cfd-install">

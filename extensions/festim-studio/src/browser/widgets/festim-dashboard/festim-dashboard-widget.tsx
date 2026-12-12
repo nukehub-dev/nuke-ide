@@ -79,7 +79,8 @@ import { adoptUnsavedFestimProject, materializeBundledFestimMesh, rewriteBundled
 import { FestimActiveCase } from '../../capabilities/festim-capabilities';
 import { FestimAiReviewService } from '../../capabilities/festim-ai-review-service';
 import type { FestimRunPlanDisplay, FestimRunPlanExecution, FestimRunPlanExecutionResult } from '../../capabilities/festim-run-plan';
-import { FESTIM_CREATE_PROJECT_PROMPT_ACTION } from '../../capabilities/festim-prompt-actions';
+import { FESTIM_CREATE_PROJECT_PROMPT_ACTION, FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION } from '../../capabilities/festim-prompt-actions';
+import { FestimCfdExplainContextService } from '../../capabilities/festim-cfd-explain-context';
 import { FestimUiContextService } from '../../capabilities/festim-ui-context-service';
 import { FestimStateManager } from '../../festim-state-manager';
 import { FestimEnvironmentService } from '../../festim-environment-service';
@@ -182,6 +183,10 @@ export class FestimDashboardWidget extends ReactWidget {
 
     @inject(FestimAiReviewService)
     protected readonly aiReviewService: FestimAiReviewService;
+
+    @inject(FestimCfdExplainContextService)
+    @optional()
+    protected readonly cfdExplainContext?: FestimCfdExplainContextService;
 
     @inject(FestimUiContextService)
     protected readonly uiContext: FestimUiContextService;
@@ -1704,6 +1709,10 @@ export class FestimDashboardWidget extends ReactWidget {
                         onOpenMaterials={() => {
                             this.closeCfdHandoffDialog();
                             this.showTab('materials');
+                        }}
+                        onExplainWithAi={(evidence) => {
+                            this.cfdExplainContext?.setEvidence(evidence);
+                            void this.aiReviewService.executeAskAiAction(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION);
                         }}
                     />
                 )}

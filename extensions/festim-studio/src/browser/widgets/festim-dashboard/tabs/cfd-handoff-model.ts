@@ -721,6 +721,243 @@ function isImportedAdvectionTerm(term: FestimState['driftTerms'][number], checkp
     );
 }
 
+/** Maximum mapped fields carried into a CFD explain evidence snapshot. */
+export const MAX_CFD_EXPLAIN_FIELDS = 20;
+
+/** Maximum patches carried into a CFD explain evidence snapshot. */
+export const MAX_CFD_EXPLAIN_PATCHES = 20;
+
+/** Maximum findings carried into a CFD explain evidence snapshot. */
+export const MAX_CFD_EXPLAIN_FINDINGS = 20;
+
+/** Maximum planned-change rows carried into a CFD explain evidence snapshot. */
+export const MAX_CFD_EXPLAIN_CHANGES = 20;
+
+/** One mapped field reduced for the read-only CFD explain capability. */
+export interface FestimCfdFieldEvidence {
+    readonly role: string;
+    readonly name: string;
+    readonly unit: string;
+    readonly min: number | null;
+    readonly max: number | null;
+    readonly mean: number | null;
+}
+
+/** One OpenFOAM patch mapped onto its FESTIM surface target for explanation. */
+export interface FestimCfdPatchEvidence {
+    readonly patch: string;
+    readonly type: string;
+    readonly tag: number;
+    /** FESTIM surface target written by the import (a surface tag subdomain). */
+    readonly targetSurface: string;
+    /** Boundary role inferred from the patch name/type for the explanation. */
+    readonly role: string;
+}
+
+/** One preview finding reduced for the read-only CFD explain capability. */
+export interface FestimCfdFindingEvidence {
+    readonly severity: string;
+    readonly code?: string;
+    readonly path?: string;
+    readonly message: string;
+}
+
+/**
+ * Bounded, redacted evidence for explaining one CFD handoff preview: case
+ * file name only (never a directory), field ranges and units, the D_eff
+ * derivation inputs by name, the patch-to-surface mapping, the same-mesh
+ * verdict, and the preview findings. Arrays are capped and strings are
+ * path-redacted so the snapshot is safe to hand to a model call.
+ */
+export interface FestimCfdExplainEvidence {
+    readonly caseFile: string;
+    readonly region?: string;
+    readonly sourceTime?: number;
+    readonly previewSuccess: boolean;
+    readonly previewError?: string;
+    readonly cellType: string;
+    readonly cellCount: number;
+    readonly sameMesh: { readonly verified: boolean; readonly reason: string };
+    readonly fields: readonly FestimCfdFieldEvidence[];
+    readonly fieldsTruncated: boolean;
+    readonly diffusivity: {
+        readonly material: string;
+        readonly species: string;
+        readonly turbulentSchmidtNumber: number | null;
+        readonly stabilizationDelta: number | null;
+        readonly includeStabilization: boolean;
+        readonly formula: string;
+        readonly range?: { readonly unit: string; readonly min: number | null; readonly max: number | null; readonly mean: number | null };
+    };
+    readonly patches: readonly FestimCfdPatchEvidence[];
+    readonly patchCount: number;
+    readonly patchesTruncated: boolean;
+    readonly findings: readonly FestimCfdFindingEvidence[];
+    readonly findingCounts: { readonly error: number; readonly warning: number; readonly info: number };
+    readonly findingsTruncated: boolean;
+    readonly changes: readonly { readonly path: string; readonly description: string }[];
+}
+
+/** Basename of a case path (directory components never reach the evidence). */
+function cfdEvidenceBasename(filePath: string): string {
+    const parts = filePath.split(/[\\/]/).filter((part) => part.length > 0);
+    return parts[parts.length - 1] ?? filePath;
+}
+
+/** Replace absolute path runs in free text with their basename and cap the length. */
+function redactCfdEvidenceText(text: string, maxLength = 512): string {
+    const redacted = text
+        .replace(/(^|[\s('":])(?:[A-Za-z]:)?(?:[\\/][^\s:'"\\/]+)+[\\/]?/g, (_match, prefix: string) => {
+            return `${prefix}${cfdEvidenceBasename(_match.trim())}`;
+        })
+        .replace(/\s+/g, ' ')
+        .trim();
+    return redacted.length > maxLength ? redacted.slice(0, maxLength) : redacted;
+}
+
+/** Cap one evidence string (trim, path-redact, truncate). */
+function cfdEvidenceText(value: string | undefined, maxLength: number): string | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    const text = redactCfdEvidenceText(value, maxLength);
+    return text.length > 0 ? text : undefined;
+}
+
+/** Keep a finite number, or `null` when the value is unavailable. */
+function cfdEvidenceNumber(value: number | null | undefined): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** Boundary role inferred from an OpenFOAM patch name/type. */
+function cfdPatchRole(patch: { readonly name: string; readonly type: string }): string {
+    const name = patch.name.toLowerCase();
+    const type = patch.type.toLowerCase();
+    if (name.includes('outlet')) {
+        return 'outlet';
+    }
+    if (name.includes('inlet')) {
+        return 'inlet';
+    }
+    if (type.includes('symmetry') || name.includes('symmetry')) {
+        return 'symmetry';
+    }
+    if (type === 'wall' || name.includes('wall')) {
+        return 'wall';
+    }
+    return patch.type.trim().length > 0 ? patch.type : 'patch';
+}
+
+/** Display label for the diffusivity material/species picked in the form. */
+function cfdTargetLabel(entries: ReadonlyArray<{ readonly id: number; readonly name: string }>, idText: string, fallback: string): string {
+    const id = parsePositiveInteger(idText);
+    if (id === undefined) {
+        return fallback;
+    }
+    const entry = entries.find((candidate) => candidate.id === id);
+    return entry !== undefined ? `${entry.name} (#${entry.id})` : `${fallback} #${id}`;
+}
+
+/**
+ * Build the bounded, redacted evidence snapshot the read-only
+ * `nuke.festim.explainCfdImport` capability returns for the active preview.
+ * Pure over the preview result, the dialog form, and the case state; every
+ * array is capped and absolute paths survive only as basenames.
+ */
+export function buildCfdExplainEvidence(
+    preview: CfdHandoffPreviewResult,
+    form: CfdHandoffForm,
+    state: FestimState
+): FestimCfdExplainEvidence {
+    const inspection = preview.inspection;
+    const cellType = inspection?.cellType ?? null;
+    const hasMeshMismatch = preview.findings.some((finding) => finding.code === 'cfd.mesh-mismatch');
+    const sameMesh =
+        inspection === undefined
+            ? { verified: false, reason: 'No case inspection in the preview.' }
+            : !inspection.success
+              ? { verified: false, reason: 'Case inspection failed.' }
+              : cellType === null
+                ? { verified: false, reason: 'Mixed cell types; the same-mesh import needs one hexahedron or tetrahedron mesh.' }
+                : hasMeshMismatch
+                  ? { verified: false, reason: 'A cfd.mesh-mismatch finding blocks the same mesh.' }
+                  : {
+                        verified: true,
+                        reason: `Single ${cellType} mesh with ${inspection.cellCount} cells and no mesh-mismatch finding.`
+                    };
+    const diffusivityField = preview.fields.find((field) => field.role === 'diffusivity');
+    const schmidt = parseFinite(form.turbulentSchmidtNumber);
+    const delta = parseFinite(form.stabilizationDelta);
+    const sourceTime = parseFinite(form.sourceTime);
+    const findingCounts = { error: 0, warning: 0, info: 0 };
+    for (const finding of preview.findings) {
+        if (finding.severity === 'error' || finding.severity === 'warning' || finding.severity === 'info') {
+            findingCounts[finding.severity] += 1;
+        }
+    }
+    const previewError = cfdEvidenceText(preview.error, 512);
+    return {
+        caseFile: cfdEvidenceBasename(form.casePath.trim()) || cfdEvidenceBasename(preview.error ?? 'case.foam'),
+        ...(form.region.trim().length > 0 ? { region: redactCfdEvidenceText(form.region, 128) } : {}),
+        ...(Number.isFinite(sourceTime) && sourceTime >= 0 ? { sourceTime } : {}),
+        previewSuccess: preview.success,
+        ...(previewError !== undefined ? { previewError } : {}),
+        cellType: cellType ?? (inspection?.success === true ? 'mixed' : 'unread'),
+        cellCount: inspection?.cellCount ?? 0,
+        sameMesh,
+        fields: preview.fields.slice(0, MAX_CFD_EXPLAIN_FIELDS).map((field) => ({
+            role: field.role,
+            name: redactCfdEvidenceText(field.name, 128),
+            unit: redactCfdEvidenceText(field.unit, 64),
+            min: cfdEvidenceNumber(field.min),
+            max: cfdEvidenceNumber(field.max),
+            mean: cfdEvidenceNumber(field.mean)
+        })),
+        fieldsTruncated: preview.fields.length > MAX_CFD_EXPLAIN_FIELDS,
+        diffusivity: {
+            material: cfdTargetLabel(state.materials ?? [], form.materialId, 'material'),
+            species: cfdTargetLabel(state.species ?? [], form.speciesId, 'species'),
+            turbulentSchmidtNumber: Number.isFinite(schmidt) ? schmidt : null,
+            stabilizationDelta: Number.isFinite(delta) ? delta : null,
+            includeStabilization: form.includeStabilization,
+            formula: `D_eff = D_fickian(${form.temperatureField.trim() || 'T'}) + ${
+                form.turbulentViscosityField.trim() || 'nut'
+            }/Sc_t${form.includeStabilization ? ' + delta * h * |U|' : ''}`,
+            ...(diffusivityField !== undefined
+                ? {
+                      range: {
+                          unit: redactCfdEvidenceText(diffusivityField.unit, 64),
+                          min: cfdEvidenceNumber(diffusivityField.min),
+                          max: cfdEvidenceNumber(diffusivityField.max),
+                          mean: cfdEvidenceNumber(diffusivityField.mean)
+                      }
+                  }
+                : {})
+        },
+        patches: preview.patches.slice(0, MAX_CFD_EXPLAIN_PATCHES).map((patch) => ({
+            patch: redactCfdEvidenceText(patch.name, 128),
+            type: redactCfdEvidenceText(patch.type, 64),
+            tag: patch.tag,
+            targetSurface: `surface tag ${patch.tag}`,
+            role: cfdPatchRole(patch)
+        })),
+        patchCount: preview.patches.length,
+        patchesTruncated: preview.patches.length > MAX_CFD_EXPLAIN_PATCHES,
+        findings: preview.findings.slice(0, MAX_CFD_EXPLAIN_FINDINGS).map((finding) => ({
+            severity: finding.severity,
+            ...(finding.code !== undefined ? { code: finding.code } : {}),
+            ...(finding.path !== undefined ? { path: finding.path } : {}),
+            message: redactCfdEvidenceText(finding.message, 512)
+        })),
+        findingCounts,
+        findingsTruncated: preview.findings.length > MAX_CFD_EXPLAIN_FINDINGS,
+        changes: preview.changes.slice(0, MAX_CFD_EXPLAIN_CHANGES).map((change) => ({
+            path: change.path,
+            description: redactCfdEvidenceText(change.description, 256)
+        }))
+    };
+}
+
 /**
  * Remove one CFD import from a copied state: the provenance, the imported
  * advection term, temperature checkpoint, source checkpoint, and material

@@ -49,6 +49,7 @@ import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/comp
 /** Stable action ids shared with the Results UI and tests. */
 export const FESTIM_FIX_FINDING_PROMPT_ACTION = 'nuke.festim.fixFinding';
 export const FESTIM_EXPLAIN_FINDING_PROMPT_ACTION = 'nuke.festim.explainFinding';
+export const FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION = 'nuke.festim.explainCfdImport';
 export const FESTIM_MAKE_RUNNABLE_PROMPT_ACTION = 'nuke.festim.makeRunnable';
 export const FESTIM_CREATE_PROJECT_PROMPT_ACTION = 'nuke.festim.createProject';
 export const FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION = 'nuke.festim.create3dFromCad';
@@ -127,6 +128,26 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Explain a FESTIM finding'
+    },
+    {
+        id: FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION,
+        title: 'Explain CFD import',
+        description: 'Ask NukeAI to explain the active OpenFOAM CFD handoff preview from its bounded, redacted evidence.',
+        icon: 'hubot',
+        group: 'Explain',
+        order: 20,
+        requiredContext: ['hasFestimCase'],
+        requiredCapabilities: ['nuke.festim.explainCfdImport'],
+        prompt: (context) =>
+            promptLines([
+                'Explain the active OpenFOAM CFD import preview without changing the case.',
+                caseHint(context),
+                'Call nuke_festim_explainCfdImport to read the bounded, redacted preview evidence: the case file name, field ranges and units for U/T/nut/source, the D_eff derivation inputs, the patch-to-surface mapping, the same-mesh verdict, and the preview findings.',
+                'Explain what the import maps, what D_eff is made of, which patches become which FESTIM surfaces, and anything the findings flag. If the capability reports no active preview, say plainly that a CFD preview must be run first.',
+                'Do not preview, apply, or edit anything, and never re-read the CFD case.',
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Explain a CFD import'
     },
     {
         id: FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,

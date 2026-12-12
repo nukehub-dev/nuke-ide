@@ -32,7 +32,7 @@
  * domain-extension integration contract: handlers never throw, path inputs
  * are validated against the workspace roots, and payloads stay small. The
  * base reads (summarize, validate, run status, run diagnosis), finding
- * explanation, and run insight (summary, comparison) operate
+ * explanation, CFD import explanation, and run insight (summary, comparison) operate
  * over the loaded state when the state manager is wired in, and return
  * `ok: false` when no case is loaded or no state manager is available so
  * callers and the drift catalog rely on a stable fixture. Authoring pairs
@@ -85,6 +85,7 @@ import type {
 } from './festim-change-proposal-service';
 import { buildFestimScopePreview, festimScopeAdapter, writeFestimScopeSlice } from './festim-scope-adapters';
 import { FestimAiChangeHistory } from './festim-ai-change-history';
+import { FestimCfdExplainContextService } from './festim-cfd-explain-context';
 import { buildFestimExportSummary, FestimExportSummaryRow, FestimSummaryCsvSource } from '../widgets/festim-dashboard/tabs/results-summary';
 import {
     compareRuns,
@@ -120,6 +121,7 @@ const SUGGEST_FINDING_FIX = 'nuke.festim.suggestFindingFix';
 const APPLY_FINDING_FIX = 'nuke.festim.applyFindingFix';
 const SUMMARIZE_RUN = 'nuke.festim.summarizeRun';
 const COMPARE_RUNS = 'nuke.festim.compareRuns';
+const EXPLAIN_CFD_IMPORT = 'nuke.festim.explainCfdImport';
 
 const NO_CASE_MESSAGE = 'No FESTIM case loaded';
 
@@ -1332,10 +1334,14 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         @inject(FileService) @optional() protected readonly fileService?: FileService,
         @inject(FestimChangeProposalService) @optional() proposalService?: FestimChangeProposalService,
         @inject(NukeUndoService) @optional() protected readonly undoService?: NukeUndoService,
-        @inject(FestimAiChangeHistory) @optional() protected readonly changeHistory?: FestimAiChangeHistory
+        @inject(FestimAiChangeHistory) @optional() protected readonly changeHistory?: FestimAiChangeHistory,
+        @inject(FestimCfdExplainContextService) @optional() cfdExplainContext?: FestimCfdExplainContextService
     ) {
         this.proposals = proposalService ?? new FestimChangeProposalService();
+        this.cfdExplainContext = cfdExplainContext ?? new FestimCfdExplainContextService();
     }
+
+    private readonly cfdExplainContext: FestimCfdExplainContextService;
 
     registerCapabilities(registry: NukeCapabilityRegistry): void {
         registry.register({
@@ -1478,6 +1484,23 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             annotations: deriveAnnotations('read'),
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.compareRecordedRuns(input, context)
+        });
+
+        registry.register({
+            id: EXPLAIN_CFD_IMPORT,
+            title: 'Explain CFD import',
+            description:
+                'Return bounded, redacted evidence for the active OpenFOAM CFD handoff preview — case file name, field ranges and units, the D_eff derivation inputs, the patch-to-surface mapping, the same-mesh verdict, and preview findings — so the import can be explained without re-reading the case. Read-only; never writes the mesh, checkpoint, or case.',
+            category: ['FESTIM', 'Mesh'],
+            inputSchema: {
+                type: 'object',
+                properties: {},
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.explainCfdImport(input, context)
         });
 
         registry.register({
@@ -2309,6 +2332,46 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             });
         } catch (error) {
             return Promise.resolve({ ok: false, message: errorMessage(error) });
+        }
+    }
+
+    /**
+     * Explain the active CFD handoff preview from the bounded evidence the
+     * dialog published in {@link FestimCfdExplainContextService}. Read-only:
+     * returns the snapshot unchanged and never re-reads the CFD case or
+     * writes the mesh, checkpoint, or case state.
+     */
+    protected async explainCfdImport(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            if (Object.keys(record).length > 0) {
+                return { ok: false, message: 'explainCfdImport takes no inputs; it explains the active CFD handoff preview.' };
+            }
+            if (context.workspaceRoots.length === 0) {
+                return { ok: false, message: 'No workspace is open.' };
+            }
+            if (this.stateManager === undefined || !this.stateManager.hasProject) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const evidence = this.cfdExplainContext.getEvidence();
+            if (evidence === undefined) {
+                return {
+                    ok: false,
+                    message: 'No CFD handoff preview is active. Open Mesh → From CFD, read the case, and preview the import first.',
+                    data: { previewActive: false }
+                };
+            }
+            const counts = evidence.findingCounts;
+            return {
+                ok: true,
+                data: { previewActive: true, evidence },
+                message:
+                    `Explained CFD import of ${evidence.caseFile}: ${evidence.fields.length} field(s), ` +
+                    `${evidence.patchCount} patch(es), same-mesh ${evidence.sameMesh.verified ? 'verified' : 'not verified'}; ` +
+                    `${counts.error} error(s), ${counts.warning} warning(s), ${counts.info} info finding(s).`
+            };
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
         }
     }
 

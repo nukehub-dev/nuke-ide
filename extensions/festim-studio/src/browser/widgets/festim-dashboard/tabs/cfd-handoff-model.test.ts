@@ -30,6 +30,7 @@ import { createDefaultFestimState, type FestimCfdImport, type FestimState } from
 import type { CfdHandoffPreviewResult } from '../../../../common/festim-protocol';
 import {
     buildCfdApplyRequest,
+    buildCfdExplainEvidence,
     buildCfdPreviewRequest,
     cfdApplyBlockedReason,
     cfdFieldOptions,
@@ -445,6 +446,127 @@ describe('CFD handoff form model', () => {
         expect(next.materials[0].eD).toBe(0.2);
         expect(next.mesh).toEqual(state.mesh);
         expect(next.subdomains).toEqual(state.subdomains);
+    });
+
+    it('builds bounded, redacted explain evidence from the preview, form, and state', () => {
+        const state = readyState();
+        const form = validForm();
+        form.casePath = '/home/user/secret/channel.foam';
+        form.region = 'default';
+        const preview = previewFixture({
+            error: 'Could not read /home/user/secret/channel.foam. Try again.',
+            fields: [
+                { role: 'velocity', name: 'U', unit: 'm/s', min: 0, max: 1, mean: 0.5 },
+                { role: 'temperature', name: 'T', unit: 'K', min: 300, max: 900, mean: 600 },
+                { role: 'turbulentViscosity', name: 'nut', unit: 'm^2/s', min: 0, max: 1e-3, mean: 2e-4 },
+                { role: 'source', name: 'tritProd', unit: '1/m^3/s', min: null, max: null, mean: null },
+                { role: 'diffusivity', name: 'D_eff', unit: 'm^2/s', min: 1e-7, max: 2e-7, mean: 1.5e-7 }
+            ],
+            patches: [
+                { name: 'inlet', type: 'patch', tag: 1 },
+                { name: 'outlet', type: 'patch', tag: 2 },
+                { name: 'wallTop', type: 'wall', tag: 3 }
+            ],
+            findings: [
+                {
+                    severity: 'warning',
+                    category: 'mesh',
+                    code: 'cfd.multi-species',
+                    message: 'Field at /home/user/secret/channel.foam needs review.'
+                }
+            ]
+        });
+
+        const evidence = buildCfdExplainEvidence(preview, form, state);
+
+        expect(evidence.caseFile).toBe('channel.foam');
+        expect(evidence.region).toBe('default');
+        expect(evidence.sourceTime).toBe(2.5);
+        expect(JSON.stringify(evidence)).not.toContain('/home/user/secret');
+        expect(evidence.previewError).toContain('channel.foam');
+        expect(evidence.sameMesh.verified).toBe(true);
+        expect(evidence.cellType).toBe('hexahedron');
+        expect(evidence.cellCount).toBe(512);
+        expect(evidence.fields.map((field) => field.role)).toEqual([
+            'velocity',
+            'temperature',
+            'turbulentViscosity',
+            'source',
+            'diffusivity'
+        ]);
+        expect(evidence.fields[3]).toMatchObject({ min: null, max: null, mean: null });
+        expect(evidence.diffusivity.material).toBe('FLiBe (#1)');
+        expect(evidence.diffusivity.species).toBe('H (#1)');
+        expect(evidence.diffusivity.turbulentSchmidtNumber).toBe(0.5);
+        expect(evidence.diffusivity.stabilizationDelta).toBe(0.1);
+        expect(evidence.diffusivity.includeStabilization).toBe(true);
+        expect(evidence.diffusivity.formula).toBe('D_eff = D_fickian(T) + nut/Sc_t + delta * h * |U|');
+        expect(evidence.diffusivity.range).toEqual({ unit: 'm^2/s', min: 1e-7, max: 2e-7, mean: 1.5e-7 });
+        expect(evidence.patches).toEqual([
+            { patch: 'inlet', type: 'patch', tag: 1, targetSurface: 'surface tag 1', role: 'inlet' },
+            { patch: 'outlet', type: 'patch', tag: 2, targetSurface: 'surface tag 2', role: 'outlet' },
+            { patch: 'wallTop', type: 'wall', tag: 3, targetSurface: 'surface tag 3', role: 'wall' }
+        ]);
+        expect(evidence.findings[0]).toMatchObject({ severity: 'warning', code: 'cfd.multi-species' });
+        expect(evidence.findingCounts).toEqual({ error: 0, warning: 1, info: 0 });
+    });
+
+    it('caps explain evidence arrays and flags truncation', () => {
+        const state = readyState();
+        const form = validForm();
+        const patches = Array.from({ length: 25 }, (_entry, index) => ({
+            name: `patch${index}`,
+            type: 'patch',
+            tag: index + 1
+        }));
+        const findings = Array.from({ length: 25 }, (_entry, index) => ({
+            severity: 'info' as const,
+            category: 'mesh' as const,
+            code: `cfd.test-${index}`,
+            message: `Finding ${index}`
+        }));
+        const fields = Array.from({ length: 25 }, (_entry, index) => ({
+            role: 'velocity' as const,
+            name: `U${index}`,
+            unit: 'm/s',
+            min: 0,
+            max: 1,
+            mean: 0.5
+        }));
+
+        const evidence = buildCfdExplainEvidence(previewFixture({ patches, findings, fields }), form, state);
+
+        expect(evidence.patches).toHaveLength(20);
+        expect(evidence.patchCount).toBe(25);
+        expect(evidence.patchesTruncated).toBe(true);
+        expect(evidence.findings).toHaveLength(20);
+        expect(evidence.findingsTruncated).toBe(true);
+        expect(evidence.findingCounts.info).toBe(25);
+        expect(evidence.fields).toHaveLength(20);
+        expect(evidence.fieldsTruncated).toBe(true);
+    });
+
+    it('reports same-mesh as unverified for mixed cells and mesh-mismatch findings', () => {
+        const state = readyState();
+        const form = validForm();
+        const mixed = previewFixture();
+        mixed.inspection = { ...mixed.inspection!, cellType: null };
+        expect(buildCfdExplainEvidence(mixed, form, state).sameMesh.verified).toBe(false);
+        expect(buildCfdExplainEvidence(mixed, form, state).cellType).toBe('mixed');
+
+        const mismatch = previewFixture({
+            findings: [
+                {
+                    severity: 'error',
+                    category: 'mesh',
+                    code: 'cfd.mesh-mismatch',
+                    message: 'This case already has a mesh.'
+                }
+            ]
+        });
+        const evidence = buildCfdExplainEvidence(mismatch, form, state);
+        expect(evidence.sameMesh.verified).toBe(false);
+        expect(evidence.sameMesh.reason).toContain('cfd.mesh-mismatch');
     });
 
     it('keeps every collection untouched when the import id is unknown', () => {
