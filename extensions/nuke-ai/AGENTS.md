@@ -37,7 +37,9 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
   never in a per-consumer list. The rendered prompt is 247 lines within the 251-line budget (four lines of
-  headroom). See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
+  headroom). When no model is configured for the agent, `selectLanguageModel` falls back to the sibling
+  diagnostics agent's pinned identifier, then the first ready model, instead of failing fresh sessions.
+  See `docs/dev/adding-a-capability.md` and `docs/dev/domain-extension-integration.md`.
 - NukeAI's safe-edit section requires preview, a shown diff or plan, confirmation, and undo reporting for OpenMC
   settings/materials/tallies/CSG/DAGMC, FESTIM OpenMC handoff and finding fixes, and CAD feature/sketch/topology/import/assembly/drawing edits;
   script apply is panel-only. See `docs/user/safe-edits.md`.

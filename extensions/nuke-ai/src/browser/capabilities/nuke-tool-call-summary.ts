@@ -195,6 +195,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
     nuke_festim_explainFinding: 'FESTIM finding explanation',
     nuke_festim_summarizeRun: 'FESTIM run summary',
     nuke_festim_compareRuns: 'FESTIM run comparison',
+    nuke_festim_explainCfdImport: 'FESTIM CFD import explanation',
     nuke_festim_suggestFindingFix: 'FESTIM finding-fix preview',
     nuke_festim_applyFindingFix: 'FESTIM finding fix applied',
     nuke_festim_previewOpenMcHandoff: 'OpenMC handoff preview',

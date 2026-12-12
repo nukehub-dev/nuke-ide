@@ -35,8 +35,8 @@
  * @module nuke-ai/browser/agent
  */
 
-import { injectable } from '@theia/core/shared/inversify';
-import { LanguageModelRequirement, PromptVariantSet } from '@theia/ai-core';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { AISettingsService, LanguageModel, LanguageModelRequirement, PromptVariantSet } from '@theia/ai-core';
 import { AbstractStreamParsingChatAgent, ChatAgentLocation } from '@theia/ai-chat/lib/common/chat-agents';
 import { NUKE_CAPABILITY_TOOL_NAMES } from '../../common/nuke-capability-catalog';
 import { NUKE_SYSTEM_PROMPT } from './nuke-system-prompt';
@@ -86,6 +86,63 @@ export class NukeChatAgent extends AbstractStreamParsingChatAgent {
     ];
 
     protected systemPromptId = NUKE_SYSTEM_PROMPT_ID;
+
+    /**
+     * Resolve the chat model, falling back to a ready model when the user
+     * has not configured one for this agent: first the model pinned for a
+     * sibling agent, then the first ready model in the registry.
+     *
+     * Theia's registry deliberately selects no model unless an identifier is
+     * configured (per-agent settings or requirement), so a prompt-action
+     * session created before any manual model selection fails with "Couldn't
+     * find a ready language model". Explicit configuration still wins via the
+     * base implementation, and a per-session selector override takes
+     * precedence over both; this fallback only supplies a ready model instead
+     * of failing the request outright.
+     */
+    @inject(AISettingsService)
+    @optional()
+    protected readonly aiSettingsService?: AISettingsService;
+
+    protected override async selectLanguageModel(selector: LanguageModelRequirement): Promise<LanguageModel> {
+        try {
+            return await super.selectLanguageModel(selector);
+        } catch (error) {
+            const pinned = await this.siblingPinnedModel(selector.purpose);
+            if (pinned !== undefined) {
+                return pinned;
+            }
+            let models: LanguageModel[] = [];
+            try {
+                models = await this.languageModelRegistry.getLanguageModels();
+            } catch {
+                models = [];
+            }
+            const ready = models.find((model) => model.status.status === 'ready');
+            if (ready === undefined) {
+                throw error;
+            }
+            return ready;
+        }
+    }
+
+    /**
+     * Model the user pinned for a sibling agent in this extension, if any.
+     *
+     * Users who configured a chat model for NukeDiagnostics expect the same
+     * model here; a sibling pin is a better default than an arbitrary ready
+     * model (which may belong to a provider without a usable key). The agent
+     * id is spelled out because the diagnostics module imports this one.
+     */
+    private async siblingPinnedModel(purpose: string): Promise<LanguageModel | undefined> {
+        try {
+            const settings = await this.aiSettingsService?.getAgentSettings('NukeDiagnostics');
+            const identifier = settings?.languageModelRequirements?.find((requirement) => requirement.purpose === purpose)?.identifier;
+            return identifier === undefined ? undefined : await this.resolveModelById(identifier);
+        } catch {
+            return undefined;
+        }
+    }
 
     variables = [NUKE_CONTEXT_VARIABLE_ID];
 

@@ -887,6 +887,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.festim.explainCfdImport',
+        toolName: 'nuke_festim_explainCfdImport',
+        title: 'FESTIM CFD import explanation',
+        summary:
+            'Returns bounded evidence from the active CFD handoff preview (field ranges, D_eff derivation, patch mapping, same-mesh verification, findings) for explanation; never writes or imports.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
         id: 'nuke.festim.previewFestimChange',
         toolName: 'nuke_festim_previewFestimChange',
         title: 'FESTIM change preview',
