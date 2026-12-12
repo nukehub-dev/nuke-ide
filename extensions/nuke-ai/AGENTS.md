@@ -36,7 +36,7 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   opening and closing slides to NukeAI guide/NukeHub links. Help lists it as **NukeAI Walkthrough...**.
 - `src/browser/agent/` owns the `NukeAI` agent (`NUKE_CHAT_AGENT_ID`), bound as both `Agent` and `ChatAgent`.
   Its prompt and `functions` list generate from `src/common/nuke-capability-catalog.ts`; add a capability there,
-  never in a per-consumer list. The rendered prompt is 245 lines within the 251-line budget (six lines of
+  never in a per-consumer list. The rendered prompt is 247 lines within the 251-line budget (four lines of
   headroom). When no model is configured for the agent, `selectLanguageModel` falls back to the sibling
   diagnostics agent's pinned identifier, then the first ready model, instead of failing fresh sessions;
   the fallback model is pinned into the session so the selector shows it, and session naming uses the

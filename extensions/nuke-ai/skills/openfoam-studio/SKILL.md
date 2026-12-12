@@ -42,7 +42,9 @@ Call `nuke_openfoam_summarizeCase` with `{}` first. It returns the active templa
 - Call `nuke_openfoam_validateCase` when the user asks whether the case is well-formed; report the stable `openfoam.*` findings with severity and counts.
 - Call `nuke_openfoam_getEnvironmentStatus` for the last toolchain probe. It never re-runs the probe; tell the user to use **Check again** in the Case environment card when the state is stale.
 - Call `nuke_openfoam_getRunStatus` for the current or latest run: lifecycle, phase, k-eff, power, residual count, start time, and a bounded log tail.
-- Call `nuke_openfoam_explainRun` or `nuke_openfoam_diagnoseRun` to interpret that run. Diagnosis adds read-only environment, project, run, and log checks. Never invent k-eff, power, residuals, or a cause the log does not support.
+- Call `nuke_openfoam_explainRun` or `nuke_openfoam_diagnoseRun` to interpret that run; with no live run they fall back to the latest saved attempt. Diagnosis adds read-only environment, project, run, and log checks. Never invent k-eff, power, residuals, or a cause the log does not support.
+- Call `nuke_openfoam_readSweep` to summarize a saved sweep (plan, per-variant outcomes and metrics, counts, verification definition) before interpreting comparisons; it reads the maintained store only and measures nothing.
+- Call `nuke_openfoam_previewReadinessFixes` for preview-only readiness repairs (process caps, MPI fallbacks, time-step bounds) that delegate to the existing parameter preview/apply/undo flow; toolchain and installation problems come back as manual guidance, never executed.
 
 ## Saved Results evidence
 

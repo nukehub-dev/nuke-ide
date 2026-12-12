@@ -1259,6 +1259,26 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         chat: true
     },
     {
+        id: 'nuke.openfoam.readSweep',
+        toolName: 'nuke_openfoam_readSweep',
+        title: 'OpenFOAM sweep summary',
+        summary:
+            'Returns the bounded saved-sweep plan, per-variant outcomes and metrics, counts, and saved verification definition for the active project; read-only and never measures or runs.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.openfoam.previewReadinessFixes',
+        toolName: 'nuke_openfoam_previewReadinessFixes',
+        title: 'OpenFOAM readiness-fix preview',
+        summary:
+            'Previews parameter fixes for current readiness findings (process caps, MPI fallbacks, time-step bounds) through the existing parameter-edit flow and returns manual guidance for toolchain issues; writes nothing.',
+        domain: 'openfoam',
+        risk: 'read',
+        chat: true
+    },
+    {
         id: 'nuke.docs.search',
         toolName: 'nuke_docs_search',
         title: 'Documentation search',

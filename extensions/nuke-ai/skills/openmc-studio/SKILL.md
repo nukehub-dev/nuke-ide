@@ -284,7 +284,7 @@ start time, log path, and the returned log tail.
 
 ## Run insights
 
-Use `nuke_openmc_diagnoseProject` for read-only validation, environment, cross-section, and DAGMC findings with severity codes; use `nuke_openmc_diagnoseRun` to triage the active run log tail. `nuke_openmc_getRunStatus` reports whether a run is active and returns the log tail. Explain a finding with `nuke_openmc_explainFinding` and suggest a fix with `nuke_openmc_suggestFindingFix`; neither starts, cancels, or restarts a run. Findings are capped and marked when truncated.
+Use `nuke_openmc_diagnoseProject` for read-only validation, environment, cross-section, and DAGMC findings with severity codes; use `nuke_openmc_diagnoseRun` to triage the active run log tail. `nuke_openmc_getRunStatus` reports whether a run is active and returns the log tail. `nuke_openmc_explainRun` explains the latest completed run from its statepoint: k-eff estimate and trend, entropy trend, generations, capped tally results, and drift/uncertainty warnings; it never starts or changes a run. Explain a finding with `nuke_openmc_explainFinding` and suggest a fix with `nuke_openmc_suggestFindingFix`; neither starts, cancels, or restarts a run. Findings are capped and marked when truncated.
 
 ## Failure recovery
 
