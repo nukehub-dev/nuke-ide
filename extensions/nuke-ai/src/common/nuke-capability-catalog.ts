@@ -645,6 +645,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         diagnostics: true
     },
     {
+        id: 'nuke.openmc.explainRun',
+        toolName: 'nuke_openmc_explainRun',
+        title: 'OpenMC run explanation',
+        summary:
+            'Returns bounded, basename-redacted evidence from the active project latest statepoint: run status, k-effective with uncertainty and batch trend, entropy trend, active/inactive generations, capped tally results with relative errors, and warnings; read-only and never starts a run.',
+        domain: 'openmc',
+        risk: 'read',
+        chat: true
+    },
+    {
         id: 'nuke.openmc.explainFinding',
         toolName: 'nuke_openmc_explainFinding',
         title: 'OpenMC finding explanation',
@@ -892,6 +902,16 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         title: 'FESTIM CFD import explanation',
         summary:
             'Returns bounded evidence from the active CFD handoff preview (field ranges, D_eff derivation, patch mapping, same-mesh verification, findings) for explanation; never writes or imports.',
+        domain: 'festim',
+        risk: 'read',
+        chat: true
+    },
+    {
+        id: 'nuke.festim.explainCadImport',
+        toolName: 'nuke_festim_explainCadImport',
+        title: 'FESTIM CAD import explanation',
+        summary:
+            'Returns bounded evidence from the last CAD mesh import (source document, region/surface tags with materials and roles, mesh quality, planned scaffold, warnings) for explanation; never meshes or writes.',
         domain: 'festim',
         risk: 'read',
         chat: true

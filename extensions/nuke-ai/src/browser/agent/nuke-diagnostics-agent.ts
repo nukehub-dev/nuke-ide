@@ -38,10 +38,11 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import { LanguageModelRequirement, PromptVariantSet } from '@theia/ai-core';
-import { AbstractStreamParsingChatAgent, ChatAgentLocation } from '@theia/ai-chat/lib/common/chat-agents';
+import { ChatAgentLocation } from '@theia/ai-chat/lib/common/chat-agents';
 import { NUKE_DIAGNOSTICS_TOOL_NAMES } from '../../common/nuke-capability-catalog';
 import { NUKE_CONTEXT_VARIABLE_ID } from './nuke-chat-agent';
 import { NUKE_DIAGNOSTICS_SYSTEM_PROMPT } from './nuke-diagnostics-system-prompt';
+import { NukeFallbackChatAgent } from './nuke-fallback-chat-agent';
 
 /** Diagnostic and read-only support tool names published by the capability bridge. */
 export { NUKE_DIAGNOSTICS_TOOL_NAMES };
@@ -57,7 +58,7 @@ export const NUKE_DIAGNOSTICS_SYSTEM_PROMPT_VARIANT_ID = 'nuke-diagnostics-syste
 
 /** Read-only diagnostics agent for CAD, OpenMC, and statepoint state. */
 @injectable()
-export class NukeDiagnosticsAgent extends AbstractStreamParsingChatAgent {
+export class NukeDiagnosticsAgent extends NukeFallbackChatAgent {
     readonly id = NUKE_DIAGNOSTICS_AGENT_ID;
 
     readonly name = 'Nuke Diagnostics';
@@ -86,6 +87,13 @@ export class NukeDiagnosticsAgent extends AbstractStreamParsingChatAgent {
     ];
 
     protected systemPromptId = NUKE_DIAGNOSTICS_SYSTEM_PROMPT_ID;
+
+    /**
+     * Borrow the model pinned for NukeAI when none is configured here. The
+     * id is spelled out because this module imports the chat agent module.
+     * See {@link NukeFallbackChatAgent}.
+     */
+    protected readonly fallbackSiblingAgentIds: readonly string[] = ['NukeAI'];
 
     variables = [NUKE_CONTEXT_VARIABLE_ID];
 
