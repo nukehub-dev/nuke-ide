@@ -409,7 +409,7 @@ export class NukeToolsSidebarWidget extends ReactWidget {
                             onClick={() => this.showSection(key)}
                         >
                             <span className="nuke-tools-tile-icon">{this.renderSectionIcon(key)}</span>
-                            <span>{group.label}</span>
+                            <span className="nuke-tools-tile-label">{group.label}</span>
                         </button>
                     ))}
                 </div>
