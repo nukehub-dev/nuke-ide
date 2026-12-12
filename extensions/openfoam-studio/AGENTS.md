@@ -171,8 +171,10 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Sweeps freeze inputs in the project run store (including the resolved run timeout), run one variant at a time, and keep every retry.
   Heated and fluid–solid block sweeps compare saved measurements against finest available variants at one exact write, with optional absolute tolerances.
 - Artifacts: `openArtifact(file)` resolves `OpenerService.getOpener` (XDMF/VTKHDF/VTX →
-  nuke-visualizer, others default); Run/Results rows are tooltip-labeled buttons and failures show
-  the dashboard status alert. Build file lists stay informational.
+  nuke-visualizer, others default); Run/Results rows are tooltip-labeled buttons and transient
+  dashboard outcomes (saved/opened/built/finished/failed) report through Theia notifications, not
+  inline boxes. Docked-panel notices (monitor/outline/mesh/case-edit/sub-panels) stay panel-local
+  as unboxed captions/alerts. Build file lists stay informational.
 - NukeAI boundary (`src/browser/capabilities/`): read-only case, environment, and run inspection plus
   structured template, blank draft, parameter, and named boundary previews with confirmation and scoped session undo. Results passes bounded
   evidence for a specific saved attempt. AI tools stay within declared case fields and never launch solver processes.

@@ -841,7 +841,10 @@ export function OpenFOAMRunMonitor(props: OpenFOAMRunMonitorProps): React.ReactE
                         </button>
                     )}
                 </div>
-                <p className={`openfoam-status ${history?.error !== undefined ? 'is-error' : 'is-info'}`} role="status">
+                <p
+                    className={`openfoam-hint${history?.error !== undefined ? ' is-error' : ''}`}
+                    role={history?.error !== undefined ? 'alert' : 'status'}
+                >
                     {history?.error !== undefined ? (
                         <>
                             <i className="codicon codicon-error" aria-hidden="true" /> {history.error}

@@ -67,26 +67,12 @@
     color: color-mix(in srgb, var(--theia-foreground) 90%, transparent);
 }
 
-.openfoam-results-outline-widget-body > .openfoam-status {
+.openfoam-results-outline-widget-body > .openfoam-hint {
     margin: 0 0 var(--nuke-space-2);
-    padding: 8px 10px;
-    border: 1px solid var(--theia-panel-border);
-    border-left: 3px solid var(--theia-focusBorder);
-    border-radius: var(--nuke-radius-md);
-    font-size: 12px;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
 }
 
-.openfoam-results-outline-widget-body > .openfoam-status.is-info {
-    background: var(--theia-inputValidation-infoBackground);
-}
-
-.openfoam-results-outline-widget-body > .openfoam-status.is-error {
+.openfoam-results-outline-widget-body .openfoam-hint.is-error {
     color: var(--theia-errorForeground);
-    background: var(--theia-inputValidation-errorBackground);
-    border-color: var(--theia-errorForeground);
-    border-left-color: var(--theia-errorForeground);
 }
 
 .openfoam-results-outline-widget-body > .openfoam-action-row {

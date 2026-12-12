@@ -358,7 +358,7 @@ const OPENFOAM_DEFAULT_ENERGY_CADENCE_S = 0.5;
 /** Default basis recorded for the integrated-energy cadence. */
 const OPENFOAM_DEFAULT_ENERGY_CADENCE_BASIS = 'Explicit 0.5 s maximum integration step';
 
-/** Inline status message shown under the header. */
+/** Transient dashboard status notification. */
 interface StatusMessage {
     tone: 'info' | 'error';
     text: string;
@@ -722,8 +722,32 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected sweepOperation = 0;
     protected sweepRefreshTimer?: number;
 
-    /** Short inline status shared by all actions. */
-    protected statusMessage?: StatusMessage;
+    /** Backing field for `statusMessage`; notifications are transient, so this stays undefined after a notify. */
+    private statusMessageBacking?: StatusMessage;
+    /** Last notified status, used to suppress repeated identical notifications. */
+    private lastStatusMessage?: StatusMessage;
+
+    protected get statusMessage(): StatusMessage | undefined {
+        return this.statusMessageBacking;
+    }
+
+    protected set statusMessage(value: StatusMessage | undefined) {
+        if (value === undefined) {
+            this.statusMessageBacking = undefined;
+            this.lastStatusMessage = undefined;
+            return;
+        }
+        if (this.lastStatusMessage?.tone === value.tone && this.lastStatusMessage.text === value.text) {
+            return;
+        }
+        this.lastStatusMessage = value;
+        this.statusMessageBacking = undefined;
+        if (value.tone === 'error') {
+            void this.messageService.error(value.text, { timeout: 8000 });
+        } else {
+            void this.messageService.info(value.text, { timeout: 5000 });
+        }
+    }
 
     /** Suppresses the form reset while a local edit writes to the state manager. */
     protected formSyncSuppressed = false;
@@ -5889,7 +5913,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                             aria-labelledby={this.tabDomId(this.activeTab)}
                             ref={this.tabContentRef}
                         >
-                            {this.renderStatusMessage()}
                             {this.activeTab === 'case' &&
                                 (this.customProject
                                     ? this.renderCustomCaseTab(this.customProject)
@@ -7018,21 +7041,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         );
     }
 
-    /** Inline status line shared by the landing page and the tab panel. */
-    protected renderStatusMessage(): React.ReactNode {
-        if (this.statusMessage === undefined) {
-            return null;
-        }
-        return (
-            <p
-                className={`openfoam-status ${this.statusMessage.tone === 'error' ? 'is-error' : 'is-info'}`}
-                role={this.statusMessage.tone === 'error' ? 'alert' : 'status'}
-            >
-                {this.statusMessage.text}
-            </p>
-        );
-    }
-
     /** Buildable starters on the empty-project landing page. */
     protected renderStarterCards(): React.ReactNode {
         const catalogBuildable = partitionTemplates(this.templates?.templates).buildable;
@@ -7093,7 +7101,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected renderLandingPage(): React.ReactNode {
         return (
             <div className="openfoam-landing">
-                {this.renderStatusMessage()}
                 {this.landingShowEnvironment && <div className="openfoam-landing-environment">{this.renderEnvironmentCard()}</div>}
                 <NukeEmptyState
                     iconNode={<span className="nuke-domain-icon-openfoam openfoam-empty-logo" aria-hidden="true" />}

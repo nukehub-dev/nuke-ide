@@ -979,14 +979,14 @@ export class OpenFOAMCaseEditWidget extends ReactWidget {
             <div className="openfoam-case-edit-widget-body">
                 {this.notice !== undefined && (
                     <p
-                        className={`openfoam-status ${this.notice.tone === 'error' ? 'is-error' : 'is-info'}`}
+                        className={`openfoam-hint${this.notice.tone === 'error' ? ' is-error' : ''}`}
                         role={this.notice.tone === 'error' ? 'alert' : 'status'}
                     >
                         {this.notice.text}
                     </p>
                 )}
                 {!OPENFOAM_CASE_COPY_FEATURE.editableCopy ? (
-                    <p className="openfoam-status is-error" role="alert">
+                    <p className="openfoam-hint is-error" role="alert">
                         Editable copies are not enabled in this build.
                     </p>
                 ) : copyMode ? (

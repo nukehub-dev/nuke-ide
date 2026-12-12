@@ -331,7 +331,10 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                     </NukeEmptyState>
                 )}
                 {props.notice !== undefined && (
-                    <p className={`openfoam-status ${props.notice.tone === 'error' ? 'is-error' : 'is-info'}`} role="status">
+                    <p
+                        className={`openfoam-hint${props.notice.tone === 'error' ? ' is-error' : ''}`}
+                        role={props.notice.tone === 'error' ? 'alert' : 'status'}
+                    >
                         {props.notice.text}
                     </p>
                 )}
@@ -357,7 +360,10 @@ export function OpenFOAMMeshInspectionPanel(props: OpenFOAMMeshInspectionPanelPr
                 </p>
             )}
             {props.notice !== undefined && (
-                <p className={`openfoam-status ${props.notice.tone === 'error' ? 'is-error' : 'is-info'}`} role="status">
+                <p
+                    className={`openfoam-hint${props.notice.tone === 'error' ? ' is-error' : ''}`}
+                    role={props.notice.tone === 'error' ? 'alert' : 'status'}
+                >
                     {props.notice!.text}
                 </p>
             )}

@@ -1154,10 +1154,20 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
         await casePanel.getByLabel('End time (s)', { exact: true }).fill('0.1');
         await casePanel.getByLabel('Time step (s)', { exact: true }).fill('0.05');
         await casePanel.getByRole('button', { name: 'Build case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('Case written', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/Case written/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         await dashboard.getByRole('tab', { name: 'Run', exact: true }).click();
         await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/GeN-Foam finished/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
         await dashboard.getByRole('tablist', { name: 'Results views' }).getByRole('tab', { name: 'Fields', exact: true }).click();
         const fields = dashboard
@@ -1174,10 +1184,15 @@ test('OpenFOAM Studio saved run fields', async ({ page }) => {
             await dashboard.getByRole('tab', { name: 'Case', exact: true }).click();
             await casePanel.getByLabel('Coolant inlet temperature (K)', { exact: true }).fill('643.15');
             await dashboard.getByRole('button', { name: 'Save project', exact: true }).click();
-            await expect(dashboard.locator('.openfoam-status')).toContainText('Saved ffn-fftf.nuke-openfoam.');
+            await expect(page.locator('.theia-notifications-overlay').getByText('Saved ffn-fftf.nuke-openfoam.').first()).toBeVisible();
             await dashboard.getByRole('tab', { name: 'Run', exact: true }).click();
             await dashboard.getByRole('tabpanel').getByRole('button', { name: 'Run case', exact: true }).last().click();
-            await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+            await expect(
+                page
+                    .locator('.theia-notifications-overlay')
+                    .getByText(/GeN-Foam finished/)
+                    .first()
+            ).toBeVisible({ timeout: 60_000 });
             await dashboard.getByRole('tab', { name: 'Results', exact: true }).click();
             await dashboard.getByRole('tablist', { name: 'Results views' }).getByRole('tab', { name: 'Overview', exact: true }).click();
             const metrics = dashboard

@@ -234,6 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up, and stale-run detection is no longer fooled by reused PIDs
 - openfoam-studio: the toolchain dialog reflects the session environment check, and Repair is de-emphasized while the active
   toolchain is ready
+- openfoam-studio: dashboard action outcomes now appear as IDE notifications instead of inline status boxes
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that

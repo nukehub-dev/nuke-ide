@@ -64,6 +64,10 @@
     color: var(--openfoam-mesh-muted);
 }
 
+.openfoam-mesh-inspection-panel .openfoam-hint.is-error {
+    color: var(--openfoam-mesh-error);
+}
+
 .openfoam-mesh-inspection-header {
     display: flex;
     flex-wrap: wrap;
@@ -111,20 +115,6 @@
     background: color-mix(in srgb, var(--openfoam-mesh-error) 8%, transparent);
     font-size: 12px;
     line-height: 1.45;
-}
-
-.openfoam-mesh-inspection-panel .openfoam-status {
-    margin: 0;
-    padding: var(--nuke-space-2);
-    border-left: 2px solid var(--theia-focusBorder);
-    background: color-mix(in srgb, var(--theia-focusBorder) 8%, transparent);
-    font-size: 12px;
-}
-
-.openfoam-mesh-inspection-panel .openfoam-status.is-error {
-    border-left-color: var(--openfoam-mesh-error);
-    background: color-mix(in srgb, var(--openfoam-mesh-error) 8%, transparent);
-    color: var(--openfoam-mesh-error);
 }
 
 .openfoam-mesh-inspection-selects {

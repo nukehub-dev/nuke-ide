@@ -444,25 +444,15 @@
     background: color-mix(in srgb, var(--theia-focusBorder) 12%, transparent);
 }
 
+/* Sub-panel notices inside the dashboard: plain captions, not boxes.
+   Transient dashboard outcomes are reported as Theia notifications instead. */
 .openfoam-dashboard .openfoam-status {
     margin: 0 0 12px;
-    padding: 10px 14px;
-    border: 1px solid var(--theia-infoBorder, var(--theia-panel-border));
-    border-left: 3px solid var(--theia-focusBorder);
-    border-radius: 6px;
     font-size: 12px;
-}
-
-.openfoam-dashboard .openfoam-status.is-info {
-    color: var(--theia-foreground);
-    background: var(--theia-inputValidation-infoBackground);
 }
 
 .openfoam-dashboard .openfoam-status.is-error {
     color: var(--openfoam-error-text);
-    background: var(--theia-inputValidation-errorBackground);
-    border-color: var(--theia-errorForeground);
-    border-left-color: var(--theia-errorForeground);
 }
 
 /* Tabs -------------------------------------------------------------------- */

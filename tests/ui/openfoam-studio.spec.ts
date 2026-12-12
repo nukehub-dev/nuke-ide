@@ -605,18 +605,33 @@ test('opens an earlier FFTF vector field after a reload and a missing-field erro
         await casePanel.getByLabel('End time (s)', { exact: true }).fill('0.1');
         await casePanel.getByLabel('Time step (s)', { exact: true }).fill('0.05');
         await casePanel.getByRole('button', { name: 'Build case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('Case written', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/Case written/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         const project = fs.readdirSync(output).find((name) => name.endsWith('.nuke-openfoam'));
         expect(project).toBeDefined();
         const runs = path.join(output, project!.replace(/\.nuke-openfoam$/, '.runs'));
         const runPanel = await openTab(page, 'Run');
         await runPanel.getByRole('button', { name: 'Run case', exact: true }).last().click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/GeN-Foam finished/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         const first = fs.readdirSync(runs)[0];
         const log = path.join(runs, first, 'case', 'log.GeN-Foam');
         const before = fs.readFileSync(log, 'utf8');
         await runPanel.getByRole('button', { name: 'Run case', exact: true }).last().click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('GeN-Foam finished', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/GeN-Foam finished/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         expect(fs.readdirSync(runs)).toHaveLength(2);
         expect(fs.readFileSync(log, 'utf8')).toBe(before);
 
@@ -698,7 +713,12 @@ test('runs and inspects a saved FFTF sweep after a reload', async ({ page }) => 
         const caseName = 'fftf-sweep-browser';
         await casePanel.getByLabel('Project name', { exact: true }).fill(caseName);
         await casePanel.getByRole('button', { name: 'Build case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('Case written', { timeout: 60_000 });
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/Case written/)
+                .first()
+        ).toBeVisible({ timeout: 60_000 });
         const project = caseName + '.nuke-openfoam';
 
         const planner = await openTab(page, 'Sweeps');
@@ -774,7 +794,12 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
         await expect(setup.getByRole('combobox', { name: 'Custom solver' })).toContainText('Choose a solver');
         await expect(section(page, 'Build and check mesh').getByRole('button', { name: 'Build case' })).toBeDisabled();
         await saveOpenFOAMFixture(page, file, () => setup.getByRole('button', { name: 'Save draft' }).click());
-        await expect(dashboard.locator('.openfoam-status')).toContainText(`Saved ${path.basename(file)}.`);
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(`Saved ${path.basename(file)}.`)
+                .first()
+        ).toBeVisible();
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).state).not.toHaveProperty('templateId');
         await warmQuickOpen(page);
         await page.reload();
@@ -794,7 +819,9 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await expect(section(page, 'Run custom case')).toContainText('icoFoam available');
             await expect(section(page, 'Run custom case').getByRole('button', { name: 'Check again for Run locally' })).toBeVisible();
             await run.getByRole('button', { name: 'Run case', exact: true }).click();
-            await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+            await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+                timeout: 60_000
+            });
             await openTab(page, 'Results');
             const outcomes = section(page, 'Run outcomes');
             await expect(outcomes).toContainText('Completion');
@@ -851,7 +878,7 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await notes.locator('summary').click();
             await notes.getByLabel('Attempt notes').fill('Baseline icoFoam channel.');
             await notes.getByRole('button', { name: 'Save notes', exact: true }).click();
-            await expect(dashboard.locator('.openfoam-status')).toContainText('Attempt notes saved.');
+            await expect(page.locator('.theia-notifications-overlay').getByText('Attempt notes saved.').first()).toBeVisible();
             const history = section(page, 'Patch time series');
             await history.getByRole('button', { name: 'Sample written times' }).click();
             await expect(history.getByText(/Outlet volumetric flow/).first()).toBeVisible();
@@ -928,7 +955,9 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             await expect(sampling.getByRole('combobox', { name: 'Saved sample' })).toContainText('Channel center');
 
             await (await openTab(page, 'Run')).getByRole('button', { name: 'Run case', exact: true }).click();
-            await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+            await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+                timeout: 60_000
+            });
             await openTab(page, 'Results');
             await openResultsView(page, 'Sampling');
             await choose('Compare point with', /·/);
@@ -1017,7 +1046,12 @@ test('saves and reopens a blank OpenFOAM project and can complete a custom run',
             for (let index = 0; index < 5; index++) {
                 await offset.press('ArrowRight');
             }
-            await expect(dashboard.locator('.openfoam-status')).toContainText('Placement updated');
+            await expect(
+                page
+                    .locator('.theia-notifications-overlay')
+                    .getByText(/Placement updated/)
+                    .first()
+            ).toBeVisible();
             await expect.poll(originValue).not.toBe(beforeOffset);
             await runCommand(page, 'Open OpenFOAM Studio');
             await sampling.getByRole('button', { name: 'Discard placement', exact: true }).click();
@@ -1120,7 +1154,9 @@ test('runs the benchmark channel preset and evaluates the analytic reference', a
         const run = await openTab(page, 'Run');
         await expect(section(page, 'Run custom case')).toContainText('icoFoam available');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 120_000
+        });
 
         await openTab(page, 'Results');
         const outcomes = section(page, 'Run outcomes');
@@ -1206,7 +1242,9 @@ test('adds, saves, and reopens derived Visualizer views at an exact write', asyn
         await expect(mesh).toContainText('Mesh checked', { timeout: 120_000 });
         const run = await openTab(page, 'Run');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 120_000
+        });
 
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
@@ -1273,7 +1311,9 @@ test('runs the thermal conduction fixture and evaluates its analytic profile and
         const run = await openTab(page, 'Run');
         await expect(section(page, 'Run custom case')).toContainText('chtMultiRegionFoam available');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 120_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 120_000
+        });
 
         await openTab(page, 'Results');
         await openResultsView(page, 'Overview');
@@ -1428,10 +1468,14 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
             await waitForWorkbench(page);
             await openFileByQuickOpen(page, name + '.nuke-openfoam');
             await openTab(page, 'Run');
-            await expect(dashboard.locator('.openfoam-status')).toContainText('Reconnected to the running OpenFOAM solver.');
+            await expect(
+                page.locator('.theia-notifications-overlay').getByText('Reconnected to the running OpenFOAM solver.').first()
+            ).toBeVisible();
             fs.writeFileSync(release, '');
         }
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 60_000
+        });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
         const fields = section(page, 'Saved run fields');
@@ -1454,7 +1498,9 @@ test('continues a heated OpenFOAM run after showing the mass and heat balance', 
         await page.getByRole('button', { name: 'Review continuation', exact: true }).click();
         await expect(page.locator('.dialogTitle')).toContainText('Review OpenFOAM continuation');
         await page.getByRole('button', { name: 'Run continuation', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 60_000
+        });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
         await expect(fields.getByText(/Continued from 0\.2 s in attempt/)).toBeVisible();
@@ -1580,7 +1626,12 @@ test('picks named Gmsh boundaries and reviews a changed mesh', async ({ page }) 
         const replacement = fs.readFileSync(meshFile, 'utf8').replace('"feed"', '"feedUpdated"').replace('\n1 0 0 0\n', '\n1 0 0 0.005\n');
         fs.writeFileSync(meshFile, replacement);
         await build.click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('Read its patches again before building');
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(/Read its patches again before building/)
+                .first()
+        ).toBeVisible();
         await read.click();
         await expect(patches.locator('[data-boundary-key="default/feed"]')).toContainText('Missing from the current mesh');
         await expect(patches.getByRole('combobox', { name: 'Patch role feedUpdated' })).toContainText('Unassigned');
@@ -1670,7 +1721,9 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         }
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).state).not.toHaveProperty('remote');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 60_000
+        });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
         const fields = section(page, 'Saved run fields');
@@ -1746,7 +1799,9 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.25');
         await openTab(page, 'Run');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 60_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 60_000
+        });
         await openTab(page, 'Results');
         await openResultsView(page, 'Fields');
         await fields.getByRole('button', { name: 'Compare with saved attempt' }).click();
@@ -1797,7 +1852,9 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await runCommand(page, 'Open OpenFOAM Studio');
         await openTab(page, 'Results');
         await section(page, 'Saved attempt').getByRole('button', { name: 'Save comparison view', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('Comparison view saved with the project.');
+        await expect(
+            page.locator('.theia-notifications-overlay').getByText('Comparison view saved with the project.').first()
+        ).toBeVisible();
         const savedView = JSON.parse(fs.readFileSync(file, 'utf8')).state.results.comparison;
         expect(savedView.panes.map((pane: { selection: { timeId: string } }) => pane.selection.timeId)).toEqual(['0.2', '0.2']);
         expect(savedView.panes[0].view.camera.position).toHaveLength(3);
@@ -1812,7 +1869,12 @@ test('authors a fluid–solid case and reads interface heat after a real solve',
         await openTab(page, 'Case');
         await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.2');
         await dashboard.getByRole('button', { name: 'Save project', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText(`Saved ${path.basename(file)}.`);
+        await expect(
+            page
+                .locator('.theia-notifications-overlay')
+                .getByText(`Saved ${path.basename(file)}.`)
+                .first()
+        ).toBeVisible();
         await openTab(page, 'Sweeps');
         const planner = section(page, 'Sweep planner');
         await planner.getByLabel('Sweep values', { exact: true }).fill('1, 2');
@@ -1931,7 +1993,9 @@ test('hands a named CAD mesh to Studio and continues the solved fluid–solid ca
         await dashboard.getByLabel('End time (s)', { exact: true }).fill('0.1');
         const run = await openTab(page, 'Run');
         await run.getByRole('button', { name: 'Run case', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 90_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 90_000
+        });
 
         // Editing the source export leaves the saved attempt and its checkpoint reproducible.
         const state = JSON.parse(fs.readFileSync(project, 'utf8')).state;
@@ -1954,7 +2018,9 @@ test('hands a named CAD mesh to Studio and continues the solved fluid–solid ca
         await page.getByRole('button', { name: 'Review continuation', exact: true }).click();
         await expect(page.locator('.dialogTitle')).toContainText('Review OpenFOAM continuation');
         await page.getByRole('button', { name: 'Run continuation', exact: true }).click();
-        await expect(dashboard.locator('.openfoam-status')).toContainText('OpenFOAM run finished.', { timeout: 90_000 });
+        await expect(page.locator('.theia-notifications-overlay').getByText('OpenFOAM run finished.').first()).toBeVisible({
+            timeout: 90_000
+        });
 
         const runs = path.join(root, name + '.runs');
         const attempts = fs.readdirSync(runs);

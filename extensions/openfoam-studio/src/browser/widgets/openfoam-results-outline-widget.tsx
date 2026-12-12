@@ -602,7 +602,10 @@ export class OpenFOAMResultsOutlineWidget extends ReactWidget {
         return (
             <div className="openfoam-results-outline-widget-body">
                 {this.notice !== undefined && (
-                    <p className={`openfoam-status ${this.notice.tone === 'error' ? 'is-error' : 'is-info'}`} role="status">
+                    <p
+                        className={`openfoam-hint${this.notice.tone === 'error' ? ' is-error' : ''}`}
+                        role={this.notice.tone === 'error' ? 'alert' : 'status'}
+                    >
                         {this.notice.text}
                     </p>
                 )}
