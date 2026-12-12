@@ -42,6 +42,7 @@
  */
 
 import { FESTIM_STATE_SCHEMA_VERSION, FestimState, createDefaultFestimState, validateFestimState } from './festim-state-schema';
+import { formatSignificant } from './units';
 
 /** FESTIM source this template set was ported from (commit-pinned). */
 export const FESTIM_TEMPLATE_REF = 'festim-dev/FESTIM@01f90bb2';
@@ -135,6 +136,15 @@ function numericParameter(parameters: FestimProjectTemplateParameters, key: stri
     const value = Number(parameters[key]);
     const selected = Number.isFinite(value) ? value : fallback;
     return Math.min(Math.max(selected, min), max);
+}
+
+/**
+ * Format a preview parameter with the shared significant-digit style
+ * (plain decimals in the mid-range, trimmed scientific notation outside
+ * it). Display-only: builders keep the exact clamped numeric values.
+ */
+function formatPreviewValue(value: number): string {
+    return formatSignificant(value);
 }
 
 /** Prefix a unit-scale factor only when the parameter differs from its default. */
@@ -1574,48 +1584,48 @@ export function previewFestimProjectTemplate(id: string, parameters: FestimProje
             const legacyTemperature = numericParameter(parameters, 'temperatureK', 300, 300, 800);
             const implantTemperature = numericParameter(parameters, 'implantTemperatureK', legacyTemperature, 300, 800);
             const rampRate = numericParameter(parameters, 'rampRateKPerS', 8, 0.1, 50);
-            return `Tungsten · ${thickness} µm · ${implantTemperature} K implant · ${rampRate} K/s ramp · two traps`;
+            return `Tungsten · ${formatPreviewValue(thickness)} µm · ${formatPreviewValue(implantTemperature)} K implant · ${formatPreviewValue(rampRate)} K/s ramp · two traps`;
         }
         case 'permeation-barrier': {
             const barrier = numericParameter(parameters, 'barrierThicknessUm', 1, 0.1, 10);
             const substrate = numericParameter(parameters, 'substrateThicknessMm', 3, 0.1, 10);
             const temperature = numericParameter(parameters, 'temperatureK', 600, 300, 1200);
             const pressure = numericParameter(parameters, 'pressurePa', 100, 1, 1e6);
-            return `Barrier ${barrier} µm / W ${substrate} mm / barrier · ${temperature} K · ${pressure} Pa · two LTE interfaces`;
+            return `Barrier ${formatPreviewValue(barrier)} µm / W ${formatPreviewValue(substrate)} mm / barrier · ${formatPreviewValue(temperature)} K · ${formatPreviewValue(pressure)} Pa · two LTE interfaces`;
         }
         case 'arc-blanket': {
             const inner = numericParameter(parameters, 'innerRadiusMm', 10, 5, 50);
             const outer = numericParameter(parameters, 'outerRadiusMm', 20, 10, 100);
-            return `PbLi cylinder · ${inner}–${outer} mm · cylindrical blanket`;
+            return `PbLi cylinder · ${formatPreviewValue(inner)}–${formatPreviewValue(outer)} mm · cylindrical blanket`;
         }
         case 'arc-blanket-sector': {
             const finalTime = numericParameter(parameters, 'finalTimeS', 1800, 60, 7200);
             const source = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
-            return `ARC V3A 10° FLiBe blanket · ${finalTime} s transient · source ${source.toExponential(1)} m^-3 s^-1`;
+            return `ARC V3A 10° FLiBe blanket · ${formatPreviewValue(finalTime)} s transient · source ${formatPreviewValue(source)} m^-3 s^-1`;
         }
         case 'simple-permeation': {
             const thickness = numericParameter(parameters, 'thicknessUm', 300, 10, 1000);
             const temperature = numericParameter(parameters, 'temperatureK', 500, 300, 1200);
             const pressure = numericParameter(parameters, 'pressurePa', 100, 1, 1e6);
-            return `Simple permeation · ${thickness} µm · ${temperature} K · ${pressure} Pa upstream`;
+            return `Simple permeation · ${formatPreviewValue(thickness)} µm · ${formatPreviewValue(temperature)} K · ${formatPreviewValue(pressure)} Pa upstream`;
         }
         case 'heat-transfer': {
             const sourceScale = numericParameter(parameters, 'sourceScale', 1, 0.1, 10);
             const coldSideK = numericParameter(parameters, 'coldSideK', 350, 250, 800);
             const hScale = numericParameter(parameters, 'hScale', 100, 1, 1000);
-            return `2D unit square · source ×${sourceScale} · left ${coldSideK} K · convection ×${hScale}`;
+            return `2D unit square · source ×${formatPreviewValue(sourceScale)} · left ${formatPreviewValue(coldSideK)} K · convection ×${formatPreviewValue(hScale)}`;
         }
         case 'pumped-interspace': {
             const layer = numericParameter(parameters, 'layerMm', 1, 0.1, 10);
             const gap = numericParameter(parameters, 'gapMm', 1, 0.1, 10);
             const temperature = numericParameter(parameters, 'temperatureK', 600, 300, 1200);
             const pumpSpeed = numericParameter(parameters, 'pumpSpeed', 1e-3, 0, 1);
-            return `Two W membranes · ${layer} mm each · ${gap} mm H2 gap · ${temperature} K · pump ${pumpSpeed} m³/s`;
+            return `Two W membranes · ${formatPreviewValue(layer)} mm each · ${formatPreviewValue(gap)} mm H2 gap · ${formatPreviewValue(temperature)} K · pump ${formatPreviewValue(pumpSpeed)} m³/s`;
         }
         case 'advection-diffusion': {
             const velocityMmPerS = numericParameter(parameters, 'velocityMmPerS', 1, 0, 100);
             const temperature = numericParameter(parameters, 'temperatureK', 500, 300, 1200);
-            return `2D unit square · ${velocityMmPerS} mm/s centerline · ${temperature} K · outflow right`;
+            return `2D unit square · ${formatPreviewValue(velocityMmPerS)} mm/s centerline · ${formatPreviewValue(temperature)} K · outflow right`;
         }
         case 'cad-component-3d':
             return 'W 0.5 mm over EUROFER97 1.5 mm · bundled 3D tetrahedral mesh';
