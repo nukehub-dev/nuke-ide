@@ -30,6 +30,12 @@ import type { OpenFOAMCaseState } from './openfoam-state-schema';
 
 export const OPENFOAM_SWEEP_MAX_VARIANTS = 5;
 
+/** Default per-variant run timeout in seconds when a sweep froze none (one hour). */
+export const OPENFOAM_SWEEP_DEFAULT_TIMEOUT_SECONDS = 3600;
+
+/** Maximum per-variant run timeout in seconds (seven days), matching the run timeout cap. */
+export const OPENFOAM_SWEEP_MAX_TIMEOUT_SECONDS = 7 * 24 * 3600;
+
 /** FFTF limits match the inlet temperature and mass flow descriptors in the case catalog. */
 export const OPENFOAM_SWEEP_PARAMETERS = {
     slabHeight: { templateId: 'slab-1d-1g', label: 'Slab height', unit: 'm', minimum: Number.MIN_VALUE, maximum: Number.MAX_VALUE },
@@ -47,6 +53,8 @@ export interface CreateFfnSweepRequest {
     projectFile: string;
     parameter: OpenFOAMSweepParameter;
     values: number[];
+    /** Per-variant run timeout in seconds; frozen into the sweep plan at creation. */
+    timeoutSeconds?: number;
 }
 
 export interface StartFfnSweepVariantRequest extends FfnProbeRequest {
@@ -55,6 +63,8 @@ export interface StartFfnSweepVariantRequest extends FfnProbeRequest {
     index: number;
     /** The last attempt the user elected to retry. Omit for an unstarted variant. */
     retryRunId?: string;
+    /** Per-variant run timeout in seconds; omitted uses the sweep's frozen timeout. */
+    timeoutSeconds?: number;
 }
 
 export interface FfnSweepExportRequest {
@@ -82,6 +92,8 @@ export interface SweepVerificationRequest extends FfnProbeRequest {
     sweepId: string;
     action: 'save' | 'measure' | 'export';
     definition?: SweepVerification;
+    /** Timeout in seconds for verification work; omitted uses the sweep's frozen timeout. */
+    timeoutSeconds?: number;
 }
 
 export interface SweepVerificationRow {
@@ -144,6 +156,8 @@ export interface SavedFfnSweep {
     id: string;
     createdAt: string;
     parameter: OpenFOAMSweepParameter;
+    /** Frozen per-variant timeout in seconds; older sweeps without one read as the default. */
+    timeoutSeconds?: number;
     processes: number;
     baseName: string;
     variants: FfnSweepVariant[];
@@ -206,6 +220,49 @@ export function sweepValueFindings(parameter: OpenFOAMSweepParameter, values: re
         return [finding('duplicate', 'Sweep values must be unique.')];
     }
     return [];
+}
+
+/**
+ * Validate an optional sweep timeout supplied directly on a request. An
+ * omitted timeout is valid; a present one must be a whole number of seconds
+ * within the same bounds the backend enforces for a run timeout.
+ */
+export function sweepTimeoutFindings(timeoutSeconds: unknown): FfnFinding[] {
+    if (timeoutSeconds === undefined) {
+        return [];
+    }
+    if (
+        typeof timeoutSeconds !== 'number' ||
+        !Number.isInteger(timeoutSeconds) ||
+        timeoutSeconds < 1 ||
+        timeoutSeconds > OPENFOAM_SWEEP_MAX_TIMEOUT_SECONDS
+    ) {
+        return [
+            {
+                severity: 'error',
+                code: 'openfoam.sweep-timeout-invalid',
+                message:
+                    'Enter a whole-number run timeout between 1 and ' +
+                    OPENFOAM_SWEEP_MAX_TIMEOUT_SECONDS +
+                    ' seconds (seven days), or omit it to use the default.',
+                path: 'timeoutSeconds'
+            }
+        ];
+    }
+    return [];
+}
+
+/**
+ * Resolve a stored or omitted sweep timeout with the backend's run-timeout
+ * semantics: a positive finite number is floored and capped at seven days,
+ * and anything else falls back to the one-hour default. Used when reading a
+ * frozen plan so sweeps saved before the field existed keep a defined value.
+ */
+export function resolveSweepTimeoutSeconds(value: unknown): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+        return OPENFOAM_SWEEP_DEFAULT_TIMEOUT_SECONDS;
+    }
+    return Math.min(Math.floor(value), OPENFOAM_SWEEP_MAX_TIMEOUT_SECONDS);
 }
 
 export function nextSweepVariant(sweep: SavedFfnSweep | undefined): FfnSweepVariant | undefined {

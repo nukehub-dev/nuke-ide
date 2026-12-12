@@ -200,11 +200,7 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         // Run requests (a project file without a saved-attempt id) inherit the
         // configured run timeout unless the caller supplied one; the backend
         // revalidates and caps the value.
-        const timeoutPreference = this.preferences.get(OPENFOAM_RUN_TIMEOUT_PREFERENCE);
-        const preferenceTimeout =
-            typeof timeoutPreference === 'number' && Number.isFinite(timeoutPreference) && timeoutPreference >= 1
-                ? Math.min(Math.floor(timeoutPreference), OPENFOAM_MAX_RUN_TIMEOUT_SECONDS)
-                : undefined;
+        const preferenceTimeout = this.runTimeoutPreferenceSeconds();
         const timeoutSeconds =
             request !== undefined &&
             'projectFile' in request &&
@@ -408,9 +404,22 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
         );
     }
 
-    createSweep(request: CreateFfnSweepRequest): Promise<FfnSweepResult> {
+    /** The configured run timeout, validated the same way `withRuntime` uses it. */
+    protected runTimeoutPreferenceSeconds(): number | undefined {
+        const timeoutPreference = this.preferences.get(OPENFOAM_RUN_TIMEOUT_PREFERENCE);
+        return typeof timeoutPreference === 'number' && Number.isFinite(timeoutPreference) && timeoutPreference >= 1
+            ? Math.min(Math.floor(timeoutPreference), OPENFOAM_MAX_RUN_TIMEOUT_SECONDS)
+            : undefined;
+    }
+
+    async createSweep(request: CreateFfnSweepRequest): Promise<FfnSweepResult> {
+        // Only the configured run timeout is injected, so the backend freezes
+        // it into the sweep plan at creation time. Creation itself spawns
+        // nothing, so it must not resolve (or fail on) the project toolchain.
+        const timeoutSeconds = request.timeoutSeconds ?? this.runTimeoutPreferenceSeconds();
+        const forwarded = timeoutSeconds === undefined ? request : { ...request, timeoutSeconds };
         return (
-            this.proxy.createSweep?.(request) ??
+            (await this.proxy.createSweep?.(forwarded)) ??
             Promise.resolve({ success: false, findings: [unsupportedCapability('Cannot save sweeps.')] })
         );
     }
@@ -420,7 +429,22 @@ export class OpenFOAMFrontendService implements OpenFOAMStudioBackendService {
     }
 
     async startSweepVariant(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult> {
-        const forwarded = (await this.withRuntime(request)) ?? request;
+        // An omitted timeout uses the sweep's frozen timeout rather than the
+        // current preference; only when the frozen value cannot be read does
+        // withRuntime fall back to injecting the configured preference.
+        let effective = request;
+        if (request.timeoutSeconds === undefined) {
+            try {
+                const listed = await this.proxy.listSweeps?.(request.projectFile);
+                const frozen = listed?.sweeps.find((sweep) => sweep.id === request.sweepId)?.timeoutSeconds;
+                if (frozen !== undefined) {
+                    effective = { ...request, timeoutSeconds: frozen };
+                }
+            } catch {
+                effective = request;
+            }
+        }
+        const forwarded = (await this.withRuntime(effective)) ?? effective;
         return (
             this.proxy.startSweepVariant?.(forwarded) ??
             Promise.resolve({ success: false, events: [], findings: [unsupportedCapability('Cannot run sweeps.')] })

@@ -37,7 +37,9 @@ import {
     MAX_SWEEP_VERIFICATION_MEASUREMENTS,
     nextSweepVariant,
     OPENFOAM_SWEEP_PARAMETERS,
+    resolveSweepTimeoutSeconds,
     sweepBaseNeedsBuild,
+    sweepTimeoutFindings,
     sweepValueFindings
 } from '../common/openfoam-sweep';
 import type {
@@ -64,6 +66,8 @@ interface SweepPlan {
     parameter: OpenFOAMSweepParameter;
     values: number[];
     createdAt: string;
+    /** Frozen per-variant timeout in seconds; absent on plans saved before the field existed. */
+    timeoutSeconds?: number;
     base: OpenFOAMProjectState;
 }
 
@@ -103,6 +107,7 @@ function readPlan(directory: string): SweepPlan {
         !isSweepParameter(plan.parameter) ||
         !Array.isArray(plan.values) ||
         sweepValueFindings(plan.parameter, plan.values).length > 0 ||
+        sweepTimeoutFindings(plan.timeoutSeconds).length > 0 ||
         sweepBaseFindings(plan.base, plan.parameter, plan.values).length > 0
     ) {
         throw new Error('The sweep plan is invalid or has an unsupported version.');
@@ -171,6 +176,7 @@ export function createSweep(request: CreateFfnSweepRequest): FfnSweepResult {
         }
         const findings = [
             ...sweepValueFindings(request.parameter, request.values),
+            ...sweepTimeoutFindings(request.timeoutSeconds),
             ...sweepBaseFindings(base, request.parameter, request.values)
         ];
         if (findings.length > 0) {
@@ -185,7 +191,8 @@ export function createSweep(request: CreateFfnSweepRequest): FfnSweepResult {
             parameter: request.parameter,
             values: request.values,
             base,
-            createdAt: new Date().toISOString()
+            createdAt: new Date().toISOString(),
+            timeoutSeconds: resolveSweepTimeoutSeconds(request.timeoutSeconds)
         };
         const id = randomUUID();
         const root = planRoot(request.projectFile);
@@ -251,6 +258,7 @@ function summarizeSweep(id: string, plan: SweepPlan, runs: readonly SavedFfnRun[
         id,
         createdAt: plan.createdAt,
         parameter: plan.parameter,
+        timeoutSeconds: resolveSweepTimeoutSeconds(plan.timeoutSeconds),
         processes: isCustomProject(plan.base) ? (plan.base.kind === 'custom' ? (plan.base.processes ?? 1) : 1) : plan.base.run.processes,
         baseName: plan.base.metadata.name,
         ...(isCustomProject(plan.base) && plan.base.kind === 'custom'
@@ -334,11 +342,30 @@ function applyVariant(state: OpenFOAMProjectState, parameter: OpenFOAMSweepParam
     }
 }
 
+/**
+ * Resolve the timeout for one variant start: an explicit request timeout
+ * wins, then the timeout frozen into the sweep plan, then the default a
+ * legacy plan without the field reads as. A present-but-invalid explicit
+ * timeout is rejected instead of silently falling back.
+ */
+export function resolveSweepVariantTimeoutSeconds(projectFile: string, sweepId: string, requestedTimeoutSeconds?: number): number {
+    const findings = sweepTimeoutFindings(requestedTimeoutSeconds);
+    if (findings.length > 0) {
+        throw new Error(findings[0].message);
+    }
+    const plan = readPlan(planDirectory(projectFile, sweepId));
+    return resolveSweepTimeoutSeconds(requestedTimeoutSeconds ?? plan.timeoutSeconds);
+}
+
 export function prepareSweepAttempt(
     request: StartFfnSweepVariantRequest,
     jobId: string,
     readRuns: () => ListSavedFfnRunsResult
 ): PendingFfnRun {
+    const timeoutFindings = sweepTimeoutFindings(request.timeoutSeconds);
+    if (timeoutFindings.length > 0) {
+        throw new Error(timeoutFindings[0].message);
+    }
     const { projectFile, sweepId, retryRunId } = request;
     const plan = readPlan(planDirectory(projectFile, sweepId));
     const { success, runs } = readRuns();

@@ -58,6 +58,8 @@ import {
 interface RunRecord {
     version: 1;
     ownerPid: number;
+    /** Linux start-time ticks of the owner at creation; absent on older records and other platforms. */
+    ownerStartedAt?: string;
     startedAt: string;
     templateId?: string;
     solver?: CustomSolver;
@@ -320,6 +322,7 @@ export function prepareRunSnapshot(
     const record = {
         version: 1,
         ownerPid: process.pid,
+        ownerStartedAt: processStartMarker(process.pid),
         startedAt: new Date().toISOString(),
         status: 'running',
         templateId: isCustomProject(state) ? state.kind : state.templateId,
@@ -587,9 +590,57 @@ export function finishSavedRun(
     }
 }
 
-function ownerIsAlive(pid: number): boolean {
+/** Reads the start-time marker of one process, or undefined when unavailable. */
+export type ProcessStartMarkerReader = (pid: number) => string | undefined;
+
+/**
+ * Read one process's start-time marker: field 22 of `/proc/<pid>/stat` on
+ * Linux. The raw tick value is only ever compared with another reading of
+ * the same field, never converted to a wall-clock time. Returns undefined
+ * on other platforms, for an invalid pid, and on any read or parse error.
+ */
+export function processStartMarker(pid: number): string | undefined {
+    if (!Number.isSafeInteger(pid) || pid < 1 || process.platform !== 'linux') {
+        return undefined;
+    }
+    try {
+        const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+        // The comm field is parenthesised and may contain spaces or parens,
+        // so fields are counted from the closing paren: what follows starts
+        // at field 3 (state), putting field 22 at index 19 of the remainder.
+        const close = stat.lastIndexOf(')');
+        if (close < 0) {
+            return undefined;
+        }
+        const marker = stat
+            .slice(close + 2)
+            .trim()
+            .split(/\s+/)[19];
+        return marker !== undefined && /^\d+$/.test(marker) ? marker : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Whether the process that owns a record is still that same process. When
+ * the record carries a start-time marker and the current marker for the pid
+ * differs, the pid was reused and the owner is dead. Records without a
+ * marker keep the pid-only check.
+ */
+export function ownerIsAlive(
+    record: Pick<RunRecord, 'ownerPid' | 'ownerStartedAt'>,
+    readStartMarker: ProcessStartMarkerReader = processStartMarker
+): boolean {
+    const pid = record.ownerPid;
     if (!Number.isSafeInteger(pid) || pid < 1) {
         return false;
+    }
+    if (typeof record.ownerStartedAt === 'string' && record.ownerStartedAt.length > 0) {
+        const current = readStartMarker(pid);
+        if (current !== undefined && current !== record.ownerStartedAt) {
+            return false;
+        }
     }
     try {
         process.kill(pid, 0);
@@ -611,7 +662,11 @@ function customRunContext(snapshot: string): { solver?: CustomSolver; processes?
     return {};
 }
 
-export function listSavedRuns(projectFile: string, normalizeResult: (value: unknown) => RunFfnCaseResult): ListSavedFfnRunsResult {
+export function listSavedRuns(
+    projectFile: string,
+    normalizeResult: (value: unknown) => RunFfnCaseResult,
+    readStartMarker: ProcessStartMarkerReader = processStartMarker
+): ListSavedFfnRunsResult {
     const runs: SavedFfnRun[] = [];
     const findings: FfnFinding[] = [];
     try {
@@ -658,7 +713,7 @@ export function listSavedRuns(projectFile: string, normalizeResult: (value: unkn
                 // gone. This also covers remote attempts: the frozen remote target stays
                 // on the listed run for reconnect, but the attempt is no longer presented
                 // as live-monitored by a process that no longer exists.
-                const status = record.status === 'running' && !ownerIsAlive(record.ownerPid) ? 'interrupted' : record.status;
+                const status = record.status === 'running' && !ownerIsAlive(record, readStartMarker) ? 'interrupted' : record.status;
                 const context =
                     record.templateId === 'custom' && (!record.solver || !Number.isInteger(record.processes))
                         ? customRunContext(snapshotFile)

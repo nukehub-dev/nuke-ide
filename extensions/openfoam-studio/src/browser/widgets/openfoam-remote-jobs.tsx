@@ -26,8 +26,9 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { NukeBadge, NukeCheckbox, NukeFormRow, NukeSection, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
-import { remoteProfileProblem } from '../../common/openfoam-custom-state';
+import { OPENFOAM_REMOTE_TRANSFER_TIMEOUT_DEFAULT_SECONDS, remoteProfileProblem } from '../../common/openfoam-custom-state';
 import type { CustomSolver, OpenFOAMRemoteProfile } from '../../common/openfoam-custom-state';
 import type { OpenFOAMRemoteJob, OpenFOAMRemoteRequest, OpenFOAMRemoteResult, SavedFfnRun } from '../../common/openfoam-studio-protocol';
 import type { OpenFOAMStateManager } from '../openfoam-state-manager';
@@ -130,7 +131,15 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
     const [rangeTo, setRangeTo] = React.useState('');
     const [batchActive, setBatchActive] = React.useState(false);
     const [batchStopping, setBatchStopping] = React.useState(false);
-    const connectionKey = JSON.stringify([profile.host, profile.mode, profile.bashrc ?? '', solver, processes, runtimeRevision]);
+    const connectionKey = JSON.stringify([
+        profile.host,
+        profile.mode,
+        profile.bashrc ?? '',
+        profile.transferTimeoutSeconds ?? '',
+        solver,
+        processes,
+        runtimeRevision
+    ]);
     const currentConnectionKey = React.useRef(connectionKey);
     currentConnectionKey.current = connectionKey;
     const currentCheck = connection?.key === connectionKey ? connection : undefined;
@@ -150,9 +159,23 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
     const problem = remoteProfileProblem(profile);
     const running = job?.state === 'queued' || job?.state === 'running';
     const stopped = job?.state === 'succeeded' || job?.state === 'failed' || job?.state === 'cancelled';
+    const cleanupHint = !target
+        ? 'Choose a remote attempt before cleaning up its remote directory.'
+        : running
+          ? 'Cancel the remote job and wait for it to stop before cleaning up its remote directory.'
+          : pending || batchActive
+            ? 'Wait for the current remote operation to finish before cleaning up.'
+            : 'Remove the remote directory for the selected attempt. Local copies already downloaded are not affected.';
     const times = stopped ? job.times.filter((timeId) => Number(timeId) > 0) : [];
     const choice = times.includes(time) ? time : times.at(-1);
-    const profileKey = JSON.stringify([profile.host, profile.mode, profile.bashrc ?? '', profile.partition ?? '', profile.minutes ?? '']);
+    const profileKey = JSON.stringify([
+        profile.host,
+        profile.mode,
+        profile.bashrc ?? '',
+        profile.partition ?? '',
+        profile.minutes ?? '',
+        profile.transferTimeoutSeconds ?? ''
+    ]);
     const targetKey = target ? `${target.host}|${target.mode}` : '';
     const jobKey = job ? `${job.jobId ?? ''}|${job.state}|${job.times.join(',')}` : '';
     const batchKey = JSON.stringify([selected, targetKey, profileKey, jobKey]);
@@ -520,6 +543,74 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
         [canSubmit, choice, host, mode, problem, profile, projectFile, refresh, resetRemoteDownloads, save, selected, service, stateManager]
     );
 
+    const cleanupRemoteJob = async () => {
+        const runId = selected;
+        const pinned = target;
+        if (batchRunning.current || busy.current || !runId || !pinned || running) {
+            return;
+        }
+        const confirmed = await new ConfirmDialog({
+            title: 'Clean up remote attempt?',
+            msg:
+                `Remove the remote directory for attempt ${runId.slice(0, 8)} on ${pinned.host}? ` +
+                'Writes that have not been downloaded yet will no longer be available from the remote host. ' +
+                'Local copies already downloaded are not affected. This cannot be undone.',
+            ok: 'Clean up',
+            cancel: 'Cancel'
+        }).open();
+        if (confirmed !== true || !active.current || batchRunning.current || busy.current) {
+            return;
+        }
+        busy.current = true;
+        setPending(true);
+        setError('');
+        setMessage('');
+        try {
+            const result = await service.remoteJob({
+                projectFile,
+                action: 'cleanup',
+                remoteProfile: pinned,
+                runId
+            });
+            if (!active.current) {
+                return;
+            }
+            if (!result.success) {
+                throw new Error((result.findings ?? [])[0]?.message ?? 'The remote cleanup failed.');
+            }
+            setMessage(
+                result.cleanup?.removed
+                    ? `Removed the remote directory for this attempt (was ${result.cleanup.state}).`
+                    : result.cleanup?.state === 'missing'
+                      ? 'The remote directory for this attempt is already absent; nothing was removed.'
+                      : 'Remote cleanup completed; the remote directory was not removed.'
+            );
+            try {
+                const statusResult = await service.remoteJob({
+                    projectFile,
+                    action: 'status',
+                    remoteProfile: pinned,
+                    runId
+                });
+                if (active.current && statusResult.success && statusResult.job) {
+                    setJob(statusResult.job);
+                    setFollow((previous) => previous && !['missing', 'succeeded', 'failed', 'cancelled'].includes(statusResult.job!.state));
+                }
+            } catch {
+                // Cleanup already succeeded; the next manual status refresh updates the job line.
+            }
+        } catch (failure) {
+            if (active.current) {
+                setError(failure instanceof Error ? failure.message : String(failure));
+            }
+        } finally {
+            busy.current = false;
+            if (active.current) {
+                setPending(false);
+            }
+        }
+    };
+
     React.useEffect(() => {
         if (follow && host) {
             const timer = window.setInterval(() => void invoke('status', true), 4000);
@@ -569,6 +660,27 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                         placeholder="Optional absolute path"
                         disabled={!ready || pending || batchActive}
                         onChange={(event) => updateProfile({ ...profile, bashrc: event.currentTarget.value || undefined })}
+                    />
+                </NukeFormRow>
+                <NukeFormRow
+                    label="Transfer timeout (seconds)"
+                    hint={`Leave empty for the default ${OPENFOAM_REMOTE_TRANSFER_TIMEOUT_DEFAULT_SECONDS} seconds.`}
+                >
+                    <input
+                        aria-label="Transfer timeout (seconds)"
+                        className="theia-input"
+                        type="number"
+                        min={60}
+                        max={86400}
+                        value={profile.transferTimeoutSeconds ?? ''}
+                        placeholder={String(OPENFOAM_REMOTE_TRANSFER_TIMEOUT_DEFAULT_SECONDS)}
+                        disabled={!ready || pending || batchActive}
+                        onChange={(event) =>
+                            updateProfile({
+                                ...profile,
+                                transferTimeoutSeconds: event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber
+                            })
+                        }
                     />
                 </NukeFormRow>
                 {profile.mode === 'slurm' && (
@@ -743,6 +855,17 @@ export const OpenFOAMRemoteJobs = React.forwardRef<OpenFOAMRemoteJobsHandle, Rem
                         >
                             Refresh remote status
                         </button>
+                        <Tooltip content={cleanupHint} position="bottom">
+                            <button
+                                type="button"
+                                className="theia-button secondary"
+                                aria-label="Clean up remote directory for selected attempt"
+                                disabled={!target || running || pending || batchActive}
+                                onClick={() => void cleanupRemoteJob()}
+                            >
+                                Clean up remote directory
+                            </button>
+                        </Tooltip>
                         {target && !stopped && (
                             <label>
                                 <input

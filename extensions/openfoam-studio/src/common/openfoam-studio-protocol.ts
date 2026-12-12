@@ -1126,7 +1126,7 @@ export interface OpenFOAMRemoteJob {
 
 export interface OpenFOAMRemoteRequest extends FfnProbeRequest {
     projectFile: string;
-    action: 'check' | 'submit' | 'status' | 'cancel' | 'fetch';
+    action: 'check' | 'submit' | 'status' | 'cancel' | 'fetch' | 'cleanup';
     solver?: CustomSolver;
     processes?: number;
     remoteProfile: OpenFOAMRemoteProfile;
@@ -1141,6 +1141,8 @@ export interface OpenFOAMRemoteResult {
     findings: FfnFinding[];
     runId?: string;
     job?: OpenFOAMRemoteJob;
+    /** Outcome of a cleanup action: the pre-removal state and whether the attempt directory was removed. */
+    cleanup?: { state: OpenFOAMRemoteState; removed: boolean };
     connection?: { openfoamVersion?: string; tools: string[] };
     downloadedTime?: string;
     logFile?: string;

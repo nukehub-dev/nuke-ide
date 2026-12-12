@@ -35,13 +35,19 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from ffn_service import dispatch
-from openfoam_remote import _unpack, cancel, fetch, status, submit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ffn_service import dispatch  # noqa: E402
+from openfoam_remote import _unpack, cancel, cleanup, fetch, status, submit, validate_profile
 from test_openfoam_custom import channel_state
 
 
@@ -367,3 +373,171 @@ def test_remote_archive_rejects_escapes(tmp_path, name, link):
     with pytest.raises(ValueError, match="unsupported"):
         _unpack(data, tmp_path, "0.1")
     assert not list(tmp_path.iterdir())
+
+
+def test_transfer_timeout_defaults_and_rejects_out_of_range_profiles():
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    assert validate_profile(profile)[5] == 1800
+    assert validate_profile({**profile, "transferTimeoutSeconds": 60})[5] == 60
+    assert validate_profile({**profile, "transferTimeoutSeconds": 86_400})[5] == 86_400
+    for value in (59, 86_401, 1800.5, "1800", True, None):
+        with pytest.raises(ValueError, match="transfer timeout"):
+            validate_profile({**profile, "transferTimeoutSeconds": value})
+
+
+def test_transfer_timeout_threaded_to_stage_and_fetch_not_status(remote, monkeypatch):
+    snapshot, _ = remote
+    import openfoam_remote
+
+    calls = []
+    real_ssh = openfoam_remote._ssh
+
+    def recording(profile_, attempt, action, *args, **kwargs):
+        calls.append((action, kwargs.get("timeout")))
+        return real_ssh(profile_, attempt, action, *args, **kwargs)
+
+    monkeypatch.setattr(openfoam_remote, "_ssh", recording)
+    profile = {"host": "fixture-host", "mode": "ssh", "transferTimeoutSeconds": 1234}
+    submit(snapshot, profile)
+    assert ("stage", 1234) in calls
+    assert ("launch", None) in calls
+    wait_for(snapshot, profile, "succeeded")
+    assert all(timeout is None for action, timeout in calls if action == "status")
+    calls.clear()
+    assert fetch(snapshot, profile, "0.05")["downloadedTime"] == "0.05"
+    assert ("fetch", 1234) in calls
+    assert ("status", None) in calls
+
+
+def test_cleanup_refuses_running_job_and_removes_stopped_job(remote, monkeypatch):
+    snapshot, directory = remote
+    monkeypatch.setenv("NUKE_REMOTE_TEST_HOLD", "1")
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    try:
+        wait_for(snapshot, profile, "running", written=True)
+        with pytest.raises(ValueError, match="Refusing to remove"):
+            cleanup(snapshot, profile)
+        assert directory.is_dir()
+        refused = dispatch(
+            {
+                "operation": "remoteJob",
+                "action": "cleanup",
+                "projectFile": str(snapshot),
+                "remoteProfile": profile,
+            }
+        )
+        assert refused["success"] is False
+        assert "Refusing to remove" in refused["findings"][0]["message"]
+        assert directory.is_dir()
+    finally:
+        cancel(snapshot, profile)
+    wait_for(snapshot, profile, "cancelled")
+    result = dispatch(
+        {
+            "operation": "remoteJob",
+            "action": "cleanup",
+            "projectFile": str(snapshot),
+            "remoteProfile": profile,
+        }
+    )
+    assert result["success"] is True
+    assert result["cleanup"] == {"state": "cancelled", "removed": True}
+    assert result["findings"] == []
+    assert not directory.exists()
+    assert cleanup(snapshot, profile) == {"state": "missing", "removed": False}
+    assert status(snapshot, profile)["state"] == "missing"
+
+
+def test_cleanup_refuses_symlinked_attempt_directory(remote, tmp_path):
+    snapshot, directory = remote
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    wait_for(snapshot, profile, "succeeded")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("keep me\n")
+    shutil.rmtree(directory)
+    directory.symlink_to(victim, target_is_directory=True)
+    with pytest.raises(ValueError, match="Refusing to remove"):
+        cleanup(snapshot, profile)
+    assert (victim / "keep").read_text() == "keep me\n"
+    assert directory.is_symlink()
+
+
+def _patch_fetch_archive(monkeypatch, mutate):
+    import openfoam_remote
+
+    state = {"enabled": True}
+    real_ssh = openfoam_remote._ssh
+
+    def wrapper(profile_, attempt, action, *args, **kwargs):
+        result = real_ssh(profile_, attempt, action, *args, **kwargs)
+        if action == "fetch" and state["enabled"]:
+            archive = kwargs["sink"]
+            archive.seek(0)
+            members = []
+            with tarfile.open(fileobj=io.BytesIO(archive.read()), mode="r:gz") as bundle:
+                for member in bundle:
+                    content = bundle.extractfile(member).read() if member.isfile() else None
+                    members.append((member, content))
+            members = mutate(members)
+            rebuilt = io.BytesIO()
+            with tarfile.open(fileobj=rebuilt, mode="w:gz") as bundle:
+                for member, content in members:
+                    if content is None:
+                        bundle.addfile(member)
+                    else:
+                        info = tarfile.TarInfo(member.name)
+                        info.size = len(content)
+                        info.mode = 0o644
+                        bundle.addfile(info, io.BytesIO(content))
+            archive.seek(0)
+            archive.truncate()
+            archive.write(rebuilt.getvalue())
+        return result
+
+    monkeypatch.setattr(openfoam_remote, "_ssh", wrapper)
+    return state
+
+
+def test_fetch_rejects_tampered_download_before_publish(remote, monkeypatch):
+    snapshot, _ = remote
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    wait_for(snapshot, profile, "succeeded")
+
+    def tamper(members):
+        return [
+            (member, b"X" + content[1:] if member.name == "case/0.1/U" and content else content)
+            for member, content in members
+        ]
+
+    state = _patch_fetch_archive(monkeypatch, tamper)
+    with pytest.raises(ValueError, match="checksum"):
+        fetch(snapshot, profile, "0.1")
+    assert not (snapshot.parent / "case/0.1").exists()
+    assert not (snapshot.parent / "case/log.icoFoam").exists()
+    state["enabled"] = False
+    assert fetch(snapshot, profile, "0.1")["downloadedTime"] == "0.1"
+    assert (snapshot.parent / "case/0.1/U").read_bytes().startswith(b"FoamFile")
+
+
+def test_fetch_rejects_download_without_manifest(remote, monkeypatch):
+    import openfoam_remote
+
+    snapshot, _ = remote
+    profile = {"host": "fixture-host", "mode": "ssh"}
+    submit(snapshot, profile)
+    wait_for(snapshot, profile, "succeeded")
+    _patch_fetch_archive(
+        monkeypatch,
+        lambda members: [
+            (member, content)
+            for member, content in members
+            if member.name != openfoam_remote._MANIFEST_NAME
+        ],
+    )
+    with pytest.raises(ValueError, match="manifest"):
+        fetch(snapshot, profile, "0.1")
+    assert not (snapshot.parent / "case/0.1").exists()

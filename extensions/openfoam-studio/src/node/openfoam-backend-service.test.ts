@@ -66,6 +66,7 @@ import {
     validatePythonCommand
 } from './openfoam-backend-service';
 import { finishSavedRun, listSavedRuns, prepareRestartRun, prepareSavedRun, readRemoteAttempt } from './openfoam-run-store';
+import { remoteProfileProblem } from '../common/openfoam-custom-state';
 import { compareSweepVerification, prepareSweepAttempt } from './openfoam-sweep-store';
 
 const SCRIPT_PATH = '/tmp/ffn_service.py';
@@ -2151,6 +2152,34 @@ ${body}`
         const { runs } = await service.listSavedRuns(project);
         expect(runs).toHaveLength(1);
         expect(runs[0].status).toBe('running');
+    });
+
+    it('validates the optional transfer timeout without requiring it', () => {
+        const base = { host: 'cluster-a', mode: 'ssh' as const };
+        expect(remoteProfileProblem(base)).toBeUndefined();
+        expect(remoteProfileProblem({ ...base, transferTimeoutSeconds: 60 })).toBeUndefined();
+        expect(remoteProfileProblem({ ...base, transferTimeoutSeconds: 86_400 })).toBeUndefined();
+        for (const value of [59, 86_401, 1800.5]) {
+            expect(remoteProfileProblem({ ...base, transferTimeoutSeconds: value })).toContain('transfer timeout');
+        }
+    });
+
+    it('passes a cleanup action through to the bridge for a saved attempt', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nuke-openfoam-remote-'));
+        scriptedDirs.push(root);
+        const project = remoteProject(root);
+        const attempt = prepareSavedRun(project, undefined, { host: 'cluster-a', mode: 'ssh' });
+        const runId = path.basename(attempt.directory);
+        const script = remoteScript(
+            root,
+            `if (request.action !== 'cleanup') process.exit(4);
+console.log(JSON.stringify({ success: true, cleanup: { state: 'succeeded', removed: true }, findings: [] }));`
+        );
+        const service = new ScriptedStreamService(script, process.execPath);
+        const result = await service.remoteJob({ projectFile: project, action: 'cleanup', runId, remoteProfile: REMOTE_PROFILE });
+        expect(result.success).toBe(true);
+        expect(result.cleanup).toEqual({ state: 'succeeded', removed: true });
+        expect(result.runId).toBe(runId);
     });
 
     it('normalizes a failed connection check spawn', async () => {

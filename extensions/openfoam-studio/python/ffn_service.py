@@ -4638,6 +4638,7 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
         from openfoam_remote import (
             RemotePreparationError,
             cancel,
+            cleanup,
             fetch,
             probe_connection,
             status,
@@ -4656,9 +4657,16 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                     **fetch(snapshot, profile, request.get("timeId")),
                     "findings": [],
                 }
-            handler = {"submit": submit, "status": status, "cancel": cancel}.get(action)
+            handler = {
+                "submit": submit,
+                "status": status,
+                "cancel": cancel,
+                "cleanup": cleanup,
+            }.get(action)
             if handler is None:
                 raise ValueError("Choose an available remote operation.")
+            if action == "cleanup":
+                return {"success": True, "cleanup": handler(snapshot, profile), "findings": []}
             return {"success": True, "job": handler(snapshot, profile), "findings": []}
         except (ValueError, OSError, KeyError, TypeError, tarfile.TarError) as error:
             result = {

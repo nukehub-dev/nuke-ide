@@ -37,7 +37,9 @@ import {
     finishSavedRun,
     freezeAttemptRuntime,
     listSavedRuns,
+    ownerIsAlive,
     prepareSavedRun,
+    processStartMarker,
     readPendingRunState,
     readRemoteAttempt,
     readSavedRunEngineeringInputs,
@@ -319,6 +321,60 @@ describe('run record writes and stale running records', () => {
         fs.writeFileSync(path.join(attempt.directory, 'run.json'), JSON.stringify({ ...record, ownerPid: -1 }));
         const [run] = listSavedRuns(project, normalizeResult).runs;
         expect(run.status).toBe('interrupted');
+    });
+});
+
+describe('owner pid start-time liveness', () => {
+    it('reads a stable Linux start marker for this process', () => {
+        if (process.platform === 'linux') {
+            const marker = processStartMarker(process.pid);
+            expect(marker).toMatch(/^\d+$/);
+            expect(processStartMarker(process.pid)).toBe(marker);
+        } else {
+            expect(processStartMarker(process.pid)).toBeUndefined();
+        }
+        expect(processStartMarker(-1)).toBeUndefined();
+    });
+
+    it('records the owner start marker at creation when readable', () => {
+        const attempt = prepareSavedRun(projectFile(temporaryDirectory()));
+        const record = JSON.parse(fs.readFileSync(path.join(attempt.directory, 'run.json'), 'utf8'));
+        expect(record.ownerPid).toBe(process.pid);
+        if (process.platform === 'linux') {
+            expect(record.ownerStartedAt).toBe(processStartMarker(process.pid));
+        } else {
+            expect(record.ownerStartedAt).toBeUndefined();
+        }
+    });
+
+    it('treats a mismatched marker as a reused pid even though the pid lives', () => {
+        const record = { ownerPid: process.pid, ownerStartedAt: '111' };
+        expect(ownerIsAlive(record, () => '222')).toBe(false);
+        expect(ownerIsAlive(record, () => '111')).toBe(true);
+        expect(ownerIsAlive(record, () => undefined)).toBe(true);
+        // Legacy records without a marker keep pid-only behaviour.
+        expect(ownerIsAlive({ ownerPid: process.pid }, () => '222')).toBe(true);
+        expect(ownerIsAlive({ ownerPid: -1 })).toBe(false);
+    });
+
+    it('marks a running attempt interrupted on pid reuse and keeps it running on a match', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        const file = path.join(attempt.directory, 'run.json');
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        fs.writeFileSync(file, JSON.stringify({ ...record, ownerPid: process.pid, ownerStartedAt: '111' }));
+        expect(listSavedRuns(project, normalizeResult, () => '222').runs[0].status).toBe('interrupted');
+        expect(listSavedRuns(project, normalizeResult, () => '111').runs[0].status).toBe('running');
+    });
+
+    it('keeps pid-only liveness for a legacy record without a marker', () => {
+        const project = projectFile(temporaryDirectory());
+        const attempt = prepareSavedRun(project);
+        const file = path.join(attempt.directory, 'run.json');
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete record.ownerStartedAt;
+        fs.writeFileSync(file, JSON.stringify({ ...record, ownerPid: process.pid }));
+        expect(listSavedRuns(project, normalizeResult, () => '222').runs[0].status).toBe('running');
     });
 });
 

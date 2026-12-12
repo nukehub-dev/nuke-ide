@@ -394,3 +394,74 @@ describe('OpenFOAMFrontendService run timeout preference', () => {
         expect(runCase).toHaveBeenCalledWith(RUN_REQUEST);
     });
 });
+
+describe('OpenFOAMFrontendService sweep timeout plumbing', () => {
+    const SWEEP_REQUEST = { projectFile: RUN_REQUEST.projectFile, parameter: 'meshRefinement' as const, values: [1, 2, 4] };
+    const VARIANT_REQUEST = { projectFile: RUN_REQUEST.projectFile, sweepId: 'sweep-1', index: 1 };
+
+    it('injects the configured timeout into sweep creation and keeps an explicit one', async () => {
+        const createSweep = vi.fn(async () => ({ success: true, findings: [] }));
+        const service = serviceWith({ createSweep }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+
+        await service.createSweep(SWEEP_REQUEST);
+        expect(createSweep).toHaveBeenCalledWith({ ...SWEEP_REQUEST, timeoutSeconds: 7200 });
+
+        await service.createSweep({ ...SWEEP_REQUEST, timeoutSeconds: 60 });
+        expect(createSweep).toHaveBeenLastCalledWith({ ...SWEEP_REQUEST, timeoutSeconds: 60 });
+    });
+
+    it('starts a variant with the frozen timeout ahead of the current preference', async () => {
+        const startSweepVariant = vi.fn(async () => ({ success: true, events: [], findings: [] }));
+        const listSweeps = vi.fn(async () => ({
+            success: true,
+            findings: [],
+            sweeps: [
+                {
+                    id: 'sweep-1',
+                    createdAt: '2026-01-01T00:00:00.000Z',
+                    parameter: 'meshRefinement' as const,
+                    timeoutSeconds: 1234,
+                    processes: 1,
+                    baseName: 'case',
+                    variants: []
+                }
+            ]
+        }));
+        const service = serviceWith({ startSweepVariant, listSweeps }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+
+        await service.startSweepVariant(VARIANT_REQUEST);
+
+        expect(listSweeps).toHaveBeenCalledWith(RUN_REQUEST.projectFile);
+        expect(startSweepVariant).toHaveBeenCalledWith({ ...VARIANT_REQUEST, timeoutSeconds: 1234 });
+    });
+
+    it('falls back to the configured timeout when the frozen timeout cannot be read', async () => {
+        const startSweepVariant = vi.fn(async () => ({ success: true, events: [], findings: [] }));
+        const service = serviceWith({ startSweepVariant }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+
+        await service.startSweepVariant(VARIANT_REQUEST);
+
+        expect(startSweepVariant).toHaveBeenCalledWith({ ...VARIANT_REQUEST, timeoutSeconds: 7200 });
+    });
+
+    it('keeps an explicit variant timeout without consulting the frozen one', async () => {
+        const startSweepVariant = vi.fn(async () => ({ success: true, events: [], findings: [] }));
+        const listSweeps = vi.fn(async () => ({ success: true, findings: [], sweeps: [] }));
+        const service = serviceWith({ startSweepVariant, listSweeps }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+
+        await service.startSweepVariant({ ...VARIANT_REQUEST, timeoutSeconds: 60 });
+
+        expect(listSweeps).not.toHaveBeenCalled();
+        expect(startSweepVariant).toHaveBeenCalledWith({ ...VARIANT_REQUEST, timeoutSeconds: 60 });
+    });
+
+    it('carries the configured timeout into verification requests', async () => {
+        const verifySweep = vi.fn(async () => ({ success: true, findings: [] }));
+        const service = serviceWith({ verifySweep }, preferencesByKey({ [OPENFOAM_RUN_TIMEOUT_PREFERENCE]: 7200 }));
+        const request = { projectFile: RUN_REQUEST.projectFile, sweepId: 'sweep-1', action: 'measure' as const };
+
+        await service.verifySweep(request);
+
+        expect(verifySweep).toHaveBeenCalledWith({ ...request, timeoutSeconds: 7200 });
+    });
+});

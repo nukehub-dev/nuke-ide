@@ -797,9 +797,59 @@ function resolveBackup(copy: OwnedCopy, relative: string): string {
     return absolute;
 }
 
-function ownerIsAlive(pid: number): boolean {
+/** Reads the start-time marker of one process, or undefined when unavailable. */
+export type ProcessStartMarkerReader = (pid: number) => string | undefined;
+
+/**
+ * Read one process's start-time marker: field 22 of `/proc/<pid>/stat` on
+ * Linux. The raw tick value is only ever compared with another reading of
+ * the same field, never converted to a wall-clock time. Returns undefined
+ * on other platforms, for an invalid pid, and on any read or parse error.
+ */
+export function processStartMarker(pid: number): string | undefined {
+    if (!Number.isSafeInteger(pid) || pid < 1 || process.platform !== 'linux') {
+        return undefined;
+    }
+    try {
+        const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+        // The comm field is parenthesised and may contain spaces or parens,
+        // so fields are counted from the closing paren: what follows starts
+        // at field 3 (state), putting field 22 at index 19 of the remainder.
+        const close = stat.lastIndexOf(')');
+        if (close < 0) {
+            return undefined;
+        }
+        const marker = stat
+            .slice(close + 2)
+            .trim()
+            .split(/\s+/)[19];
+        return marker !== undefined && /^\d+$/.test(marker) ? marker : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+interface CaseEditLockRecord {
+    ownerPid: number;
+    ownerStartedAt?: string;
+}
+
+/**
+ * Whether the process that owns a lock is still that same process. When a
+ * start-time marker is recorded and the current marker for the pid
+ * differs, the pid was reused and the owner is dead. Locks without a
+ * marker keep the pid-only check.
+ */
+export function ownerIsAlive(record: CaseEditLockRecord, readStartMarker: ProcessStartMarkerReader = processStartMarker): boolean {
+    const pid = record.ownerPid;
     if (!Number.isSafeInteger(pid) || pid < 1) {
         return false;
+    }
+    if (typeof record.ownerStartedAt === 'string' && record.ownerStartedAt.length > 0) {
+        const current = readStartMarker(pid);
+        if (current !== undefined && current !== record.ownerStartedAt) {
+            return false;
+        }
     }
     try {
         process.kill(pid, 0);
@@ -809,23 +859,92 @@ function ownerIsAlive(pid: number): boolean {
     }
 }
 
-function acquireLock(copy: OwnedCopy): { release(): void } {
-    const directory = ensurePrivateDirectory(copy.projectDirectory, BACKUP_DIRECTORY);
+interface CaseEditLockPayload {
+    pid?: number;
+    token?: string;
+    ownerStartedAt?: string;
+}
+
+/** Parse a lock payload; older locks held only the bare owner pid. */
+function parseLockPayload(content: string): CaseEditLockPayload {
+    const trimmed = content.trim();
+    try {
+        const parsed = JSON.parse(trimmed) as { pid?: unknown; token?: unknown; ownerStartedAt?: unknown };
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return {
+                pid: typeof parsed.pid === 'number' ? parsed.pid : undefined,
+                token: typeof parsed.token === 'string' ? parsed.token : undefined,
+                ownerStartedAt: typeof parsed.ownerStartedAt === 'string' ? parsed.ownerStartedAt : undefined
+            };
+        }
+    } catch {
+        // Fall through to the legacy bare-pid payload.
+    }
+    const pid = Number(trimmed);
+    return Number.isSafeInteger(pid) ? { pid } : {};
+}
+
+/**
+ * Delete the lock only when it still carries the caller's token. A lock
+ * replaced by another owner since acquisition is left untouched.
+ */
+export function releaseCaseEditLock(lockFile: string, token: string): boolean {
+    try {
+        if (parseLockPayload(fs.readFileSync(lockFile, 'utf8')).token !== token) {
+            return false;
+        }
+        fs.rmSync(lockFile, { force: true });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export interface CaseEditLock {
+    token: string;
+    release(): void;
+}
+
+/**
+ * Acquire the apply lock beside one copied project. The payload records
+ * the owner pid, this acquisition's token, and the owner's start-time
+ * marker when readable. A competing lock is replaced only once its owner
+ * is dead; the ten-minute age steal remains only as the fallback for
+ * locks whose owner has no verifiable marker (other platforms and locks
+ * saved before markers existed).
+ */
+export function acquireCaseEditLock(
+    projectDirectory: string,
+    readStartMarker: ProcessStartMarkerReader = processStartMarker
+): CaseEditLock {
+    const directory = ensurePrivateDirectory(projectDirectory, BACKUP_DIRECTORY);
     const lock = path.join(directory, LOCK_FILE);
+    const token = randomUUID();
+    const marker = readStartMarker(process.pid);
+    const payload = JSON.stringify({
+        pid: process.pid,
+        token,
+        ...(marker === undefined ? {} : { ownerStartedAt: marker })
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            fs.writeFileSync(lock, String(process.pid), { mode: 0o600, flag: 'wx' });
-            return { release: () => fs.rmSync(lock, { force: true }) };
+            fs.writeFileSync(lock, payload, { mode: 0o600, flag: 'wx' });
+            return { token, release: () => void releaseCaseEditLock(lock, token) };
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
                 throw new EditBlocked('The copied project cannot be locked for writing.', 'openfoam.edit-permission');
             }
             let stale = false;
             try {
-                const pid = Number(fs.readFileSync(lock, 'utf8').trim());
-                stale = !ownerIsAlive(pid);
-                if (!stale && Date.now() - fs.statSync(lock).mtimeMs > 10 * 60 * 1000) {
-                    stale = true;
+                const existing = parseLockPayload(fs.readFileSync(lock, 'utf8'));
+                stale =
+                    existing.pid === undefined ||
+                    !ownerIsAlive({ ownerPid: existing.pid, ownerStartedAt: existing.ownerStartedAt }, readStartMarker);
+                if (!stale) {
+                    const verifiable = existing.ownerStartedAt !== undefined && readStartMarker(existing.pid!) === existing.ownerStartedAt;
+                    if (!verifiable && Date.now() - fs.statSync(lock).mtimeMs > 10 * 60 * 1000) {
+                        stale = true;
+                    }
                 }
             } catch {
                 stale = true;
@@ -837,6 +956,10 @@ function acquireLock(copy: OwnedCopy): { release(): void } {
         }
     }
     throw new EditBlocked('The copied project cannot be locked for writing.', 'openfoam.edit-busy');
+}
+
+function acquireLock(copy: OwnedCopy): { release(): void } {
+    return acquireCaseEditLock(copy.projectDirectory);
 }
 
 function replaceFileAtomically(target: string, buffer: Buffer, mode: number, expectedHash: string): void {

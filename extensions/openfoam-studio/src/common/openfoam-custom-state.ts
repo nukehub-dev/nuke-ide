@@ -90,12 +90,17 @@ export interface OpenFOAMThermalBenchmarkInput {
     coldTemperature?: number;
 }
 
+/** Default stage/fetch transfer budget in seconds when a saved profile omits it. */
+export const OPENFOAM_REMOTE_TRANSFER_TIMEOUT_DEFAULT_SECONDS = 1800;
+
 export interface OpenFOAMRemoteProfile {
     mode: 'ssh' | 'slurm';
     host: string;
     bashrc?: string;
     partition?: string;
     minutes?: number;
+    /** Whole stage/fetch transfer budget in seconds (60-86,400); defaults to 1800. */
+    transferTimeoutSeconds?: number;
 }
 
 export function remoteProfileProblem(profile?: OpenFOAMRemoteProfile): string | undefined {
@@ -114,6 +119,14 @@ export function remoteProfileProblem(profile?: OpenFOAMRemoteProfile): string | 
     }
     if (profile.partition && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(profile.partition)) {
         return 'Enter one Slurm partition name.';
+    }
+    if (
+        profile.transferTimeoutSeconds !== undefined &&
+        (!Number.isInteger(profile.transferTimeoutSeconds) ||
+            profile.transferTimeoutSeconds < 60 ||
+            profile.transferTimeoutSeconds > 86_400)
+    ) {
+        return 'Enter a whole-number transfer timeout of 60 to 86,400 seconds.';
     }
     return undefined;
 }

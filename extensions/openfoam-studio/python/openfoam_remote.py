@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import os
 import re
@@ -54,6 +55,13 @@ _RUN_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,252}")
 _PARTITION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _ARCHIVE_LIMIT = 2 * 1024**3
+# Whole-transfer budget for staging/fetching multi-GB writes when a saved
+# profile omits transferTimeoutSeconds; the SSH connect timeout stays 10s.
+_DEFAULT_TRANSFER_TIMEOUT_SECONDS = 1800
+_MANIFEST_NAME = "nuke-fetch-manifest.tsv"
+_MANIFEST_LIMIT = 4 * 1024 * 1024
+_MANIFEST_ENTRIES = 10_000
+_MANIFEST_LINE = re.compile(r"([0-9a-f]{64})\t([0-9]{1,19})\t([^\t\r\n]+)")
 _LOGS = ("solver.log", "decompose.log", "reconstruct.log", "scheduler.log", "checkpoint.log")
 _RUNTIME_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
@@ -148,6 +156,10 @@ id=$2
 shift 2
 base="$HOME/.cache/nuke-openfoam"
 directory="$base/$id"
+if ! [[ $id =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; then
+    printf '%s\n' 'Invalid remote attempt identifier.' >&2
+    exit 2
+fi
 if [ "$action" = stage ]; then
     mkdir -p "$base"
     mkdir "$directory"
@@ -157,7 +169,16 @@ if [ "$action" = stage ]; then
     printf 'staged\n' > status
     exit
 fi
-if [ ! -d "$directory" ]; then
+if [ "$action" = cleanup ]; then
+    if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+        printf 'missing\nabsent\n'
+        exit
+    fi
+    if [ ! -d "$directory" ] || [ -L "$directory" ]; then
+        printf '%s\n' 'Refusing to remove a remote job whose directory is not a plain directory.' >&2
+        exit 9
+    fi
+elif [ ! -d "$directory" ]; then
     if [ "$action" = status ]; then printf 'missing\n\n---\n'; exit; fi
     exit 3
 fi
@@ -278,6 +299,41 @@ cancel)
         kill -TERM -- "-$pid"
     fi
     ;;
+cleanup)
+    mode=$1
+    job_state "$mode"
+    case "$state" in
+    staged|succeeded|failed|cancelled) ;;
+    *)
+        printf 'Refusing to remove a remote job that is not stopped (state %s).\n' "$state" >&2
+        exit 9
+        ;;
+    esac
+    if [ -L "$base" ] || [ ! -d "$base" ] || [ -L "$directory" ] || [ ! -d "$directory" ]; then
+        printf '%s\n' 'Refusing to remove a remote job whose directory is not a plain directory.' >&2
+        exit 9
+    fi
+    resolved_base=$(cd "$base" && pwd -P)
+    resolved_directory=$(cd "$directory" && pwd -P)
+    if [ "$resolved_directory" != "$resolved_base/$id" ]; then
+        printf '%s\n' 'Refusing to remove a remote job outside its attempt directory.' >&2
+        exit 9
+    fi
+    job_state "$mode"
+    case "$state" in
+    staged|succeeded|failed|cancelled) ;;
+    *)
+        printf 'Refusing to remove a remote job that is not stopped (state %s).\n' "$state" >&2
+        exit 9
+        ;;
+    esac
+    rm -rf -- "$resolved_directory"
+    if [ -e "$directory" ] || [ -L "$directory" ]; then
+        printf '%s\n' 'Removing the remote attempt directory failed.' >&2
+        exit 9
+    fi
+    printf '%s\nremoved\n' "$state"
+    ;;
 fetch)
     mode=$1
     selected=$2
@@ -307,7 +363,71 @@ fetch)
         if [ -f "$file" ]; then args+=("$file"); fi
     done
     if [ -d case/postProcessing ]; then args+=(case/postProcessing); fi
-    tar -czf - "${args[@]}"
+    manifest='nuke-fetch-manifest.tsv'
+    manifest_tmp='fetch-manifest.tmp'
+    if command -v sha256sum >/dev/null; then
+        hash_tool=(sha256sum)
+    elif command -v shasum >/dev/null; then
+        hash_tool=(shasum -a 256)
+    else
+        printf '%s\n' 'No SHA-256 tool is available on the remote host to checksum the download.' >&2
+        exit 9
+    fi
+    : > "$manifest_tmp"
+    manifest_count=0
+    manifest_file() {
+        file=$1
+        digest=$("${hash_tool[@]}" "$file" | awk '{print $1}')
+        if [ ${#digest} -ne 64 ]; then
+            printf '%s\n' 'Checksum generation failed for a downloaded file.' >&2
+            exit 9
+        fi
+        case "$digest" in
+        ''|*[!0-9a-f]*)
+            printf '%s\n' 'Checksum generation failed for a downloaded file.' >&2
+            exit 9
+            ;;
+        esac
+        size=$(stat -c '%s' "$file" 2>/dev/null || stat -f '%z' "$file" 2>/dev/null || printf '')
+        case "$size" in
+        ''|*[!0-9]*)
+            printf '%s\n' 'Checksum generation failed for a downloaded file.' >&2
+            exit 9
+            ;;
+        esac
+        printf '%s\t%s\t%s\n' "$digest" "$size" "$file" >> "$manifest_tmp"
+        manifest_count=$((manifest_count + 1))
+        if [ "$manifest_count" -gt 10000 ]; then
+            printf '%s\n' 'Too many files to checksum for download.' >&2
+            exit 9
+        fi
+    }
+    for root in "${args[@]}"; do
+        if [ -f "$root" ]; then
+            manifest_file "$root"
+        else
+            while IFS= read -r -d '' file; do
+                manifest_file "$file"
+            done < <(find "$root" -type f -print0)
+        fi
+    done
+    if [ "$manifest_count" -eq 0 ]; then
+        printf '%s\n' 'No files were available to checksum for download.' >&2
+        exit 9
+    fi
+    manifest_bytes=$(wc -c < "$manifest_tmp" | tr -d '[:space:]')
+    if [ "$manifest_bytes" -gt 4194304 ]; then
+        printf '%s\n' 'The download checksum manifest is too large.' >&2
+        exit 9
+    fi
+    mv "$manifest_tmp" "$manifest"
+    if tar -czf - "$manifest" "${args[@]}"; then
+        rm -f -- "$manifest" || true
+    else
+        code=$?
+        rm -f -- "$manifest" || true
+        exit "$code"
+    fi
     ;;
 *) exit 2;;
 esac
@@ -357,7 +477,10 @@ def validate_profile(profile):
         raise ValueError("Enter a whole-number Slurm time limit of 1 to 10,080 minutes.")
     if not isinstance(partition, str) or (partition and not _PARTITION.fullmatch(partition)):
         raise ValueError("Enter one Slurm partition name.")
-    return host, mode, setup, minutes, partition
+    transfer_timeout = profile.get("transferTimeoutSeconds", _DEFAULT_TRANSFER_TIMEOUT_SECONDS)
+    if type(transfer_timeout) is not int or not 60 <= transfer_timeout <= 86_400:
+        raise ValueError("Enter a whole-number transfer timeout of 60 to 86,400 seconds.")
+    return host, mode, setup, minutes, partition, transfer_timeout
 
 
 def _connect(host, command, *, source=None, sink=subprocess.PIPE, timeout=120):
@@ -382,13 +505,18 @@ def _connect(host, command, *, source=None, sink=subprocess.PIPE, timeout=120):
     )
 
 
-def _ssh(profile, attempt, action, *args, source=None, sink=subprocess.PIPE):
-    host, _, _, _, _ = validate_profile(profile)
+def _ssh(profile, attempt, action, *args, source=None, sink=subprocess.PIPE, timeout=None):
+    host, _, _, _, _, _ = validate_profile(profile)
     if not isinstance(attempt, str) or not _RUN_ID.fullmatch(attempt):
         raise ValueError("Expected a saved remote attempt identifier.")
     command = shlex.join(("bash", "-c", _REMOTE, "nuke-openfoam", action, attempt, *args))
     try:
-        result = _connect(host, command, source=source, sink=sink)
+        # timeout budgets the whole operation; the SSH connect timeout in
+        # _connect stays a separate 10s. Stage/fetch pass the profile's
+        # transfer timeout; every other action keeps the 120s default.
+        result = _connect(
+            host, command, source=source, sink=sink, timeout=120 if timeout is None else timeout
+        )
     except subprocess.TimeoutExpired as error:
         raise ValueError(
             "The remote request timed out. Refresh this attempt before submitting again."
@@ -439,7 +567,7 @@ def _probe_failed(result, host):
 
 def probe_connection(profile, solver, ranks):
     """Read a remote runtime's available commands without staging or starting a case."""
-    host, mode, setup, _, _ = validate_profile(profile)
+    host, mode, setup, _, _, _ = validate_profile(profile)
     if (
         not isinstance(solver, str)
         or solver not in _SOLVERS
@@ -538,7 +666,7 @@ def submit(snapshot, profile):
     from ffn_service import _load_project
     from openfoam_custom import build_custom_case, write_decomposition
 
-    _, mode, setup, minutes, partition = validate_profile(profile)
+    _, mode, setup, minutes, partition, transfer_timeout = validate_profile(profile)
     state = _load_project(snapshot)
     solver = state.get("solver")
     ranks = state.get("processes", 1)
@@ -565,7 +693,7 @@ def submit(snapshot, profile):
             member.mode = 0o700
             bundle.addfile(member, io.BytesIO(worker))
         archive.seek(0)
-        _ssh(profile, snapshot.parent.name, "stage", source=archive)
+        _ssh(profile, snapshot.parent.name, "stage", source=archive, timeout=transfer_timeout)
     _ssh(
         profile,
         snapshot.parent.name,
@@ -608,7 +736,7 @@ def _runtime_observation(version, distribution):
 
 
 def status(snapshot, profile):
-    _, mode, _, _, _ = validate_profile(profile)
+    _, mode, _, _, _, _ = validate_profile(profile)
     output = _ssh(profile, snapshot.parent.name, "status", mode).decode(errors="replace")
     head, separator, log = output.partition("\n---\n")
     if not separator:
@@ -653,19 +781,121 @@ def status(snapshot, profile):
 
 
 def cancel(snapshot, profile):
-    _, mode, _, _, _ = validate_profile(profile)
+    _, mode, _, _, _, _ = validate_profile(profile)
     _ssh(profile, snapshot.parent.name, "cancel", mode)
     return status(snapshot, profile)
 
 
+def cleanup(snapshot, profile):
+    """Remove one stopped remote attempt directory; refuse any live job."""
+    _, mode, _, _, _, _ = validate_profile(profile)
+    output = _ssh(profile, snapshot.parent.name, "cleanup", mode).decode(errors="replace")
+    lines = output.splitlines()
+    if len(lines) < 2 or lines[0] not in (
+        "missing",
+        "staged",
+        "succeeded",
+        "failed",
+        "cancelled",
+    ):
+        raise ValueError("The remote cleanup reply was incomplete.")
+    if lines[1] == "removed":
+        removed = True
+    elif lines[1] == "absent" and lines[0] == "missing":
+        removed = False
+    else:
+        raise ValueError("The remote cleanup reply was incomplete.")
+    return {"state": lines[0], "removed": removed}
+
+
+def _archive_path_allowed(parts, time_id):
+    return (len(parts) == 1 and parts[0] in _LOGS) or (
+        len(parts) >= 2 and parts[:2] in (("case", time_id), ("case", "postProcessing"))
+    )
+
+
+def _parse_manifest(data, time_id):
+    """Parse the bounded TSV manifest: sha256, size, archive-relative path."""
+    if len(data) > _MANIFEST_LIMIT:
+        raise ValueError("The remote download checksum manifest is too large.")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("The remote download checksum manifest is malformed.") from error
+    lines = text.splitlines()
+    if not lines or len(lines) > _MANIFEST_ENTRIES:
+        raise ValueError("The remote download checksum manifest is empty or too large.")
+    manifest = {}
+    total = 0
+    for line in lines:
+        match = _MANIFEST_LINE.fullmatch(line)
+        if match is None:
+            raise ValueError("The remote download checksum manifest is malformed.")
+        digest, size_text, path = match.groups()
+        parts = path.split("/")
+        if (
+            path in manifest
+            or path.startswith("/")
+            or "\\" in path
+            or any(part in ("", ".", "..") for part in parts)
+            or not _archive_path_allowed(tuple(parts), time_id)
+        ):
+            raise ValueError("The remote download checksum manifest is malformed.")
+        size = int(size_text)
+        total += size
+        if total > _ARCHIVE_LIMIT:
+            raise ValueError("The remote download checksum manifest is too large.")
+        manifest[path] = (size, digest)
+    return manifest
+
+
 def _unpack(archive, staging, time_id):
+    """Extract a fetched archive after verifying its checksum manifest first.
+
+    The manifest member is located and parsed (bounded by size and entry
+    count) before any data member is extracted; the returned manifest maps
+    each archive path to its expected size and SHA-256 for verification
+    before anything is published to the local case.
+    """
+    staging = Path(staging)
+    archive.seek(0)
+    manifest_found = False
+    with tarfile.open(fileobj=archive, mode="r:gz") as bundle:
+        for index, member in enumerate(bundle):
+            if member.name == _MANIFEST_NAME:
+                if manifest_found or not member.isfile() or member.size > _MANIFEST_LIMIT:
+                    raise ValueError("The remote download checksum manifest is unsupported.")
+                bundle.extract(member, staging, filter="data")
+                manifest_found = True
+                break
+            root = Path(member.name).parts
+            if (
+                not _archive_path_allowed(root, time_id)
+                or ".." in root
+                or index > 10_000
+                or not (member.isfile() or member.isdir())
+            ):
+                raise ValueError("The remote archive has an unsupported file, path, or size.")
+    if not manifest_found:
+        raise ValueError("The remote download is missing its checksum manifest.")
+    try:
+        manifest_data = (staging / _MANIFEST_NAME).read_bytes()
+    except OSError as error:
+        raise ValueError("The remote download is missing its checksum manifest.") from error
+    manifest = _parse_manifest(manifest_data, time_id)
+    archive.seek(0)
     total = 0
     with tarfile.open(fileobj=archive, mode="r:gz") as bundle:
         for index, member in enumerate(bundle):
+            if member.name == _MANIFEST_NAME:
+                if not member.isfile() or member.size > _MANIFEST_LIMIT:
+                    raise ValueError("The remote download checksum manifest is unsupported.")
+                total += member.size
+                if index > 10_000 or total > _ARCHIVE_LIMIT:
+                    raise ValueError("The remote archive has an unsupported file, path, or size.")
+                continue
             root = Path(member.name).parts
-            allowed = (len(root) == 1 and root[0] in _LOGS) or (
-                len(root) >= 2 and root[:2] in (("case", time_id), ("case", "postProcessing"))
-            )
+            allowed = _archive_path_allowed(root, time_id)
             total += member.size
             if (
                 not allowed
@@ -676,6 +906,35 @@ def _unpack(archive, staging, time_id):
             ):
                 raise ValueError("The remote archive has an unsupported file, path, or size.")
             bundle.extract(member, staging, filter="data")
+    return manifest
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_manifest(staging, manifest):
+    """Require the extracted files to match the manifest exactly, by hash."""
+    staging = Path(staging)
+    actual = set()
+    for entry in staging.rglob("*"):
+        if entry.is_symlink():
+            raise ValueError("The downloaded file failed checksum verification.")
+        if entry.is_file():
+            relative = entry.relative_to(staging).as_posix()
+            if relative != _MANIFEST_NAME:
+                actual.add(relative)
+    if actual != set(manifest):
+        differing = sorted(actual.symmetric_difference(manifest))[0]
+        raise ValueError(f"The downloaded file failed checksum verification ({differing}).")
+    for path, (size, digest) in manifest.items():
+        file = staging.joinpath(*path.split("/"))
+        if file.stat().st_size != size or _sha256(file) != digest:
+            raise ValueError(f"The downloaded file failed checksum verification ({path}).")
 
 
 def _complete_field(case, region, time_id, name):
@@ -757,7 +1016,7 @@ def fetch(snapshot, profile, time_id):
     time = _time(time_id)
     if time is None or time <= 0:
         raise ValueError("Choose an exact written solver time to download.")
-    _, mode, _, _, _ = validate_profile(profile)
+    _, mode, _, _, _, transfer_timeout = validate_profile(profile)
     job = status(snapshot, profile)
     if job["state"] not in ("succeeded", "failed", "cancelled") or time_id not in job["times"]:
         raise ValueError("Choose a written time from a stopped remote job.")
@@ -794,11 +1053,20 @@ def fetch(snapshot, profile, time_id):
         tempfile.TemporaryFile() as archive,
     ):
         staging = Path(folder)
-        _ssh(profile, snapshot.parent.name, "fetch", mode, time_id, sink=archive)
+        _ssh(
+            profile,
+            snapshot.parent.name,
+            "fetch",
+            mode,
+            time_id,
+            sink=archive,
+            timeout=transfer_timeout,
+        )
         if archive.tell() > _ARCHIVE_LIMIT:
             raise ValueError("The selected remote output exceeds the download limit.")
         archive.seek(0)
-        _unpack(archive, staging, time_id)
+        manifest = _unpack(archive, staging, time_id)
+        _verify_manifest(staging, manifest)
         field = staging / "case" / time_id
         if not _complete_checkpoint(staging / "case", time_id, required):
             raise ValueError(

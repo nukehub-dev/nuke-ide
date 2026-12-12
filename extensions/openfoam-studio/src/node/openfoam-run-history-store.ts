@@ -58,7 +58,7 @@ import {
     type OpenFOAMHistoryTimeUnit
 } from '../common/openfoam-history';
 import { isOpenFOAMRunId } from '../common/openfoam-results';
-import { runsDirectory } from './openfoam-run-store';
+import { processStartMarker, runsDirectory } from './openfoam-run-store';
 
 /** Reader limits injected by tests; production uses the defaults. */
 export interface OpenFOAMHistoryStoreLimits {
@@ -85,6 +85,7 @@ export const OPENFOAM_HISTORY_STORE_LIMITS: OpenFOAMHistoryStoreLimits = {
 interface AttemptRecord {
     version?: unknown;
     ownerPid?: unknown;
+    ownerStartedAt?: unknown;
     remote?: unknown;
     templateId?: unknown;
     solver?: unknown;
@@ -309,9 +310,17 @@ function logCandidates(record: AttemptRecord | undefined): string[] {
     });
 }
 
-function ownerIsAlive(pid: unknown): boolean {
+function ownerIsAlive(pid: unknown, startedAt?: unknown): boolean {
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) {
         return false;
+    }
+    // A recorded start marker that no longer matches means the pid was reused
+    // by an unrelated process; legacy records without one keep pid-only rules.
+    if (typeof startedAt === 'string' && startedAt.length > 0) {
+        const marker = processStartMarker(pid);
+        if (marker !== undefined && marker !== startedAt) {
+            return false;
+        }
     }
     try {
         process.kill(pid, 0);
@@ -325,7 +334,7 @@ function attemptRunning(record: AttemptRecord | undefined): boolean {
     if (record?.status !== 'running') {
         return false;
     }
-    return record.remote !== undefined || ownerIsAlive(record.ownerPid);
+    return record.remote !== undefined || ownerIsAlive(record.ownerPid, record.ownerStartedAt);
 }
 
 function resolveAttempt(projectFile: string, request: OpenFOAMHistoryReadRequest, limits: OpenFOAMHistoryStoreLimits): ResolvedAttempt {

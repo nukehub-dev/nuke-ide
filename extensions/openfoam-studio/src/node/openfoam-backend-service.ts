@@ -1961,7 +1961,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
 
     async startSweepVariant(request: StartFfnSweepVariantRequest): Promise<RunFfnStreamStartResult> {
         const { projectFile, pythonCommand, bashrc } = request;
-        return this.startRunStream({ projectFile, pythonCommand, bashrc }, (jobId) =>
+        return this.startRunStream({ projectFile, pythonCommand, bashrc, timeoutSeconds: request.timeoutSeconds }, (jobId) =>
             prepareSweepAttempt(request, jobId, () => listSavedRuns(projectFile, toFfnRunResult))
         );
     }
@@ -2110,7 +2110,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             if (!script || !python) {
                 throw new Error('Select a Python environment for OpenFOAM Studio.');
             }
-            if (!['check', 'submit', 'status', 'cancel', 'fetch'].includes(request.action)) {
+            if (!['check', 'submit', 'status', 'cancel', 'fetch', 'cleanup'].includes(request.action)) {
                 throw new Error('Choose an available remote action.');
             }
             const problem = remoteProfileProblem(request.remoteProfile);
