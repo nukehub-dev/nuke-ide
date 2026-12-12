@@ -50,6 +50,7 @@ import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/comp
 export const FESTIM_FIX_FINDING_PROMPT_ACTION = 'nuke.festim.fixFinding';
 export const FESTIM_EXPLAIN_FINDING_PROMPT_ACTION = 'nuke.festim.explainFinding';
 export const FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION = 'nuke.festim.explainCfdImport';
+export const FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION = 'nuke.festim.explainCadImport';
 export const FESTIM_MAKE_RUNNABLE_PROMPT_ACTION = 'nuke.festim.makeRunnable';
 export const FESTIM_CREATE_PROJECT_PROMPT_ACTION = 'nuke.festim.createProject';
 export const FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION = 'nuke.festim.create3dFromCad';
@@ -150,6 +151,26 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
         displayText: 'Explain a CFD import'
     },
     {
+        id: FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION,
+        title: 'Explain CAD import',
+        description: 'Ask NukeAI to explain the last CAD mesh import from its bounded, redacted evidence.',
+        icon: 'hubot',
+        group: 'Explain',
+        order: 30,
+        requiredContext: ['hasFestimCase'],
+        requiredCapabilities: ['nuke.festim.explainCadImport'],
+        prompt: (context) =>
+            promptLines([
+                'Explain the last CAD mesh import without changing the case.',
+                caseHint(context),
+                'Call nuke_festim_explainCadImport to read the bounded, redacted import evidence: the source CAD document name, volume and surface tags with their materials and surface roles, the mesh quality summary, the planned FESTIM scaffold (materials, subdomains, interfaces, boundary-condition role hints), and the import warnings including any skipped surfaces.',
+                'Explain what was meshed, which tags become which subdomains and materials, what the mesh quality numbers mean, and what still needs assigning (Arrhenius values and boundary conditions). If the capability reports no active import, say plainly that a CAD mesh must be imported from Mesh → From CAD first.',
+                'Do not mesh, preview, apply, or edit anything, and never re-read the CAD document or handoff files.',
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Explain a CAD import'
+    },
+    {
         id: FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,
         title: 'Make this case runnable',
         description: 'Diagnose why the active case cannot run and propose the smallest safe schema changes through the preview workflow.',
@@ -164,7 +185,7 @@ export const FESTIM_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 caseHint(context),
                 'Call nuke_festim_validateCase and nuke_festim_summarizeCase to inspect the current validation findings, mesh, materials, species, boundary conditions, temperature, and settings.',
                 'Group the blocking errors by owning section and propose the smallest schema edits that address them. Keep warnings visible but do not widen the fix beyond the blockers.',
-                'Use nuke_festim_previewFestimChange or the matching scoped preview capability, and show the returned before/after changeSet and validation counts.',
+                'Use nuke_festim_previewFestimChange for materials, species, boundary conditions, settings, mesh, and enclosures. For sources, initial conditions, temperature, heat/coupled problems, drift terms, interfaces, manifolds, and exports use nuke_festim_previewScopedChange with the matching scope (the legacy preview refuses those scopes). Show the returned before/after changeSet and validation counts.',
                 'Do not apply anything until I explicitly confirm. Apply only the reviewed proposal through the matching apply capability.',
                 'Never author raw model.py, shell commands, or solver files, and never invent physics values.',
                 UNTRUSTED_CONTENT_RULE

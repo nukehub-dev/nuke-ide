@@ -62,6 +62,7 @@ import { FestimStateManager } from './festim-state-manager';
 import { FestimEnvironmentService } from './festim-environment-service';
 import { FestimActiveCase, FestimCapabilities } from './capabilities/festim-capabilities';
 import { FestimCfdExplainContextService } from './capabilities/festim-cfd-explain-context';
+import { FestimCadExplainContextService } from './capabilities/festim-cad-explain-context';
 import { FestimAiChangeHistory } from './capabilities/festim-ai-change-history';
 import { FestimAiReviewService } from './capabilities/festim-ai-review-service';
 import { FestimChangeProposalService } from './capabilities/festim-change-proposal-service';
@@ -510,6 +511,7 @@ export default new ContainerModule((bind) => {
     bind(FestimCapabilities).toSelf().inSingletonScope();
     bind(NukeCapabilityContribution).toService(FestimCapabilities);
     bind(FestimCfdExplainContextService).toSelf().inSingletonScope();
+    bind(FestimCadExplainContextService).toSelf().inSingletonScope();
 
     bind(FestimHandoffProposalService).toSelf().inSingletonScope();
     bind(FestimOpenMcHandoffCapabilities).toSelf().inSingletonScope();

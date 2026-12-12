@@ -103,6 +103,10 @@ export interface MeshTabProps {
     onMeshActiveCad?: () => void;
     /** Import a `<stem>.festim-mesh.json` manifest written by nuke-cad. */
     onImportCadMesh?: () => void;
+    /** Explain the last CAD mesh import with NukeAI from its published bounded evidence. */
+    onExplainCadImport?: () => void;
+    /** Whether CAD import evidence is currently published for this case. */
+    cadExplainAvailable?: boolean;
     /** Open the same-mesh OpenFOAM field handoff dialog. */
     onImportCfdFields?: () => void;
     /** Re-import fields on the existing CFD mesh. */
@@ -826,6 +830,17 @@ export function MeshTab(props: MeshTabProps): React.ReactElement {
                             </button>
                         </Tooltip>
                     </div>
+                    {props.onExplainCadImport !== undefined && props.cadExplainAvailable === true && (
+                        <div className="festim-inline-controls festim-cad-explain">
+                            <button type="button" className="theia-button secondary" onClick={() => props.onExplainCadImport?.()}>
+                                Explain CAD import
+                            </button>
+                            <span className="festim-hint">
+                                Ask NukeAI to explain this import from its source document, region and surface tags, mesh quality, planned
+                                scaffold, and warnings.
+                            </span>
+                        </div>
+                    )}
                 </NukeSection>
 
                 <NukeSection title="From CFD" icon="cloud-download">

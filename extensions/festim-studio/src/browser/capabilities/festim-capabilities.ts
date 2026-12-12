@@ -32,7 +32,7 @@
  * domain-extension integration contract: handlers never throw, path inputs
  * are validated against the workspace roots, and payloads stay small. The
  * base reads (summarize, validate, run status, run diagnosis), finding
- * explanation, CFD import explanation, and run insight (summary, comparison) operate
+ * explanation, CFD and CAD import explanation, and run insight (summary, comparison) operate
  * over the loaded state when the state manager is wired in, and return
  * `ok: false` when no case is loaded or no state manager is available so
  * callers and the drift catalog rely on a stable fixture. Authoring pairs
@@ -86,6 +86,7 @@ import type {
 import { buildFestimScopePreview, festimScopeAdapter, writeFestimScopeSlice } from './festim-scope-adapters';
 import { FestimAiChangeHistory } from './festim-ai-change-history';
 import { FestimCfdExplainContextService } from './festim-cfd-explain-context';
+import { FestimCadExplainContextService } from './festim-cad-explain-context';
 import { buildFestimExportSummary, FestimExportSummaryRow, FestimSummaryCsvSource } from '../widgets/festim-dashboard/tabs/results-summary';
 import {
     compareRuns,
@@ -122,6 +123,7 @@ const APPLY_FINDING_FIX = 'nuke.festim.applyFindingFix';
 const SUMMARIZE_RUN = 'nuke.festim.summarizeRun';
 const COMPARE_RUNS = 'nuke.festim.compareRuns';
 const EXPLAIN_CFD_IMPORT = 'nuke.festim.explainCfdImport';
+const EXPLAIN_CAD_IMPORT = 'nuke.festim.explainCadImport';
 
 const NO_CASE_MESSAGE = 'No FESTIM case loaded';
 
@@ -1335,13 +1337,16 @@ export class FestimCapabilities implements NukeCapabilityContribution {
         @inject(FestimChangeProposalService) @optional() proposalService?: FestimChangeProposalService,
         @inject(NukeUndoService) @optional() protected readonly undoService?: NukeUndoService,
         @inject(FestimAiChangeHistory) @optional() protected readonly changeHistory?: FestimAiChangeHistory,
-        @inject(FestimCfdExplainContextService) @optional() cfdExplainContext?: FestimCfdExplainContextService
+        @inject(FestimCfdExplainContextService) @optional() cfdExplainContext?: FestimCfdExplainContextService,
+        @inject(FestimCadExplainContextService) @optional() cadExplainContext?: FestimCadExplainContextService
     ) {
         this.proposals = proposalService ?? new FestimChangeProposalService();
         this.cfdExplainContext = cfdExplainContext ?? new FestimCfdExplainContextService();
+        this.cadExplainContext = cadExplainContext ?? new FestimCadExplainContextService();
     }
 
     private readonly cfdExplainContext: FestimCfdExplainContextService;
+    private readonly cadExplainContext: FestimCadExplainContextService;
 
     registerCapabilities(registry: NukeCapabilityRegistry): void {
         registry.register({
@@ -1501,6 +1506,23 @@ export class FestimCapabilities implements NukeCapabilityContribution {
             annotations: deriveAnnotations('read'),
             when: (context) => context.workspaceRoots.length > 0,
             invoke: (input, context) => this.explainCfdImport(input, context)
+        });
+
+        registry.register({
+            id: EXPLAIN_CAD_IMPORT,
+            title: 'Explain CAD import',
+            description:
+                'Return bounded, redacted evidence for the last CAD mesh import — source CAD document name, region/volume and surface tags with materials and surface roles, the mesh quality summary, the planned FESTIM scaffold, and import warnings — so the import can be explained without re-reading the CAD document or handoff. Read-only; never meshes or writes the case.',
+            category: ['FESTIM', 'Mesh'],
+            inputSchema: {
+                type: 'object',
+                properties: {},
+                additionalProperties: false
+            },
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: (context) => context.workspaceRoots.length > 0,
+            invoke: (input, context) => this.explainCadImport(input, context)
         });
 
         registry.register({
@@ -1883,6 +1905,9 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                     sources: state.sources.length,
                     initialConditions: state.initialConditions.length,
                     boundaryConditions: state.boundaryConditions.length,
+                    driftTerms: (state.driftTerms ?? []).length,
+                    heatProblems: state.heatProblem.length,
+                    coupledProblems: state.coupledProblem.length,
                     exports: state.exports.length,
                     enclosures: enclosures.length,
                     interfaces: interfaces.length,
@@ -1915,6 +1940,20 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                 reactions: state.reactions.map((reaction) => ({ kind: reaction.kind })),
                 reactionsByKind: countByKind(state.reactions),
                 sources: countByKind(state.sources),
+                sourceEntries: state.sources.map((entry) => ({
+                    id: entry.id,
+                    kind: entry.kind,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    ...(entry.volumeId !== undefined ? { volumeId: entry.volumeId } : {}),
+                    ...(entry.speciesId !== undefined ? { speciesId: entry.speciesId } : {})
+                })),
+                initialConditionEntries: state.initialConditions.map((entry) => ({
+                    id: entry.id,
+                    kind: entry.kind,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    ...(entry.volumeId !== undefined ? { volumeId: entry.volumeId } : {}),
+                    ...(entry.speciesId !== undefined ? { speciesId: entry.speciesId } : {})
+                })),
                 temperature: state.temperature.length === 0 ? 'none' : state.temperature[0].kind,
                 temperatureEntries: state.temperature.map((entry) => ({
                     id: entry.id,
@@ -1922,8 +1961,32 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                     value: entry.kind === 'constant' ? entry.value : undefined
                 })),
                 heatProblem: state.heatProblem.length > 0,
+                heatProblems: state.heatProblem.map((entry) => ({
+                    id: entry.id,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    transient: entry.transient
+                })),
                 coupledProblem: state.coupledProblem.length > 0,
+                coupledProblems: state.coupledProblem.map((entry) => ({
+                    id: entry.id,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    ...(entry.nonMatchingMeshes !== undefined ? { nonMatchingMeshes: entry.nonMatchingMeshes } : {})
+                })),
+                driftTerms: (state.driftTerms ?? []).map((entry) => ({
+                    id: entry.id,
+                    kind: entry.kind,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    ...(entry.speciesId !== undefined ? { speciesId: entry.speciesId } : {}),
+                    ...(entry.subdomainId !== undefined ? { subdomainId: entry.subdomainId } : {})
+                })),
                 boundaryConditions: countByKind(state.boundaryConditions),
+                boundaryConditionEntries: state.boundaryConditions.map((entry) => ({
+                    id: entry.id,
+                    kind: entry.kind,
+                    ...(entry.name !== undefined ? { name: entry.name } : {}),
+                    ...(entry.subdomainId !== undefined ? { subdomainId: entry.subdomainId } : {}),
+                    ...(entry.speciesId !== undefined ? { speciesId: entry.speciesId } : {})
+                })),
                 settings: {
                     atol: state.settings.atol,
                     rtol: state.settings.rtol,
@@ -1935,15 +1998,17 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                     stepsizeInitialValue: state.settings.stepsize?.initialValue,
                     showProgressBar: state.settings.showProgressBar
                 },
-                exports: state.exports.map((entry) => ({ kind: entry.kind, filename: entry.filename })),
+                exports: state.exports.map((entry) => ({ id: entry.id, kind: entry.kind, filename: entry.filename })),
                 exportsByKind: countByKind(state.exports),
                 enclosures: enclosures.map((enclosure) => ({
+                    id: enclosure.id,
                     name: enclosure.name,
                     volume: enclosure.volume,
                     gasSpecies: (enclosure.species ?? []).map((entry) => entry.name),
                     openings: countByKind((enclosure.openings ?? []).map((opening) => ({ kind: opening.kind ?? 'unknown' })))
                 })),
                 interfaces: interfaces.map((entry) => ({
+                    id: entry.id,
                     name: entry.name,
                     mode: entry.mode ?? 'lte',
                     method: entry.method,
@@ -2369,6 +2434,47 @@ export class FestimCapabilities implements NukeCapabilityContribution {
                     `Explained CFD import of ${evidence.caseFile}: ${evidence.fields.length} field(s), ` +
                     `${evidence.patchCount} patch(es), same-mesh ${evidence.sameMesh.verified ? 'verified' : 'not verified'}; ` +
                     `${counts.error} error(s), ${counts.warning} warning(s), ${counts.info} info finding(s).`
+            };
+        } catch (error) {
+            return { ok: false, message: errorMessage(error) };
+        }
+    }
+
+    /**
+     * Explain the last CAD mesh import from the bounded evidence the
+     * dashboard published in {@link FestimCadExplainContextService} when it
+     * adopted the handoff scaffold. Read-only: returns the snapshot unchanged
+     * and never re-reads the CAD document or handoff, meshes, or writes the
+     * case state.
+     */
+    protected async explainCadImport(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        try {
+            const record = readRecord(input);
+            if (Object.keys(record).length > 0) {
+                return { ok: false, message: 'explainCadImport takes no inputs; it explains the last CAD mesh import.' };
+            }
+            if (context.workspaceRoots.length === 0) {
+                return { ok: false, message: 'No workspace is open.' };
+            }
+            if (this.stateManager === undefined || !this.stateManager.hasProject) {
+                return { ok: false, message: NO_CASE_MESSAGE };
+            }
+            const evidence = this.cadExplainContext.getEvidence();
+            if (evidence === undefined) {
+                return {
+                    ok: false,
+                    message:
+                        'No CAD mesh import is active. Mesh the active CAD document or import a .festim-mesh.json handoff from Mesh → From CAD first.',
+                    data: { previewActive: false }
+                };
+            }
+            return {
+                ok: true,
+                data: { previewActive: true, evidence },
+                message:
+                    `Explained CAD import of ${evidence.sourceDocument}: ${evidence.regionCount} region(s), ` +
+                    `${evidence.surfaceCount} surface(s), ${evidence.materials.length} material(s), ` +
+                    `${evidence.scaffold.interfaces.length} interface(s); ${evidence.warningCount} warning(s).`
             };
         } catch (error) {
             return { ok: false, message: errorMessage(error) };

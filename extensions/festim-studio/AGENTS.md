@@ -152,6 +152,10 @@ All files under `extensions/festim-studio/` except generated artifacts (`lib/`, 
   tail for step/time/dt/Newton/residual/elapsed/ETA, queues up to eight sequential local runs, and plans bounded scalar
   sweeps with per-run folders. Queue state is in-memory; Results stays mounted while rows exist, and no new solver RPC
   or remote execution is introduced. See `docs/dev/state-model.md`.
+- Handoff explanations (`capabilities/festim-cfd-explain-context.ts`, `festim-cad-explain-model.ts`): `nuke.festim.explainCfdImport`
+  and `nuke.festim.explainCadImport` are read-only capabilities over bounded, published preview/import-time evidence (field ranges,
+  `D_eff`, patch mapping, mesh quality, scaffold effect); `summarizeCase` inventories carry resolvable entry ids for scoped authoring.
+  See `docs/dev/ai-capabilities.md`.
 - Run plans (`capabilities/festim-run-plan.ts`, `festim-run-plan-capabilities.ts`): `nuke.festim.previewRunPlan` is a
   read-only case/environment/guard/sweep preview with a `changeSet` but no writes. `nuke.festim.applyRunPlan` is a
   confirmed execute, never MCP or undoable, that re-checks and enqueues through Results so the run is visible and

@@ -79,8 +79,14 @@ import { adoptUnsavedFestimProject, materializeBundledFestimMesh, rewriteBundled
 import { FestimActiveCase } from '../../capabilities/festim-capabilities';
 import { FestimAiReviewService } from '../../capabilities/festim-ai-review-service';
 import type { FestimRunPlanDisplay, FestimRunPlanExecution, FestimRunPlanExecutionResult } from '../../capabilities/festim-run-plan';
-import { FESTIM_CREATE_PROJECT_PROMPT_ACTION, FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION } from '../../capabilities/festim-prompt-actions';
+import {
+    FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+    FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION,
+    FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION
+} from '../../capabilities/festim-prompt-actions';
 import { FestimCfdExplainContextService } from '../../capabilities/festim-cfd-explain-context';
+import { FestimCadExplainContextService } from '../../capabilities/festim-cad-explain-context';
+import { buildCadExplainEvidence } from '../../capabilities/festim-cad-explain-model';
 import { FestimUiContextService } from '../../capabilities/festim-ui-context-service';
 import { FestimStateManager } from '../../festim-state-manager';
 import { FestimEnvironmentService } from '../../festim-environment-service';
@@ -188,6 +194,10 @@ export class FestimDashboardWidget extends ReactWidget {
     @optional()
     protected readonly cfdExplainContext?: FestimCfdExplainContextService;
 
+    @inject(FestimCadExplainContextService)
+    @optional()
+    protected readonly cadExplainContext?: FestimCadExplainContextService;
+
     @inject(FestimUiContextService)
     protected readonly uiContext: FestimUiContextService;
 
@@ -292,7 +302,17 @@ export class FestimDashboardWidget extends ReactWidget {
             })
         );
         this.toDispose.push(
-            this.stateManager.onStateReload(() => {
+            this.stateManager.onStateReload((reloaded) => {
+                // CAD import evidence describes one imported case; drop it when a
+                // reload carries a different case identity (open/create/adopt).
+                const cadEvidence = this.cadExplainContext?.getEvidence();
+                if (
+                    cadEvidence !== undefined &&
+                    cadEvidence.caseCreated !== undefined &&
+                    reloaded.metadata.created !== cadEvidence.caseCreated
+                ) {
+                    this.cadExplainContext?.clear();
+                }
                 this.updateTitle();
                 this.update();
             })
@@ -1063,6 +1083,9 @@ export class FestimDashboardWidget extends ReactWidget {
         }
         const { state, warnings } = buildFestimCadMeshProject(handoff);
         adoptUnsavedFestimProject(this.stateManager, this.activeCase, state);
+        // Publish the bounded import evidence for the read-only explain
+        // capability (after adoption, so the reload above cannot clear it).
+        this.cadExplainContext?.setEvidence(buildCadExplainEvidence(handoff, { state, warnings }));
         this.activateTab('mesh');
         this.showNewProjectDialog = false;
         this.quickStartDismissed = false;
@@ -1586,6 +1609,10 @@ export class FestimDashboardWidget extends ReactWidget {
                                     onChange={(next) => this.commitState(next)}
                                     onMeshActiveCad={() => void this.meshActiveCadDocument()}
                                     onImportCadMesh={() => void this.importCadMeshFile()}
+                                    onExplainCadImport={() =>
+                                        void this.aiReviewService.executeAskAiAction(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)
+                                    }
+                                    cadExplainAvailable={this.cadExplainContext?.hasEvidence() ?? false}
                                     onImportCfdFields={() => this.openCfdHandoffDialog()}
                                     onReimportCfd={() => this.openCfdHandoffDialog()}
                                     onRemoveCfdImport={(importId) => this.removeCfdFieldsImport(importId)}
