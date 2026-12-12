@@ -135,6 +135,14 @@ export function expandMaterialNuclides(nuclides: OpenMCNuclide[], availableNucli
             }
 
             if (isotopes.length === 0) {
+                // Some libraries (notably NNDC) ship a natural element such as
+                // `C0` instead of individual isotopes. Use it when available
+                // rather than failing the whole material.
+                const naturalName = `${n.name}0`;
+                if (availableNuclides?.has(naturalName)) {
+                    expanded.push({ name: naturalName, fraction: n.fraction });
+                    continue;
+                }
                 throw new Error(
                     `No isotopes of element ${n.name} are available in the cross-sections library. ` +
                         `Check that your nuclear data library includes this element.`

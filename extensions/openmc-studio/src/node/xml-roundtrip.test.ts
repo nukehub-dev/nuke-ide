@@ -2377,6 +2377,42 @@ describe('settings.xml round-trip', () => {
         expect(xml).toContain('name="H2"');
     });
 
+    it('falls back to a natural element when the library has no isotopes', async () => {
+        // NNDC ships natural carbon as C0 instead of C12/C13.
+        const xsPath = path.join(tempDir, 'cross_sections_natural.xml');
+        fs.writeFileSync(
+            xsPath,
+            '<?xml version="1.0"?>\n<cross_sections>\n' +
+                '  <library materials="C0" path="C0.h5" type="neutron" />\n' +
+                '  <library materials="H1" path="H1.h5" type="neutron" />\n' +
+                '</cross_sections>\n'
+        );
+
+        const state = buildTestState();
+        state.materials = [
+            {
+                id: 1,
+                name: 'Graphite',
+                density: 1.7,
+                densityUnit: 'g/cm3',
+                nuclides: [{ name: 'C', fraction: 1.0, fractionType: 'ao' }],
+                thermalScattering: []
+            }
+        ];
+
+        const generator = new XMLGenerationService();
+        await generator.generateXML({
+            state,
+            outputDirectory: tempDir,
+            files: { materials: true, geometry: false, settings: false, tallies: false, plots: false },
+            crossSectionsPath: xsPath
+        });
+
+        const xml = fs.readFileSync(path.join(tempDir, 'materials.xml'), 'utf-8');
+        expect(xml).toContain('name="C0"');
+        expect(xml).not.toContain('name="C12"');
+    });
+
     it('round-trips random ray settings, energy mode, and fixed-source inactive', async () => {
         const state = buildTestState();
         state.settings.run = { mode: 'fixed source', particles: 10000, batches: 50, inactive: 10 };

@@ -79,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: named surfaces in the region manifest become distinct FESTIM boundary targets, with a warning when the mesher skips one
 - nuke-cad: region manifests mark internal surfaces as FESTIM interfaces with two volume references
 - nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
+- nuke-cad: Example projects adds a full 360° tokamak with 12 TF coils, patterned inner legs, and a full-torus build
 - nuke-docs: consistent sidebar names/order, full-width search, focus-returning screenshot previews, and an optional Ask AI page action
 - nuke-docs: NukeAI searches and reads the shipped docs, cites the page and heading, and keeps the lookup read-only
 - nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
@@ -90,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openmc-studio: validation, CSG, DAGMC, tally, and comparison add Ask AI, Explain, and Fix with AI, with previews in the AI review panel
 - openmc-studio: Ask AI groups settings, sources, materials, and tallies into one setup plan with one confirmation and one plan-level undo
 - openmc-studio: the Simulation Dashboard opens to templates, project open, and XML import when no project is active
+- openmc-studio: the New Project gallery adds a fusion TBR blanket starter with tunable Li-6 enrichment, first-wall thickness, and breeder thickness
+- openmc-studio: the New Project gallery adds a TRISO fuel compact starter with tunable enrichment and particle pitch
 
 ### Changed
 
@@ -102,6 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - festim-studio: GasPressure resolves the named gas species in both preview and run codegen
 - nuke-ai: AI Chat uses the Torus icon and a theme-colored 3D welcome mascot with a soft glow and click reactions
 - nuke-cad: the viewport groups NukeAI context commands and prompts in one menu beside Search
+- nuke-cad: the Tokamak with divertor example is now the 180° sector card beside the full 360° variant
 - nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
 - nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
 - nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
@@ -156,6 +160,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
+- openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that element
 
 ## [0.4.0] - 2026-11-07
 

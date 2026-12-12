@@ -35,7 +35,8 @@ describe('example projects', () => {
     it('keeps generated sample JSON in sync with the canonical e2e fixtures', () => {
         for (const [fixtureName, sampleName] of [
             ['gui_pincell.nuke-cad', 'gui_pincell.json'],
-            ['tokamak_with_divertor.nuke-cad', 'tokamak_with_divertor.json']
+            ['tokamak_with_divertor.nuke-cad', 'tokamak_with_divertor.json'],
+            ['tokamak_full.nuke-cad', 'tokamak_full.json']
         ]) {
             const fixture = path.resolve(__dirname, '..', '..', 'tests', 'e2e', 'assets', fixtureName);
             const sample = path.resolve(__dirname, 'samples', sampleName);
@@ -44,13 +45,20 @@ describe('example projects', () => {
     });
 
     it('ships unique, described samples', () => {
-        expect(SAMPLE_PROJECTS).toHaveLength(5);
+        expect(SAMPLE_PROJECTS).toHaveLength(6);
         expect(new Set(SAMPLE_PROJECTS.map((sample) => sample.id)).size).toBe(SAMPLE_PROJECTS.length);
         for (const sample of SAMPLE_PROJECTS) {
             expect(sample.name.length).toBeGreaterThan(0);
             expect(sample.description.length).toBeGreaterThan(0);
         }
-        expect(SAMPLE_PROJECTS.map((sample) => sample.badge)).toEqual(['Fast', 'Large model', 'External', 'External', 'Fast']);
+        expect(SAMPLE_PROJECTS.map((sample) => sample.badge)).toEqual([
+            'Fast',
+            'Large model',
+            'Large model',
+            'External',
+            'External',
+            'Fast'
+        ]);
     });
 
     it('validates every bundled sample against the current schema', () => {
@@ -74,10 +82,69 @@ describe('example projects', () => {
 
     it('ships the 23-body tokamak with a first-build warning', () => {
         const sample = getSampleProject('tokamak-divertor')!;
+        expect(sample.name).toBe('Tokamak sector (180°)');
         expect(sample.badge).toBe('Large model');
         expect(sample.document!.bodies).toHaveLength(23);
         expect(sample.document!.displayTolerance).toBe(0.015);
         expect(sample.warning).toContain('first build');
+    });
+
+    it('ships the 22-body full 360-degree tokamak as a second card', () => {
+        const sample = getSampleProject('tokamak-full')!;
+        expect(sample.name).toBe('Tokamak (full 360°)');
+        expect(sample.description).toContain('22 bodies');
+        expect(sample.description).toContain('12 TF coils');
+        expect(sample.description).toContain('torus');
+        expect(sample.badge).toBe('Large model');
+        expect(sample.warning).toContain('~1 min');
+        expect(sample.warning).toContain('doubles');
+        expect(sample.warning).toContain('0.04');
+        expect(sample.displayTolerance).toBe(0.04);
+        expect(sample.external).toBeUndefined();
+
+        const document = sample.document!;
+        expect(document.bodies).toHaveLength(22);
+        expect(document.bodies.some((body) => body.name === 'cutting_wedge')).toBe(false);
+
+        const params = (feature: { params: unknown }) => feature.params as Record<string, unknown>;
+        const revolves = document.features.filter((feature) => feature.type === 'revolve');
+        expect(revolves).toHaveLength(15);
+        expect(revolves.every((feature) => params(feature).angle === 360)).toBe(true);
+
+        const tfPattern = document.features.find((feature) => feature.id === 'tf-coil-pattern')!;
+        expect(params(tfPattern)).toMatchObject({ count: 12, angle: 360, axis: 'z' });
+
+        const innerLegPatterns = document.features.filter(
+            (feature) => feature.type === 'circularPattern' && feature.id.startsWith('inner-leg-')
+        );
+        expect(innerLegPatterns).toHaveLength(6);
+        expect(
+            innerLegPatterns.every(
+                (feature) =>
+                    params(feature).source === feature.id.replace('-pattern', '') &&
+                    params(feature).count === 2 &&
+                    params(feature).angle === 360 &&
+                    params(feature).axis === 'z'
+            )
+        ).toBe(true);
+
+        expect(
+            document.features.some(
+                (feature) => feature.id === 'wedge-pad' || feature.id === 'tf-coil-clip' || feature.type === 'booleanCommon'
+            )
+        ).toBe(false);
+        // Every inner leg is a tool so the full-coil pattern has no contacts.
+        const tfTrim = document.features.find((feature) => feature.id === 'sample-trim-tf-inner-legs')!;
+        expect(params(tfTrim).toolBodies).toEqual(['body-11', 'body-12', 'body-13', 'body-14', 'body-15', 'body-16']);
+        expect(tfTrim.dependsOn).toEqual([
+            'tf-coil-pattern',
+            'inner-leg-1-pattern',
+            'inner-leg-2-pattern',
+            'inner-leg-3-pattern',
+            'inner-leg-4-pattern',
+            'inner-leg-5-pattern',
+            'inner-leg-6-pattern'
+        ]);
     });
 
     it('trims the tokamak sample contacts without changing the warning-policy fixture', () => {

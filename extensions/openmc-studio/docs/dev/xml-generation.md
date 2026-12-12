@@ -91,6 +91,12 @@ Maps `OpenMCState.materials` → `<materials>`.
 </material>
 ```
 
+Element symbols are expanded to natural isotopes. When a cross-sections library is supplied
+(`crossSectionsPath` or `OPENMC_CROSS_SECTIONS`), only isotopes present in the library are
+emitted, with abundances renormalized. A library that ships a natural element such as `C0`
+instead of individual isotopes gets that natural element emitted rather than a generation
+error.
+
 ### DAGMC Material Handling
 
 When `settings.dagmcFile` is set, the generator checks that OpenMC material names match DAGMC group names. Missing materials are logged as warnings but not auto-created — users must create them in the Materials tab.

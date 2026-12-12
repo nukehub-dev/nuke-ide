@@ -2429,7 +2429,8 @@ export interface OpenMCProjectFile {
  */
 
 /** Project template types */
-export type OpenMCProjectTemplateType = 'pin-cell' | 'fuel-assembly' | 'full-core' | 'shielding' | 'criticallity-safety' | 'blank';
+export type OpenMCProjectTemplateType =
+    'pin-cell' | 'fuel-assembly' | 'full-core' | 'shielding' | 'criticallity-safety' | 'fusion-blanket' | 'triso-compact' | 'blank';
 
 /** One meaningful numeric parameter exposed by a project template. */
 export interface OpenMCProjectTemplateParameter {

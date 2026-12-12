@@ -73,7 +73,8 @@ Studio the same way you would a script build.
    | Example project                 | What you get                                                                                                                                                           | Badge       |
    | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
    | **Pincell demo**                | Three labeled bodies (fuel, clad, moderator) with parametric sketch dimensions.                                                                                        | Fast        |
-   | **Tokamak with divertor**       | 23-body sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                                                  | Large model |
+   | **Tokamak sector (180°)**       | 23-body neutronics-friendly sector with PF/TF coils, blankets, first walls, plasma, and a lower divertor.                                                              | Large model |
+   | **Tokamak (full 360°)**         | 22-body full torus with 12 TF coils, full-ring inner-leg patterns, and no symmetry wedge.                                                                              | Large model |
    | **Full W7-X stellarator**       | ~47 MB MIT-licensed reactor-scaled Proxima Fusion STEP, downloaded or chosen locally and stored in the project folder as one frozen assembly reference.                | External    |
    | **W7-X generator (parametric)** | 15 editable imported bodies (10 exact coil shapes + 5 shells) placed as 55 assembly instances; needs the same external STEP and the validated five-module layout only. | External    |
    | **W7-X coil shape study**       | 10 editable native `coilSweep` bodies × 5 modules (50 instances) from committed centerlines; no STEP, approximate reference geometry, simulation export disabled.      | Fast        |
@@ -95,11 +96,15 @@ Studio the same way you would a script build.
    built-in samples are never modified; edits apply only to your copy (you can
    save it again anywhere).
 
-   The tokamak sample's first build can take a while: its 23 bodies are
-   revolved, patterned, and boolean-clipped. The full W7-X STEP is deliberately
-   not bundled: it is ~47 MB and not part of the repository. Both W7-X documents
-   use a 0.1 display tolerance (55 solids) so their display meshes stay within
-   the viewport read budget; export/FEM tolerances are unaffected. The
+   The tokamak samples' first builds can take a while: the sector's 23 bodies
+   are revolved, patterned, and boolean-clipped, and the full 360° model's 22
+   bodies complete the same geometry across the full torus (28 solids after the
+   six inner-leg patterns, 12 TF coils). The full model uses `0.04` as its
+   display tolerance because the doubled torus would otherwise exceed the
+   viewport read budget; the sector uses `0.015`. Export/FEM tolerances are
+   unaffected. The full W7-X STEP is deliberately not bundled: it is ~47 MB and
+   not part of the repository. Both W7-X documents use a 0.1 display tolerance
+   (55 solids) so their display meshes stay within the viewport read budget. The
    generator's first build takes about 25 s.
 
 3. Save a preset-based document with **Save CAD Document As...** to give it a
@@ -118,9 +123,11 @@ while the active document has unsaved changes, and a clean open document needs
 the explicit `replaceExisting` confirmation. Undo deletes the created file only
 while it is still unchanged.
 
-The tokamak sample re-authors the Paramak
-`tokamak_with_pf_tf_magnets_divertor` reference model as GUI features and trims
-its known cross-body overlaps with four cleanup cuts. The full W7-X reference and
+The tokamak samples re-author the Paramak
+`tokamak_with_pf_tf_magnets_divertor` reference model as GUI features and trim
+their known cross-body overlaps with four cleanup cuts. The sector keeps the
+reference 180° half-torus; the full 360° card completes the same geometry with a
+12-coil TF pattern and full-ring inner-leg patterns. The full W7-X reference and
 generator cards download or copy the MIT-licensed Proxima Fusion STEP into the
 saved project's `.parts` folder. See `src/common/samples/README.md` for
 bundled-sample provenance, sizes, and attribution.
@@ -1473,8 +1480,9 @@ step. Undo and redo rebuild exactly like a normal edit.
   subtree and composes with either mode.
 - **Per-document display detail:** a document may carry a positive
   `displayTolerance` to override the viewport faceting tolerance without
-  changing export/FEM settings. The built-in tokamak sample uses 0.015 so its
-  cut-trimmed tessellation remains under the browser read budget.
+  changing export/FEM settings. The built-in tokamak sector uses 0.015 so its
+  cut-trimmed tessellation remains under the browser read budget; the full 360°
+  tokamak uses 0.04 for the doubled torus.
 - **Result cache:** a full build stores per-feature B-reps plus a doc-level
   tessellation blob in a `<stem>.nuke-cache.zip` sidecar next to the document.
   Later edits rebuild only the dirty closure, and reopening a document restores
@@ -1484,18 +1492,26 @@ step. Undo and redo rebuild exactly like a normal edit.
   next edit is already partial. `nukeCad.resultCacheSizeMB` (default 1024 MB)
   caps the sidecar size before old entries are evicted.
 
-## Demo model: tokamak with divertor
+## Demo models: tokamak sector and full 360°
 
-A complete `.nuke-cad` demo model is maintained at
-`tests/e2e/assets/tokamak_with_divertor.nuke-cad` and is also available from
-**New CAD Document → Example projects → Tokamak with divertor**. It rebuilds the
-paramak `tokamak_with_pf_tf_magnets_divertor` STEP as a GUI-authored document:
+Two complete `.nuke-cad` demo models are maintained at
+`tests/e2e/assets/tokamak_with_divertor.nuke-cad` and
+`tests/e2e/assets/tokamak_full.nuke-cad`, also available from **New CAD
+Document → Example projects → Tokamak sector (180°)** and **Tokamak (full
+360°)**. Both rebuild the Paramak
+`tokamak_with_pf_tf_magnets_divertor` STEP as GUI-authored documents:
 
 - 22 labeled bodies: TF coils, PF coils and cases, center column, inboard/outboard
-  blankets and first walls, plasma, divertor, and six TF inner legs.
+  blankets and first walls, plasma, divertor, and six TF inner legs. The sector
+  fixture carries a 23rd cutting wedge that its boolean common consumes, so the
+  built sector also reports 22 solids.
 - Revolved poloidal layers, a rectangular TF coil profile padded toroidally and
-  patterned 7 times over 180°, boolean clipping to the half-model symmetry plane,
-  and a lower divertor volume.
+  patterned 7 times over 180° (12 times over 360° in the full model), boolean
+  clipping to the half-model symmetry plane in the sector, and a lower divertor
+  volume.
+- The full model drops the symmetry wedge and patterns each inner-leg ribbon
+  2× over 360° to complete the ring; the six inner-leg bodies then tessellate two
+  disjoint solids each, for 28 solids total. It uses a 0.04 display tolerance.
 
 The plasma-facing boundaries in the reference STEP are periodic BSplines. The
 GUI modeler expresses them with dense polylines sampled from the STEP edges

@@ -37,7 +37,9 @@ describe('project template backend', () => {
     it('lists templates with built default states', async () => {
         const backend = new OpenMCStudioBackendServiceImpl();
         const response = await backend.getTemplates();
-        expect(response.templates).toHaveLength(6);
+        expect(response.templates).toHaveLength(8);
+        expect(response.templates.some((template) => template.id === 'fusion-blanket')).toBe(true);
+        expect(response.templates.some((template) => template.id === 'triso-compact')).toBe(true);
         const pin = response.templates.find((template) => template.id === 'pin-cell');
         expect(pin?.defaultState.materials).toHaveLength(3);
         expect(pin?.defaultState.geometry?.cells).toHaveLength(4);
