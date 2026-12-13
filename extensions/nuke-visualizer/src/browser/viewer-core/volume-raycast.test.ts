@@ -244,6 +244,7 @@ describe('volume raycast render options', () => {
         expect(material.fragmentShader).toContain('uniform int shade');
         expect(material.fragmentShader).toContain('#define MARCH_STEPS 192');
         expect(material.fragmentShader).toContain('BLEND_COMPOSITE');
+        expect(material.fragmentShader).toContain('BLEND_MINIP');
         expect(material.fragmentShader).toContain('headlight');
         handle.dispose();
     });
@@ -252,6 +253,42 @@ describe('volume raycast render options', () => {
         const handle = createHandle('composite', true);
         expect(uniformsOf(handle)['blendMode'].value).toBe(1);
         expect(uniformsOf(handle)['shade'].value).toBe(1);
+        handle.dispose();
+    });
+
+    it('plumbs initial MinIP into the uniforms and the shader minimizes the packed sample', () => {
+        const handle = createHandle('minip');
+        const material = handle.mesh.material as THREE.ShaderMaterial;
+        expect(uniformsOf(handle)['blendMode'].value).toBe(2);
+        expect(uniformsOf(handle)['shade'].value).toBe(0);
+        // The march keeps the minimum packed sample (seeded at 1.0 so an
+        // all-max ray still resolves), then reads the same LUT MIP uses for
+        // its peak — the opacity curve applies at the minimized sample.
+        expect(material.fragmentShader).toContain('blendMode == BLEND_MINIP');
+        expect(material.fragmentShader).toContain('float minS = 1.0');
+        expect(material.fragmentShader).toContain('if (s < minS)');
+        expect(material.fragmentShader).toContain('texture(lutMap, vec2(minS, 0.5))');
+        expect(material.fragmentShader).toContain('headlight((minPos - boxMin) / span, minPos)');
+        handle.dispose();
+    });
+
+    it('switches MIP/MinIP/composite live without rebuilding the volume', () => {
+        const handle = createHandle();
+        const uniforms = uniformsOf(handle);
+        handle.setRenderOptions({ blendMode: 'minip' });
+        expect(uniforms['blendMode'].value).toBe(2);
+        handle.setRenderOptions({ blendMode: 'composite' });
+        expect(uniforms['blendMode'].value).toBe(1);
+        handle.setRenderOptions({ blendMode: 'minip', shade: true });
+        expect(uniforms['blendMode'].value).toBe(2);
+        expect(uniforms['shade'].value).toBe(1);
+        handle.setRenderOptions({ blendMode: 'mip', shade: false });
+        expect(uniforms['blendMode'].value).toBe(0);
+        expect(uniforms['shade'].value).toBe(0);
+        // Unknown persisted values (including a stale numeric 2 from another
+        // schema) fall back to the safe MIP path, never MinIP by accident.
+        handle.setRenderOptions({ blendMode: 'bogus' as VolumeBlendMode });
+        expect(uniforms['blendMode'].value).toBe(0);
         handle.dispose();
     });
 

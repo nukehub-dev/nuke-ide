@@ -30,8 +30,8 @@
  *
  * One pure, JSON-safe description of everything a `Save view` / `Restore
  * view` pair needs: the orbit camera, the scalar mapping, display sizes,
- * clip planes, threshold, warp, glyphs, volume transfer, orthoslice, legend,
- * and the axes-grid flag. Transient UI state is deliberately absent:
+ * clip planes, threshold, warp, glyphs, volume transfer, orthoslice, slice
+ * planes, legend, and the axes-grid flag. Transient UI state is deliberately absent:
  * measurements, active color-by options, derived ranges/effective scales,
  * selection, sidebar tabs, and file contents never round-trip.
  *
@@ -49,7 +49,20 @@
  * Pure types + functions only; no three.js, no DOM, no Theia imports.
  */
 
-import type { ViewerSettingsPatch, ViewerSettingsSnapshot } from '../viewer-settings/viewer-settings-model';
+import {
+    clampSlicePlaneOpacity,
+    DEFAULT_SLICE_PLANE_OPACITY,
+    DEFAULT_SLICE_PLANE_RESOLUTION,
+    normalizeSlicePlaneCount,
+    normalizeSlicePlaneResolution,
+    normalizeSlicePlanesPreset,
+    type SlicePlaneCount,
+    type SlicePlaneInterpolation,
+    type SlicePlaneResolution,
+    type SlicePlanesPreset,
+    type ViewerSettingsPatch,
+    type ViewerSettingsSnapshot
+} from '../viewer-settings/viewer-settings-model';
 import { CLIP_AXES, DEFAULT_AXIS_CLIP_STATE, DEFAULT_CLIP_PLANES_STATE, type AxisClipState, type ClipPlanesState } from './clip-plane';
 import { DEFAULT_GLYPH_DENSITY, DEFAULT_GLYPH_SCALE, GLYPH_DENSITY_SPEC, GLYPH_SCALE_SPEC } from './glyph-layout';
 import { MAGNITUDE_COMPONENT, type ColorRangeMode } from './scalar-mapping';
@@ -146,6 +159,25 @@ export interface ViewerSliceState {
     readonly smooth: boolean;
 }
 
+/**
+ * In-3D slice-plane state (textured cross-section planes). `position` is an
+ * absolute coordinate along `axis`; hosts clamp it to the dataset extent on
+ * restore, so a position saved against one dataset never breaks another.
+ * Optional on {@link ViewerState} for never-sliceable viewers: snapshots
+ * only fill it when the viewer reports sliceable geometry, and payloads
+ * written before this section existed restore to the off/parallel defaults.
+ */
+export interface ViewerSlicePlanesState {
+    readonly enabled: boolean;
+    readonly preset: SlicePlanesPreset;
+    readonly axis: SliceAxis;
+    readonly position: number;
+    readonly resolution: SlicePlaneResolution;
+    readonly interpolation: SlicePlaneInterpolation;
+    readonly planeCount: SlicePlaneCount;
+    readonly opacity: number;
+}
+
 /** Color-legend visibility. */
 export interface ViewerLegendState {
     readonly visible: boolean;
@@ -181,6 +213,8 @@ export interface ViewerState {
     readonly glyph: ViewerGlyphState;
     readonly volume: ViewerVolumeState;
     readonly slice: ViewerSliceState;
+    /** Slice-plane state; absent on states captured from non-sliceable viewers. */
+    readonly slicePlanes?: ViewerSlicePlanesState;
     readonly legend: ViewerLegendState;
     readonly axesGrid: ViewerAxesGridState;
 }
@@ -249,6 +283,18 @@ export const DEFAULT_VIEWER_SLICE_STATE: ViewerSliceState = {
     smooth: false
 };
 
+/** Slice-plane default: off, parallel along Z at the origin (hosts clamp per dataset). */
+export const DEFAULT_VIEWER_SLICE_PLANES_STATE: ViewerSlicePlanesState = {
+    enabled: false,
+    preset: 'parallel',
+    axis: 'Z',
+    position: 0,
+    resolution: DEFAULT_SLICE_PLANE_RESOLUTION,
+    interpolation: 'nearest',
+    planeCount: 1,
+    opacity: DEFAULT_SLICE_PLANE_OPACITY
+};
+
 /** Legend default: visible (the native viewer shows the scalar bar once an array is mapped). */
 export const DEFAULT_VIEWER_LEGEND_STATE: ViewerLegendState = {
     visible: true
@@ -274,6 +320,7 @@ export const DEFAULT_VIEWER_STATE: ViewerState = {
     glyph: DEFAULT_VIEWER_GLYPH_STATE,
     volume: DEFAULT_VIEWER_VOLUME_STATE,
     slice: DEFAULT_VIEWER_SLICE_STATE,
+    slicePlanes: DEFAULT_VIEWER_SLICE_PLANES_STATE,
     legend: DEFAULT_VIEWER_LEGEND_STATE,
     axesGrid: DEFAULT_VIEWER_AXES_GRID_STATE
 };
@@ -318,6 +365,7 @@ const VIEWER_STATE_KEYS = [
     'glyph',
     'volume',
     'slice',
+    'slicePlanes',
     'legend',
     'axesGrid'
 ] as const;
@@ -332,11 +380,12 @@ const GLYPH_KEYS = ['enabled', 'density', 'scale'] as const;
 const VOLUME_KEYS = ['visible', 'smooth', 'opacityStops', 'blendMode', 'shade'] as const;
 const OPACITY_STOP_KEYS = ['t', 'alpha'] as const;
 const SLICE_KEYS = ['axis', 'fraction', 'smooth'] as const;
+const SLICE_PLANES_KEYS = ['enabled', 'preset', 'axis', 'position', 'resolution', 'interpolation', 'planeCount', 'opacity'] as const;
 const LEGEND_KEYS = ['visible', 'title', 'verticalLabels'] as const;
 const AXES_GRID_KEYS = ['visible'] as const;
 
 const COLOR_RANGE_MODES: readonly ColorRangeMode[] = ['auto', 'custom'];
-const VOLUME_BLEND_MODES: readonly VolumeBlendMode[] = ['mip', 'composite'];
+const VOLUME_BLEND_MODES: readonly VolumeBlendMode[] = ['mip', 'minip', 'composite'];
 const SHADING_MODE_IDS: readonly ViewerShadingMode[] = VIEWER_SHADING_MODES.map((entry) => entry.id);
 const WARP_SCALE_MODE_IDS: readonly WarpScaleMode[] = WARP_SCALE_MODES.map((entry) => entry.id);
 
@@ -541,6 +590,19 @@ function copyVolume(volume: ViewerVolumeState): ViewerVolumeState {
 
 function copySlice(slice: ViewerSliceState): ViewerSliceState {
     return { axis: slice.axis, fraction: slice.fraction, smooth: slice.smooth };
+}
+
+function copySlicePlanes(slicePlanes: ViewerSlicePlanesState): ViewerSlicePlanesState {
+    return {
+        enabled: slicePlanes.enabled,
+        preset: slicePlanes.preset,
+        axis: slicePlanes.axis,
+        position: slicePlanes.position,
+        resolution: slicePlanes.resolution,
+        interpolation: slicePlanes.interpolation,
+        planeCount: slicePlanes.planeCount,
+        opacity: slicePlanes.opacity
+    };
 }
 
 function normalizeCamera(value: unknown): ViewerCameraState | undefined {
@@ -766,6 +828,37 @@ function normalizeSlice(value: unknown): ViewerSliceState | undefined {
     return fields.valid ? { axis, fraction, smooth } : undefined;
 }
 
+/**
+ * Slice-plane fields are host-normalized enumerations clamped to offered
+ * values at edit time, so — unlike the strict sections — invalid values
+ * sanitize back to their defaults instead of rejecting the whole saved
+ * view (a stale resolution/count/preset must never lose the camera). The
+ * section shape stays strict: a non-object or unknown keys reject.
+ */
+function normalizeSlicePlanes(value: unknown): ViewerSlicePlanesState | undefined {
+    if (value === undefined) {
+        return copySlicePlanes(DEFAULT_VIEWER_SLICE_PLANES_STATE);
+    }
+    const record = readSection(value, SLICE_PLANES_KEYS);
+    if (!record) {
+        return undefined;
+    }
+    const numberOrNaN = (field: string): number => (typeof record[field] === 'number' ? (record[field] as number) : Number.NaN);
+    const position = readFinite(record['position']);
+    return {
+        enabled: typeof record['enabled'] === 'boolean' ? record['enabled'] : DEFAULT_VIEWER_SLICE_PLANES_STATE.enabled,
+        preset: normalizeSlicePlanesPreset(record['preset']),
+        axis: (SLICE_AXES as readonly string[]).includes(record['axis'] as string)
+            ? (record['axis'] as SliceAxis)
+            : DEFAULT_VIEWER_SLICE_PLANES_STATE.axis,
+        position: position ?? DEFAULT_VIEWER_SLICE_PLANES_STATE.position,
+        resolution: normalizeSlicePlaneResolution(numberOrNaN('resolution')),
+        interpolation: record['interpolation'] === 'linear' ? 'linear' : 'nearest',
+        planeCount: normalizeSlicePlaneCount(numberOrNaN('planeCount')),
+        opacity: clampSlicePlaneOpacity(numberOrNaN('opacity'))
+    };
+}
+
 function normalizeLegend(value: unknown): ViewerLegendState | undefined {
     if (value === undefined) {
         return { ...DEFAULT_VIEWER_LEGEND_STATE };
@@ -858,9 +951,10 @@ export function normalizeViewerState(value: unknown): ViewerState | undefined {
     const glyph = normalizeGlyph(record['glyph']);
     const volume = normalizeVolume(record['volume']);
     const slice = normalizeSlice(record['slice']);
+    const slicePlanes = normalizeSlicePlanes(record['slicePlanes']);
     const legend = normalizeLegend(record['legend']);
     const axesGrid = normalizeAxesGrid(record['axesGrid']);
-    if (!camera || !mapping || !clip || !threshold || !warp || !glyph || !volume || !slice || !legend || !axesGrid) {
+    if (!camera || !mapping || !clip || !threshold || !warp || !glyph || !volume || !slice || !slicePlanes || !legend || !axesGrid) {
         return undefined;
     }
     const fields = new StateFields();
@@ -885,6 +979,7 @@ export function normalizeViewerState(value: unknown): ViewerState | undefined {
         glyph,
         volume,
         slice,
+        slicePlanes,
         legend,
         axesGrid
     };
@@ -907,6 +1002,7 @@ export function serializeViewerState(state: ViewerState): string {
 function toSerializableState(state: ViewerState): Record<string, unknown> {
     const range = state.mapping.range;
     const thresholdRange = state.threshold.range;
+    const slicePlanes = state.slicePlanes ?? DEFAULT_VIEWER_SLICE_PLANES_STATE;
     return {
         version: state.version,
         camera: {
@@ -964,6 +1060,16 @@ function toSerializableState(state: ViewerState): Record<string, unknown> {
             axis: state.slice.axis,
             fraction: state.slice.fraction,
             smooth: state.slice.smooth
+        },
+        slicePlanes: {
+            enabled: slicePlanes.enabled,
+            preset: slicePlanes.preset,
+            axis: slicePlanes.axis,
+            position: slicePlanes.position,
+            resolution: slicePlanes.resolution,
+            interpolation: slicePlanes.interpolation,
+            planeCount: slicePlanes.planeCount,
+            opacity: slicePlanes.opacity
         },
         legend: {
             visible: state.legend.visible,
@@ -1044,6 +1150,20 @@ export function viewerStateToPatch(state: ViewerState): ViewerSettingsPatch {
         sliceAxis: state.slice.axis,
         sliceFraction: state.slice.fraction,
         sliceSmooth: state.slice.smooth,
+        // Absent on never-sliceable captures: hosts then leave their planes
+        // untouched instead of forcing the defaults onto a foreign state.
+        ...(state.slicePlanes
+            ? {
+                  slicePlanesEnabled: state.slicePlanes.enabled,
+                  slicePlanesPreset: state.slicePlanes.preset,
+                  slicePlanesAxis: state.slicePlanes.axis,
+                  slicePlanesPosition: state.slicePlanes.position,
+                  slicePlanesResolution: state.slicePlanes.resolution,
+                  slicePlanesInterpolation: state.slicePlanes.interpolation,
+                  slicePlanesCount: state.slicePlanes.planeCount,
+                  slicePlanesOpacity: state.slicePlanes.opacity
+              }
+            : {}),
         axesGridVisible: state.axesGrid.visible
     };
 }
@@ -1116,6 +1236,20 @@ export function viewerStateFromSnapshot(snapshot: ViewerSettingsSnapshot, camera
         slice: snapshot.slice
             ? { axis: snapshot.slice.axis, fraction: snapshot.slice.fraction, smooth: snapshot.slice.smooth }
             : copySlice(DEFAULT_VIEWER_SLICE_STATE),
+        // Emitted from the live snapshot only when the viewer is sliceable;
+        // other viewers capture the off/parallel defaults.
+        slicePlanes: snapshot.slicePlanes
+            ? {
+                  enabled: snapshot.slicePlanes.enabled,
+                  preset: snapshot.slicePlanes.preset,
+                  axis: snapshot.slicePlanes.axis,
+                  position: snapshot.slicePlanes.position,
+                  resolution: snapshot.slicePlanes.resolution,
+                  interpolation: snapshot.slicePlanes.interpolation,
+                  planeCount: snapshot.slicePlanes.planeCount,
+                  opacity: snapshot.slicePlanes.opacity
+              }
+            : copySlicePlanes(DEFAULT_VIEWER_SLICE_PLANES_STATE),
         legend: {
             visible: snapshot.scalarBar?.visible ?? DEFAULT_VIEWER_LEGEND_STATE.visible,
             ...(snapshot.scalarBar?.title !== undefined ? { title: snapshot.scalarBar.title } : {}),

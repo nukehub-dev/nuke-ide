@@ -39,11 +39,14 @@ import {
     MAX_VOLUME_HISTOGRAM_BINS,
     MAX_VOLUME_HISTOGRAM_SAMPLES,
     normalizeOpacityStops,
+    normalizeVolumeBlendMode,
     normalizeVolumeCropBox,
     normalizeVolumeHistogramBins,
     sampleOpacity,
+    VOLUME_BLEND_MODES,
     volumeCropIsFull,
     type OpacityStop,
+    type VolumeBlendMode,
     type VolumeCropBox
 } from './volume-transfer';
 
@@ -293,6 +296,47 @@ describe('buildVolumeTransferLut', () => {
         expect(DEFAULT_VOLUME_TRANSFER.blendMode).toBe('mip');
         expect(DEFAULT_VOLUME_TRANSFER.shade).toBe(false);
         expect(DEFAULT_VOLUME_TRANSFER.opacityStops).toBe(DEFAULT_OPACITY_STOPS);
+    });
+});
+
+describe('volume blend modes (MinIP)', () => {
+    it('offers MIP, MinIP, and Composite in picker order', () => {
+        const modes: readonly VolumeBlendMode[] = VOLUME_BLEND_MODES;
+        expect(modes).toEqual(['mip', 'minip', 'composite']);
+        // The default keeps the legacy look; MinIP is purely additive.
+        expect(DEFAULT_VOLUME_TRANSFER.blendMode).toBe('mip');
+    });
+
+    it('normalizes known modes and falls back to MIP for garbage', () => {
+        expect(normalizeVolumeBlendMode('mip')).toBe('mip');
+        expect(normalizeVolumeBlendMode('minip')).toBe('minip');
+        expect(normalizeVolumeBlendMode('composite')).toBe('composite');
+        expect(normalizeVolumeBlendMode('average')).toBe('mip');
+        expect(normalizeVolumeBlendMode(undefined)).toBe('mip');
+        expect(normalizeVolumeBlendMode(null)).toBe('mip');
+        expect(normalizeVolumeBlendMode(2)).toBe('mip');
+        expect(normalizeVolumeBlendMode('bogus', 'composite')).toBe('composite');
+    });
+
+    it('leaves the LUT untouched by blend mode (the opacity curve applies at the sampled texel)', () => {
+        // MinIP minimizes the packed sample in the shader, then reads the
+        // same LUT MIP reads at its peak — so the transfer LUT itself must
+        // be byte-identical across blend modes, custom stops included.
+        const mapping = testMapping();
+        const stops: OpacityStop[] = [
+            { t: 0, alpha: 0 },
+            { t: 0.5, alpha: 0.75 },
+            { t: 1, alpha: 0.25 }
+        ];
+        const mip = buildVolumeTransferLut(mapping, [0, 10], { ...DEFAULT_VOLUME_TRANSFER, opacityStops: stops, blendMode: 'mip' });
+        const minip = buildVolumeTransferLut(mapping, [0, 10], { ...DEFAULT_VOLUME_TRANSFER, opacityStops: stops, blendMode: 'minip' });
+        const composite = buildVolumeTransferLut(mapping, [0, 10], {
+            ...DEFAULT_VOLUME_TRANSFER,
+            opacityStops: stops,
+            blendMode: 'composite'
+        });
+        expect([...minip]).toEqual([...mip]);
+        expect([...composite]).toEqual([...mip]);
     });
 });
 

@@ -44,7 +44,10 @@ import {
  *
  * Each ray shows its maximum sample (MIP) by default: compositing veils the
  * hot core in the blue haze of the much longer low-flux path around it,
- * while MIP keeps the core vivid with faint surroundings. `composite` is the
+ * while MIP keeps the core vivid with faint surroundings. `minip` mirrors
+ * MIP with the minimum sample per ray (the LUT's opacity curve applies to
+ * that minimized sample, exactly as MIP applies it to the peak), useful for
+ * spotting low-value channels through a hot surround. `composite` is the
  * opt-in front-to-back alpha accumulation, and `shade` adds headlight
  * gradient shading; both default off, so existing callers see the same
  * picture.
@@ -200,11 +203,19 @@ export interface VolumeRaycastHandle {
     readonly mesh: THREE.Mesh;
     /** Replace the RGBA lookup (same 256 entries); cheap, no re-upload of the volume. */
     updateLut(lut: Uint8Array): void;
-    /** Switch MIP/composite, gradient shading, and the crop window without rebuilding the volume. */
+    /** Switch MIP/MinIP/composite, gradient shading, and the crop window without rebuilding the volume. */
     setRenderOptions(options: VolumeRenderOptions): void;
     /** Move/resize the raycast box (clip sections). */
     setBox(center: readonly [number, number, number], size: readonly [number, number, number]): void;
     dispose(): void;
+}
+
+/**
+ * Shader blend-mode uniform: 0 = MIP (default), 1 = composite, 2 = MinIP.
+ * Unknown/persisted-garbage values fall through to the safe MIP path.
+ */
+function blendModeUniformValue(mode: VolumeBlendMode | undefined): number {
+    return mode === 'composite' ? 1 : mode === 'minip' ? 2 : 0;
 }
 
 const VOLUME_VERTEX_SHADER = `out vec3 vWorldPos;
@@ -229,7 +240,8 @@ uniform vec3 clipMax;
 // with the clip window above, so cropped-out samples never contribute.
 uniform vec3 cropMin;
 uniform vec3 cropMax;
-// 0 = maximum-intensity projection (default), 1 = front-to-back composite.
+// 0 = maximum-intensity projection (default), 1 = front-to-back composite,
+// 2 = minimum-intensity projection.
 uniform int blendMode;
 // 1 = headlight gradient shading (opt-in; unlit MIP stays the default).
 uniform int shade;
@@ -239,6 +251,7 @@ layout(location = 0) out highp vec4 pc_fragColor;
 #define MARCH_STEPS ${VOLUME_MARCH_STEPS}
 #define BLEND_MIP 0
 #define BLEND_COMPOSITE 1
+#define BLEND_MINIP 2
 #define SHADE_AMBIENT 0.35
 #define SHADE_DIFFUSE 0.65
 vec2 boxHit(vec3 ro, vec3 rd) {
@@ -310,6 +323,34 @@ void main() {
             discard;
         }
         gl_FragColor = vec4(accum.rgb / accum.a, accum.a);
+    } else if (blendMode == BLEND_MINIP) {
+        // Minimum-intensity projection: mirror image of MIP below — each ray
+        // shows its coolest sample, and the LUT lookup applies the opacity
+        // curve to that minimized sample exactly as MIP applies it to the
+        // peak. Finding the minimum does not skip zero-alpha samples: the
+        // packed minimum is the data minimum along the ray, and the LUT
+        // alpha at that texel decides visibility (MIP parity).
+        float minS = 1.0;
+        // Seed at the first march sample (same rationale as the MIP branch).
+        vec3 minPos = ro + rd * (start + 0.5 * dt);
+        for (int i = 0; i < MARCH_STEPS; i++) {
+            vec3 p = ro + rd * (start + (float(i) + 0.5) * dt);
+            vec3 uvw = (p - boxMin) / span;
+            float s = texture(volumeMap, uvw).r;
+            if (s < minS) {
+                minS = s;
+                minPos = p;
+            }
+        }
+        vec4 lut = texture(lutMap, vec2(minS, 0.5));
+        if (lut.a <= 0.0) {
+            discard;
+        }
+        vec3 rgb = lut.rgb;
+        if (shade == 1) {
+            rgb *= headlight((minPos - boxMin) / span, minPos);
+        }
+        gl_FragColor = vec4(rgb, lut.a);
     } else {
         // Maximum-intensity projection: each ray shows its hottest sample
         // (the historical look; any alpha is the LUT alpha at that peak).
@@ -401,7 +442,7 @@ export function createVolumeRaycastMesh(options: {
             clipMax: { value: new THREE.Vector3(...grid.max) },
             cropMin: { value: new THREE.Vector3(...initialCrop.min) },
             cropMax: { value: new THREE.Vector3(...initialCrop.max) },
-            blendMode: { value: blendMode === 'composite' ? 1 : 0 },
+            blendMode: { value: blendModeUniformValue(blendMode) },
             shade: { value: shade ? 1 : 0 }
         },
         vertexShader: VOLUME_VERTEX_SHADER,
@@ -429,7 +470,7 @@ export function createVolumeRaycastMesh(options: {
         },
         setRenderOptions(next: VolumeRenderOptions): void {
             if (next.blendMode !== undefined) {
-                (material.uniforms['blendMode'] as THREE.IUniform<number>).value = next.blendMode === 'composite' ? 1 : 0;
+                (material.uniforms['blendMode'] as THREE.IUniform<number>).value = blendModeUniformValue(next.blendMode);
             }
             if (next.shade !== undefined) {
                 (material.uniforms['shade'] as THREE.IUniform<number>).value = next.shade ? 1 : 0;

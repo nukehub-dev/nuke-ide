@@ -65,8 +65,21 @@ export const DEFAULT_OPACITY_STOPS: readonly OpacityStop[] = Object.freeze([
     Object.freeze({ t: 1, alpha: 1 })
 ]);
 
-/** How the raycast shader combines samples along a ray. */
-export type VolumeBlendMode = 'mip' | 'composite';
+/**
+ * How the raycast shader combines samples along a ray: `mip` keeps the
+ * maximum sample, `minip` the minimum, `composite` accumulates front-to-back
+ * alpha. Adding `minip` is additive for saved views (existing stored modes
+ * keep their meaning; the default stays `mip`).
+ */
+export type VolumeBlendMode = 'mip' | 'minip' | 'composite';
+
+/** Every blend mode, in settings-picker order. */
+export const VOLUME_BLEND_MODES: readonly VolumeBlendMode[] = ['mip', 'minip', 'composite'];
+
+/** Normalize a persisted blend-mode value; unknown values fall back to the legacy MIP look. Pure. */
+export function normalizeVolumeBlendMode(value: unknown, fallback: VolumeBlendMode = 'mip'): VolumeBlendMode {
+    return value === 'mip' || value === 'minip' || value === 'composite' ? value : fallback;
+}
 
 /**
  * Axis-aligned crop window in world coordinates (`min`/`max` per axis). The

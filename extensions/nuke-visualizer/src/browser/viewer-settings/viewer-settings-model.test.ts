@@ -583,6 +583,69 @@ describe('viewer-settings-model volume crop and histogram contract', () => {
     });
 });
 
+describe('viewer-settings-model volume isosurface contract', () => {
+    it('carries MinIP blend mode on the snapshot and the patch', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/grid.vti',
+            title: 'grid.vti',
+            hasDataset: true,
+            volume: { visible: true, smooth: true, opacityStops: [], blendMode: 'minip', shade: false }
+        };
+        expect(snapshot.volume?.blendMode).toBe('minip');
+        const patch: ViewerSettingsPatch = { volumeBlendMode: 'minip' };
+        expect(patch.volumeBlendMode).toBe('minip');
+    });
+
+    it('carries the isosurface subsection and its patch fields additively', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/fem.vtu',
+            title: 'fem.vtu',
+            hasDataset: true,
+            volume: {
+                visible: true,
+                smooth: false,
+                smoothAvailable: false,
+                opacityStops: [{ t: 0, alpha: 0 }],
+                blendMode: 'mip',
+                shade: false,
+                isosurfaces: {
+                    enabled: true,
+                    values: [25, 50, 75],
+                    maxValues: 8,
+                    range: [0, 100],
+                    triangleCount: 1200,
+                    truncated: true,
+                    note: 'Isosurface shells stopped at 100,000 triangles (shared viewer budget).'
+                }
+            }
+        };
+        expect(snapshot.volume?.smoothAvailable).toBe(false);
+        expect(snapshot.volume?.isosurfaces?.values).toEqual([25, 50, 75]);
+        expect(snapshot.volume?.isosurfaces?.maxValues).toBe(8);
+        expect(snapshot.volume?.isosurfaces?.range).toEqual([0, 100]);
+        expect(snapshot.volume?.isosurfaces?.truncated).toBe(true);
+        expect(snapshot.volume?.isosurfaces?.note).toContain('100,000 triangles');
+        const enable: ViewerSettingsPatch = { volumeIsosurfacesEnabled: true };
+        const values: ViewerSettingsPatch = { volumeIsovalues: [10, 20] };
+        const clear: ViewerSettingsPatch = { volumeIsovalues: [] };
+        expect(enable.volumeIsosurfacesEnabled).toBe(true);
+        expect(values.volumeIsovalues).toEqual([10, 20]);
+        expect(clear.volumeIsovalues).toEqual([]);
+    });
+
+    it('leaves isosurfaces and smoothAvailable absent on plain grid snapshots', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/grid.vti',
+            title: 'grid.vti',
+            hasDataset: true,
+            volume: { visible: true, smooth: false, opacityStops: [], blendMode: 'mip', shade: false }
+        };
+        expect(snapshot.volume?.isosurfaces).toBeUndefined();
+        // Absent reads as available (legacy shape: the raycast rows show).
+        expect(snapshot.volume?.smoothAvailable).toBeUndefined();
+    });
+});
+
 describe('viewer-settings-model range slider', () => {
     it('round-trips thumbs and values over the data span', () => {
         expect(rangeSliderToValue(0, 2, 10)).toBe(2);

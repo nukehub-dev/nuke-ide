@@ -42,6 +42,7 @@ import { DEFAULT_VIEWER_TOOLBAR_STATE, LINE_WIDTH_SPEC, OPACITY_SPEC, POINT_SIZE
 import { DEFAULT_OPACITY_STOPS, DEFAULT_VOLUME_TRANSFER, MAX_OPACITY_STOPS } from './volume-transfer';
 import { DEFAULT_WARP_SCALE_MODE, WARP_EXAGGERATION_SPEC } from './warp-vectors';
 import {
+    DEFAULT_VIEWER_SLICE_PLANES_STATE,
     DEFAULT_VIEWER_STATE,
     VIEWER_STATE_VERSION,
     normalizeViewerState,
@@ -101,6 +102,16 @@ function fullState(): ViewerState {
             shade: true
         },
         slice: { axis: 'Y', fraction: 0.4, smooth: true },
+        slicePlanes: {
+            enabled: true,
+            preset: 'ortho',
+            axis: 'Y',
+            position: 1.25,
+            resolution: 512,
+            interpolation: 'linear',
+            planeCount: 5,
+            opacity: 0.5
+        },
         legend: { visible: false, title: 'Flux', verticalLabels: true },
         axesGrid: { visible: true }
     };
@@ -142,6 +153,20 @@ function fullSnapshot(): ViewerSettingsSnapshot {
             shade: true
         },
         slice: { axis: 'Y', fraction: 0.4, smooth: true },
+        slicePlanes: {
+            enabled: true,
+            preset: 'ortho',
+            axis: 'Y',
+            position: 1.25,
+            min: -5,
+            max: 5,
+            resolution: 512,
+            interpolation: 'linear',
+            interpolationDisabled: false,
+            planeCount: 5,
+            opacity: 0.5,
+            hasData: true
+        },
         warp: {
             enabled: true,
             array: 'DISP',
@@ -196,6 +221,7 @@ describe('serializeViewerState / parseViewerState', () => {
             'glyph',
             'volume',
             'slice',
+            'slicePlanes',
             'legend',
             'axesGrid'
         ]);
@@ -249,6 +275,16 @@ describe('defaults', () => {
         expect(DEFAULT_VIEWER_STATE.volume.opacityStops).toEqual(DEFAULT_OPACITY_STOPS);
         expect(DEFAULT_VIEWER_STATE.volume.blendMode).toBe(DEFAULT_VOLUME_TRANSFER.blendMode);
         expect(DEFAULT_VIEWER_STATE.slice).toEqual({ axis: 'Z', fraction: 0.5, smooth: false });
+        expect(DEFAULT_VIEWER_STATE.slicePlanes).toEqual({
+            enabled: false,
+            preset: 'parallel',
+            axis: 'Z',
+            position: 0,
+            resolution: 256,
+            interpolation: 'nearest',
+            planeCount: 1,
+            opacity: 0.9
+        });
         expect(DEFAULT_VIEWER_STATE.legend).toEqual({ visible: true });
         expect(DEFAULT_VIEWER_STATE.axesGrid).toEqual({ visible: false });
     });
@@ -561,6 +597,112 @@ describe('glyph, volume, slice, legend, axes grid', () => {
         expect(state?.axesGrid).toEqual({ visible: true });
         expect(parseViewerState(rawState({ version: 1 }))?.legend).toEqual({ visible: true });
         expect(parseViewerState(rawState({ version: 1 }))?.axesGrid).toEqual({ visible: false });
+    });
+});
+
+describe('slice planes saved state', () => {
+    it('round-trips the full slice-plane section', () => {
+        expect(parseViewerState(rawState({ version: 1, slicePlanes: fullState().slicePlanes }))?.slicePlanes).toEqual(
+            fullState().slicePlanes
+        );
+    });
+
+    it('restores off/parallel defaults for legacy payloads without the section', () => {
+        const state = parseViewerState(rawState({ version: 1, slice: { axis: 'X', fraction: 0.25, smooth: true } }));
+        expect(state?.slicePlanes).toEqual(DEFAULT_VIEWER_SLICE_PLANES_STATE);
+        expect(state?.slicePlanes?.enabled).toBe(false);
+        expect(state?.slicePlanes?.preset).toBe('parallel');
+    });
+
+    it('fills missing fields inside a present section from the defaults', () => {
+        expect(parseViewerState(rawState({ version: 1, slicePlanes: { enabled: true, preset: 'ortho' } }))?.slicePlanes).toEqual({
+            ...DEFAULT_VIEWER_SLICE_PLANES_STATE,
+            enabled: true,
+            preset: 'ortho'
+        });
+    });
+
+    it('sanitizes invalid enum and numeric values instead of rejecting the view', () => {
+        const state = parseViewerState(
+            rawState({
+                version: 1,
+                slicePlanes: {
+                    enabled: 'yes',
+                    preset: 'diagonal',
+                    axis: 'W',
+                    position: 'middle',
+                    resolution: 999,
+                    interpolation: 'cubic',
+                    planeCount: 4,
+                    opacity: 1.7
+                }
+            })
+        );
+        expect(state?.slicePlanes).toEqual({
+            enabled: false,
+            preset: 'parallel',
+            axis: 'Z',
+            position: 0,
+            resolution: 512,
+            interpolation: 'nearest',
+            planeCount: 5,
+            opacity: 1
+        });
+    });
+
+    it('sanitizes non-finite numbers to the defaults', () => {
+        const state = normalizeViewerState({
+            version: 1,
+            slicePlanes: {
+                enabled: true,
+                preset: 'ortho',
+                axis: 'X',
+                position: Number.POSITIVE_INFINITY,
+                resolution: Number.NaN,
+                interpolation: 'linear',
+                planeCount: Number.NaN,
+                opacity: Number.NEGATIVE_INFINITY
+            }
+        });
+        expect(state?.slicePlanes).toEqual({
+            enabled: true,
+            preset: 'ortho',
+            axis: 'X',
+            position: 0,
+            resolution: 256,
+            interpolation: 'linear',
+            planeCount: 1,
+            opacity: 0.9
+        });
+    });
+
+    it('rejects a structurally malformed section (unknown keys, non-object)', () => {
+        expect(parseViewerState(rawState({ version: 1, slicePlanes: { bogus: 1 } }))).toBeUndefined();
+        expect(parseViewerState(rawState({ version: 1, slicePlanes: 'on' }))).toBeUndefined();
+        expect(parseViewerState(rawState({ version: 1, slicePlanes: [true] }))).toBeUndefined();
+    });
+
+    it('maps slice planes onto the settings patch and captures them from a snapshot', () => {
+        const patch = viewerStateToPatch(fullState());
+        expect(patch.slicePlanesEnabled).toBe(true);
+        expect(patch.slicePlanesPreset).toBe('ortho');
+        expect(patch.slicePlanesAxis).toBe('Y');
+        expect(patch.slicePlanesPosition).toBe(1.25);
+        expect(patch.slicePlanesResolution).toBe(512);
+        expect(patch.slicePlanesInterpolation).toBe('linear');
+        expect(patch.slicePlanesCount).toBe(5);
+        expect(patch.slicePlanesOpacity).toBe(0.5);
+
+        expect(viewerStateFromSnapshot(fullSnapshot(), CAMERA)?.slicePlanes).toEqual(fullState().slicePlanes);
+        expect(viewerStateFromSnapshot(minimalSnapshot(), CAMERA)?.slicePlanes).toEqual(DEFAULT_VIEWER_SLICE_PLANES_STATE);
+    });
+
+    it('omits slice-plane patch fields for captures without the section', () => {
+        const { slicePlanes: _captured, ...withoutSlicePlanes } = fullState();
+        const patch = viewerStateToPatch(withoutSlicePlanes);
+        expect(patch.slicePlanesEnabled).toBeUndefined();
+        expect(patch.slicePlanesPreset).toBeUndefined();
+        expect(patch.slicePlanesPosition).toBeUndefined();
     });
 });
 
