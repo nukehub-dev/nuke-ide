@@ -128,6 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: NukeAI previews template and custom-case edits, run plans, view recipes, and project creation with confirmation and undo
 - openfoam-studio: NukeAI gains Explain this sweep and Fix readiness with AI actions, and run explanations fall back to the latest
   saved attempt
+- openfoam-studio: the MSFR starter is now buildable (reduced wedge-sector model ported from the FFN 2D_MSFR tutorial and
+  qualified by a real run)
 - openfoam-studio: the SmallESFR starter is now buildable (reduced wedge-sector model ported from the FFN tutorial and qualified
   by a real run)
 - openfoam-studio: imported cases can become editable copies with one reversible `controlDict` end-time edit without changing the source
