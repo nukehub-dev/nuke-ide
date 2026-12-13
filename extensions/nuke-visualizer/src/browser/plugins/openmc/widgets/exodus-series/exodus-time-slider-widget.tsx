@@ -90,6 +90,14 @@ import {
     selectAnimationMimeType
 } from './animation-export';
 import { TimeStepControls } from '../../../../viewer-core/time-step-controls';
+import {
+    buildScreenshotFilename,
+    captureRendererScreenshot,
+    copyScreenshotDataUrl,
+    downloadScreenshotDataUrl,
+    type ScreenshotOptions
+} from '../../../../viewer-core/canvas-screenshot';
+import { ViewerExportMenu } from '../viewer-export-menu';
 import { readVtkText } from '../native-vtk/native-vtk-data';
 import { detectMissingDependencies } from '../dependency-hints';
 import '../output-viewer.css';
@@ -458,6 +466,46 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
     }
 
     // ------------------------------------------------------------------
+    // Screenshot export: the shared props-only export menu over this
+    // widget's own renderer (host-sized, `preserveDrawingBuffer: true`,
+    // `alpha: true`), so the full format/scale/transparency pack applies
+    // to the current step exactly as in the native viewers. Disabling is
+    // handled by the header; the guards here cover programmatic calls.
+    // ------------------------------------------------------------------
+
+    /** Download a screenshot of the current step's frame (one-click PNG by default). */
+    saveScreenshot(options: ScreenshotOptions = {}): void {
+        if (!this.renderer || !this.scene || !this.camera || !this.series || this.series.nSteps === 0) {
+            return;
+        }
+        const dataUrl = captureRendererScreenshot(this.renderer, this.scene, this.camera, this.host ?? this.renderer.domElement, options);
+        this.renderScene();
+        downloadScreenshotDataUrl(dataUrl, {
+            ...options,
+            filename: buildScreenshotFilename(this.screenshotFilenamePrefix(), new Date(), options.format ?? 'png')
+        });
+    }
+
+    /** Copy the current step's frame to the clipboard (falls back to a visible warning). */
+    async copyScreenshot(options: ScreenshotOptions = {}): Promise<void> {
+        if (!this.renderer || !this.scene || !this.camera || !this.series || this.series.nSteps === 0) {
+            return;
+        }
+        const dataUrl = captureRendererScreenshot(this.renderer, this.scene, this.camera, this.host ?? this.renderer.domElement, options);
+        this.renderScene();
+        try {
+            await copyScreenshotDataUrl(dataUrl);
+        } catch (error) {
+            this.messageService.warn(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    /** Screenshot prefix: the series file name plus the current 1-based step. */
+    private screenshotFilenamePrefix(): string {
+        return `${this.exportFilenamePrefix()}-step-${this.stepIndex + 1}`;
+    }
+
+    // ------------------------------------------------------------------
     // Time-series animation export: MediaRecorder on the viewer canvas
     // stream (VP9/WebM, browser-built-in), stepping through the loaded
     // steps at the slider's decimated resolution with the current
@@ -746,6 +794,12 @@ export class ExodusTimeSliderWidget extends ReactWidget implements ViewerSetting
                 </span>
                 {this.renderColorBySelect()}
                 {this.renderColormapSelect()}
+                <ViewerExportMenu
+                    disabled={this.isLoading || exporting || !this.series || this.series.nSteps === 0}
+                    placement="below"
+                    onExport={(options) => this.saveScreenshot(options)}
+                    onCopy={(options) => void this.copyScreenshot(options)}
+                />
                 <Tooltip content="Export the time series as a WebM animation (browser MediaRecorder, no extra tools)" position="bottom">
                     <button
                         className="theia-button secondary"
