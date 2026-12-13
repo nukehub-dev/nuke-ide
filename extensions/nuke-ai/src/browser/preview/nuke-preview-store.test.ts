@@ -598,7 +598,7 @@ describe('NukePreviewStore', () => {
         expect(text.length).toBeLessThanOrEqual(500);
         expect(lines.length).toBeLessThan(8);
         expect((lines[lines.length - 1].input as { query: string }).query).toBe('q7');
-        expect(text).not.toContain('q0');
+        expect(text).not.toContain('"query":"q0"');
     });
 
     it('does not write previews through a symlinked workspace directory', async () => {

@@ -1,0 +1,70 @@
+{
+  "version": "0.1.0",
+  "state": {
+    "metadata": {
+      "version": "0.1.0",
+      "name": "OpenFOAM channel import",
+      "created": "2026-12-01T00:00:00.000Z",
+      "modified": "2026-12-01T00:00:00.000Z"
+    },
+    "mesh": [],
+    "subdomains": [],
+    "materials": [
+      {
+        "id": 1,
+        "name": "Channel material",
+        "d0": 1e-7,
+        "eD": 0.3
+      }
+    ],
+    "species": [
+      {
+        "id": 1,
+        "name": "H",
+        "mobile": true
+      }
+    ],
+    "implicitSpecies": [],
+    "traps": [],
+    "reactions": [],
+    "sources": [],
+    "initialConditions": [],
+    "boundaryConditions": [],
+    "temperature": [],
+    "settings": {
+      "atol": 1e10,
+      "rtol": 1e-10,
+      "maxIterations": 30,
+      "transient": false,
+      "elementDegree": 1,
+      "elementImmobile": "CG",
+      "convergenceCriterion": "residual",
+      "stepsize": {
+        "initialValue": 1,
+        "milestoneTolerance": 0.00001
+      },
+      "exportTimeAtol": 0,
+      "exportTimeRtol": 0.00001,
+      "showProgressBar": true,
+      "petscOptions": {
+        "snes_type": "newtonls",
+        "snes_linesearch_type": "none",
+        "snes_stol": 1.4901161193847657e-10,
+        "snes_divergence_tolerance": "PETSC_UNLIMITED",
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "snes_error_if_not_converged": true,
+        "ksp_error_if_not_converged": true
+      }
+    },
+    "run": {
+      "processes": 1
+    },
+    "exports": [],
+    "enclosures": [],
+    "interfaces": [],
+    "driftTerms": [],
+    "heatProblem": [],
+    "coupledProblem": []
+  }
+}

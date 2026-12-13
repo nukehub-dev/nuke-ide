@@ -193,6 +193,7 @@ export interface ViewerComparisonSettings {
     readonly sharedRange: boolean;
     readonly showLabels: boolean;
     readonly range?: readonly [number, number];
+    readonly requiresMatchingQuantity?: boolean;
 }
 
 /** Bounding-box axes/grid section. */
@@ -408,6 +409,8 @@ export interface ViewerSettingsHost {
     getViewerSettingsSnapshot(): ViewerSettingsSnapshot | undefined;
     /** Apply a sidebar edit through the widget's existing setters. */
     applyViewerSettings(patch: ViewerSettingsPatch): void;
+    /** Refresh the sidebar after an asynchronously loaded frame or linked range changes. */
+    onDidChangeViewerSettings?(listener: () => void): { dispose(): void };
     /**
      * Render the current 2D orthoslice for the Slice section. Optional: only
      * axis-aligned grid viewers implement it; when absent the section stays
@@ -428,6 +431,8 @@ export interface ViewerSettingsHost {
  */
 export const VIEWER_SETTINGS_WIDGET_IDS: readonly string[] = [
     'native-vtk-viewer-widget',
+    'native-field-series-widget',
+    'openfoam-derived-view-widget',
     'openmc-tracks-viewer-widget',
     'openmc-collision-track-viewer-widget',
     'openmc-weight-windows-viewer-widget',

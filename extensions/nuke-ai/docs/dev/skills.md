@@ -12,7 +12,8 @@ extensions/nuke-ai/skills/
 ├── nuke-visualizer/SKILL.md
 ├── nuke-workflow/SKILL.md
 ├── nuke-diagnostics/SKILL.md
-└── festim/SKILL.md
+├── festim/SKILL.md
+└── openfoam-studio/SKILL.md
 ```
 
 The backend `NukeAISkillService` exposes only the root directory over JSON-RPC at
@@ -49,6 +50,7 @@ no qualifier, so the chat exposes them as slash commands:
 - `/nuke-workflow`
 - `/nuke-diagnostics`
 - `/festim`
+- `/openfoam-studio`
 
 The same skills appear under **Generic Capabilities → Skills** in the chat input and through the `{{skills}}`
 variable. A slash command loads the skill content through `~{getSkillFileContent}`; the model can also load a skill

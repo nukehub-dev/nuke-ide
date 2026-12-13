@@ -17,9 +17,9 @@
  * `nukelab-integration` only applies to NukeLab deployments and is excluded by
  * default; opt in with NUKE_EXTENSIONS=all or by listing it explicitly.
  *
- * Local dependency closure is handled: picking `openmc-studio` (or
- * `festim-studio`) pulls in `nuke-visualizer`; excluding `nuke-visualizer`
- * also drops `openmc-studio` (and `festim-studio`).
+ * Local dependency closure is handled: picking `openmc-studio`,
+ * `festim-studio`, or `openfoam-studio` pulls in `nuke-visualizer`; excluding
+ * `nuke-visualizer` also drops them.
  *
  * Usage:
  *   node scripts/with-extension-set.js <app-dir> <command>
@@ -45,6 +45,7 @@ const OPTIONAL = {
     'openmc-studio': ['nuke-visualizer'],
     'nuke-cad': [],
     'festim-studio': ['nuke-visualizer'],
+    'openfoam-studio': ['nuke-visualizer'],
     'nukelab-integration': []
 };
 

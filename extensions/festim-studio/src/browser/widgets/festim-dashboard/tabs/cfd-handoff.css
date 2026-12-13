@@ -1,0 +1,168 @@
+/* Same-mesh OpenFOAM field handoff: dialog sections, mesh-tab card, and narrow-panel layouts. */
+
+.festim-dashboard .festim-cfd-handoff-dialog {
+    width: 100%;
+}
+
+.festim-dashboard .festim-cfd-sections {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-3);
+}
+
+.festim-dashboard .festim-cfd-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--nuke-space-2) var(--nuke-space-3);
+}
+
+.festim-dashboard .festim-cfd-grid.two-column {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.festim-dashboard .festim-cfd-case-row {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    min-width: 0;
+}
+
+.festim-dashboard .festim-cfd-case-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.festim-dashboard .festim-cfd-issues {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.festim-dashboard .festim-cfd-issue {
+    margin: 0;
+    padding: 6px 8px;
+    border-left: 3px solid var(--theia-panel-border);
+    border-radius: 0 var(--nuke-radius-sm) var(--nuke-radius-sm) 0;
+    background: var(--theia-editor-background);
+}
+
+.festim-dashboard .festim-cfd-issue.severity-error {
+    border-left-color: var(--theia-errorForeground);
+}
+
+.festim-dashboard .festim-cfd-issue.severity-warning {
+    border-left-color: var(--theia-editorWarning-foreground);
+}
+
+.festim-dashboard .festim-cfd-issue.severity-info {
+    border-left-color: var(--theia-focusBorder);
+}
+
+.festim-dashboard .festim-cfd-issue-fix {
+    margin: 3px 0 0;
+    color: var(--theia-descriptionForeground);
+}
+
+.festim-dashboard .festim-cfd-diffusivity-formula {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editor-background);
+    color: var(--theia-foreground);
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-code-font-size);
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-cfd-action-note {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--nuke-radius-md);
+    background: color-mix(in srgb, var(--theia-editorWarning-foreground), transparent 90%);
+    color: var(--theia-foreground);
+}
+
+.festim-dashboard .festim-cfd-install {
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.festim-dashboard .festim-cfd-footer-status {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-cfd-import-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    padding: 10px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-md);
+    background: var(--theia-editorWidget-background);
+}
+
+.festim-dashboard .festim-cfd-import-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.festim-dashboard .festim-cfd-import-title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.festim-dashboard .festim-cfd-import-meta,
+.festim-dashboard .festim-cfd-import-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    color: var(--theia-descriptionForeground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.festim-dashboard .festim-cfd-import-field {
+    font-family: var(--theia-code-font-family);
+    font-size: var(--theia-code-font-size);
+}
+
+.festim-dashboard .festim-cfd-diffusivity-note {
+    margin: 0;
+    padding: 8px 10px;
+    border-left: 3px solid var(--theia-focusBorder);
+    border-radius: 0 var(--nuke-radius-sm) var(--nuke-radius-sm) 0;
+    background: var(--theia-editor-background);
+}
+
+@container (max-width: 720px) {
+    .festim-dashboard .festim-cfd-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .festim-dashboard .festim-cfd-case-row {
+        flex-wrap: wrap;
+    }
+}
+
+@container (max-width: 520px) {
+    .festim-dashboard .festim-cfd-grid,
+    .festim-dashboard .festim-cfd-grid.two-column {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .festim-dashboard .festim-cfd-handoff-dialog {
+        animation: none;
+        transition: none;
+    }
+}

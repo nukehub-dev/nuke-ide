@@ -1616,6 +1616,8 @@ def mesh_step(
                 warnings=warnings,
             )
 
+        # Gmsh stores adjacent entity tags here, not element indices.
+        mesh.cell_sets.pop("gmsh:bounding_entities", None)
         if write_inp:
             _print_progress(f"Writing CalculiX/Abaqus: {paths['inp']}")
             _write_inp(mesh, paths["inp"])

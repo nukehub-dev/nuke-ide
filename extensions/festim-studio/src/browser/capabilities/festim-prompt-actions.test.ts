@@ -39,6 +39,8 @@ import {
     FESTIM_COMPARE_RUNS_PROMPT_ACTION,
     FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
     FESTIM_CREATE_PROJECT_PROMPT_ACTION,
+    FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION,
+    FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION,
     FESTIM_EXPLAIN_FINDING_PROMPT_ACTION,
     FESTIM_FIX_FINDING_PROMPT_ACTION,
     FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,
@@ -82,6 +84,8 @@ describe('FESTIM prompt actions', () => {
         expect(ids).toEqual([
             FESTIM_FIX_FINDING_PROMPT_ACTION,
             FESTIM_EXPLAIN_FINDING_PROMPT_ACTION,
+            FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION,
+            FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION,
             FESTIM_MAKE_RUNNABLE_PROMPT_ACTION,
             FESTIM_CREATE_PROJECT_PROMPT_ACTION,
             FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION,
@@ -111,6 +115,29 @@ describe('FESTIM prompt actions', () => {
         expect(byId.get(FESTIM_CREATE_PROJECT_PROMPT_ACTION)?.requiredCapabilities).toBeUndefined();
         expect(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)?.requiredContext).toEqual(['workspaceRoots']);
         expect(byId.get(FESTIM_CREATE_3D_FROM_CAD_PROMPT_ACTION)?.requiredCapabilities).toBeUndefined();
+        expect(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)?.requiredContext).toEqual(['hasFestimCase']);
+        expect(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)?.requiredCapabilities).toEqual(['nuke.festim.explainCfdImport']);
+        expect(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)?.group).toBe('Explain');
+        expect(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)?.capability).toBeUndefined();
+        expect(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)?.command).toBeUndefined();
+        const explainCfd = resolvePrompt(byId.get(FESTIM_EXPLAIN_CFD_IMPORT_PROMPT_ACTION)!);
+        expect(explainCfd).toContain('nuke_festim_explainCfdImport');
+        expect(explainCfd).toContain('D_eff');
+        expect(explainCfd).toContain('same-mesh');
+        expect(explainCfd).toContain('no active preview');
+        expect(explainCfd).toContain('Do not preview, apply, or edit anything');
+        expect(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)?.requiredContext).toEqual(['hasFestimCase']);
+        expect(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)?.requiredCapabilities).toEqual(['nuke.festim.explainCadImport']);
+        expect(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)?.group).toBe('Explain');
+        expect(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)?.capability).toBeUndefined();
+        expect(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)?.command).toBeUndefined();
+        const explainCad = resolvePrompt(byId.get(FESTIM_EXPLAIN_CAD_IMPORT_PROMPT_ACTION)!);
+        expect(explainCad).toContain('nuke_festim_explainCadImport');
+        expect(explainCad).toContain('source CAD document');
+        expect(explainCad).toContain('mesh quality');
+        expect(explainCad).toContain('skipped surfaces');
+        expect(explainCad).toContain('no active import');
+        expect(explainCad).toContain('never re-read the CAD document');
         expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.requiredContext).toEqual(['hasFestimCase']);
         expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.requiredCapabilities).toEqual(['nuke.festim.previewRunPlan']);
         expect(byId.get(FESTIM_PREVIEW_RUN_PLAN_PROMPT_ACTION)?.command).toBeUndefined();
@@ -140,8 +167,10 @@ describe('FESTIM prompt actions', () => {
         expect(fix).toContain('/workspace/case.nuke-festim');
         expect(fix).toContain('materials.1');
 
-        const makeRunnable = resolvePrompt(FESTIM_PROMPT_ACTIONS[2]);
+        const makeRunnable = resolvePrompt(FESTIM_PROMPT_ACTIONS.find((action) => action.id === FESTIM_MAKE_RUNNABLE_PROMPT_ACTION)!);
         expect(makeRunnable).toContain('nuke_festim_previewFestimChange');
+        expect(makeRunnable).toContain('nuke_festim_previewScopedChange');
+        expect(makeRunnable).toContain('drift terms');
         expect(makeRunnable).toContain('smallest');
         expect(makeRunnable).toContain('Do not apply anything until I explicitly confirm');
     });

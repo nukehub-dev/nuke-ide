@@ -1,0 +1,172 @@
+{
+    "version": 3,
+    "name": "Conjugate channel",
+    "units": "mm",
+    "parameters": {},
+    "curves": [],
+    "datums": [
+        {
+            "id": "base",
+            "kind": "XY",
+            "name": "Base plane"
+        },
+        {
+            "id": "interface",
+            "kind": "offset",
+            "name": "Interface plane",
+            "offset": 50
+        }
+    ],
+    "bodies": [
+        {
+            "id": "coolant",
+            "name": "coolant",
+            "label": "coolant"
+        },
+        {
+            "id": "cover",
+            "name": "cover",
+            "label": "cover"
+        }
+    ],
+    "sketches": [
+        {
+            "id": "coolant-sketch",
+            "name": "coolant profile",
+            "datumId": "base",
+            "primitives": [
+                {
+                    "id": "coolant-p0",
+                    "type": "point",
+                    "x": 0,
+                    "y": 0
+                },
+                {
+                    "id": "coolant-p1",
+                    "type": "point",
+                    "x": 200,
+                    "y": 0
+                },
+                {
+                    "id": "coolant-p2",
+                    "type": "point",
+                    "x": 200,
+                    "y": 50
+                },
+                {
+                    "id": "coolant-p3",
+                    "type": "point",
+                    "x": 0,
+                    "y": 50
+                },
+                {
+                    "id": "coolant-l0",
+                    "type": "line",
+                    "p1_id": "coolant-p0",
+                    "p2_id": "coolant-p1"
+                },
+                {
+                    "id": "coolant-l1",
+                    "type": "line",
+                    "p1_id": "coolant-p1",
+                    "p2_id": "coolant-p2"
+                },
+                {
+                    "id": "coolant-l2",
+                    "type": "line",
+                    "p1_id": "coolant-p2",
+                    "p2_id": "coolant-p3"
+                },
+                {
+                    "id": "coolant-l3",
+                    "type": "line",
+                    "p1_id": "coolant-p3",
+                    "p2_id": "coolant-p0"
+                }
+            ],
+            "constraints": []
+        },
+        {
+            "id": "cover-sketch",
+            "name": "cover profile",
+            "datumId": "interface",
+            "primitives": [
+                {
+                    "id": "cover-p0",
+                    "type": "point",
+                    "x": 0,
+                    "y": 0
+                },
+                {
+                    "id": "cover-p1",
+                    "type": "point",
+                    "x": 200,
+                    "y": 0
+                },
+                {
+                    "id": "cover-p2",
+                    "type": "point",
+                    "x": 200,
+                    "y": 50
+                },
+                {
+                    "id": "cover-p3",
+                    "type": "point",
+                    "x": 0,
+                    "y": 50
+                },
+                {
+                    "id": "cover-l0",
+                    "type": "line",
+                    "p1_id": "cover-p0",
+                    "p2_id": "cover-p1"
+                },
+                {
+                    "id": "cover-l1",
+                    "type": "line",
+                    "p1_id": "cover-p1",
+                    "p2_id": "cover-p2"
+                },
+                {
+                    "id": "cover-l2",
+                    "type": "line",
+                    "p1_id": "cover-p2",
+                    "p2_id": "cover-p3"
+                },
+                {
+                    "id": "cover-l3",
+                    "type": "line",
+                    "p1_id": "cover-p3",
+                    "p2_id": "cover-p0"
+                }
+            ],
+            "constraints": []
+        }
+    ],
+    "features": [
+        {
+            "id": "coolant-pad",
+            "name": "coolant",
+            "type": "pad",
+            "body": "coolant",
+            "sketchId": "coolant-sketch",
+            "params": {
+                "length": 50
+            },
+            "dependsOn": [],
+            "suppressed": false
+        },
+        {
+            "id": "cover-pad",
+            "name": "cover",
+            "type": "pad",
+            "body": "cover",
+            "sketchId": "cover-sketch",
+            "params": {
+                "length": 15
+            },
+            "dependsOn": [],
+            "suppressed": false
+        }
+    ]
+}

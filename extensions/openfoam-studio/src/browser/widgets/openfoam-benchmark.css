@@ -1,0 +1,173 @@
+/* *****************************************************************************
+ * Copyright (C) 2024 NukeHub and others.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ * SPDX-License-Identifier: BSD-2-Clause
+ ***************************************************************************** */
+
+.openfoam-dashboard .openfoam-benchmark-card,
+.openfoam-dashboard .openfoam-gci-panel,
+.openfoam-dashboard .openfoam-report-export {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-benchmark-card .nuke-select,
+.openfoam-dashboard .openfoam-benchmark-card .theia-input {
+    width: 100%;
+}
+
+.openfoam-dashboard .openfoam-benchmark-meta,
+.openfoam-dashboard .openfoam-benchmark-verdict {
+    display: flex;
+    align-items: center;
+    gap: var(--nuke-space-2);
+    flex-wrap: wrap;
+}
+
+.openfoam-dashboard .openfoam-benchmark-definition {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    margin: 0;
+}
+
+.openfoam-dashboard .openfoam-benchmark-definition dd {
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-benchmark-actions {
+    margin-top: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-benchmark-evaluation,
+.openfoam-dashboard .openfoam-benchmark-gci-summary {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-2);
+    margin-top: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-benchmark-unit {
+    margin-left: var(--nuke-space-1);
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+    font-size: 11px;
+    font-weight: normal;
+}
+
+.openfoam-dashboard .openfoam-benchmark-details {
+    border: 1px solid var(--theia-panel-border);
+    border-radius: var(--nuke-radius-sm);
+    padding: var(--nuke-space-1) var(--nuke-space-2);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.openfoam-dashboard .openfoam-benchmark-details > summary {
+    cursor: pointer;
+    color: var(--theia-foreground);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.openfoam-dashboard .openfoam-benchmark-details > summary:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.openfoam-dashboard .openfoam-benchmark-details h4 {
+    margin: var(--nuke-space-2) 0 var(--nuke-space-1);
+    font-size: 12px;
+}
+
+.openfoam-dashboard .openfoam-benchmark-details ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--openfoam-muted, var(--theia-descriptionForeground));
+}
+
+.openfoam-dashboard .openfoam-benchmark-checks {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-benchmark-checks li,
+.openfoam-dashboard .openfoam-benchmark-reasons li,
+.openfoam-dashboard .openfoam-benchmark-gaps li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--nuke-space-1);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.openfoam-dashboard .openfoam-benchmark-checks li > span,
+.openfoam-dashboard .openfoam-benchmark-reasons li > span,
+.openfoam-dashboard .openfoam-benchmark-gaps li > span {
+    flex: 1 1 220px;
+}
+
+.openfoam-dashboard .openfoam-benchmark-reasons {
+    list-style: none;
+    margin: var(--nuke-space-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-benchmark-gaps {
+    border-left: 2px solid var(--theia-inputValidation-warningBorder, var(--theia-panel-border));
+    padding-left: var(--nuke-space-2);
+}
+
+.openfoam-dashboard .openfoam-benchmark-gaps ul {
+    list-style: none;
+    margin: var(--nuke-space-1) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nuke-space-1);
+}
+
+.openfoam-dashboard .openfoam-benchmark-table td,
+.openfoam-dashboard .openfoam-benchmark-table th {
+    vertical-align: top;
+}
+
+.openfoam-dashboard .openfoam-report-actions {
+    flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+    .openfoam-dashboard .openfoam-benchmark-definition {
+        grid-template-columns: 1fr;
+    }
+
+    .openfoam-dashboard .openfoam-report-actions .theia-button {
+        width: 100%;
+    }
+}

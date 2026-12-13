@@ -1,0 +1,160 @@
+name: OpenFOAM solver (pinned)
+
+# Verifies the pinned solver line (ESI OpenFOAM v2606 + foamForNuclear v2512)
+# against the real guided-case harness: the shipped managed installer builds
+# or restores the cached source tree, then the NUKE_E2E_FFN-gated tests build
+# and run GeN-Foam for real. Modelled on openmc-dev.yml: weekly + manual
+# dispatch only, never per-PR, so it cannot block unrelated work. A ready
+# environment is asserted before pytest so a gated test cannot pass by
+# skipping — this lane fails loudly.
+
+on:
+  schedule:
+    # Weekly (Tuesdays ~05:41 UTC), staggered from the docker smoke build
+    # (Sun 06:00), openmc-dev (Mon 04:23), and upstream-latest (Wed 05:17).
+    - cron: '41 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Open/update an issue when a scheduled run fails.
+  issues: write
+
+env:
+  OPENFOAM_VERSION: v2606
+  FFN_VERSION: v2512
+
+jobs:
+  pinned-solver:
+    name: Pinned OpenFOAM v2606 + foamForNuclear v2512 solver verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Free disk space
+        # The OpenFOAM + foamForNuclear source build is several GB.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell
+          df -h /
+
+      - name: Install build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison cmake \
+            libopenmpi-dev openmpi-bin libfftw3-dev zlib1g-dev libreadline-dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install test tools
+        run: pip install -q pytest numpy
+
+      - name: Cache managed toolchain sources
+        # Restored sources make the installer incremental: it skips the
+        # download/clone when the trees are present and only rebuilds what
+        # changed. The key tracks the pinned versions and the installer
+        # itself, so an installer change rebuilds from clean sources.
+        id: toolchain-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuke-ide/toolchains/openfoam-studio/src
+          key: openfoam-solver-${{ runner.os }}-openfoam-${{ env.OPENFOAM_VERSION }}-ffn-${{ env.FFN_VERSION }}-${{ hashFiles('extensions/openfoam-studio/python/install_openfoam_toolchain.sh') }}
+          restore-keys: |
+            openfoam-solver-${{ runner.os }}-openfoam-${{ env.OPENFOAM_VERSION }}-ffn-${{ env.FFN_VERSION }}-
+
+      - name: Install or restore the pinned toolchain
+        # Always run the shipped installer so a cache-restored tree also gets
+        # its Python API pip-installed into this runner's interpreter. With a
+        # warm cache the download/clone steps no-op and Allwmake is
+        # incremental.
+        run: |
+          mkdir -p "$RUNNER_TEMP/openfoam-solver-logs"
+          set -o pipefail
+          bash extensions/openfoam-studio/python/install_openfoam_toolchain.sh \
+            --python "$(which python)" 2>&1 | tee "$RUNNER_TEMP/openfoam-solver-logs/install.log"
+
+      - name: Verify the pinned toolchain is ready
+        # Fail loudly here rather than letting the gated e2e tests skip: the
+        # same readiness probe the tests use must report ready, on the
+        # pinned OpenFOAM line, with GeN-Foam reachable after sourcing.
+        run: |
+          set -e
+          source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION WM_PROJECT_DIR=$WM_PROJECT_DIR"
+          test "$WM_PROJECT_VERSION" = "$OPENFOAM_VERSION"
+          command -v GeN-Foam blockMesh
+          PYTHONPATH="$PWD/extensions/openfoam-studio/python" python - <<'EOF' 2>&1 | tee -a "$RUNNER_TEMP/openfoam-solver-logs/install.log"
+          import json
+
+          import foamForNuclear
+          import ffn_service
+
+          print("foamForNuclear import OK")
+          env = ffn_service.check_environment({})
+          print(json.dumps({k: env.get(k) for k in ("ready", "missing")}, default=str))
+          assert env.get("ready"), env.get("findings")
+          EOF
+
+      - name: Run gated guided e2e and full-profile tests
+        # NUKE_E2E_FFN=1 + NUKE_TEST_PYTHON enable the real builds/runs; the
+        # guided e2e test builds the slab, runs GeN-Foam, and asserts a
+        # finite k-eff. The long reactor/fuel template *runs* are excluded;
+        # their real-environment builds are included.
+        env:
+          NUKE_E2E_FFN: '1'
+        run: |
+          set -o pipefail
+          source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          NUKE_TEST_PYTHON="$(which python)" python -m pytest -v -rs \
+            tests/e2e/test_ffn_guided_e2e.py \
+            extensions/openfoam-studio/tests/python/test_ffn_service.py::test_build_guided_case_full_profile \
+            extensions/openfoam-studio/tests/python/test_ffn_service.py::test_run_guided_case_full_profile \
+            extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_fftf_real_environment \
+            extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_generic_pwr_real_environment \
+            2>&1 | tee "$RUNNER_TEMP/openfoam-solver-logs/pytest.log"
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openfoam-solver-logs
+          path: ${{ runner.temp }}/openfoam-solver-logs
+          retention-days: 30
+
+      - name: Open issue on scheduled failure
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const title = 'Pinned OpenFOAM solver check failed';
+            const labels = ['ci', 'upstream-regression'];
+            const { data: existing } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: labels.join(','),
+            });
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `The weekly pinned-solver verification (ESI OpenFOAM ${{ env.OPENFOAM_VERSION }} + foamForNuclear ${{ env.FFN_VERSION }}) failed.\n\nRun: ${runUrl}\n\nCheck the \`openfoam-solver-logs\` artifact first: \`install.log\` covers the toolchain build/restore and the readiness probe, \`pytest.log\` covers the gated guided e2e and full-profile runs. A failure here means the pinned line no longer builds or solves the guided cases.`;
+            const open = existing.find((issue) => issue.title === title);
+            if (open) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: open.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels,
+              });
+            }

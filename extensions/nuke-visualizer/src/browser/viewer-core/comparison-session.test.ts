@@ -174,6 +174,27 @@ describe('comparisonRangeUnion', () => {
     });
 });
 
+it('shares a physical range only while every required pane has the same quantity and component', () => {
+    const bus = createComparisonRangeBus();
+    const left: RangeEvent[] = [];
+    const a = bus.link('runs', 'a', (range) => left.push(range), true);
+    const b = bus.link('runs', 'b', () => undefined, true);
+    a.publish([300, 330], 'temperature');
+    b.publish([0, 5], 'velocity:x');
+    expect(bus.union('runs')).toBeUndefined();
+    b.publish([295, 340], 'temperature');
+    expect(left.at(-1)).toEqual([295, 340]);
+    b.publish(undefined);
+    expect(left.at(-1)).toBeUndefined();
+    a.publish([-3, 5], 'velocity:x');
+    b.publish([0, 9], 'velocity:magnitude');
+    expect(bus.union('runs')).toBeUndefined();
+    b.publish([-5, 4], 'velocity:x');
+    expect(left.at(-1)).toEqual([-5, 5]);
+    b.dispose();
+    expect(left.at(-1)).toBeUndefined();
+});
+
 describe('comparison range bus', () => {
     it('calls a new listener immediately with the current union', () => {
         const bus = createComparisonRangeBus();

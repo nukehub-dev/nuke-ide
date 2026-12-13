@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "startedAt": "2026-12-02T10:12:44.000Z",
+  "finishedAt": "2026-12-02T10:12:52.000Z",
+  "templateId": "custom",
+  "solver": "icoFoam",
+  "processes": 1,
+  "status": "succeeded",
+  "result": {
+    "success": true,
+    "findings": [],
+    "artifacts": ["case/log.icoFoam"],
+    "logFile": "case/log.icoFoam",
+    "logTail": "Time = 1\n\nCourant Number mean: 0.120 max: 0.262\nsmoothSolver:  Solving for Ux, Initial residual = 0.00732, Final residual = 3.66e-05, No Iterations 2\nsmoothSolver:  Solving for Uy, Initial residual = 0.00701, Final residual = 3.49e-05, No Iterations 2\nGAMG:  Solving for p, Initial residual = 0.00882, Final residual = 7.16e-05, No Iterations 5\nEnd\n"
+  }
+}

@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "exportedAt": "2026-01-02T03:04:05.000Z",
+  "title": "Laminar channel review",
+  "case": {
+    "name": "channel-benchmark",
+    "description": "Analytic fixture for the channel review; it does not claim a solver run.",
+    "kind": "custom",
+    "solver": "icoFoam",
+    "regions": 1
+  },
+  "runtime": {
+    "openfoamVersion": "v2606",
+    "ffnVersion": "v2512",
+    "pythonVersion": "3.13.2",
+    "processes": 1,
+    "platform": "linux"
+  },
+  "mesh": {
+    "checks": [
+      {
+        "id": "check-mesh",
+        "label": "Mesh check",
+        "state": "passed",
+        "detail": "checkMesh reported Mesh OK.",
+        "criterion": "Mesh OK",
+        "source": "log.checkMesh"
+      }
+    ],
+    "cells": 1600,
+    "maxAspectRatio": 10.2,
+    "maxNonOrthogonality": 22.1,
+    "maxSkewness": 0.2,
+    "source": "log.checkMesh"
+  },
+  "assessments": [
+    {
+      "id": "completion",
+      "label": "Completion",
+      "state": "passed",
+      "detail": "The recorded fixture ends at 24 s.",
+      "criterion": "endTime 24 s",
+      "source": "log.icoFoam",
+      "window": { "from": "0", "to": "24" }
+    },
+    {
+      "id": "convergence",
+      "label": "Convergence",
+      "state": "unavailable",
+      "detail": "A stopped analytic fixture has no residual history.",
+      "source": "log.icoFoam"
+    }
+  ],
+  "writes": [
+    { "id": "12", "value": 12, "unit": "s" },
+    { "id": "24", "value": 24, "unit": "s" }
+  ],
+  "methods": [
+    {
+      "id": "profile",
+      "label": "Line profile",
+      "detail": "Axial velocity sampled across the channel height at the developed section.",
+      "source": "case/postProcessing"
+    },
+    {
+      "id": "gradient",
+      "label": "Driving pressure gradient",
+      "detail": "Kinematic patch pressure difference divided by the channel length.",
+      "source": "case/postProcessing"
+    }
+  ],
+  "measurements": [
+    {
+      "quantity": "pressureGradient",
+      "label": "Driving gradient",
+      "unit": "m/s2",
+      "value": 0.00301,
+      "source": "case/postProcessing",
+      "method": "patch pressure over length"
+    }
+  ],
+  "benchmark": {
+    "definitionId": "laminar-parallel-plate-channel",
+    "title": "Laminar plane Poiseuille channel",
+    "evidenceClass": "analytic",
+    "evidenceLabel": "Analytic solution",
+    "verdict": "passed",
+    "referenceMethod": "Closed-form steady plane Poiseuille solution",
+    "referenceProvenance": "Derived from the incompressible Navier-Stokes equations; no external dataset.",
+    "assumptions": [
+      "Steady, laminar, fully developed flow between parallel no-slip plates.",
+      "Kinematic pressure p/rho in m2/s2; the reported gradient is kinematic."
+    ],
+    "limitations": [
+      "The fixture values are analytic and do not claim an OpenFOAM run.",
+      "Side-wall and entrance effects are not corrected."
+    ],
+    "write": { "id": "12", "value": 12, "unit": "s" },
+    "window": { "from": 12, "to": 24, "unit": "s" },
+    "sampling": "sample-position",
+    "rows": [
+      {
+        "quantity": "axialVelocity",
+        "label": "Axial velocity at 0.001 m from the wall",
+        "unit": "m/s",
+        "position": { "value": 0.001, "unit": "m" },
+        "reference": 0.0015,
+        "measured": 0.001501,
+        "absoluteError": 0.000001,
+        "relativeError": 0.0006666666666666666,
+        "verdict": "passed"
+      },
+      {
+        "quantity": "sectionFlow",
+        "label": "Section flow",
+        "unit": "m3/s",
+        "reference": 4e-8,
+        "measured": 4.02e-8,
+        "absoluteError": 2e-10,
+        "relativeError": 0.005,
+        "verdict": "passed"
+      },
+      {
+        "quantity": "pressureGradient",
+        "label": "Driving pressure gradient",
+        "unit": "m/s2",
+        "reference": 0.003,
+        "measured": 0.00301,
+        "absoluteError": 0.00001,
+        "relativeError": 0.0033333333333333335,
+        "verdict": "passed"
+      }
+    ],
+    "provenance": "analytic fixture"
+  },
+  "meshConvergence": {
+    "study": "Three-grid GCI",
+    "quantity": "Axial velocity at the centreline",
+    "unit": "m/s",
+    "writeId": "12",
+    "classification": "converging",
+    "safetyFactor": 1.25,
+    "observedOrder": 2,
+    "extrapolatedValue": 1,
+    "gciFine": 0.0007817385866166187,
+    "asymptoticRatio": 0.9981238273920905,
+    "asymptoticInRange": true,
+    "levels": [
+      { "label": "Fine", "cells": 64000, "size": 0.025, "sizeUnit": "1", "value": 0.999375, "unit": "1" },
+      { "label": "Medium", "cells": 8000, "size": 0.05, "sizeUnit": "1", "value": 0.9975, "unit": "1" },
+      { "label": "Coarse", "cells": 1000, "size": 0.1, "sizeUnit": "1", "value": 0.99, "unit": "1" }
+    ],
+    "ratios": { "fineMedium": 2, "mediumCoarse": 2 },
+    "differences": { "fineMedium": -0.001875, "mediumCoarse": -0.0075 }
+  },
+  "chart": {
+    "title": "Axial velocity across the channel",
+    "xLabel": "Distance from wall (m)",
+    "yLabel": "Axial velocity (m/s)",
+    "caption": "Analytic reference and reviewed profile at write 12 s.",
+    "series": [
+      {
+        "name": "Reference",
+        "unit": "m/s",
+        "points": [
+          { "x": 0.0001, "y": 0.000285 },
+          { "x": 0.0005, "y": 0.001125 },
+          { "x": 0.001, "y": 0.0015 },
+          { "x": 0.0015, "y": 0.001125 },
+          { "x": 0.0019, "y": 0.000285 }
+        ]
+      },
+      {
+        "name": "Measured",
+        "unit": "m/s",
+        "points": [
+          { "x": 0.0001, "y": 0.000286 },
+          { "x": 0.0005, "y": 0.001126 },
+          { "x": 0.001, "y": 0.001501 },
+          { "x": 0.0015, "y": 0.001126 },
+          { "x": 0.0019, "y": 0.000286 }
+        ]
+      }
+    ]
+  },
+  "tables": [
+    {
+      "title": "Sampled values",
+      "columns": ["Position (m)", "Reference (m/s)", "Measured (m/s)"],
+      "rows": [
+        ["0.0005", "0.001125", "0.001126"],
+        ["0.001", "0.0015", "0.001501"],
+        ["0.0015", "0.001125", "0.001126"]
+      ],
+      "caption": "Analytic fixture values, not a solver run"
+    }
+  ],
+  "images": [],
+  "evidence": [
+    { "path": "input.json", "role": "input" },
+    { "path": "case/log.icoFoam", "role": "log" }
+  ],
+  "logExcerpts": [
+    {
+      "source": "case/log.icoFoam",
+      "firstLine": 25,
+      "lines": ["Time = 12s", "smoothSolver:  Solving for Ux, Initial residual = 1e-6"]
+    }
+  ],
+  "limitations": [
+    "Fixture evidence is analytic and does not claim a solver run.",
+    "The report is a portable record of the selected evidence, not a new solver result."
+  ],
+  "gaps": [
+    {
+      "id": "residual-history",
+      "label": "Residual history unavailable",
+      "detail": "The fixture has no solver residual series."
+    }
+  ]
+}

@@ -82,6 +82,8 @@ import { NukeChangeHistory, NukeChangeHistoryImpl } from './capabilities/nuke-ch
 import { NukePlanService, NukePlanServiceProvider, NukePlanServiceImpl } from './capabilities/nuke-plan-service';
 import { NukePromptActionContribution, NukePromptActionRegistry } from '../common/nuke-prompt-action-protocol';
 import { NukePromptActionRegistryImpl } from './capabilities/nuke-prompt-action-registry';
+import { NukeToolchainContribution, NukeToolchainRegistry } from '../common/toolchain-protocol';
+import { NukeToolchainRegistryImpl } from './services/toolchain-registry';
 import { bindNukeCorePreferences } from './nuke-core-preferences';
 import { NukeCoreMenuContribution } from './nuke-core-menus';
 import { NukePreferenceLayoutProvider } from './nuke-core-preference-layout';
@@ -143,6 +145,10 @@ export default new ContainerModule(
         // Neutral declarative AI prompt actions (domains register, an AI bridge executes)
         bindContributionProvider(bind, NukePromptActionContribution);
         bind(NukePromptActionRegistry).to(NukePromptActionRegistryImpl).inSingletonScope();
+
+        // Generic optional toolchain providers (zero providers in a bare build)
+        bindContributionProvider(bind, NukeToolchainContribution);
+        bind(NukeToolchainRegistry).to(NukeToolchainRegistryImpl).inSingletonScope();
 
         // Backend service proxy
         bind<NukeCoreBackendServiceInterface>(NukeCoreBackendService)

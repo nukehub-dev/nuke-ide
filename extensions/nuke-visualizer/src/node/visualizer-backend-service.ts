@@ -501,7 +501,10 @@ export class VisualizerBackendServiceImpl implements VisualizerBackendService, B
         }
         this.log(`[Field Series] Command: "${pythonInfo.command}" "${serverScript}" "${args.join('" "')}"`);
 
-        const execResult = await this.pythonHelper.executeScript(serverScript, args, { requirements: XDMF_REQUIREMENTS });
+        const execResult = await this.pythonHelper.executeScript(serverScript, args, {
+            requirements: XDMF_REQUIREMENTS,
+            maxBuffer: 256 * 1024 * 1024
+        });
         if (execResult.status !== 0) {
             const message = this.commandErrorMessage(execResult.stdout, execResult.stderr, execResult.status, 'Field');
             this.errorLog(`[Field Series] FAILED with status ${execResult.status}. Output: ${message}`);

@@ -188,12 +188,31 @@ export function formatPetscOptions(options: Record<string, string | number | boo
 // Mesh helpers
 // ============================================================================
 
-/** Ensure the state holds a mesh entry (creates a 1D default when absent). */
+/**
+ * Ensure the state holds a mesh entry (creates a 1D default when absent).
+ *
+ * Mutation is deliberate: callers pass a state copy from {@link commit} and
+ * then edit the returned entry. Render paths must use
+ * {@link displayMeshEntry} instead so opening the Mesh tab never changes the
+ * case.
+ */
 export function ensureMeshEntry(state: FestimState): FestimMesh {
     if (state.mesh.length === 0) {
         state.mesh.push({ id: nextId(state.mesh), kind: 'mesh1d', coordinateSystem: 'cartesian', vertices: [0, 0.001] });
     }
     return state.mesh[0];
+}
+
+/** Read-only mesh entry for render paths; never mutates the state. */
+export function displayMeshEntry(state: FestimState): FestimMesh {
+    return (
+        state.mesh[0] ?? {
+            id: nextId(state.mesh),
+            kind: 'mesh1d',
+            coordinateSystem: 'cartesian',
+            vertices: [0, 0.001]
+        }
+    );
 }
 
 /** Read the 1D vertices of the first mesh (empty when absent). */

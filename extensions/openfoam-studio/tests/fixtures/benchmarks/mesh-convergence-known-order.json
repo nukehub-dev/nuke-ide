@@ -1,0 +1,39 @@
+{
+  "provenance": {
+    "kind": "analytic-fixture",
+    "note": "Closed-form phi(h) = 1 - h^2 at h = 0.1, 0.05, 0.025. Generated for helper tests; not a solver run."
+  },
+  "benchmarkId": "mesh-convergence-known-order",
+  "quantity": "scalar",
+  "unit": "1",
+  "safetyFactor": 1.25,
+  "sizeDefinition": {
+    "kind": "cell-count",
+    "dimensionality": 3,
+    "unit": "1",
+    "source": "analytic fixture cell counts"
+  },
+  "levels": [
+    {
+      "label": "coarse",
+      "cells": 1000,
+      "size": 0.1,
+      "value": 0.99,
+      "unit": "1"
+    },
+    {
+      "label": "medium",
+      "cells": 8000,
+      "size": 0.05,
+      "value": 0.9975,
+      "unit": "1"
+    },
+    {
+      "label": "fine",
+      "cells": 64000,
+      "size": 0.025,
+      "value": 0.999375,
+      "unit": "1"
+    }
+  ]
+}

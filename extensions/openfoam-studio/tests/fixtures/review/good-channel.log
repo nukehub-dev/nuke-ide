@@ -1,0 +1,46 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  openfoam.com                          |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+Build  : v2606
+Exec   : icoFoam -case /workspace/channel
+Date   : Dec 08 2026
+Host   : workstation
+PID    : 4242
+Case   : /workspace/channel
+nProcs : 1
+
+Create time
+
+Create mesh for time = 0
+
+PISO: Operating solver in PISO mode
+
+Reading transportProperties
+
+Reading field p
+
+Reading field U
+
+Starting time loop
+
+Time = 0.001
+
+Courant Number mean: 0.0021 max: 0.0104
+smoothSolver:  Solving for Ux, Initial residual = 0.0012, Final residual = 1.1e-06, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0009, Final residual = 8.4e-07, No Iterations 2
+DICPCG:  Solving for p, Initial residual = 0.005, Final residual = 2.3e-07, No Iterations 12
+
+Time = 0.002
+
+Courant Number mean: 0.0021 max: 0.0104
+smoothSolver:  Solving for Ux, Initial residual = 0.0008, Final residual = 6.2e-07, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0005, Final residual = 4.8e-07, No Iterations 2
+DICPCG:  Solving for p, Initial residual = 0.003, Final residual = 1.4e-07, No Iterations 11
+
+End
+
+Finalising parallel run

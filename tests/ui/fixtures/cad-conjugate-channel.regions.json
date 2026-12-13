@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "volumes": [
+    {
+      "selector": "coolant",
+      "name": "waterVolume",
+      "meshSize": 18
+    },
+    {
+      "selector": "cover",
+      "name": "coverVolume",
+      "meshSize": 18
+    }
+  ],
+  "surfaces": [
+    {
+      "selector": "coolant",
+      "side": "+z",
+      "name": "contact",
+      "role": "interface",
+      "volumes": ["waterVolume", "coverVolume"]
+    },
+    {
+      "selector": "coolant",
+      "side": "-z",
+      "name": "baseWall",
+      "role": "boundary"
+    },
+    {
+      "selector": "coolant",
+      "side": "-x",
+      "name": "feed",
+      "role": "boundary"
+    },
+    {
+      "selector": "coolant",
+      "side": "+x",
+      "name": "exit",
+      "role": "boundary"
+    },
+    {
+      "selector": "coolant",
+      "side": "-y",
+      "name": "nearWall",
+      "role": "boundary"
+    },
+    {
+      "selector": "coolant",
+      "side": "+y",
+      "name": "farWall",
+      "role": "boundary"
+    },
+    {
+      "selector": "cover",
+      "side": "+z",
+      "name": "topCover",
+      "role": "boundary"
+    },
+    {
+      "selector": "cover",
+      "side": "-x",
+      "name": "startCover",
+      "role": "boundary"
+    },
+    {
+      "selector": "cover",
+      "side": "+x",
+      "name": "endCover",
+      "role": "boundary"
+    },
+    {
+      "selector": "cover",
+      "side": "-y",
+      "name": "nearCover",
+      "role": "boundary"
+    },
+    {
+      "selector": "cover",
+      "side": "+y",
+      "name": "farCover",
+      "role": "boundary"
+    }
+  ]
+}

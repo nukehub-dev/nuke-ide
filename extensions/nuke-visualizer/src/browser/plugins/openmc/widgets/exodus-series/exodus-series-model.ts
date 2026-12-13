@@ -86,12 +86,60 @@ export interface ExodusSeriesStep {
     readonly values: Readonly<Record<string, ExodusValueSummary>>;
 }
 
+/** Optional boundary triangulation for the translucent series shell. */
+export interface ExodusSeriesSurface {
+    readonly positions: readonly (readonly [number, number, number])[];
+    readonly triangles: readonly (readonly [number, number, number])[];
+}
+
+/**
+ * Single-entry identity cache for the step-invariant boundary shell.
+ *
+ * The shell surface is shared by every step of a series, so the widget
+ * builds its three.js entry once per surface object and reuses it across
+ * step/color changes. A newly parsed payload carries a new surface
+ * object, which misses the identity match and rebuilds; `undefined`
+ * surfaces cache nothing. Evicted values go through the optional dispose
+ * callback exactly once.
+ */
+export class SeriesSurfaceCache<V> {
+    private entry: { readonly surface: ExodusSeriesSurface; readonly value: V } | undefined;
+
+    constructor(private readonly disposeValue?: (value: V) => void) {}
+
+    /** Cached value for `surface` (identity match), building through `build` on a miss. */
+    getOrBuild(surface: ExodusSeriesSurface | undefined, build: () => V | undefined): V | undefined {
+        if (!surface) {
+            this.clear();
+            return undefined;
+        }
+        if (this.entry?.surface === surface) {
+            return this.entry.value;
+        }
+        this.clear();
+        const value = build();
+        if (value !== undefined) {
+            this.entry = { surface, value };
+        }
+        return value;
+    }
+
+    /** Drop the cached entry, disposing its value when a disposer was supplied. */
+    clear(): void {
+        if (this.entry) {
+            this.disposeValue?.(this.entry.value);
+            this.entry = undefined;
+        }
+    }
+}
+
 /** Full extractor payload for one Exodus file. */
 export interface ExodusSeriesPayload {
     readonly sourceFile: string;
     readonly nSteps: number;
     readonly arrays: readonly ExodusSeriesArraySummary[];
     readonly steps: readonly ExodusSeriesStep[];
+    readonly surface?: ExodusSeriesSurface;
 }
 
 /** Error thrown when a series payload fails validation. */
@@ -175,6 +223,32 @@ function parseValueSummary(value: unknown, field: string): ExodusValueSummary {
     };
 }
 
+function parseSurface(value: unknown): ExodusSeriesSurface | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    const record = asRecord(value, 'surface');
+    const positions = record['positions'];
+    const triangles = record['triangles'];
+    if (!Array.isArray(positions) || !Array.isArray(triangles)) {
+        throw new ExodusSeriesModelError(`series payload field 'surface' must carry positions and triangles arrays`);
+    }
+    const parsedPositions = positions.map((position, at) => parseTriple(position, `surface.positions[${at}]`));
+    const parsedTriangles = triangles.map((triangle, at) => {
+        const parsed = parseTriple(triangle, `surface.triangles[${at}]`);
+        for (const index of parsed) {
+            if (!Number.isInteger(index) || index < 0 || index >= parsedPositions.length) {
+                throw new ExodusSeriesModelError(`series payload field 'surface.triangles[${at}]' has an out-of-range index`);
+            }
+        }
+        return parsed;
+    });
+    if (parsedTriangles.length === 0) {
+        return undefined;
+    }
+    return { positions: parsedPositions, triangles: parsedTriangles };
+}
+
 function parseStep(value: unknown, at: number): ExodusSeriesStep {
     const record = asRecord(value, `steps[${at}]`);
     const mesh = asRecord(record['mesh'], `steps[${at}].mesh`);
@@ -236,7 +310,8 @@ export function parseExodusSeries(value: unknown): ExodusSeriesPayload {
         sourceFile: asString(record['sourceFile'], 'sourceFile'),
         nSteps,
         arrays: arrays.map(parseArraySummary),
-        steps: steps.map((step, at) => parseStep(step, at))
+        steps: steps.map((step, at) => parseStep(step, at)),
+        surface: parseSurface(record['surface'])
     };
 }
 
@@ -362,7 +437,25 @@ export function formatStepLabel(series: ExodusSeriesPayload, index: number): str
     if (!step) {
         return 'No steps';
     }
-    return `Step ${step.index + 1} of ${series.steps.length} · t=${step.time}`;
+    return `Step ${step.index + 1} of ${series.steps.length} · t=${formatStepTime(step.time)}`;
+}
+
+/** Compact time for the step row and status line (no float noise). */
+export function formatStepTime(time: number): string {
+    if (!Number.isFinite(time)) {
+        return '0';
+    }
+    const magnitude = Math.abs(time);
+    if (magnitude >= 1000) {
+        return time.toPrecision(4);
+    }
+    if (magnitude >= 1) {
+        return time.toFixed(2);
+    }
+    if (magnitude === 0) {
+        return '0';
+    }
+    return time.toPrecision(3);
 }
 
 /**

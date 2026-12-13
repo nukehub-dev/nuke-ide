@@ -57,6 +57,7 @@ export const OPENMC_CREATE_PROJECT_PROMPT_ACTION = 'nuke.openmc.createProject';
 export const OPENMC_IMPORT_CAD_PROMPT_ACTION = 'nuke.openmc.importCad';
 export const OPENMC_RUN_DIAGNOSE_PROMPT_ACTION = 'nuke.openmc.runDiagnose';
 export const OPENMC_SUMMARIZE_SETTINGS_PROMPT_ACTION = 'nuke.openmc.summarizeSettings';
+export const OPENMC_EXPLAIN_RUN_PROMPT_ACTION = 'nuke.openmc.explainRun';
 export const OPENMC_COMPARE_STATEPOINTS_PROMPT_ACTION = 'nuke.openmc.compareStatepoints';
 export const OPENMC_EXPLAIN_COMPARISON_PROMPT_ACTION = 'nuke.openmc.explainComparison';
 
@@ -382,6 +383,28 @@ export const OPENMC_PROMPT_ACTIONS: readonly NukePromptAction[] = [
                 UNTRUSTED_CONTENT_RULE
             ]),
         displayText: 'Diagnose an OpenMC run'
+    },
+    {
+        id: OPENMC_EXPLAIN_RUN_PROMPT_ACTION,
+        title: 'Explain this run',
+        description: 'Explain the latest completed run from its statepoint: k-effective, trends, tallies, and warnings. Read-only.',
+        icon: 'hubot',
+        group: 'Run',
+        order: 30,
+        requiredContext: ['activeExtension'],
+        requiredCapabilities: ['nuke.openmc.explainRun'],
+        prompt: (context) =>
+            promptLines([
+                'Explain the latest completed OpenMC run for the active project without changing anything.',
+                projectHint(context),
+                'Call nuke_openmc_explainRun with no arguments to use the latest statepoint beside the project (or under its configured output path).',
+                'Report the run status, the k-effective best estimate with its standard deviation, the k-effective and entropy trend directions, the active and inactive generations, and every tally result with its relative error.',
+                'Call out each warning (high k-effective uncertainty, drifting k-effective, unconverged entropy, few active batches, and high-relative-error tallies) separately from the headline numbers, and say plainly when a trend or tally says the source had not settled.',
+                'If the capability reports no completed run or an unreadable statepoint, explain that instead of guessing results.',
+                'This is read-only: do not change the project, edit XML, or start a run.',
+                UNTRUSTED_CONTENT_RULE
+            ]),
+        displayText: 'Explain this OpenMC run'
     },
     {
         id: OPENMC_SUMMARIZE_SETTINGS_PROMPT_ACTION,

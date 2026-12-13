@@ -81,6 +81,10 @@ const COPIES = [
     {
         source: 'extensions/nuke-cad/tests/e2e/assets/tokamak_full.nuke-cad',
         target: 'extensions/nuke-cad/src/common/samples/tokamak_full.json'
+    },
+    {
+        source: 'extensions/nuke-cad/tests/e2e/assets/arc_sector.nuke-cad',
+        target: 'extensions/nuke-cad/src/common/samples/arc_sector.json'
     }
 ];
 

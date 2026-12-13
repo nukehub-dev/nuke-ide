@@ -1,0 +1,68 @@
+.openfoam-dashboard .openfoam-guide {
+    display: flex;
+    gap: 12px;
+    padding: 16px 20px;
+    border: 1px solid var(--theia-infoBorder, var(--theia-panel-border));
+    border-left: 4px solid var(--theia-focusBorder);
+    border-radius: 8px;
+    background:
+        linear-gradient(135deg, var(--theia-infoBackground, rgba(0, 120, 200, 0.08)) 0%, transparent 70%),
+        var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+}
+
+.openfoam-dashboard .openfoam-guide > .codicon {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--theia-focusBorder);
+    font-size: 20px;
+}
+
+.openfoam-dashboard .openfoam-guide-body {
+    min-width: 0;
+}
+
+.openfoam-dashboard .openfoam-guide strong {
+    color: var(--theia-foreground);
+    font-size: 14px;
+}
+
+.openfoam-dashboard .openfoam-guide p {
+    margin: 6px 0 0;
+    color: var(--theia-foreground);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.openfoam-dashboard .openfoam-guide ol {
+    counter-reset: openfoam-guide-step;
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+}
+
+.openfoam-dashboard .openfoam-guide li {
+    counter-increment: openfoam-guide-step;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin: 6px 0 0;
+    color: var(--theia-foreground);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.openfoam-dashboard .openfoam-guide li::before {
+    content: counter(openfoam-guide-step);
+    display: inline-flex;
+    flex: 0 0 22px;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--theia-focusBorder);
+    color: var(--theia-editor-background);
+    font-size: 12px;
+    font-weight: 700;
+}

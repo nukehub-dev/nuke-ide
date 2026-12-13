@@ -256,6 +256,144 @@ describe('NukeChatAgent', () => {
         expect(prompt).toMatch(/The same rule applies to previews, cards, MCP results, and context resources/i);
     });
 
+    it('falls back to the first ready model when none is configured', async () => {
+        const agent = new NukeChatAgent();
+        const ready = { id: 'ready-model', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => undefined,
+            getLanguageModels: async () => [{ id: 'off-model', status: { status: 'unavailable' } }, ready]
+        };
+        const select = (agent as unknown as { selectLanguageModel(s: { purpose: string }): Promise<unknown> }).selectLanguageModel.bind(
+            agent
+        );
+        await expect(select({ purpose: 'chat' })).resolves.toBe(ready);
+    });
+
+    it('prefers the model pinned for the sibling diagnostics agent over other ready models', async () => {
+        const agent = new NukeChatAgent();
+        const pinned = { id: 'DeepSeek', status: { status: 'ready' } };
+        const other = { id: 'other-ready', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => undefined,
+            getLanguageModels: async () => [other, pinned],
+            getReadyLanguageModel: async (idOrAlias: string) => (idOrAlias === 'DeepSeek' ? pinned : undefined),
+            getLanguageModel: async (id: string) => (id === 'DeepSeek' ? pinned : other)
+        };
+        (agent as unknown as { aiSettingsService: unknown }).aiSettingsService = {
+            getAgentSettings: async (agentId: string) =>
+                agentId === 'NukeDiagnostics' ? { languageModelRequirements: [{ purpose: 'chat', identifier: 'DeepSeek' }] } : undefined
+        };
+        const select = (agent as unknown as { selectLanguageModel(s: { purpose: string }): Promise<unknown> }).selectLanguageModel.bind(
+            agent
+        );
+        await expect(select({ purpose: 'chat' })).resolves.toBe(pinned);
+    });
+
+    it('prefers the configured selection when one resolves', async () => {
+        const agent = new NukeChatAgent();
+        const configured = { id: 'configured-model', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => configured,
+            getLanguageModels: async () => {
+                throw new Error('must not be called');
+            }
+        };
+        const select = (agent as unknown as { selectLanguageModel(s: { purpose: string }): Promise<unknown> }).selectLanguageModel.bind(
+            agent
+        );
+        await expect(select({ purpose: 'chat' })).resolves.toBe(configured);
+    });
+
+    it('rethrows the ready-model error when no model is ready', async () => {
+        const agent = new NukeChatAgent();
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => undefined,
+            getLanguageModels: async () => [{ id: 'off-model', status: { status: 'unavailable' } }]
+        };
+        const select = (agent as unknown as { selectLanguageModel(s: { purpose: string }): Promise<unknown> }).selectLanguageModel.bind(
+            agent
+        );
+        await expect(select({ purpose: 'chat' })).rejects.toThrow(/ready language model/);
+    });
+
+    it('pins the fallback model into the session so the selector shows the serving model', async () => {
+        const agent = new NukeChatAgent();
+        const ready = { id: 'ready-model', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => undefined,
+            getLanguageModels: async () => [ready],
+            getReadyLanguageModel: async () => undefined,
+            getLanguageModel: async () => undefined
+        };
+        const sessionModel: { settings?: { commonSettings?: { modelId?: string } }; setSettings(s: typeof sessionModel.settings): void } = {
+            settings: {},
+            setSettings(settings) {
+                sessionModel.settings = settings;
+            }
+        };
+        const getForRequest = (
+            agent as unknown as {
+                getLanguageModelForRequest(r: unknown, purpose: string): Promise<unknown>;
+            }
+        ).getLanguageModelForRequest.bind(agent);
+
+        await expect(getForRequest({ session: sessionModel }, 'chat')).resolves.toBe(ready);
+        expect(sessionModel.settings?.commonSettings?.modelId).toBe('ready-model');
+    });
+
+    it('leaves the session unpinned when a model is configured for the agent', async () => {
+        const agent = new NukeChatAgent();
+        const configured = { id: 'configured-model', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => configured,
+            getLanguageModels: async () => {
+                throw new Error('must not be called');
+            }
+        };
+        let pinned = false;
+        const sessionModel = {
+            settings: {} as { commonSettings?: { modelId?: string } },
+            setSettings: () => {
+                pinned = true;
+            }
+        };
+        const getForRequest = (
+            agent as unknown as {
+                getLanguageModelForRequest(r: unknown, purpose: string): Promise<unknown>;
+            }
+        ).getLanguageModelForRequest.bind(agent);
+
+        await expect(getForRequest({ session: sessionModel }, 'chat')).resolves.toBe(configured);
+        expect(pinned).toBe(false);
+    });
+
+    it('does not overwrite an explicit per-session model override', async () => {
+        const agent = new NukeChatAgent();
+        const override = { id: 'override-model', status: { status: 'ready' } };
+        (agent as unknown as { languageModelRegistry: unknown }).languageModelRegistry = {
+            selectLanguageModel: async () => undefined,
+            getLanguageModels: async () => [{ id: 'ready-model', status: { status: 'ready' } }],
+            getReadyLanguageModel: async (id: string) => (id === 'override-model' ? override : undefined),
+            getLanguageModel: async () => undefined
+        };
+        let pinned = false;
+        const sessionModel = {
+            settings: { commonSettings: { modelId: 'override-model' } } as { commonSettings?: { modelId?: string } },
+            setSettings: () => {
+                pinned = true;
+            }
+        };
+        const getForRequest = (
+            agent as unknown as {
+                getLanguageModelForRequest(r: unknown, purpose: string): Promise<unknown>;
+            }
+        ).getLanguageModelForRequest.bind(agent);
+
+        await expect(getForRequest({ session: sessionModel }, 'chat')).resolves.toBe(override);
+        expect(pinned).toBe(false);
+        expect(sessionModel.settings.commonSettings?.modelId).toBe('override-model');
+    });
+
     it('stays within a bounded prompt budget', () => {
         const lines = promptTemplate().split('\n');
 

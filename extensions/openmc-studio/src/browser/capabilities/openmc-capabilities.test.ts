@@ -57,6 +57,8 @@ import type {
     NukeCADImportRequest,
     NukeCADImportResult,
     OpenMCStudioBackendService,
+    ReadStatepointRequest,
+    ReadStatepointResult,
     SimulationLogResult,
     SimulationRunRequest,
     StartSimulationResponse,
@@ -186,6 +188,12 @@ class FakeBackend {
     importResult: NukeCADImportResult = { success: true };
     active: ActiveSimulationInfo[] = [];
     log: SimulationLogResult = { success: true, logPath: '/workspace/logs/openmc.log', logContent: '' };
+    statepoint: ReadStatepointResult = {
+        success: true,
+        filePath: '/workspace/statepoint.60.h5',
+        fileName: 'statepoint.60.h5',
+        fileSizeMB: 1
+    };
     fileCheck: { exists: boolean; size?: number; error?: string } = { exists: true };
 
     validateState = vi.fn(async (_request: ValidationRequest): Promise<ValidationResult> => this.validation);
@@ -193,6 +201,7 @@ class FakeBackend {
     checkFileExists = vi.fn(async (_filePath: string): Promise<{ exists: boolean; size?: number; error?: string }> => this.fileCheck);
     getActiveSimulations = vi.fn(async (): Promise<ActiveSimulationInfo[]> => this.active);
     getSimulationLog = vi.fn(async (_processId: string): Promise<SimulationLogResult> => this.log);
+    readStatepoint = vi.fn(async (_request: ReadStatepointRequest): Promise<ReadStatepointResult> => this.statepoint);
 }
 
 class FakeXmlService {
@@ -224,8 +233,15 @@ class FakeNukeCoreService {
 
 class FakeFileService {
     readonly existingPaths = new Set<string>(['/data/cross_sections.xml']);
+    readonly directories = new Map<string, string[]>();
 
     exists = vi.fn(async (uri: URI): Promise<boolean> => this.existingPaths.has(uri.path.toString()));
+    resolve = vi.fn(async (uri: URI) => ({
+        children: (this.directories.get(uri.path.toString()) ?? []).map((filePath) => ({
+            isDirectory: false,
+            resource: new URI(filePath)
+        }))
+    }));
 }
 
 class TestProposalService extends OpenMCChangeProposalService {
@@ -1610,6 +1626,308 @@ describe('OpenMC settings capabilities', () => {
             additionalProperties: false
         });
         expect(apply.outputSchema?.type).toBe('object');
+    });
+});
+
+describe('OpenMC run explanation', () => {
+    interface ExplainRunData {
+        projectName?: string;
+        projectFile?: string;
+        statepoint: string;
+        runMode?: string;
+        running: boolean;
+        runStatus: { running: boolean; processId?: string; startTime?: string; workingDirectory?: string };
+        kEff?: number;
+        kEffStd?: number;
+        kEffRelativeError?: number;
+        batches?: number;
+        nTallies: number;
+        generations: { inactive: number | null; active: number | null; total: number | null };
+        kEffTrend?: {
+            batches: number;
+            first: { batch: number; value: number; stdDev: number };
+            mid: { batch: number; value: number; stdDev: number };
+            last: { batch: number; value: number; stdDev: number };
+            slopePerBatch: number;
+            direction: string;
+            sample: Array<{ batch: number; value: number; stdDev: number }>;
+        };
+        entropyTrend?: {
+            generations: number;
+            first: { index: number; value: number };
+            last: { index: number; value: number };
+            slopePerGeneration: number;
+            direction: string;
+            sample: Array<{ index: number; value: number }>;
+        };
+        tallies: {
+            count: number;
+            truncated: boolean;
+            results: Array<Record<string, unknown>>;
+        };
+        issues: Array<{ severity: string; code: string; message: string }>;
+        warnings: string[];
+    }
+
+    function convergedStatepoint(): ReadStatepointResult {
+        return {
+            success: true,
+            filePath: '/workspace/statepoint.60.h5',
+            fileName: 'statepoint.60.h5',
+            fileSizeMB: 1,
+            runMode: 'eigenvalue',
+            batches: 60,
+            inactiveBatches: 10,
+            kEff: { value: 1.005, stdDev: 0.0005 },
+            kEffectiveByBatch: Array.from({ length: 60 }, (_, index) => ({ batch: index + 1, value: 1.005, stdDev: 0.0005 })),
+            entropy: Array.from({ length: 60 }, () => 6),
+            tallies: [
+                { id: 1, name: 'flux', scores: ['flux'], nuclides: ['total'], mean: [2, 3], stdDev: [0.02, 0.06], totalBins: 2 },
+                { id: 2, name: 'heating', scores: ['heating'], nuclides: ['total'], mean: [0], stdDev: [0.5], totalBins: 1 }
+            ]
+        };
+    }
+
+    function driftStatepoint(): ReadStatepointResult {
+        return {
+            success: true,
+            filePath: '/workspace/statepoint.60.h5',
+            fileName: 'statepoint.60.h5',
+            fileSizeMB: 1,
+            runMode: 'eigenvalue',
+            batches: 60,
+            inactiveBatches: 20,
+            kEff: { value: 1.02, stdDev: 0.001 },
+            kEffectiveByBatch: Array.from({ length: 60 }, (_, index) => ({
+                batch: index + 1,
+                value: 1 + (index * 0.02) / 59,
+                stdDev: 0.001
+            })),
+            entropy: Array.from({ length: 60 }, (_, index) => 7 - index / 59),
+            tallies: [{ id: 3, name: 'fission', scores: ['fission'], nuclides: ['total'], mean: [4], stdDev: [1], totalBins: 1 }]
+        };
+    }
+
+    it('explains the latest statepoint beside the project with trends, tallies, and basenames only', async () => {
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+        harness.fileService.directories.set('/workspace', [
+            '/workspace/statepoint.10.h5',
+            '/workspace/statepoint.60.h5',
+            '/workspace/summary.h5',
+            '/workspace/settings.xml'
+        ]);
+        harness.backend.statepoint = convergedStatepoint();
+
+        const result = await harness.invoke('nuke.openmc.explainRun', {});
+
+        expect(result.ok).toBe(true);
+        expect(harness.backend.readStatepoint).toHaveBeenCalledWith({ filePath: '/workspace/statepoint.60.h5' });
+        const data = result.data as ExplainRunData;
+        expect(data.statepoint).toBe('statepoint.60.h5');
+        expect(data.projectFile).toBe('pincell.nuke-openmc');
+        expect(data.projectName).toBe('Pincell');
+        expect(data.runMode).toBe('eigenvalue');
+        expect(JSON.stringify(data)).not.toContain('/workspace/');
+        expect(data.kEff).toBe(1.005);
+        expect(data.kEffStd).toBe(0.0005);
+        expect(data.kEffRelativeError).toBeCloseTo(0.0005 / 1.005, 12);
+        expect(data.batches).toBe(60);
+        expect(data.nTallies).toBe(2);
+        expect(data.generations).toEqual({ inactive: 10, active: 50, total: 60 });
+        expect(data.running).toBe(false);
+        expect(data.runStatus).toEqual({ running: false });
+        expect(data.kEffTrend).toMatchObject({
+            batches: 60,
+            first: { batch: 1, value: 1.005, stdDev: 0.0005 },
+            mid: { batch: 30 },
+            last: { batch: 60, value: 1.005 },
+            direction: 'flat'
+        });
+        expect(data.kEffTrend!.slopePerBatch).toBe(0);
+        expect(data.kEffTrend!.sample).toHaveLength(11);
+        expect(data.kEffTrend!.sample[0].batch).toBe(1);
+        expect(data.kEffTrend!.sample[data.kEffTrend!.sample.length - 1].batch).toBe(60);
+        expect(data.entropyTrend).toMatchObject({
+            generations: 60,
+            first: { index: 1, value: 6 },
+            last: { index: 60, value: 6 },
+            direction: 'flat'
+        });
+        expect(data.entropyTrend!.sample.length).toBeLessThanOrEqual(11);
+        expect(data.tallies.count).toBe(2);
+        expect(data.tallies.truncated).toBe(false);
+        expect(data.tallies.results[0]).toMatchObject({
+            id: 1,
+            name: 'flux',
+            scores: ['flux'],
+            bins: 2,
+            binIndex: 0,
+            mean: 2,
+            stdDev: 0.02,
+            relativeError: 0.01
+        });
+        expect(data.tallies.results[1]).toMatchObject({ id: 2, mean: 0, stdDev: 0.5, relativeError: null });
+        expect(data.issues).toEqual([]);
+        expect(data.warnings).toEqual([]);
+    });
+
+    it('searches the configured output path under the project directory', async () => {
+        const state = buildState();
+        state.settings.output = { path: 'runs/out' };
+        const harness = createHarness({ state, projectPath: '/workspace/pincell.nuke-openmc' });
+        harness.fileService.directories.set('/workspace/runs/out', ['/workspace/runs/out/statepoint.60.h5']);
+        harness.backend.statepoint = convergedStatepoint();
+
+        const result = await harness.invoke('nuke.openmc.explainRun', {});
+
+        expect(result.ok).toBe(true);
+        expect(harness.backend.readStatepoint).toHaveBeenCalledWith({ filePath: '/workspace/runs/out/statepoint.60.h5' });
+        expect((result.data as ExplainRunData).statepoint).toBe('statepoint.60.h5');
+    });
+
+    it('reports k-effective drift, unconverged entropy, few active batches, and high tally error', async () => {
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+        harness.fileService.directories.set('/workspace', ['/workspace/statepoint.60.h5']);
+        harness.backend.statepoint = driftStatepoint();
+
+        const result = await harness.invoke('nuke.openmc.explainRun', {});
+
+        expect(result.ok).toBe(true);
+        const data = result.data as ExplainRunData;
+        expect(data.generations).toEqual({ inactive: 20, active: 40, total: 60 });
+        expect(data.kEffTrend!.direction).toBe('rising');
+        expect(data.kEffTrend!.slopePerBatch).toBeCloseTo(0.02 / 59, 12);
+        expect(data.kEffTrend!.first.value).toBe(1);
+        expect(data.kEffTrend!.last.value).toBeCloseTo(1.02, 12);
+        expect(data.entropyTrend!.direction).toBe('falling');
+        expect(data.tallies.results[0]).toMatchObject({ id: 3, mean: 4, stdDev: 1, relativeError: 0.25 });
+        const codes = data.issues.map((issue) => issue.code);
+        expect(codes).toContain('keff-drift');
+        expect(codes).toContain('entropy-not-converged');
+        expect(codes).toContain('few-active-batches');
+        expect(codes).toContain('tally-high-relative-error');
+        expect(data.warnings).toEqual(data.issues.filter((issue) => issue.severity === 'warning').map((issue) => issue.message));
+        expect(data.warnings.length).toBeGreaterThanOrEqual(4);
+    });
+
+    it('matches an active run in the project directory and redacts its directory', async () => {
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+        harness.fileService.directories.set('/workspace', ['/workspace/statepoint.60.h5']);
+        harness.backend.statepoint = convergedStatepoint();
+        harness.backend.active = [activeRun('p1', '/workspace')];
+
+        const result = await harness.invoke('nuke.openmc.explainRun', {});
+
+        expect(result.ok).toBe(true);
+        const data = result.data as ExplainRunData;
+        expect(data.running).toBe(true);
+        expect(data.runStatus).toEqual({
+            running: true,
+            processId: 'p1',
+            startTime: 'start-p1',
+            workingDirectory: 'workspace'
+        });
+        expect(data.issues.map((issue) => issue.code)).toContain('run-still-active');
+        expect(JSON.stringify(data)).not.toContain('/workspace/');
+    });
+
+    it('caps tally results at 20 while reporting the full count', async () => {
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+        harness.fileService.directories.set('/workspace', ['/workspace/statepoint.60.h5']);
+        const statepoint = convergedStatepoint();
+        statepoint.tallies = Array.from({ length: 25 }, (_, index) => ({
+            id: index + 1,
+            scores: ['flux'],
+            nuclides: ['total'],
+            mean: [1],
+            stdDev: [0.01],
+            totalBins: 1
+        }));
+        harness.backend.statepoint = statepoint;
+
+        const result = await harness.invoke('nuke.openmc.explainRun', {});
+
+        const data = result.data as ExplainRunData;
+        expect(data.tallies.count).toBe(25);
+        expect(data.nTallies).toBe(25);
+        expect(data.tallies.truncated).toBe(true);
+        expect(data.tallies.results).toHaveLength(20);
+    });
+
+    it('fails cleanly without a project, a completed run, or a readable statepoint', async () => {
+        const noProject = createHarness();
+        const noProjectResult = await noProject.invoke('nuke.openmc.explainRun', {});
+        expect(noProjectResult.ok).toBe(false);
+        expect(noProjectResult.message).toContain('No active OpenMC project is loaded.');
+        expect(noProject.backend.readStatepoint).not.toHaveBeenCalled();
+
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+        const noRun = await harness.invoke('nuke.openmc.explainRun', {});
+        expect(noRun.ok).toBe(false);
+        expect(noRun.message).toContain('No completed OpenMC run statepoint was found yet.');
+        expect(noRun.data).toEqual({ running: false });
+        expect(harness.backend.readStatepoint).not.toHaveBeenCalled();
+
+        harness.backend.statepoint = {
+            success: false,
+            filePath: '/workspace/run/statepoint.60.h5',
+            fileName: 'statepoint.60.h5',
+            fileSizeMB: 0,
+            error: 'Cannot open /workspace/run/statepoint.60.h5: bad header'
+        };
+        const unreadable = await harness.invoke('nuke.openmc.explainRun', { statepointPath: '/workspace/run/statepoint.60.h5' });
+        expect(unreadable.ok).toBe(false);
+        expect(unreadable.message).toContain('statepoint.60.h5');
+        expect(unreadable.message).toContain('bad header');
+        expect(JSON.stringify(unreadable)).not.toContain('/workspace/run/statepoint.60.h5');
+    });
+
+    it('reads an explicit statepoint without a loaded project', async () => {
+        const harness = createHarness();
+        harness.backend.statepoint = convergedStatepoint();
+
+        const result = await harness.invoke('nuke.openmc.explainRun', { statepointPath: '/workspace/run/statepoint.60.h5' });
+
+        expect(result.ok).toBe(true);
+        const data = result.data as ExplainRunData;
+        expect(data.statepoint).toBe('statepoint.60.h5');
+        expect('projectFile' in data).toBe(false);
+        expect('projectName' in data).toBe(false);
+    });
+
+    it('rejects relative and outside-workspace paths before reading anything', async () => {
+        const harness = createHarness({ projectPath: '/workspace/pincell.nuke-openmc' });
+
+        const relative = await harness.invoke('nuke.openmc.explainRun', { statepointPath: 'run/statepoint.60.h5' });
+        expect(relative.ok).toBe(false);
+        expect(relative.message).toContain('absolute path inside the workspace');
+
+        const outside = await harness.invoke('nuke.openmc.explainRun', { workingDirectory: '/other/runs' });
+        expect(outside.ok).toBe(false);
+        expect(outside.message).toContain('workingDirectory must be an absolute path inside the workspace');
+        expect(harness.backend.readStatepoint).not.toHaveBeenCalled();
+        expect(harness.fileService.resolve).not.toHaveBeenCalled();
+    });
+
+    it('is read-only, always available, and declares bounded schemas', () => {
+        const harness = createHarness();
+        const capability = harness.registry.capabilities.get('nuke.openmc.explainRun')!;
+
+        expect(capability.when!({ workspaceRoots: [WORKSPACE] })).toBe(true);
+        expect(capability.risk).toBe('read');
+        expect(capability.requiresConfirmation).toBeUndefined();
+        expect(capability.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+        expect(capability.inputSchema).toEqual({
+            type: 'object',
+            properties: {
+                statepointPath: { type: 'string', description: 'Exact absolute workspace statepoint file; skips latest-run discovery.' },
+                workingDirectory: { type: 'string', description: 'Absolute workspace run directory to search for the latest statepoint.' }
+            },
+            additionalProperties: false
+        });
+        expect(capability.outputSchema?.type).toBe('object');
+        expect(harness.stateManager.settingsUpdates).toEqual([]);
+        expect(harness.runner.runSimulation).not.toHaveBeenCalled();
     });
 });
 

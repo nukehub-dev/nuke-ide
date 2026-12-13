@@ -26,16 +26,18 @@ start from an existing OpenMC input directory. The tabs appear once you have a p
 
 **New Project** opens a template picker. **Blank Project** is selected by default; other cards provide runnable starting points:
 
-| Template               | Preview                                                              |
-| ---------------------- | -------------------------------------------------------------------- |
-| **Blank Project**      | Empty model with default eigenvalue settings                         |
-| **Pin Cell**           | 1 fuel pin, UO2 + Zircaloy + light water, 4.5% enrichment by default |
-| **17x17 PWR Assembly** | 264 fuel pins, 24 guide tubes, 1 instrument tube                     |
-| **Demonstration Core** | 3×3 assembly demonstration core with nested 3×3 pin lattices         |
-| **Shielding**          | 14.1 MeV neutron source, lead slab, detector flux tally              |
-| **Criticality Safety** | Bare HEU sphere with a vacuum boundary and fission tally             |
+| Template                 | Preview                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| **Blank Project**        | Empty model with default eigenvalue settings                                                 |
+| **Pin Cell**             | 1 fuel pin, UO2 + Zircaloy + light water, 4.5% enrichment by default                         |
+| **17x17 PWR Assembly**   | 264 fuel pins, 24 guide tubes, 1 instrument tube                                             |
+| **Demonstration Core**   | 3×3 assembly demonstration core with nested 3×3 pin lattices                                 |
+| **Shielding**            | 14.1 MeV neutron source, lead slab, detector flux tally                                      |
+| **Criticality Safety**   | Bare HEU sphere with a vacuum boundary and fission tally                                     |
+| **Fusion Blanket (TBR)** | Spherical PbLi breeder, steel first wall, tritium tally split by Li-6/Li-7 (screening model) |
+| **TRISO Fuel Compact**   | Five-layer TRISO particles in a 3×3×3 graphite lattice (one compact)                         |
 
-Each card shows what is included and a live preview. Template parameters (enrichment, pitch, source energy, shield thickness, sphere radius) are only shown where they change the model. Cards are keyboard-selectable with arrow keys, show a selected state, and stack in a narrow panel. Creating a template opens the dashboard on the **Simulation** tab.
+Each card shows what is included and a live preview. Template parameters (enrichment, pitch, source energy, shield thickness, sphere radius, Li-6 enrichment, first-wall/breeder thickness, TRISO pitch) are only shown where they change the model. Cards are keyboard-selectable with arrow keys, show a selected state, and stack in a narrow panel. Creating a template opens the dashboard on the **Simulation** tab.
 
 Templates are ordinary project states: you can edit every surface, material, tally, and setting afterwards. The demonstration core is intentionally small and is not a production benchmark.
 

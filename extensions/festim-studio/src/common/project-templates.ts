@@ -42,6 +42,7 @@
  */
 
 import { FESTIM_STATE_SCHEMA_VERSION, FestimState, createDefaultFestimState, validateFestimState } from './festim-state-schema';
+import { formatSignificant } from './units';
 
 /** FESTIM source this template set was ported from (commit-pinned). */
 export const FESTIM_TEMPLATE_REF = 'festim-dev/FESTIM@01f90bb2';
@@ -54,6 +55,7 @@ export type FestimProjectTemplateType =
     | 'tds-1d'
     | 'permeation-barrier'
     | 'arc-blanket'
+    | 'arc-blanket-sector'
     | 'simple-permeation'
     | 'heat-transfer'
     | 'pumped-interspace'
@@ -68,6 +70,9 @@ export const CAD_3D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/cad-component-3d';
 
 /** Workspace-relative directory the task 08 monoblock starter mesh is materialized into. */
 export const MONOBLOCK_3D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/monoblock-3d';
+
+/** Workspace-relative directory the ARC V3A blanket-sector starter mesh is materialized into. */
+export const ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/arc-blanket-sector';
 
 /** Workspace-relative directory the 2D unit-square starter mesh is materialized into. */
 export const UNIT_SQUARE_2D_TEMPLATE_MESH_DIRECTORY = 'festim-meshes/unit-square-2d';
@@ -106,6 +111,9 @@ export function templateMeshDirectory(id: string): string | undefined {
     if (id === 'monoblock-3d') {
         return MONOBLOCK_3D_TEMPLATE_MESH_DIRECTORY;
     }
+    if (id === 'arc-blanket-sector') {
+        return ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY;
+    }
     if (id === 'cad-component-3d' || id === 'first-wall-benchmark') {
         return CAD_3D_TEMPLATE_MESH_DIRECTORY;
     }
@@ -128,6 +136,15 @@ function numericParameter(parameters: FestimProjectTemplateParameters, key: stri
     const value = Number(parameters[key]);
     const selected = Number.isFinite(value) ? value : fallback;
     return Math.min(Math.max(selected, min), max);
+}
+
+/**
+ * Format a preview parameter with the shared significant-digit style
+ * (plain decimals in the mid-range, trimmed scientific notation outside
+ * it). Display-only: builders keep the exact clamped numeric values.
+ */
+function formatPreviewValue(value: number): string {
+    return formatSignificant(value);
 }
 
 /** Prefix a unit-scale factor only when the parameter differs from its default. */
@@ -560,6 +577,77 @@ function buildArcBlanket(parameters: FestimProjectTemplateParameters): FestimSta
     state.exports = [
         { id: 1, kind: 'Profile1D', speciesId: 1, filename: 'profile.csv' },
         { id: 2, kind: 'SpeciesExport', speciesId: 1, filename: 'tritium.vtkhdf', format: 'vtkhdf' }
+    ];
+    return state;
+}
+
+/**
+ * ARC V3A blanket sector: the Paramak 10-degree FLiBe blanket mesh with a
+ * transient tritium source and zero concentration on the plasma-facing and
+ * outer surfaces. The two wedge cut planes are sector symmetry planes and
+ * carry no condition (no-flux). This is the 3D geometry starter; the 1D
+ * cylindrical `arc-blanket` remains the fast screen.
+ */
+function buildArcBlanketSector(parameters: FestimProjectTemplateParameters): FestimState {
+    const temperature = numericParameter(parameters, 'temperatureK', 900, 300, 1500);
+    const finalTime = numericParameter(parameters, 'finalTimeS', 1800, 60, 7200);
+    const sourceScale = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
+    const state = baseState('ARC blanket sector — 3D');
+    state.metadata.description =
+        'ARC V3A 10-degree FLiBe blanket sector: bundled 3D mesh, transient tritium source, zero concentration on the plasma-facing and outer surfaces (wedge cuts no-flux), and VTKHDF time-series output.';
+    state.mesh = [
+        {
+            id: 1,
+            kind: 'xdmf',
+            name: 'ARC V3A blanket sector',
+            coordinateSystem: 'cartesian',
+            meshDimension: 3,
+            volumeFile: `${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/volume.xdmf`,
+            facetFile: `${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/facet.xdmf`,
+            meshName: 'Grid',
+            volumeMeshtagsName: 'Grid',
+            surfaceMeshtagsName: 'Grid'
+        }
+    ];
+    state.materials = [
+        {
+            id: 1,
+            name: 'FLiBe',
+            d0: 6.75e-6,
+            eD: 0.615,
+            thermalConductivity: 1.0
+        }
+    ];
+    state.subdomains = [
+        { id: 1, kind: 'volume', name: 'FLiBe blanket', materialId: 1 },
+        { id: 1, kind: 'surface', name: 'plasma-facing' },
+        { id: 2, kind: 'surface', name: 'wedge cuts' },
+        { id: 3, kind: 'surface', name: 'outer' }
+    ];
+    state.species = [{ id: 1, name: 'T', mobile: true }];
+    state.initialConditions = [{ id: 1, kind: 'concentration', volumeId: 1, speciesId: 1, value: 0 }];
+    state.temperature = [{ id: 1, kind: 'constant', value: temperature }];
+    state.sources = [{ id: 1, kind: 'particle', value: sourceScale, volumeId: 1, speciesId: 1 }];
+    state.settings.transient = true;
+    state.settings.finalTime = finalTime;
+    state.settings.stepsize = {
+        initialValue: 1,
+        growthFactor: 1.15,
+        cutbackFactor: 0.85,
+        targetNbIterations: 4,
+        maxStepsize: 30
+    };
+    // Zero concentration on the plasma-facing and outer surfaces only: the
+    // wedge cuts (surface 2) are sector symmetry planes and stay no-flux.
+    state.boundaryConditions = [
+        { id: 1, kind: 'fixed-concentration', subdomainId: 1, speciesId: 1, value: 0 },
+        { id: 2, kind: 'fixed-concentration', subdomainId: 3, speciesId: 1, value: 0 }
+    ];
+    state.exports = [
+        { id: 1, kind: 'SpeciesExport', speciesId: 1, filename: 'tritium.vtkhdf', format: 'vtkhdf' },
+        { id: 2, kind: 'TotalVolume', speciesId: 1, volumeId: 1, filename: 'inventory.csv' },
+        { id: 3, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 1, filename: 'plasma_flux.csv' },
+        { id: 4, kind: 'SurfaceFlux', speciesId: 1, surfaceId: 3, filename: 'outer_flux.csv' }
     ];
     return state;
 }
@@ -1311,6 +1399,25 @@ export const FESTIM_PROJECT_TEMPLATE_DEFINITIONS: ReadonlyArray<Omit<FestimProje
         requires: 'Needs a Python environment with FESTIM and DOLFINx to run.'
     },
     {
+        id: 'arc-blanket-sector',
+        name: 'ARC blanket sector (3D)',
+        description:
+            'ARC V3A 10° FLiBe blanket sector with a transient tritium source; zero concentration on the plasma-facing and outer surfaces, wedge cuts no-flux.',
+        icon: 'codicon codicon-globe',
+        badge: '3D',
+        whatYouGet: [
+            'Bundled 10° ARC V3A FLiBe blanket mesh',
+            'Transient tritium generation source',
+            'VTKHDF time series, inventory, and plasma-facing/outer surface fluxes'
+        ],
+        parameters: [
+            { key: 'temperatureK', label: 'Temperature', unit: 'K', default: 900, min: 300, max: 1500, step: 10 },
+            { key: 'finalTimeS', label: 'Final time', unit: 's', default: 1800, min: 60, max: 7200, step: 60 },
+            { key: 'sourceScale', label: 'Tritium source', unit: 'm^-3 s^-1', default: 1e18, min: 1e15, max: 1e22, step: 1e15 }
+        ],
+        requires: 'Needs a Python environment with FESTIM, DOLFINx, and h5py to run.'
+    },
+    {
         id: 'simple-permeation',
         name: 'Simple permeation',
         description: '1D slab with a Sieverts upstream, zero downstream, and a 100 s permeation transient.',
@@ -1446,6 +1553,8 @@ export function buildFestimProjectTemplate(id: string, parameters: FestimProject
             return buildPermeationBarrier(parameters);
         case 'arc-blanket':
             return buildArcBlanket(parameters);
+        case 'arc-blanket-sector':
+            return buildArcBlanketSector(parameters);
         case 'simple-permeation':
             return buildSimplePermeation(parameters);
         case 'heat-transfer':
@@ -1475,43 +1584,48 @@ export function previewFestimProjectTemplate(id: string, parameters: FestimProje
             const legacyTemperature = numericParameter(parameters, 'temperatureK', 300, 300, 800);
             const implantTemperature = numericParameter(parameters, 'implantTemperatureK', legacyTemperature, 300, 800);
             const rampRate = numericParameter(parameters, 'rampRateKPerS', 8, 0.1, 50);
-            return `Tungsten · ${thickness} µm · ${implantTemperature} K implant · ${rampRate} K/s ramp · two traps`;
+            return `Tungsten · ${formatPreviewValue(thickness)} µm · ${formatPreviewValue(implantTemperature)} K implant · ${formatPreviewValue(rampRate)} K/s ramp · two traps`;
         }
         case 'permeation-barrier': {
             const barrier = numericParameter(parameters, 'barrierThicknessUm', 1, 0.1, 10);
             const substrate = numericParameter(parameters, 'substrateThicknessMm', 3, 0.1, 10);
             const temperature = numericParameter(parameters, 'temperatureK', 600, 300, 1200);
             const pressure = numericParameter(parameters, 'pressurePa', 100, 1, 1e6);
-            return `Barrier ${barrier} µm / W ${substrate} mm / barrier · ${temperature} K · ${pressure} Pa · two LTE interfaces`;
+            return `Barrier ${formatPreviewValue(barrier)} µm / W ${formatPreviewValue(substrate)} mm / barrier · ${formatPreviewValue(temperature)} K · ${formatPreviewValue(pressure)} Pa · two LTE interfaces`;
         }
         case 'arc-blanket': {
             const inner = numericParameter(parameters, 'innerRadiusMm', 10, 5, 50);
             const outer = numericParameter(parameters, 'outerRadiusMm', 20, 10, 100);
-            return `PbLi cylinder · ${inner}–${outer} mm · cylindrical blanket`;
+            return `PbLi cylinder · ${formatPreviewValue(inner)}–${formatPreviewValue(outer)} mm · cylindrical blanket`;
+        }
+        case 'arc-blanket-sector': {
+            const finalTime = numericParameter(parameters, 'finalTimeS', 1800, 60, 7200);
+            const source = numericParameter(parameters, 'sourceScale', 1e18, 1e15, 1e22);
+            return `ARC V3A 10° FLiBe blanket · ${formatPreviewValue(finalTime)} s transient · source ${formatPreviewValue(source)} m^-3 s^-1`;
         }
         case 'simple-permeation': {
             const thickness = numericParameter(parameters, 'thicknessUm', 300, 10, 1000);
             const temperature = numericParameter(parameters, 'temperatureK', 500, 300, 1200);
             const pressure = numericParameter(parameters, 'pressurePa', 100, 1, 1e6);
-            return `Simple permeation · ${thickness} µm · ${temperature} K · ${pressure} Pa upstream`;
+            return `Simple permeation · ${formatPreviewValue(thickness)} µm · ${formatPreviewValue(temperature)} K · ${formatPreviewValue(pressure)} Pa upstream`;
         }
         case 'heat-transfer': {
             const sourceScale = numericParameter(parameters, 'sourceScale', 1, 0.1, 10);
             const coldSideK = numericParameter(parameters, 'coldSideK', 350, 250, 800);
             const hScale = numericParameter(parameters, 'hScale', 100, 1, 1000);
-            return `2D unit square · source ×${sourceScale} · left ${coldSideK} K · convection ×${hScale}`;
+            return `2D unit square · source ×${formatPreviewValue(sourceScale)} · left ${formatPreviewValue(coldSideK)} K · convection ×${formatPreviewValue(hScale)}`;
         }
         case 'pumped-interspace': {
             const layer = numericParameter(parameters, 'layerMm', 1, 0.1, 10);
             const gap = numericParameter(parameters, 'gapMm', 1, 0.1, 10);
             const temperature = numericParameter(parameters, 'temperatureK', 600, 300, 1200);
             const pumpSpeed = numericParameter(parameters, 'pumpSpeed', 1e-3, 0, 1);
-            return `Two W membranes · ${layer} mm each · ${gap} mm H2 gap · ${temperature} K · pump ${pumpSpeed} m³/s`;
+            return `Two W membranes · ${formatPreviewValue(layer)} mm each · ${formatPreviewValue(gap)} mm H2 gap · ${formatPreviewValue(temperature)} K · pump ${formatPreviewValue(pumpSpeed)} m³/s`;
         }
         case 'advection-diffusion': {
             const velocityMmPerS = numericParameter(parameters, 'velocityMmPerS', 1, 0, 100);
             const temperature = numericParameter(parameters, 'temperatureK', 500, 300, 1200);
-            return `2D unit square · ${velocityMmPerS} mm/s centerline · ${temperature} K · outflow right`;
+            return `2D unit square · ${formatPreviewValue(velocityMmPerS)} mm/s centerline · ${formatPreviewValue(temperature)} K · outflow right`;
         }
         case 'cad-component-3d':
             return 'W 0.5 mm over EUROFER97 1.5 mm · bundled 3D tetrahedral mesh';

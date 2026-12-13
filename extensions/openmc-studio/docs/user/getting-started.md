@@ -19,19 +19,19 @@ OpenMC Studio requires a working OpenMC installation with cross-section data and
 
 ### Required Python Packages
 
-| Package      | Required? | Notes                                          |
-| ------------ | --------- | ---------------------------------------------- |
-| `openmc`     | Yes       | Core simulation toolkit                        |
-| `numpy`      | Yes       | Array processing                               |
-| `h5py`       | Yes       | HDF5 I/O for statepoints and depletion results |
-| `matplotlib` | No        | Optional visualization tooling                 |
-| `scipy`      | No        | Optional depletion tooling                     |
-| `pandas`     | No        | Not required                                   |
-| `vtk`        | No        | For 3D mesh and geometry rendering             |
-| `Pillow`     | No        | Converts PPM plots when OpenMC lacks libpng    |
+| Package              | Required? | Notes                                                                 |
+| -------------------- | --------- | --------------------------------------------------------------------- |
+| `openmc`             | Yes       | Core simulation toolkit                                               |
+| `numpy`              | Yes       | Array processing                                                      |
+| `h5py`               | Yes       | HDF5 I/O for statepoints and depletion results                        |
+| `mpi4py`             | No        | MPI support (conda-only entry)                                        |
+| `pydagmc` / `moab`   | No        | DAGMC geometry support                                                |
+| `OCP`                | No        | CAD kernel bindings for refacet/import                                |
+| `Pillow`             | No        | Converts PPM plots when OpenMC lacks libpng                           |
+| `matplotlib` / `vtk` | No        | Installer **Visualization Tools** bundle (not a health-check package) |
+| `scipy`              | No        | Installer **Depletion Tools** bundle                                  |
 
-> **Tip:** The easiest way to get everything is via conda:  
-> `conda install -c conda-forge openmc numpy h5py matplotlib`
+> **Tip:** The easiest way to get everything is the in-IDE installer: **Tools → OpenMC Studio → Environment → Install OpenMC** installs the supported `openmc>=0.15.3,<0.17` line (pip wheel index) into the selected environment, and **Install DAGMC Tools** adds the DAGMC stack. Manual equivalent: `pip install --extra-index-url https://shimwell.github.io/wheels "openmc>=0.15.3,<0.17"`.
 
 ### Cross-Section Data
 
@@ -53,9 +53,8 @@ OpenMC Studio discovers Python through **Nuke Core** (the Python environment man
 
 The extension will automatically:
 
-- Detect if required packages are present
+- Detect if required packages are present in the selected environment
 - Prompt you to install missing packages when needed
-- Fall back to other environments if the primary one lacks packages
 
 ---
 
@@ -80,7 +79,7 @@ Before building any models, verify your environment:
 | Depletion chain   | `OPENMC_CHAIN_FILE` is set (informational; only needed for depletion) |
 | Optional packages | `mpi4py`, `pydagmc`, `moab`, and `OCP` when present; warnings only    |
 
-The health check reports the OpenMC version but does not enforce a supported version line, and it checks the `mpi4py` package rather than looking for `mpirun` on `PATH`.
+The health check enforces the supported version line from `packages.json`: below `0.15.3` fails the package check and `0.17` or newer warns as untested, and it checks the `mpi4py` package rather than looking for `mpirun` on `PATH`.
 
 ### Install Missing Packages from the Menu
 
@@ -101,14 +100,16 @@ OpenMC Studio stores simulation configurations in `.nuke-openmc` project files.
 2. Run **`OpenMC/Project: New Project`** (or use `Tools → OpenMC Studio → Project → New Project`).
 3. Choose a template card:
 
-| Template               | Description                                               |
-| ---------------------- | --------------------------------------------------------- |
-| **Blank Project**      | Empty model; build from scratch (selected by default)     |
-| **Pin Cell**           | Single UO2 fuel pin in light water; good first tutorial   |
-| **17x17 PWR Assembly** | 264 fuel pins, 24 guide tubes, and 1 instrument tube      |
-| **Demonstration Core** | Small 3×3 assembly core for workflow demonstrations       |
-| **Shielding**          | Fixed-source neutrons through a lead slab into a detector |
-| **Criticality Safety** | Bare HEU sphere with a vacuum boundary and fission tally  |
+| Template                 | Description                                                                                                                                     |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Blank Project**        | Empty model; build from scratch (selected by default)                                                                                           |
+| **Pin Cell**             | Single UO2 fuel pin in light water; good first tutorial                                                                                         |
+| **17x17 PWR Assembly**   | 264 fuel pins, 24 guide tubes, and 1 instrument tube                                                                                            |
+| **Demonstration Core**   | Small 3×3 assembly core for workflow demonstrations                                                                                             |
+| **Shielding**            | Fixed-source neutrons through a lead slab into a detector                                                                                       |
+| **Criticality Safety**   | Bare HEU sphere with a vacuum boundary and fission tally                                                                                        |
+| **Fusion Blanket (TBR)** | Spherical PbLi breeder with a steel first wall and a 14.1 MeV DT source; tritium tally split by Li-6/Li-7. A screening model, not a reactor TBR |
+| **TRISO Fuel Compact**   | Five-layer TRISO particles in a 3×3×3 reflective graphite lattice; kernel fission/nu-fission/flux tallies. One compact, not a full core         |
 
 4. Adjust the template parameters and project name, then click **Create Project**.
 5. The **Simulation Dashboard** opens on the **Simulation** tab. Save the `.nuke-openmc` file with `Tools → OpenMC Studio → Project → Save Project As...` (or `OpenMC/Project: Save Project As...`).

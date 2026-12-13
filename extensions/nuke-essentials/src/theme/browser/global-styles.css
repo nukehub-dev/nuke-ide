@@ -282,10 +282,17 @@ button.theia-button:active {
 /* ============================================================================
    Notifications
    ============================================================================ */
-.theia-notification-list-item {
+/* Toasts float; notification-center rows are a stacked list and must stay flat. */
+.theia-notifications-container.theia-notification-toasts .theia-notification-list-item {
     border-radius: var(--nuke-radius-md) !important;
     box-shadow: var(--nuke-shadow-xl);
     animation: notification-slide-in 0.3s ease-out;
+}
+
+.theia-notifications-container.theia-notification-center .theia-notification-list-item {
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
 }
 
 @keyframes notification-slide-in {

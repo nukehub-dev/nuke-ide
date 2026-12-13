@@ -44,6 +44,7 @@ import {
     previewFestimProjectTemplate
 } from '../../../common/project-templates';
 import { FestimNewProjectTemplateId, NewProjectRequest } from '../../../common/new-project';
+import { formatTemplateParameterValue, parseTemplateParameterValue } from './new-project-parameter-format';
 // Keep the picker's public exports compatible with existing dashboard imports.
 export { buildNewProjectState } from '../../../common/new-project';
 export type { FestimNewProjectTemplateId, NewProjectRequest } from '../../../common/new-project';
@@ -96,7 +97,16 @@ function defaultProjectName(template: TemplateCard): string {
     return template.id === 'blank' ? 'Untitled FESTIM Project' : template.name;
 }
 
-/** Render one numeric parameter field. */
+/**
+ * Render one numeric parameter field.
+ *
+ * The field is a text input showing the shared significant-digit format
+ * (large/small magnitudes in trimmed scientific notation) rather than a
+ * bare integer. While focused it keeps the raw typed text and commits
+ * each parseable number exactly; on blur it re-expresses the stored
+ * value. Formatting never changes the stored numeric value, and range
+ * clamping stays with the template builders.
+ */
 function ParameterField(props: {
     parameter: FestimProjectTemplateParameter;
     value: number;
@@ -104,20 +114,35 @@ function ParameterField(props: {
 }): React.ReactElement {
     const { parameter, value, onChange } = props;
     const id = `festim-new-project-parameter-${parameter.key}`;
+    const storedValue = Number.isFinite(value) ? value : parameter.default;
+    const [text, setText] = React.useState(() => formatTemplateParameterValue(storedValue));
+    const [focused, setFocused] = React.useState(false);
+
+    React.useEffect(() => {
+        if (!focused) {
+            setText(formatTemplateParameterValue(storedValue));
+        }
+    }, [storedValue, focused]);
+
     return (
         <div className="new-project-parameter">
             <label htmlFor={id}>{parameter.label}</label>
             <div className="new-project-parameter-input">
                 <input
                     id={id}
-                    type="number"
-                    value={Number.isFinite(value) ? value : parameter.default}
-                    min={parameter.min}
-                    max={parameter.max}
-                    step={parameter.step ?? 1}
+                    type="text"
+                    inputMode="decimal"
+                    value={text}
+                    onFocus={() => setFocused(true)}
+                    onBlur={(event) => {
+                        setFocused(false);
+                        const parsed = parseTemplateParameterValue(event.target.value);
+                        setText(formatTemplateParameterValue(parsed ?? storedValue));
+                    }}
                     onChange={(event) => {
-                        const next = Number(event.target.value);
-                        if (Number.isFinite(next)) {
+                        setText(event.target.value);
+                        const next = parseTemplateParameterValue(event.target.value);
+                        if (next !== undefined) {
                             onChange(next);
                         }
                     }}
@@ -251,7 +276,7 @@ export function NewProjectDialog(props: NewProjectDialogProps): React.ReactEleme
                     })}
                 </div>
 
-                <div className="new-project-details">
+                <div className="new-project-details" tabIndex={0} aria-label="Template parameters and preview">
                     <div className="new-project-parameters">
                         <h3>Parameters</h3>
                         {selected.parameters.length > 0 ? (

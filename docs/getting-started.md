@@ -39,7 +39,10 @@ See the [Installation](installation.md) page for detailed platform-specific inst
 
 ### Browser Version
 
+The start scripts serve the built application bundle, so bundle first (the extension compile from `yarn` alone is not enough):
+
 ```bash
+yarn build:browser
 yarn start:browser
 ```
 
@@ -48,6 +51,7 @@ Then open `http://localhost:3000` in your browser.
 ### Desktop (Electron) Version
 
 ```bash
+yarn build:electron
 yarn start:electron
 ```
 
@@ -69,3 +73,5 @@ The repo ships a Playwright smoke suite for the browser UI (`tests/ui/`). One-ti
 - [Nuke Visualizer User Guide](../extensions/nuke-visualizer/docs/user/getting-started.md) — Opening and visualizing nuclear data
 - [OpenMC Studio User Guide](../extensions/openmc-studio/docs/user/getting-started.md) — Building and running simulations
 - [Nuke CAD User Guide](../extensions/nuke-cad/docs/user/getting-started.md) — Parametric models, meshing, DAGMC export, and FEM
+- [FESTIM Studio User Guide](../extensions/festim-studio/docs/user/getting-started.md) — Hydrogen and tritium transport workbench
+- [OpenFOAM Studio User Guide](../extensions/openfoam-studio/docs/user/getting-started.md) — Guided foamForNuclear and custom OpenFOAM cases

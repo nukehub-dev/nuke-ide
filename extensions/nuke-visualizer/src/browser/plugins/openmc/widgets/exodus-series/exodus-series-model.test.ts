@@ -39,6 +39,7 @@ import {
     parseExodusSeries,
     parseFieldSeries,
     previousStepIndex,
+    SeriesSurfaceCache,
     stepAt,
     stepCount,
     stepPositions,
@@ -117,6 +118,27 @@ describe('parseExodusSeries', () => {
         const parsed = parseExodusSeries({ ...makeSeries(), future: true });
         expect(parsed.nSteps).toBe(3);
         expect(parsed.arrays).toHaveLength(3);
+    });
+
+    it('parses an optional boundary surface and rejects out-of-range triangles', () => {
+        const parsed = parseExodusSeries({
+            ...makeSeries(),
+            surface: {
+                positions: [
+                    [0, 0, 0],
+                    [1, 0, 0],
+                    [0, 1, 0]
+                ],
+                triangles: [[0, 1, 2]]
+            }
+        });
+        expect(parsed.surface?.triangles).toEqual([[0, 1, 2]]);
+        expect(() =>
+            parseExodusSeries({
+                ...makeSeries(),
+                surface: { positions: [[0, 0, 0]], triangles: [[0, 1, 2]] }
+            })
+        ).toThrow(ExodusSeriesModelError);
     });
 
     it('rejects step-count mismatch', () => {
@@ -202,6 +224,43 @@ describe('color-by options', () => {
     });
 });
 
+describe('SeriesSurfaceCache', () => {
+    const surface = { positions: [[0, 0, 0]] as const, triangles: [[0, 0, 0]] as const };
+
+    it('builds once per surface identity and rebuilds for a new surface object', () => {
+        const cache = new SeriesSurfaceCache<string>();
+        let builds = 0;
+        const build = (): string => `entry-${++builds}`;
+        expect(cache.getOrBuild(surface, build)).toBe('entry-1');
+        expect(cache.getOrBuild(surface, build)).toBe('entry-1');
+        // Equal content under a new identity is a new surface (a fresh parse).
+        expect(cache.getOrBuild({ ...surface }, build)).toBe('entry-2');
+        expect(builds).toBe(2);
+    });
+
+    it('disposes evicted values once and caches nothing for an undefined surface', () => {
+        const disposed: string[] = [];
+        const cache = new SeriesSurfaceCache<string>((value) => disposed.push(value));
+        let builds = 0;
+        const build = (): string => `entry-${++builds}`;
+        expect(cache.getOrBuild(undefined, build)).toBeUndefined();
+        expect(builds).toBe(0);
+        cache.getOrBuild(surface, build);
+        cache.getOrBuild(undefined, build);
+        expect(disposed).toEqual(['entry-1']);
+        cache.getOrBuild(surface, build);
+        cache.clear();
+        cache.clear();
+        expect(disposed).toEqual(['entry-1', 'entry-2']);
+    });
+
+    it('does not cache an undefined build result', () => {
+        const cache = new SeriesSurfaceCache<string>();
+        expect(cache.getOrBuild(surface, () => undefined)).toBeUndefined();
+        expect(cache.getOrBuild(surface, () => 'built')).toBe('built');
+    });
+});
+
 describe('shared field series payload', () => {
     it('parses the same payload through the format-neutral alias', () => {
         const series: FieldSeriesPayload = parseFieldSeries(makeSeries());
@@ -214,7 +273,7 @@ describe('slider presentation', () => {
     it('formats step labels', () => {
         const series = makeSeries();
         expect(formatStepLabel(series, 0)).toBe('Step 1 of 3 · t=0');
-        expect(formatStepLabel(series, 99)).toBe('Step 3 of 3 · t=2.5');
+        expect(formatStepLabel(series, 99)).toBe('Step 3 of 3 · t=2.50');
         expect(formatStepLabel({ ...series, steps: [], nSteps: 0 }, 0)).toBe('No steps');
     });
 

@@ -31,7 +31,8 @@ import { CommandRegistry } from '@theia/core/lib/common/command';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { OpenFileDialogProps } from '@theia/filesystem/lib/browser';
 import { NukeContextActionRegistry } from 'nuke-core/lib/common/nuke-context-action-protocol';
-import { Tooltip, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { Tooltip, NukeAskAiMenu, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import type { NukeAskAiActionLike } from 'nuke-essentials/lib/theme/browser/components';
 import { OpenMCState, OpenMCEigenvalueSettings, OpenMCFixedSourceSettings } from '../../../../common/openmc-state-schema';
 import type { ValidationIssue } from '../../../../common/openmc-studio-protocol';
 import { computeSetupChecklist, computeReadiness, ChecklistStatus } from '../../../../common/run-readiness';
@@ -47,7 +48,16 @@ import type { SimulationDashboardWidget } from '../simulation-dashboard-widget';
 import { buildOpenMcNukeAiGroups } from '../nuke-ai-actions';
 import { OpenMCAiAskService } from '../../../capabilities/openmc-ask-ai-service';
 import { OpenMCAiReviewService } from '../../../capabilities/openmc-ai-review-service';
-import { OPENMC_EXPLAIN_FINDING_PROMPT_ACTION, OPENMC_FIX_FINDING_PROMPT_ACTION } from '../../../capabilities/openmc-prompt-actions';
+import {
+    OPENMC_EXPLAIN_FINDING_PROMPT_ACTION,
+    OPENMC_EXPLAIN_RUN_PROMPT_ACTION,
+    OPENMC_FIX_FINDING_PROMPT_ACTION
+} from '../../../capabilities/openmc-prompt-actions';
+import {
+    OpenMcToOpenFoamPayload,
+    OPENMC_SEND_TO_OPENFOAM_COMMAND_ID,
+    resolveOpenMcToOpenFoamAction
+} from '../../../contributions/openfoam-handoff';
 import { OpenMcAiReviewPanel } from './openmc-ai-review-panel';
 import { DashboardTabContribution } from './tab-registry';
 
@@ -372,6 +382,10 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 </div>
 
                 {this.renderNukeAiActions()}
+
+                {this.renderExplainRunAction()}
+
+                {this.renderOpenFoamHandoff(host)}
 
                 {state.settings.restartFile && (
                     <span className="restart-file restart-chip">
@@ -775,6 +789,38 @@ export class SimulationTabContribution implements DashboardTabContribution {
     }
 
     /**
+     * Ask AI entry point for the latest completed run. The menu only renders
+     * when the resolver found the read-only explain-run action, so it hides
+     * in a build without NukeAI; the capability itself reports cleanly when
+     * no completed-run statepoint exists yet.
+     * @returns The explain-run Ask AI menu, or null when unavailable.
+     */
+    private renderExplainRunAction(): React.ReactNode {
+        const action = this.aiAskService.findAction(OPENMC_EXPLAIN_RUN_PROMPT_ACTION);
+        if (action === undefined) {
+            return null;
+        }
+        return (
+            <div className="nuke-ai-actions" role="group" aria-label="NukeAI run explanation">
+                <NukeAskAiMenu
+                    actions={[action]}
+                    label="Ask AI about this run"
+                    showLabel={false}
+                    onExecute={(selected) => void this.executeExplainRunAction(selected)}
+                />
+            </div>
+        );
+    }
+
+    /** Open NukeAI with the explain-run prompt through the neutral prompt command. */
+    private async executeExplainRunAction(action: NukeAskAiActionLike): Promise<void> {
+        const result = await this.aiAskService.executeAskAiAction(action.id);
+        if (!result.ok) {
+            await this.messageService.warn(result.message ?? 'NukeAI could not open the run explanation.', { timeout: 6000 });
+        }
+    }
+
+    /**
      * NukeAI toolbar group for the validation and run surfaces. Actions come
      * from the neutral nuke-core registry; a missing command (NukeAI excluded
      * from the build) removes the action, and an empty group renders nothing.
@@ -807,6 +853,91 @@ export class SimulationTabContribution implements DashboardTabContribution {
                 ))}
             </div>
         );
+    }
+
+    /**
+     * Statepoint handoff card for the completed run. The action only appears
+     * when OpenFOAM Studio registered its receiving command; without a run
+     * statepoint it stays visible but disabled with an inline reason.
+     * @param host - Simulation dashboard widget host.
+     * @returns Handoff card, or null when OpenFOAM Studio is absent.
+     */
+    private renderOpenFoamHandoff(host: SimulationDashboardWidget): React.ReactNode {
+        const action = resolveOpenMcToOpenFoamAction(
+            (commandId) => this.commands.getCommand(commandId) !== undefined,
+            host.getOpenFoamHandoffContext()
+        );
+        if (!action.visible) {
+            return null;
+        }
+        const statepointPath = action.payload?.statepointPath;
+        const modelDirectory = action.payload?.modelDirectory;
+        const statepointName = statepointPath?.split(/[\\/]/).pop();
+        const modelDirectoryName = modelDirectory
+            ?.split(/[\\/]/)
+            .filter((part) => part.length > 0)
+            .pop();
+        const tooltip = action.enabled
+            ? 'Open the OpenFOAM Studio handoff dialog with this run. OpenFOAM Studio previews the mapping before anything is written.'
+            : (action.reason ?? '');
+        return (
+            <div className="simulation-info openfoam-handoff-panel">
+                <div className="info-header">
+                    <h4>
+                        <i className="codicon codicon-cloud-upload" aria-hidden="true"></i> OpenFOAM Studio Handoff
+                    </h4>
+                </div>
+                <div className="info-grid">
+                    <div className="info-item">
+                        <label>Statepoint:</label>
+                        {statepointPath !== undefined ? (
+                            <Tooltip content={statepointPath} position="top">
+                                <span>{statepointName}</span>
+                            </Tooltip>
+                        ) : (
+                            <span>No statepoint from the last run</span>
+                        )}
+                    </div>
+                    <div className="info-item">
+                        <label>Model directory:</label>
+                        {modelDirectory !== undefined ? (
+                            <Tooltip content={modelDirectory} position="top">
+                                <span>{modelDirectoryName ?? modelDirectory}</span>
+                            </Tooltip>
+                        ) : (
+                            <span>Not available</span>
+                        )}
+                    </div>
+                </div>
+                <div className="openfoam-handoff-actions">
+                    <Tooltip content={tooltip} position="top">
+                        <button
+                            type="button"
+                            className="theia-button secondary"
+                            disabled={!action.enabled || action.payload === undefined}
+                            onClick={() => action.payload !== undefined && void this.sendToOpenFoam(action.payload)}
+                        >
+                            <i className="codicon codicon-cloud-upload" aria-hidden="true"></i>
+                            Send to OpenFOAM Studio
+                        </button>
+                    </Tooltip>
+                    {action.reason !== undefined && <p className="form-hint openfoam-handoff-reason">{action.reason}</p>}
+                </div>
+            </div>
+        );
+    }
+
+    /**
+     * Execute the OpenMC handoff command with the discovered run context.
+     * @param payload - Statepoint and model paths for the OpenFOAM dialog.
+     */
+    private async sendToOpenFoam(payload: OpenMcToOpenFoamPayload): Promise<void> {
+        try {
+            await this.commands.executeCommand(OPENMC_SEND_TO_OPENFOAM_COMMAND_ID, payload);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            await this.messageService.error(`Could not open the OpenFOAM Studio handoff: ${message}`, { timeout: 6000 });
+        }
     }
 
     /**

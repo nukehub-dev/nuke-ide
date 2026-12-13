@@ -90,6 +90,7 @@
     "openmc-studio": "0.4.0",
     "nuke-cad": "0.4.0",
     "festim-studio": "0.4.0",
+    "openfoam-studio": "0.4.0",
     "nukelab-integration": "0.4.0"
   },
   "devDependencies": {

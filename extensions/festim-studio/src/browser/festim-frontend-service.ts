@@ -44,6 +44,9 @@ import type { NukeEnvironmentChangedEvent } from 'nuke-core/lib/common/nuke-core
 import { NukeCoreService } from 'nuke-core/lib/common';
 import type {
     CancelJobRequest,
+    CfdHandoffApplyResult,
+    CfdHandoffPreviewResult,
+    CfdHandoffRequest,
     FestimBackendService,
     FitCaseProgress,
     FitCaseProgressRequest,
@@ -212,6 +215,24 @@ export class FestimFrontendService implements FestimBackendService {
      */
     applyOpenMcHandoff(request: OpenMcHandoffApplyRequest): Promise<OpenMcHandoffApplyResult> {
         return this.proxy.applyOpenMcHandoff(request);
+    }
+
+    /**
+     * Preview the same-mesh CFD field handoff via the backend (read-only).
+     * @param request - CFD import request carrying the case, field mapping, and diffusivity options.
+     * @returns Case inspection, mapped field ranges, findings, and planned changes.
+     */
+    previewCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffPreviewResult> {
+        return this.proxy.previewCfdHandoff(request);
+    }
+
+    /**
+     * Apply the same-mesh CFD field handoff via the backend.
+     * @param request - CFD import request carrying the working directory.
+     * @returns The written paths and the updated case state.
+     */
+    applyCfdHandoff(request: CfdHandoffRequest): Promise<CfdHandoffApplyResult> {
+        return this.proxy.applyCfdHandoff(request);
     }
 
     /**

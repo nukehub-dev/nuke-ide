@@ -79,6 +79,7 @@ export interface ComparisonSession {
  */
 export interface ComparisonViewHost {
     readonly id: string;
+    readonly supportsComparison?: boolean;
     joinComparison(options: ComparisonViewOptions): void;
     leaveComparison(): void;
     getComparisonView(): ComparisonViewOptions | undefined;
@@ -92,6 +93,7 @@ export function isComparisonViewHost(value: unknown): value is ComparisonViewHos
     }
     const host = value as Partial<ComparisonViewHost>;
     return (
+        host.supportsComparison !== false &&
         typeof host.id === 'string' &&
         typeof host.joinComparison === 'function' &&
         typeof host.leaveComparison === 'function' &&
@@ -191,7 +193,7 @@ export type ComparisonRangeListener = (range: ComparisonRange | undefined) => vo
 /** One linked pane: publish its data range, dispose to leave the session. */
 export interface ComparisonRangeEndpoint {
     /** Add/replace this view's range; an undefined/invalid range removes it. */
-    publish(range: ComparisonRange | undefined): void;
+    publish(range: ComparisonRange | undefined, quantity?: string): void;
     /** Remove this view's range and listener, then notify the remaining listeners. */
     dispose(): void;
 }
@@ -199,13 +201,13 @@ export interface ComparisonRangeEndpoint {
 /** Shared-range bus scoped per session. */
 export interface ComparisonRangeBus {
     /** Join one pane's view to its session; the listener is called immediately with the current union. */
-    link(sessionId: string, viewId: string, listener: ComparisonRangeListener): ComparisonRangeEndpoint;
+    link(sessionId: string, viewId: string, listener: ComparisonRangeListener, requireMatchingQuantity?: boolean): ComparisonRangeEndpoint;
     /** Current union for a session (defensive copy), or undefined. */
     union(sessionId: string): ComparisonRange | undefined;
 }
 
 interface ComparisonRangeSessionState {
-    readonly ranges: Map<string, ComparisonRange>;
+    readonly ranges: Map<string, { range?: ComparisonRange; quantity?: string; requireMatchingQuantity: boolean }>;
     readonly listeners: Map<number, ComparisonRangeListener>;
     union: ComparisonRange | undefined;
     /** Bumped on every dispatch so a nested change can abandon a stale one. */
@@ -236,7 +238,12 @@ export function createComparisonRangeBus(): ComparisonRangeBus {
      * a nested change (revision bump) abandons the stale outer dispatch.
      */
     function dispatch(session: ComparisonRangeSessionState): void {
-        const union = comparisonRangeUnion(session.ranges.values());
+        const panes = [...session.ranges.values()];
+        const requireMatch = panes.some((pane) => pane.requireMatchingQuantity);
+        const quantity = panes[0]?.quantity;
+        const compatible =
+            !requireMatch || (!!quantity && panes.length > 1 && panes.every((pane) => pane.quantity === quantity && pane.range));
+        const union = compatible ? comparisonRangeUnion(panes.map((pane) => pane.range)) : undefined;
         if (comparisonRangesEqual(union, session.union)) {
             return;
         }
@@ -253,7 +260,7 @@ export function createComparisonRangeBus(): ComparisonRangeBus {
     }
 
     return {
-        link: (sessionId: string, viewId: string, listener: ComparisonRangeListener): ComparisonRangeEndpoint => {
+        link: (sessionId, viewId, listener, requireMatchingQuantity = false): ComparisonRangeEndpoint => {
             // Without a session identity there is nothing to scope to: hand
             // out an inert endpoint rather than a shared/global range.
             if (!sessionId) {
@@ -270,21 +277,24 @@ export function createComparisonRangeBus(): ComparisonRangeBus {
                 sessions.set(sessionId, session);
             }
             const id = nextListenerId++;
+            const rangeEntry = {
+                requireMatchingQuantity,
+                range: undefined as ComparisonRange | undefined,
+                quantity: undefined as string | undefined
+            };
+            session.ranges.set(viewId, rangeEntry);
+            dispatch(session);
             session.listeners.set(id, listener);
             // Initial call: the joining pane immediately learns the union.
             listener(session.union ? copyComparisonRange(session.union) : undefined);
             let disposed = false;
             return {
-                publish: (range: ComparisonRange | undefined): void => {
-                    if (disposed) {
+                publish: (range, quantity): void => {
+                    if (disposed || session.ranges.get(viewId) !== rangeEntry) {
                         return;
                     }
-                    const normalized = readComparisonRange(range);
-                    if (normalized) {
-                        session.ranges.set(viewId, normalized);
-                    } else {
-                        session.ranges.delete(viewId);
-                    }
+                    rangeEntry.range = readComparisonRange(range);
+                    rangeEntry.quantity = quantity;
                     dispatch(session);
                 },
                 dispose: (): void => {
@@ -293,7 +303,9 @@ export function createComparisonRangeBus(): ComparisonRangeBus {
                     }
                     disposed = true;
                     session.listeners.delete(id);
-                    session.ranges.delete(viewId);
+                    if (session.ranges.get(viewId) === rangeEntry) {
+                        session.ranges.delete(viewId);
+                    }
                     dispatch(session);
                     if (session.listeners.size === 0 && session.ranges.size === 0) {
                         sessions.delete(sessionId);

@@ -61,6 +61,123 @@ function createPopulatedState() {
     return state;
 }
 
+/** Build the state produced by a same-mesh CFD field import. */
+function createCfdState() {
+    const state = createDefaultFestimState();
+    state.metadata.name = 'CFD Channel';
+    state.mesh.push({
+        id: 1,
+        kind: 'xdmf',
+        volumeFile: 'channel.cfd-mesh.xdmf',
+        facetFile: 'channel.cfd-mesh.xdmf',
+        meshName: 'mesh',
+        volumeMeshtagsName: 'mesh_tags',
+        surfaceMeshtagsName: 'mesh_tags',
+        coordinateSystem: 'cartesian',
+        meshDimension: 3
+    });
+    state.subdomains.push({ id: 1, kind: 'volume', materialId: 1 });
+    state.subdomains.push({ id: 1, kind: 'surface' });
+    state.subdomains.push({ id: 2, kind: 'surface' });
+    state.materials.push({
+        id: 1,
+        name: 'FLiBe',
+        d0: 1e-7,
+        eD: 0.2,
+        kS0: 1e20,
+        eKS: 0.1,
+        solubilityLaw: 'sievert',
+        diffusivity: {
+            kind: 'checkpoint',
+            checkpoint: {
+                filename: 'channel.cfd-fields.h5',
+                name: 'D_eff',
+                timestamp: 0,
+                backend: 'h5py',
+                family: 'P',
+                order: 1,
+                meshId: 1
+            },
+            source: 'cfd',
+            cfdImportId: 1,
+            materialId: 1,
+            speciesId: 1
+        }
+    });
+    state.species.push({ id: 1, name: 'H', mobile: true });
+    state.temperature.push({
+        id: 1,
+        kind: 'checkpoint',
+        file: 'channel.cfd-fields.h5',
+        checkpointName: 'T',
+        checkpointTimestamp: 0,
+        checkpointBackend: 'h5py',
+        checkpointMeshId: 1
+    });
+    state.sources.push({
+        id: 2,
+        kind: 'particle',
+        speciesId: 1,
+        volumeId: 1,
+        checkpoint: {
+            filename: 'channel.cfd-fields.h5',
+            name: 'tritProd',
+            timestamp: 0,
+            backend: 'h5py',
+            family: 'P',
+            order: 1,
+            meshId: 1
+        }
+    });
+    state.driftTerms.push({
+        id: 2,
+        kind: 'advection',
+        speciesId: 1,
+        subdomainId: 1,
+        velocity: {
+            kind: 'fem-function',
+            filename: 'channel.cfd-fields.h5',
+            checkpoint: {
+                filename: 'channel.cfd-fields.h5',
+                name: 'U',
+                timestamp: 0,
+                backend: 'h5py',
+                family: 'P',
+                order: 1,
+                meshId: 1
+            }
+        }
+    });
+    state.cfd = [
+        {
+            id: 1,
+            casePath: 'channel.foam',
+            sourceTime: 2.5,
+            region: 'default',
+            cellType: 'hexahedron',
+            cellCount: 512,
+            meshFile: 'channel.cfd-mesh.xdmf',
+            facetFile: 'channel.cfd-mesh.xdmf',
+            checkpointFile: 'channel.cfd-fields.h5',
+            fields: { velocity: 'U', temperature: 'T', turbulentViscosity: 'nut', source: 'tritProd', diffusivity: 'D_eff' },
+            source: { kind: 'particle', name: 'tritProd', unit: '1/m^3/s', scale: 1, speciesId: 1, volumeId: 1 },
+            diffusivity: {
+                materialId: 1,
+                speciesId: 1,
+                turbulentSchmidtNumber: 0.5,
+                stabilizationDelta: 0.1,
+                includeStabilization: true
+            },
+            patches: [
+                { name: 'inlet', type: 'patch', tag: 1 },
+                { name: 'outlet', type: 'patch', tag: 2 }
+            ],
+            importedAt: '2026-01-01T00:00:00.000Z'
+        }
+    ];
+    return state;
+}
+
 /** Build a standalone heat-only case: heat problem, no species, no coupling. */
 function createHeatOnlyState() {
     const state = createDefaultFestimState();
@@ -1174,5 +1291,31 @@ describe('FESTIM Python exporter', () => {
         expect(output).toContain('F.Profile1DExport(field=species_3, subdomain=volume_1, times=[400, 450, 500])');
         expect(output).toContain('F.SurfaceFlux(field=species_1, surface=surface_1, filename="left_flux.csv")');
         expect(output).toContain('F.SurfaceFlux(field=species_1, surface=surface_2, filename="right_flux.csv")');
+    });
+
+    it('emits the CFD checkpoint diffusivity in place of the Arrhenius pair and keeps the other checkpoints', () => {
+        const output = exporter.generate(createCfdState());
+
+        expect(output).toContain('# CFD-derived diffusivity (same-mesh checkpoint D_eff)');
+        expect(output).toContain(
+            'cfd_D_eff = F.read_function_from_file(filename="channel.cfd-fields.h5", name="D_eff", timestamp=0, family="P", order=1, mesh=mesh_1.mesh, backend="h5py")'
+        );
+        expect(output).toContain('material_1 = F.Material(D=cfd_D_eff, K_S_0=');
+        expect(output).toContain('E_K_S=0.1');
+        expect(output).toContain('solubility_law=F.SolubilityLaw.SIEVERT');
+        expect(output).toContain('name="FLiBe"');
+        expect(output).not.toContain('D_0=');
+        expect(output).not.toContain('E_D=');
+        expect(output.indexOf('cfd_D_eff = F.read_function_from_file')).toBeLessThan(output.indexOf('material_1 = F.Material('));
+        expect(output).toContain('volume_1.material = material_1');
+        expect(output).toContain('F.MeshFromXDMF(');
+        expect(output).toContain(
+            'model.temperature = F.read_function_from_file(filename="channel.cfd-fields.h5", name="T", timestamp=0, mesh=mesh_1.mesh, backend="h5py")'
+        );
+        expect(output).toContain(
+            'F.ParticleSource(value=F.read_function_from_file(filename="channel.cfd-fields.h5", name="tritProd", timestamp=0, family="P", order=1, mesh=mesh_1.mesh, backend="h5py"), volume=volume_1, species=species_1)'
+        );
+        expect(output).toContain('_festim_velocity_from_checkpoint(mesh_1.mesh, "channel.cfd-fields.h5", "U", 0, "P", 1, "h5py")');
+        expect(output).toContain('F.AdvectionTerm(');
     });
 });

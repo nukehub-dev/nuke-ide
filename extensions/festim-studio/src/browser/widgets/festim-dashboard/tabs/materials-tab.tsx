@@ -287,6 +287,13 @@ export function MaterialsTab(props: MaterialsTabProps): React.ReactElement {
                                                 Library: {materialExt.library}. Citation: {materialExt.citation ?? '—'}
                                             </p>
                                         )}
+                                        {material.diffusivity !== undefined && (
+                                            <p className="festim-cfd-diffusivity-note" role="note">
+                                                <strong>Diffusivity: CFD checkpoint D_eff</strong> — the generated model reads{' '}
+                                                <code>{material.diffusivity.checkpoint.filename}</code>. D_0/E_D stay in the case for the
+                                                import calculation and provenance and are not emitted while the override is set.
+                                            </p>
+                                        )}
                                         <NukeFormRow label="Name" hint="Unique within the project.">
                                             <input
                                                 aria-label={`Material ${material.id} name`}

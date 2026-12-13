@@ -124,6 +124,7 @@ function createService(options?: {
         'nuke.openmc.summarizeMaterials',
         'nuke.openmc.summarizeProject',
         'nuke.openmc.diagnoseRun',
+        'nuke.openmc.explainRun',
         'nuke.viz.compareStatepoints'
     ];
     const service = new OpenMCAiAskService(
@@ -150,6 +151,7 @@ describe('OpenMCAiAskService', () => {
         expect(actions.map((action) => action.id)).toEqual(OPENMC_PROMPT_ACTIONS.map((action) => action.id));
         expect(service.findAction('nuke.openmc.fixFinding')?.title).toBe('Fix a finding with AI');
         expect(service.findAction('nuke.openmc.compareStatepoints')).toBeDefined();
+        expect(service.findAction('nuke.openmc.explainRun')?.title).toBe('Explain this run');
         service.dispose();
     });
 

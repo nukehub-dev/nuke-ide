@@ -56,11 +56,12 @@ describe('FESTIM project templates', () => {
         expect(FESTIM_TEMPLATE_REF).toBe('festim-dev/FESTIM@01f90bb2');
     });
 
-    it('ships the eleven starters', () => {
+    it('ships the twelve starters', () => {
         expect(FESTIM_PROJECT_TEMPLATE_DEFINITIONS.map((entry) => entry.id)).toEqual([
             'tds-1d',
             'permeation-barrier',
             'arc-blanket',
+            'arc-blanket-sector',
             'simple-permeation',
             'heat-transfer',
             'pumped-interspace',
@@ -70,7 +71,7 @@ describe('FESTIM project templates', () => {
             'monoblock-3d',
             'first-wall-benchmark'
         ]);
-        expect(listFestimProjectTemplates()).toHaveLength(11);
+        expect(listFestimProjectTemplates()).toHaveLength(12);
         for (const template of listFestimProjectTemplates()) {
             expect(template.defaultState).toBeDefined();
             expect(template.whatYouGet.length).toBeGreaterThan(0);
@@ -367,6 +368,52 @@ describe('FESTIM project templates', () => {
         expect(state.sources[0].value).toBe(1e18);
         expect(state.exports.map((entry) => entry.kind)).toEqual(['Profile1D', 'SpeciesExport']);
         expect(validateFestimState(state).valid).toBe(true);
+    });
+
+    it('builds the ARC V3A blanket sector on the bundled 10-degree mesh', () => {
+        const state = buildFestimProjectTemplate('arc-blanket-sector', {
+            temperatureK: 900,
+            finalTimeS: 745,
+            sourceScale: 2e18
+        });
+        expect(state.mesh).toEqual([
+            expect.objectContaining({
+                kind: 'xdmf',
+                coordinateSystem: 'cartesian',
+                meshDimension: 3,
+                volumeFile: 'festim-meshes/arc-blanket-sector/volume.xdmf',
+                facetFile: 'festim-meshes/arc-blanket-sector/facet.xdmf'
+            })
+        ]);
+        expect(state.materials).toEqual([expect.objectContaining({ name: 'FLiBe', d0: 6.75e-6, eD: 0.615 })]);
+        expect(state.species).toEqual([expect.objectContaining({ name: 'T', mobile: true })]);
+        expect(state.settings.transient).toBe(true);
+        expect(state.settings.finalTime).toBe(745);
+        expect(state.settings.stepsize).toEqual({
+            initialValue: 1,
+            growthFactor: 1.15,
+            cutbackFactor: 0.85,
+            targetNbIterations: 4,
+            maxStepsize: 30
+        });
+        expect(state.sources).toEqual([expect.objectContaining({ kind: 'particle', value: 2e18, volumeId: 1 })]);
+        expect(state.subdomains).toEqual([
+            expect.objectContaining({ id: 1, kind: 'volume', name: 'FLiBe blanket' }),
+            expect.objectContaining({ id: 1, kind: 'surface', name: 'plasma-facing' }),
+            expect.objectContaining({ id: 2, kind: 'surface', name: 'wedge cuts' }),
+            expect.objectContaining({ id: 3, kind: 'surface', name: 'outer' })
+        ]);
+        // Zero concentration on plasma-facing (1) and outer (3) only; the wedge
+        // cuts (2) are sector symmetry planes and carry no condition (no-flux).
+        expect(state.boundaryConditions).toEqual([
+            expect.objectContaining({ kind: 'fixed-concentration', subdomainId: 1, value: 0 }),
+            expect.objectContaining({ kind: 'fixed-concentration', subdomainId: 3, value: 0 })
+        ]);
+        expect(state.boundaryConditions.some((entry) => entry.subdomainId === 2)).toBe(false);
+        expect(state.exports.map((entry) => entry.kind)).toEqual(['SpeciesExport', 'TotalVolume', 'SurfaceFlux', 'SurfaceFlux']);
+        expect(state.exports.filter((entry) => entry.kind === 'SurfaceFlux').map((entry) => entry.surfaceId)).toEqual([1, 3]);
+        expect(validateFestimState(state).valid).toBe(true);
+        expect(previewFestimProjectTemplate('arc-blanket-sector', { finalTimeS: 745 })).toContain('745 s transient');
     });
 
     it('builds the simple permeation case with a Sieverts upstream and downstream flux', () => {

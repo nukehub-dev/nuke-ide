@@ -1,0 +1,2 @@
+# Committed OpenFOAM log fixtures are test data, not build output.
+!*.log

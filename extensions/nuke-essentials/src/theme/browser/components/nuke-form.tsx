@@ -45,7 +45,7 @@ export const NukeSection: React.FC<NukeSectionProps> = ({ title, icon, className
     <section className={`nuke-section${className ? ` ${className}` : ''}`}>
         {title !== undefined && (
             <h3 className="nuke-section-title">
-                {icon !== undefined && <i className={`codicon codicon-${icon}`} />}
+                {icon !== undefined && <i className={`codicon codicon-${icon}`} aria-hidden="true" />}
                 {title}
             </h3>
         )}

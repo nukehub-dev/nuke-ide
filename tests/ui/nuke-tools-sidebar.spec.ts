@@ -44,9 +44,10 @@ test.describe('nuke tools sidebar', () => {
         await expect(widget.locator('.nuke-tools-tile')).toHaveText([
             'NukeAI',
             'CAD',
+            'Visualizer',
             'OpenMC Studio',
             'FESTIM Studio',
-            'Visualizer',
+            'OpenFOAM Studio',
             'Environment',
             'Health & Diagnostics'
         ]);
@@ -73,6 +74,7 @@ test.describe('nuke tools sidebar', () => {
         await environment.click();
         await expect(cad).toHaveAttribute('aria-expanded', 'false');
         await expect(environment).toHaveAttribute('aria-expanded', 'true');
+        await expect(widget.getByRole('button', { name: /^OpenFOAM Toolchains/ })).toBeVisible();
 
         await page.reload();
         await waitForWorkbench(page);

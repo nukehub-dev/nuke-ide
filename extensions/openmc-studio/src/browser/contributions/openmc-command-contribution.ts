@@ -35,13 +35,13 @@
 
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandContribution, CommandRegistry } from '@theia/core/lib/common';
-import { EnvironmentCommands, ProjectCommands, SimulationCommands, ViewCommands } from '../commands';
+import { EnvironmentCommands, OpenFoamHandoffCommands, ProjectCommands, SimulationCommands, ViewCommands } from '../commands';
 
 /**
  * Aggregates all OpenMC command modules and registers them with the Theia command registry.
  *
  * Binds to {@link CommandContribution} in the frontend module to activate command registration.
- * Delegates to specialized command classes for each domain (environment, project, simulation, view).
+ * Delegates to specialized command classes for each domain (environment, project, simulation, handoff, view).
  *
  * @see {@link openmc-command-contribution.ts} for menu bindings
  * @see {@link OpenMCMenus} for associated menu paths
@@ -56,6 +56,9 @@ export class OpenMCCommandContribution implements CommandContribution {
 
     @inject(SimulationCommands)
     protected readonly simulationCommands: SimulationCommands;
+
+    @inject(OpenFoamHandoffCommands)
+    protected readonly openFoamHandoffCommands: OpenFoamHandoffCommands;
 
     @inject(ViewCommands)
     protected readonly viewCommands: ViewCommands;
@@ -73,6 +76,7 @@ export class OpenMCCommandContribution implements CommandContribution {
         this.environmentCommands.registerCommands(registry);
         this.projectCommands.registerCommands(registry);
         this.simulationCommands.registerCommands(registry);
+        this.openFoamHandoffCommands.registerCommands(registry);
         this.viewCommands.registerCommands(registry);
     }
 }

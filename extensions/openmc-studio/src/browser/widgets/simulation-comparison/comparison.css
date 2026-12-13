@@ -2322,7 +2322,8 @@
     color: var(--theia-foreground);
 }
 
-.simulation-comparison .action-btn.festim {
+.simulation-comparison .action-btn.festim,
+.simulation-comparison .action-btn.openfoam {
     width: auto;
     min-width: 28px;
     padding: 0 8px;
@@ -2331,7 +2332,8 @@
     white-space: nowrap;
 }
 
-.simulation-comparison .action-btn.festim:hover {
+.simulation-comparison .action-btn.festim:hover,
+.simulation-comparison .action-btn.openfoam:hover {
     background: var(--theia-button-background);
     color: var(--theia-button-foreground);
 }
@@ -2504,7 +2506,8 @@
         align-items: flex-start;
     }
 
-    .simulation-comparison .action-btn.festim span {
+    .simulation-comparison .action-btn.festim span,
+    .simulation-comparison .action-btn.openfoam span {
         display: none;
     }
 }

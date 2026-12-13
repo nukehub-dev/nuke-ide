@@ -60,6 +60,7 @@ describe('FESTIM run readiness', () => {
             'tds-1d',
             'permeation-barrier',
             'arc-blanket',
+            'arc-blanket-sector',
             'simple-permeation',
             'heat-transfer',
             'pumped-interspace',

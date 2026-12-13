@@ -1,0 +1,9 @@
+{
+  "extends": "../../configs/base.tsconfig",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src", "src/**/*.json", "../../configs/global.d.ts"]
+}

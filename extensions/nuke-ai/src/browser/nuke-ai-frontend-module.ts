@@ -46,6 +46,7 @@ import { CommandContribution } from '@theia/core/lib/common/command';
 import { MenuContribution } from '@theia/core/lib/common/menu';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
+import { ChatSessionNamingAgent } from '@theia/ai-chat/lib/common/chat-session-naming-service';
 import { AIVariableContribution } from '@theia/ai-core/lib/common/variable-service';
 import { SkillDirectoryContribution } from '@theia/ai-core/lib/browser/skill-service';
 import { NukeToolsContribution } from 'nuke-core/lib/common/nuke-tools-protocol';
@@ -73,6 +74,7 @@ import { NukeMcpCommandContribution } from './mcp/nuke-mcp-commands';
 import { bindNukeMcpPreferences } from './mcp/nuke-mcp-preferences';
 import { NukeChatAgent } from './agent/nuke-chat-agent';
 import { NukeDiagnosticsAgent } from './agent/nuke-diagnostics-agent';
+import { NukeChatSessionNamingAgent } from './agent/nuke-chat-session-naming-agent';
 import { NukeAiActionService } from './actions/nuke-ai-action-service';
 import { NukeAiCommandContribution } from './actions/nuke-ai-commands';
 import { NukeAiToolsContribution } from './actions/nuke-ai-tools-contribution';
@@ -101,6 +103,17 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
     bind(NukeDiagnosticsAgent).toSelf().inSingletonScope();
     bind(Agent).toService(NukeDiagnosticsAgent);
     bind(ChatAgent).toService(NukeDiagnosticsAgent);
+
+    // Theia's session-naming agent selects its model through the registry
+    // alone (default/fast alias); ours keeps that path and falls back to the
+    // model that served the session. ChatSessionNamingService accepts only
+    // ChatSessionNamingAgent instances, which the subclass satisfies.
+    bind(NukeChatSessionNamingAgent).toSelf().inSingletonScope();
+    if (isBound(ChatSessionNamingAgent)) {
+        rebind(ChatSessionNamingAgent).toService(NukeChatSessionNamingAgent);
+    } else {
+        bind(ChatSessionNamingAgent).toService(NukeChatSessionNamingAgent);
+    }
 
     bind(NukeAiActionService).toSelf().inSingletonScope();
 
@@ -160,6 +173,7 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
 
 export { NukeChatAgent, NUKE_CHAT_AGENT_ID } from './agent/nuke-chat-agent';
 export { NukeDiagnosticsAgent, NUKE_DIAGNOSTICS_AGENT_ID } from './agent/nuke-diagnostics-agent';
+export { NukeChatSessionNamingAgent } from './agent/nuke-chat-session-naming-agent';
 export { NukeAiActionService } from './actions/nuke-ai-action-service';
 export { NukeAiCommandContribution, NukeAiCommands } from './actions/nuke-ai-commands';
 export { NukeAiToolsContribution } from './actions/nuke-ai-tools-contribution';

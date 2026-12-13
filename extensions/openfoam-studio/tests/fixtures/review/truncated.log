@@ -1,0 +1,24 @@
+Build  : v2606
+Exec   : icoFoam -case /workspace/channel
+Case   : /workspace/channel
+nProcs : 1
+
+Create time
+
+Create mesh for time = 0
+
+Starting time loop
+
+Time = 0.001
+
+smoothSolver:  Solving for Ux, Initial residual = 0.0011, Final residual = 9.8e-07, No Iterations 2
+smoothSolver:  Solving for Uy, Initial residual = 0.0007, Final residual = 6.1e-07, No Iterations 2
+DICPCG:  Solving for p, Initial residual = 0.004, Final residual = 2.0e-07, No Iterations 12
+
+Time = 0.002
+
+[0] --> FOAM FATAL ERROR:
+[0] Cannot find file "constant/polyMesh/faces" in directory "/workspace/channel/constant/polyMesh"
+[0]     From function virtual Foam::IOobject Foam::IOobject::readOpt
+[0]     in file db/IOobject/IOobjectReadHeader.C at line 118.
+[0] FOAM exiting

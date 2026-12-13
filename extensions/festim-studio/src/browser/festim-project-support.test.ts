@@ -33,7 +33,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { URI } from '@theia/core/lib/common/uri';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { UNIT_SQUARE_2D_MESH_FILES } from '../common/unit-square-2d-mesh';
+import { ARC_BLANKET_SECTOR_MESH_FILES } from '../common/arc-blanket-sector-mesh';
 import { MICROSTRUCTURE_2D_MESH_FILES } from '../common/microstructure-2d-mesh';
+import { ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY } from '../common/project-templates';
 import { MICROSTRUCTURE_2D_TEMPLATE_MESH_DIRECTORY, UNIT_SQUARE_2D_TEMPLATE_MESH_DIRECTORY } from '../common/project-templates';
 import { materializeBundledFestimMesh } from './festim-project-support';
 
@@ -125,6 +127,22 @@ describe('materializeBundledFestimMesh for 2D templates', () => {
         expect(Buffer.from(MICROSTRUCTURE_2D_MESH_FILES['volume.h5'], 'base64').length).toBeGreaterThan(
             Buffer.from(UNIT_SQUARE_2D_MESH_FILES['volume.h5'], 'base64').length
         );
+    });
+
+    it('writes the bundled ARC V3A blanket-sector mesh for arc-blanket-sector', async () => {
+        const fileService = new FakeFileService();
+        const result = await materializeBundledFestimMesh(fileService.asService(), new URI(`file://${WORKSPACE}`), 'arc-blanket-sector');
+
+        expect(result.ok).toBe(true);
+        if (!result.ok) {
+            return;
+        }
+        expect(result.mesh.directory).toBe(`${WORKSPACE}/${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}`);
+        expect(result.mesh.volumeFile).toBe(`${WORKSPACE}/${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/volume.xdmf`);
+        expect(result.mesh.facetFile).toBe(`${WORKSPACE}/${ARC_BLANKET_SECTOR_TEMPLATE_MESH_DIRECTORY}/facet.xdmf`);
+        expect(result.mesh.files.map((file) => file.name).sort()).toEqual(MESH_FILES);
+        expect(Object.keys(ARC_BLANKET_SECTOR_MESH_FILES).sort()).toEqual(MESH_FILES);
+        expect(Buffer.from(ARC_BLANKET_SECTOR_MESH_FILES['volume.h5'], 'base64').length).toBeGreaterThan(100_000);
     });
 
     it('refuses a template without a bundled mesh', async () => {

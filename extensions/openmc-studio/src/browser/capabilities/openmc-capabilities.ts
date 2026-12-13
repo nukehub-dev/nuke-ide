@@ -61,6 +61,7 @@ import { OpenMCMaterial, OpenMCSettings } from '../../common/openmc-state-schema
 import {
     ActiveSimulationInfo,
     OpenMCStudioBackendService,
+    ReadStatepointResult,
     SimulationLogResult,
     SimulationRunRequest,
     ValidationIssue,
@@ -83,6 +84,7 @@ import {
     validateSettingsChanges
 } from './openmc-settings-edit';
 import { OpenMCChangeProposal, OpenMCChangeProposalService, scopeError } from './openmc-change-proposal-service';
+import { pickLatestStatepoint } from '../contributions/openfoam-handoff';
 
 /** Read the last `lines` lines of a log, capped at 16 KiB. */
 const MAX_LOG_TAIL_LENGTH = 16 * 1024;
@@ -342,6 +344,225 @@ const DIAGNOSE_RUN_OUTPUT_SCHEMA: NukeJsonSchema = {
     required: ['running', 'errorCount', 'warningCount', 'findings'],
     additionalProperties: false
 };
+
+/** Maximum tally result rows (first scored bin each) returned by `explainRun`. */
+const EXPLAIN_RUN_TALLY_LIMIT = 20;
+/** Maximum evenly spaced trend sample points returned by `explainRun`. */
+const EXPLAIN_RUN_TREND_SAMPLE_LIMIT = 11;
+/** Maximum scored names copied for one tally by `explainRun`. */
+const EXPLAIN_RUN_SCORE_LIMIT = 5;
+/** Longest tally name or reader error copied by `explainRun`. */
+const EXPLAIN_RUN_TEXT_LIMIT = 120;
+/** Relative k-effective uncertainty above this (0.5%) is a warning; above 0.1% is info. */
+const KEFF_RELATIVE_UNCERTAINTY_WARNING = 0.005;
+const KEFF_RELATIVE_UNCERTAINTY_INFO = 0.001;
+/** First-bin tally relative error above this (10%) is a warning. */
+const TALLY_RELATIVE_ERROR_WARNING = 0.1;
+/** Fewer active batches than this is a warning, mirroring the visualizer statepoint diagnosis. */
+const MIN_ACTIVE_BATCHES = 50;
+/** Absolute k-effective drift over the run below this is treated as flat. */
+const KEFF_DRIFT_FLOOR = 0.002;
+/** Entropy tail drift between the final two deciles (bits) above this is a warning. */
+const ENTROPY_TAIL_DRIFT_WARNING = 0.05;
+
+const EXPLAIN_RUN_INPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        statepointPath: { type: 'string', description: 'Exact absolute workspace statepoint file; skips latest-run discovery.' },
+        workingDirectory: { type: 'string', description: 'Absolute workspace run directory to search for the latest statepoint.' }
+    },
+    additionalProperties: false
+};
+
+const EXPLAIN_RUN_OUTPUT_SCHEMA: NukeJsonSchema = {
+    type: 'object',
+    properties: {
+        projectName: { type: 'string' },
+        projectFile: { type: 'string', description: 'Saved project file basename; absolute paths are never returned.' },
+        statepoint: { type: 'string', description: 'Statepoint file basename.' },
+        runMode: { type: 'string' },
+        running: { type: 'boolean' },
+        runStatus: {
+            type: 'object',
+            properties: {
+                running: { type: 'boolean' },
+                processId: { type: 'string' },
+                startTime: { type: 'string' },
+                workingDirectory: { type: 'string', description: 'Run directory basename.' }
+            }
+        },
+        kEff: { type: 'number', description: 'Best-estimate k-effective, when the statepoint reports one.' },
+        kEffStd: { type: 'number', description: 'Standard deviation of the k-effective best estimate.' },
+        kEffRelativeError: { type: 'number' },
+        batches: { type: 'integer', description: 'Total generations/batches in the statepoint, when known.' },
+        nTallies: { type: 'integer' },
+        generations: {
+            type: 'object',
+            properties: {
+                inactive: {},
+                active: {},
+                total: {}
+            },
+            required: ['inactive', 'active', 'total']
+        },
+        kEffTrend: {
+            type: 'object',
+            description: 'First/mid/last k-effective by batch, regression slope, direction, and a capped sample.'
+        },
+        entropyTrend: { type: 'object', description: 'First/mid/last Shannon entropy, regression slope, direction, and a capped sample.' },
+        tallies: {
+            type: 'object',
+            properties: {
+                count: { type: 'integer' },
+                truncated: { type: 'boolean' },
+                results: { type: 'array', items: { type: 'object' } }
+            },
+            required: ['count', 'truncated', 'results']
+        },
+        issues: { type: 'array', items: DIAGNOSTIC_ISSUE_SCHEMA },
+        warnings: { type: 'array', items: { type: 'string' } }
+    },
+    required: ['statepoint', 'running', 'runStatus', 'generations', 'tallies', 'issues', 'warnings'],
+    additionalProperties: false
+};
+
+/** Read a finite number from an untyped statepoint field. */
+function finiteNumber(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Basename of a POSIX or Windows path, tolerating trailing separators. */
+function baseName(filePath: string): string {
+    const parts = filePath
+        .replace(/[\\/]+$/, '')
+        .split(/[\\/]/)
+        .filter((part) => part.length > 0);
+    return parts[parts.length - 1] ?? filePath;
+}
+
+/** Replace absolute paths in reader text with their basenames so no directory leaks. */
+function redactAbsolutePaths(text: string, knownPaths: readonly string[] = []): string {
+    let redacted = text;
+    for (const known of knownPaths) {
+        if (known.length > 0) {
+            redacted = redacted.split(known).join(baseName(known));
+        }
+    }
+    return redacted.replace(/(?:[A-Za-z]:)?(?:[\\/][^\s:'"()[\],;]+)+/g, (match) => baseName(match));
+}
+
+/** Truncate one copied text value to the explain-run bound. */
+function boundText(value: string, limit = EXPLAIN_RUN_TEXT_LIMIT): string {
+    return value.length > limit ? value.slice(0, limit) : value;
+}
+
+/** Format a fraction as a bounded one-decimal percentage. */
+function formatPercent(value: number): string {
+    return `${(value * 100).toFixed(1)}%`;
+}
+
+/** One finite point of a k-effective or entropy trend. */
+interface ExplainRunTrendPoint {
+    readonly index: number;
+    readonly value: number;
+    readonly stdDev?: number;
+}
+
+/** Bounded trend summary shared by the k-effective and entropy series. */
+interface ExplainRunTrend {
+    readonly count: number;
+    readonly first: ExplainRunTrendPoint;
+    readonly mid: ExplainRunTrendPoint;
+    readonly last: ExplainRunTrendPoint;
+    readonly slopePerStep: number;
+    readonly direction: 'rising' | 'falling' | 'flat' | 'insufficient-data';
+    readonly sample: readonly ExplainRunTrendPoint[];
+}
+
+/** Summarize a trend: first/mid/last, least-squares slope, direction, and an evenly spaced capped sample. */
+function summarizeTrend(points: readonly ExplainRunTrendPoint[], flatTolerance: number): ExplainRunTrend | undefined {
+    if (points.length === 0) {
+        return undefined;
+    }
+    const count = points.length;
+    const first = points[0];
+    const last = points[count - 1];
+    const mid = points[Math.floor((count - 1) / 2)];
+    let slopePerStep = 0;
+    if (count >= 2) {
+        const meanIndex = points.reduce((sum, point) => sum + point.index, 0) / count;
+        const meanValue = points.reduce((sum, point) => sum + point.value, 0) / count;
+        let numerator = 0;
+        let denominator = 0;
+        for (const point of points) {
+            numerator += (point.index - meanIndex) * (point.value - meanValue);
+            denominator += (point.index - meanIndex) ** 2;
+        }
+        slopePerStep = denominator > 0 ? numerator / denominator : 0;
+    }
+    const span = slopePerStep * (last.index - first.index);
+    const direction = count < 2 ? 'insufficient-data' : Math.abs(span) <= flatTolerance ? 'flat' : span > 0 ? 'rising' : 'falling';
+    const sampleIndexes: number[] = [];
+    if (count <= EXPLAIN_RUN_TREND_SAMPLE_LIMIT) {
+        for (let index = 0; index < count; index += 1) {
+            sampleIndexes.push(index);
+        }
+    } else {
+        for (let step = 0; step < EXPLAIN_RUN_TREND_SAMPLE_LIMIT; step += 1) {
+            const position = Math.round((step * (count - 1)) / (EXPLAIN_RUN_TREND_SAMPLE_LIMIT - 1));
+            if (sampleIndexes[sampleIndexes.length - 1] !== position) {
+                sampleIndexes.push(position);
+            }
+        }
+    }
+    return { count, first, mid, last, slopePerStep, direction, sample: sampleIndexes.map((position) => points[position]) };
+}
+
+/** Absolute drift (bits) between the mean of the final entropy decile and the preceding decile. */
+function entropyTailDrift(values: readonly number[]): number | undefined {
+    if (values.length < 10) {
+        return undefined;
+    }
+    const tailCount = Math.max(2, Math.floor(values.length / 10));
+    const average = (entries: readonly number[]): number => entries.reduce((sum, value) => sum + value, 0) / entries.length;
+    const tail = values.slice(-tailCount);
+    const preceding = values.slice(-2 * tailCount, -tailCount);
+    return Math.abs(average(tail) - average(preceding));
+}
+
+/** One bounded tally result row: the first scored bin, matching the comparison widget's `mean[0]` convention. */
+function summarizeStatepointTally(tally: NonNullable<ReadStatepointResult['tallies']>[number]): Record<string, unknown> {
+    const means = Array.isArray(tally.mean) ? tally.mean : [];
+    const stdDevs = Array.isArray(tally.stdDev) ? tally.stdDev : [];
+    let binIndex: number | undefined;
+    for (let index = 0; index < means.length; index += 1) {
+        if (finiteNumber(means[index]) !== undefined) {
+            binIndex = index;
+            break;
+        }
+    }
+    const mean = binIndex !== undefined ? finiteNumber(means[binIndex]) : undefined;
+    const stdDev = binIndex !== undefined ? finiteNumber(stdDevs[binIndex]) : undefined;
+    const name = tally.name?.trim();
+    const result: Record<string, unknown> = {
+        id: tally.id,
+        scores: (tally.scores ?? []).filter((score): score is string => typeof score === 'string').slice(0, EXPLAIN_RUN_SCORE_LIMIT),
+        bins: finiteNumber(tally.totalBins) ?? means.length,
+        mean: mean ?? null,
+        stdDev: stdDev ?? null,
+        relativeError: mean !== undefined && stdDev !== undefined && mean !== 0 ? Math.abs(stdDev / mean) : null
+    };
+    if (binIndex !== undefined) {
+        result.binIndex = binIndex;
+    }
+    if (name !== undefined && name.length > 0) {
+        result.name = boundText(name);
+    }
+    if (tally.error !== undefined && tally.error.trim().length > 0) {
+        result.error = boundText(redactAbsolutePaths(tally.error), 200);
+    }
+    return result;
+}
 
 /** Maximum number of settings edits in one preview request. */
 const MAX_SETTINGS_CHANGES = 20;
@@ -737,6 +958,20 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
             annotations: deriveAnnotations('read'),
             when: () => true,
             invoke: async (input, context) => this.diagnoseRun(input, context)
+        });
+
+        registry.register({
+            id: 'nuke.openmc.explainRun',
+            title: 'Explain OpenMC run',
+            description:
+                'Explain the active project latest completed run from its statepoint: run status, k-effective with uncertainty and batch trend, entropy trend, active/inactive generations, capped tally results, and warnings. Read-only; absolute paths are returned as basenames only.',
+            category: ['OpenMC', 'Simulation'],
+            inputSchema: EXPLAIN_RUN_INPUT_SCHEMA,
+            outputSchema: EXPLAIN_RUN_OUTPUT_SCHEMA,
+            risk: 'read',
+            annotations: deriveAnnotations('read'),
+            when: () => true,
+            invoke: async (input, context) => this.explainRun(input, context)
         });
 
         registry.register({
@@ -1243,6 +1478,329 @@ export class OpenMCCapabilities implements NukeCapabilityContribution {
                 findings
             }
         };
+    }
+
+    /**
+     * Explain the active project's latest completed run from its statepoint.
+     * Discovery mirrors the dashboard's produced-statepoint search (run
+     * directory, then the configured output path under it) and reuses the
+     * backend `readStatepoint` summary; nothing is written and no run starts.
+     * Absolute paths never leave the handler: files and directories are
+     * returned as basenames and reader errors are redacted the same way.
+     */
+    protected async explainRun(input: unknown, context: NukeCapabilityContext): Promise<NukeCapabilityResult> {
+        const record = readRecord(input);
+        const requestedDirectory = readString(record, 'workingDirectory')?.trim();
+        const explicitStatepoint = readString(record, 'statepointPath')?.trim();
+        if (explicitStatepoint !== undefined && !isWorkspacePath(explicitStatepoint, context.workspaceRoots)) {
+            return { ok: false, message: 'statepointPath must be an absolute path inside the workspace.' };
+        }
+        if (requestedDirectory !== undefined && !isWorkspacePath(requestedDirectory, context.workspaceRoots)) {
+            return { ok: false, message: 'workingDirectory must be an absolute path inside the workspace.' };
+        }
+
+        const state = this.stateManager.getState();
+        const projectPath = this.stateManager.projectPath;
+        if (explicitStatepoint === undefined && requestedDirectory === undefined && projectPath === undefined) {
+            return {
+                ok: false,
+                message: 'No active OpenMC project is loaded. Open a project with a completed run, or provide a statepointPath.'
+            };
+        }
+
+        const outputDirectoryFor = (directory: string): string[] => {
+            const outputPath = state.settings.output?.path?.trim();
+            if (outputPath === undefined || outputPath.length === 0) {
+                return [directory];
+            }
+            const resolved = path.isAbsolute(outputPath) ? outputPath : path.resolve(directory, outputPath);
+            return resolved === directory ? [directory] : [directory, resolved];
+        };
+        const searchDirectories =
+            explicitStatepoint !== undefined
+                ? []
+                : requestedDirectory !== undefined
+                  ? outputDirectoryFor(requestedDirectory)
+                  : outputDirectoryFor(path.dirname(projectPath as string));
+
+        // Run-status matching follows getRunStatus: an exact directory match
+        // wins, and a sole active run counts only when no directory context
+        // (requested or project) disambiguates it.
+        let active: ActiveSimulationInfo[] = [];
+        let runStatusUnavailable = false;
+        try {
+            active = await this.backendService.getActiveSimulations();
+        } catch {
+            runStatusUnavailable = true;
+        }
+        const matchDirectories = [
+            ...(requestedDirectory !== undefined ? [requestedDirectory] : []),
+            ...searchDirectories,
+            ...(projectPath !== undefined ? [path.dirname(projectPath)] : []),
+            ...(explicitStatepoint !== undefined ? [path.dirname(explicitStatepoint)] : [])
+        ];
+        const matchedRun =
+            active.find((candidate) => matchDirectories.includes(candidate.workingDirectory)) ??
+            (requestedDirectory === undefined && projectPath === undefined && active.length === 1 ? active[0] : undefined);
+
+        let statepointPath = explicitStatepoint;
+        if (statepointPath === undefined) {
+            const candidates: string[] = [];
+            for (const directory of searchDirectories) {
+                try {
+                    const directoryStat = await this.fileService.resolve(new URI(directory));
+                    for (const child of directoryStat.children ?? []) {
+                        if (!child.isDirectory) {
+                            candidates.push(child.resource.path.toString());
+                        }
+                    }
+                } catch {
+                    // An unreadable directory simply contributes no candidates.
+                }
+            }
+            statepointPath = pickLatestStatepoint(candidates);
+        }
+        if (statepointPath === undefined) {
+            return {
+                ok: false,
+                data: { running: matchedRun !== undefined },
+                message: 'No completed OpenMC run statepoint was found yet. Run a simulation first, then explain it.'
+            };
+        }
+
+        const statepointName = baseName(statepointPath);
+        let info: ReadStatepointResult;
+        try {
+            info = await this.backendService.readStatepoint({ filePath: statepointPath });
+        } catch (error) {
+            return {
+                ok: false,
+                message: `Could not read the latest statepoint '${statepointName}': ${redactAbsolutePaths(errorMessage(error), [statepointPath])}`
+            };
+        }
+        if (!info.success) {
+            const detail = redactAbsolutePaths(info.error ?? 'the statepoint reader failed', [statepointPath]);
+            return { ok: false, message: `Could not read the latest statepoint '${statepointName}': ${detail}` };
+        }
+
+        const issues: NukeDiagnosticIssue[] = [];
+        if (matchedRun !== undefined) {
+            issues.push({
+                severity: 'info',
+                code: 'run-still-active',
+                category: 'run',
+                message: `A run is still active in ${baseName(matchedRun.workingDirectory)}; this statepoint may be intermediate.`,
+                suggestion: 'Wait for the run to finish, then explain it again for final results.'
+            });
+        }
+        if (runStatusUnavailable) {
+            issues.push({
+                severity: 'info',
+                code: 'run-status-unavailable',
+                category: 'run',
+                message: 'The active-run list could not be read, so the run status is reported as not running.',
+                suggestion: 'Poll the run status with nuke_openmc_getRunStatus before relying on the running flag.'
+            });
+        }
+
+        const runMode = info.runMode ?? (state.settings.run as { mode?: string }).mode;
+        const kEffValue = finiteNumber(info.kEff?.value);
+        const kEffStd = finiteNumber(info.kEff?.stdDev);
+        const kEffRelativeError =
+            kEffValue !== undefined && kEffStd !== undefined && kEffValue !== 0 ? Math.abs(kEffStd / kEffValue) : undefined;
+        if (kEffValue !== undefined && kEffRelativeError !== undefined) {
+            if (kEffRelativeError > KEFF_RELATIVE_UNCERTAINTY_WARNING) {
+                issues.push({
+                    severity: 'warning',
+                    code: 'high-keff-uncertainty',
+                    category: 'convergence',
+                    message: `Relative k-effective uncertainty is ${formatPercent(kEffRelativeError)}, above the 0.5% warning threshold.`,
+                    suggestion: 'Run more active batches or generations per batch before relying on the eigenvalue estimate.'
+                });
+            } else if (kEffRelativeError > KEFF_RELATIVE_UNCERTAINTY_INFO) {
+                issues.push({
+                    severity: 'info',
+                    code: 'high-keff-uncertainty',
+                    category: 'convergence',
+                    message: `Relative k-effective uncertainty is ${formatPercent(kEffRelativeError)}, above 0.1% but below the 0.5% warning threshold.`,
+                    suggestion: 'Acceptable for scoping; tighten the statistics before reporting a final value.'
+                });
+            }
+        } else if (runMode === 'eigenvalue') {
+            issues.push({
+                severity: 'warning',
+                code: 'missing-keff',
+                category: 'convergence',
+                message: 'The latest statepoint does not report both k-effective and its standard deviation.',
+                suggestion: 'Confirm eigenvalue mode and rerun; fixed-source statepoints legitimately omit k-effective.'
+            });
+        }
+
+        const keffPoints: ExplainRunTrendPoint[] = (info.kEffectiveByBatch ?? [])
+            .map((entry): ExplainRunTrendPoint | undefined => {
+                const value = finiteNumber(entry.value);
+                const index = finiteNumber(entry.batch);
+                return value !== undefined && index !== undefined ? { index, value, stdDev: finiteNumber(entry.stdDev) ?? 0 } : undefined;
+            })
+            .filter((point): point is ExplainRunTrendPoint => point !== undefined);
+        const keffTrend = summarizeTrend(keffPoints, kEffStd !== undefined && kEffStd > 0 ? kEffStd : KEFF_DRIFT_FLOOR);
+        if (keffTrend !== undefined && keffTrend.direction !== 'flat' && keffTrend.direction !== 'insufficient-data') {
+            const drift = Math.abs(keffTrend.slopePerStep * (keffTrend.last.index - keffTrend.first.index));
+            const threshold = Math.max(2 * (kEffStd ?? 0), KEFF_DRIFT_FLOOR);
+            if (drift > threshold) {
+                issues.push({
+                    severity: 'warning',
+                    code: 'keff-drift',
+                    category: 'convergence',
+                    message: `k-effective is still ${keffTrend.direction} across the active batches (first ${keffTrend.first.value}, last ${keffTrend.last.value}).`,
+                    suggestion: 'Increase inactive batches so the fission source settles before scoring, then rerun.'
+                });
+            }
+        }
+
+        const entropyValues = (info.entropy ?? []).filter((value): value is number => finiteNumber(value) !== undefined);
+        const entropyPoints: ExplainRunTrendPoint[] = entropyValues.map((value, position) => ({ index: position + 1, value }));
+        const entropyTrend = summarizeTrend(entropyPoints, 0.01);
+        const tailDrift = entropyTailDrift(entropyValues);
+        if (tailDrift !== undefined && tailDrift > ENTROPY_TAIL_DRIFT_WARNING) {
+            issues.push({
+                severity: 'warning',
+                code: 'entropy-not-converged',
+                category: 'convergence',
+                message: `Shannon entropy is still drifting between the final deciles (about ${tailDrift.toFixed(2)} bits).`,
+                suggestion: 'Run more inactive generations until the entropy plateaus before trusting the active-batch results.'
+            });
+        }
+
+        const totalGenerations = finiteNumber(info.batches) ?? (keffPoints.length > 0 ? keffPoints.length : undefined);
+        const inactiveGenerations =
+            finiteNumber(info.inactiveBatches) ??
+            (runMode === 'eigenvalue' ? finiteNumber((state.settings.run as { inactive?: number }).inactive) : undefined);
+        const activeGenerations =
+            totalGenerations !== undefined && inactiveGenerations !== undefined
+                ? Math.max(0, totalGenerations - inactiveGenerations)
+                : undefined;
+        if (activeGenerations !== undefined && activeGenerations > 0 && activeGenerations < MIN_ACTIVE_BATCHES) {
+            issues.push({
+                severity: 'warning',
+                code: 'few-active-batches',
+                category: 'convergence',
+                message: `Only ${activeGenerations} active batches were scored; ${MIN_ACTIVE_BATCHES} or more are expected.`,
+                suggestion: 'Increase the number of active batches so the eigenvalue estimate averages enough cycles.'
+            });
+        }
+
+        const tallyResults = (info.tallies ?? []).slice(0, EXPLAIN_RUN_TALLY_LIMIT).map(summarizeStatepointTally);
+        if ((info.tallies ?? []).length === 0) {
+            issues.push({
+                severity: 'info',
+                code: 'no-tallies',
+                category: 'tallies',
+                message: 'The latest statepoint contains no tallies.',
+                suggestion: 'Add a tally to the model before running if this simulation should produce results.'
+            });
+        }
+        for (const result of tallyResults) {
+            const relativeError = finiteNumber(result.relativeError);
+            const label = typeof result.name === 'string' ? ` (${result.name})` : '';
+            if (typeof result.error === 'string') {
+                issues.push({
+                    severity: 'warning',
+                    code: 'tally-unreadable',
+                    category: 'tallies',
+                    message: `Tally ${result.id}${label} could not be summarized: ${result.error}`,
+                    suggestion: 'Open the statepoint in the viewer to inspect this tally.'
+                });
+            } else if (relativeError !== undefined && relativeError > TALLY_RELATIVE_ERROR_WARNING) {
+                issues.push({
+                    severity: 'warning',
+                    code: 'tally-high-relative-error',
+                    category: 'tallies',
+                    message: `Tally ${result.id}${label} first-bin relative error is ${formatPercent(relativeError)}, above the 10% warning threshold.`,
+                    suggestion: 'Run more particles or active batches for this tally before relying on its value.'
+                });
+            }
+        }
+
+        const cappedIssues = capDiagnosticIssues(issues);
+        const data: Record<string, unknown> = {
+            statepoint: statepointName,
+            running: matchedRun !== undefined,
+            runStatus: {
+                running: matchedRun !== undefined,
+                ...(matchedRun !== undefined
+                    ? {
+                          processId: matchedRun.processId,
+                          ...(matchedRun.startTime !== undefined ? { startTime: matchedRun.startTime } : {}),
+                          workingDirectory: baseName(matchedRun.workingDirectory)
+                      }
+                    : {})
+            },
+            generations: {
+                inactive: inactiveGenerations ?? null,
+                active: activeGenerations ?? null,
+                total: totalGenerations ?? null
+            },
+            tallies: {
+                count: (info.tallies ?? []).length,
+                truncated: (info.tallies ?? []).length > EXPLAIN_RUN_TALLY_LIMIT,
+                results: tallyResults
+            },
+            issues: cappedIssues,
+            warnings: cappedIssues.filter((issue) => issue.severity === 'warning').map((issue) => issue.message)
+        };
+        if (projectPath !== undefined) {
+            data.projectName = state.metadata.name;
+            data.projectFile = baseName(projectPath);
+        }
+        if (runMode !== undefined) {
+            data.runMode = runMode;
+        }
+        if (kEffValue !== undefined) {
+            data.kEff = kEffValue;
+        }
+        if (kEffStd !== undefined) {
+            data.kEffStd = kEffStd;
+        }
+        if (kEffRelativeError !== undefined) {
+            data.kEffRelativeError = kEffRelativeError;
+        }
+        if (totalGenerations !== undefined) {
+            data.batches = totalGenerations;
+        }
+        data.nTallies = (info.tallies ?? []).length;
+        if (keffTrend !== undefined) {
+            const shapePoint = (point: ExplainRunTrendPoint): Record<string, unknown> => ({
+                batch: point.index,
+                value: point.value,
+                stdDev: point.stdDev ?? 0
+            });
+            data.kEffTrend = {
+                batches: keffTrend.count,
+                first: shapePoint(keffTrend.first),
+                mid: shapePoint(keffTrend.mid),
+                last: shapePoint(keffTrend.last),
+                slopePerBatch: keffTrend.slopePerStep,
+                direction: keffTrend.direction,
+                sample: keffTrend.sample.map(shapePoint)
+            };
+        }
+        if (entropyTrend !== undefined) {
+            const shapePoint = (point: ExplainRunTrendPoint): Record<string, unknown> => ({
+                index: point.index,
+                value: point.value
+            });
+            data.entropyTrend = {
+                generations: entropyTrend.count,
+                first: shapePoint(entropyTrend.first),
+                mid: shapePoint(entropyTrend.mid),
+                last: shapePoint(entropyTrend.last),
+                slopePerGeneration: entropyTrend.slopePerStep,
+                direction: entropyTrend.direction,
+                sample: entropyTrend.sample.map(shapePoint)
+            };
+        }
+        return { ok: true, data };
     }
 
     /**

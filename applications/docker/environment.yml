@@ -23,6 +23,10 @@ dependencies:
   # client-side by the IDE's native three.js viewers). Everything comes
   # from conda so the whole stack shares conda's vtk.
   - vtk
+  # pyvista also comes from conda (never pip): foam2dolfinx's unbounded
+  # `pyvista` requirement is then satisfied by conda-forge's build, so the
+  # pip install below never pulls pip's pyvista/vtk wheels over conda's vtk.
+  - pyvista
   # CAD import/conversion (openmc-studio cad_conversion). CadQuery is optional
   # user tooling, not bundled: conda cadquery 2.8 pulls trame/trame-vtk for its
   # visualization extra, which the native viewers do not use. STEP/BREP import
@@ -100,5 +104,15 @@ dependencies:
       # Not on conda-forge; the Python backend imports it lazily, so omitting
       # it only disables the Browse h_transport_materials action.
       - 'h-transport-materials>=0.18,<0.19'
+      # Optional OpenFOAM reader for the same-mesh CFD field import
+      # (nuke-festim Mesh → From CFD). Pure pip wheel on the FEniCSx line;
+      # the backend imports it lazily, so omitting it only disables that import.
+      # Its dependencies (fenics-dolfinx>=0.9, pyvista, scipy) are conda-provided
+      # above, so pip installs only this wheel and never drags pip vtk in.
+      # A per-package `--no-deps` flag cannot be expressed here: conda writes
+      # this section to a pip requirements file, which rejects `--no-deps`
+      # lines, so the GUI installer carries the flag instead (see
+      # festim-studio's packages.json `pipArgs`).
+      - 'foam2dolfinx>=1.1,<1.2'
       # Convenience for interactive sessions (build123d declares ipython<9)
       - 'ipython<9'

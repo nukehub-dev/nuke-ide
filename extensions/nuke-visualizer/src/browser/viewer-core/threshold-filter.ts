@@ -75,9 +75,9 @@ export function normalizeThresholdRange(min: number, max: number): [number, numb
  * them instead of dropping them, so thresholding never hides what the
  * colormap still paints.
  */
-export function thresholdScalarVisible(value: number, min: number, max: number): boolean {
+export function thresholdScalarVisible(value: number, min: number, max: number, keepNonFinite = true): boolean {
     if (!Number.isFinite(value)) {
-        return true;
+        return keepNonFinite;
     }
     return value >= min && value <= max;
 }
@@ -94,9 +94,10 @@ export function thresholdTupleVisible(
     tuple: number,
     component: number,
     min: number,
-    max: number
+    max: number,
+    keepNonFinite = true
 ): boolean {
-    return thresholdScalarVisible(tupleScalar(values, components, tuple, component), min, max);
+    return thresholdScalarVisible(tupleScalar(values, components, tuple, component), min, max, keepNonFinite);
 }
 
 /** Visible/total tuple counts over one scalar series (NaN counts as visible). */
@@ -111,12 +112,13 @@ export function countThresholdVisible(
     components: number,
     component: number,
     min: number,
-    max: number
+    max: number,
+    keepNonFinite = true
 ): ThresholdCoverage {
     const total = Math.floor(values.length / Math.max(1, components));
     let visible = 0;
     for (let tuple = 0; tuple < total; tuple++) {
-        if (thresholdTupleVisible(values, components, tuple, component, min, max)) {
+        if (thresholdTupleVisible(values, components, tuple, component, min, max, keepNonFinite)) {
             visible++;
         }
     }

@@ -840,9 +840,10 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
         this.update();
     }
 
-    /** Apply the union as a custom mapping window (no-op without a union). */
+    /** Apply the union as a custom mapping window. */
     private applyComparisonUnion(range: ComparisonRange | undefined): void {
         if (!range) {
+            this.applyProps({ rangeMode: this.comparisonRestoreRangeMode, customRange: this.comparisonRestoreCustomRange });
             return;
         }
         this.applyProps({ rangeMode: 'custom', customRange: [range[0], range[1]] });

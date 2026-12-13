@@ -66,6 +66,46 @@ cancellation, and failure settle one inline dismissible notice, and the pre-expo
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
 
+### Tagged surface picking
+
+`NativeSurfaceSelectionWidget` consumes an owned native VTK surface, a scalar cell-tag array and a catalog. It maps clicks through the native triangle-to-cell table, respects clipping, and uses the selection overlay for the chosen group. The host owns the domain IDs, display labels, validation, and edits. Isolation uses native cell thresholding.
+
+Legacy volume inspection can pass `retainVolumeCellFaces` to `NativeVtkViewerWidget.setVtkFile` so the cell threshold can reveal interior cells. It can exclude non-finite tuples from the threshold with `keepNonFiniteThresholdValues: false`. `fitThresholdSelection()` uses the active scalar cell threshold and the displayed coordinates to frame the surviving geometry. Ordinary file opening retains the exterior-surface rendering behavior.
+
+### Managed native field series
+
+`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel.
+
+A saved-results host can read and set visible region IDs on an open series without replacing its
+time or quantity. A source selection can carry a vector component and an axis clip in world
+coordinates. The viewer applies those display settings when the exact frame loads.
+
+An initial `NativeSeriesSelection.regionIds` subset seeds visibility in source order. Unknown IDs are ignored and an empty intersection falls back to the first region. Without `regionIds`, known regions keep their visibility and new regions become visible. A missing `timeId` falls back to the latest step.
+
+`setPlacement` and `getPlacement` arm a point or plane session for one region. After the selected frame is displayed, a mesh hit reports its exact time, quantity, region, and position in metres. Picks honor clipping and require warp to be disabled. The optional `planeNormal` callback can replace the face normal before the marker and offset use it. The **Offset along normal** slider spans ±25 % of the dataset diagonal in diagonal/200 steps, with positive defaults for degenerate bounds. It moves the marker continuously and commits a new position on pointer release, key release, or focus loss. Cancelling restores the previous visibility. Changes to the source, time, or quantity clear the marker and its offset.
+
+### Derived overlays
+
+A field-series host can add one computed PolyData layer beside ordinary playback through
+`NativeFieldSeriesWidget.setDerivedOverlay` (`getDerivedOverlay`, `getDerivedOverlayState`,
+`onDidChangeDerivedOverlay`, and `clearDerivedOverlay`). A
+`NativeSeriesDerivedOverlay` names the artifact URI, `surface` or `lines` drawing, the point scalar
+array and unit, an optional range and colormap, optional seed markers, and the exact frame identity
+(`timeId`, optional `quantityId`, optional `regionId`).
+
+The widget loads the VTP through `readVtkText` and `parseNativeVtk`, builds the group in
+`native-field-series-derived.ts`, and mounts it under the current data group. The group is clipped
+with the same planes as the dataset, never enters the ordinary recolor or shading passes, and is
+rebuilt after every frame install so disposed geometry is never reused. A frame or quantity change
+marks a ready overlay stale and hides it; hiding its region also hides it without calling it stale.
+Each `setDerivedOverlay` increments a token, so a slower parse for an older request cannot replace a
+newer layer. Removing or replacing the overlay cancels the pending load.
+
+`NativeFieldSeriesWidget.selectSeries(selection, view?)` restores one exact step, quantity, region
+visibility, component, and saved viewer state without replacing the source. Saved-view hosts use it
+before setting the matching overlay. Derived overlays are not dataset arrays: probes, field
+differences, and pair comparison keep resolving only the loaded frame.
+
 ### XDMF / VTKHDF / VTX Field Exports
 
 `XdmfViewerContribution` (`src/browser/contributions/xdmf-viewer-contribution.ts`) claims `*.xdmf`/`*.xmf` and
@@ -85,8 +125,12 @@ The contribution creates `XdmfViewerWidget` (`src/browser/output-viewer/xdmf-vie
 lands. More than one step adds a **Playback** header action; clicking it extracts the full series with
 `base.xdmf-series` and opens `ExodusTimeSliderWidget` (title `Time Series: <file>`). A single-step file shows no
 action, and a failed probe leaves the native viewer untouched with an inline header notice. The series payload is
-the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`), so color-by, global ranges, and the
-animation export are reused unchanged. Conversion failure lands in the tab’s error panel (`failPendingLoad`).
+the same decimated shape as Exodus (`sourceFile`, `nSteps`, `arrays`, `steps`; playback nodes are capped at
+`DEFAULT_MAX_POINTS` = 5,000 per step in `xdmf.py`, so large VTKHDF/XDMF series stay bounded while the
+latest-step native viewer keeps full resolution); an optional `surface`
+(`positions`, `triangles`) adds the translucent boundary shell and volume meshes keep every source node in the
+latest-step viewer’s `Points` shading. Color-by, global ranges, and the animation export are reused unchanged.
+Conversion failure lands in the tab’s error panel (`failPendingLoad`).
 
 Every loaded field export also shows **Field probe** in the same header. The props-only `FieldProbeDialog`
 (`output-viewer/field-probe-dialog.tsx` + `field-probe-model.ts`) edits a point or line (default 20 samples,
@@ -138,6 +182,10 @@ per-session range bus; every pane publishes its **active-array data range** and 
 which is applied as a custom range while _Shared color range_ is on. Camera links reuse `cameraLinkBus` under a
 `comparison:<id>` key, applying direction only so differently scaled models keep their own framing. The generic
 native viewer and the DAGMC viewer both implement the `ComparisonViewHost` surface; no data is preloaded.
+
+Field-series hosts request quantity-aware sharing. Their range key includes the source quantity identity and the active vector component. The bus supplies a range only when all panes provide the same key and a usable range. A missing frame or an incompatible selection clears the union. Paired series match physical times in seconds while preserving original written labels and expose the source-supplied `orderedMeshId` as a cell correspondence check for the same visible regions and time.
+
+A paired header offers **Show difference** when both displayed frames share one unambiguous physical write, the same visible region IDs, quantity and component count, and the same non-empty `orderedMeshId`. Each pane supplies its own vector component control. Difference requires matching explicit components. The viewer subtracts the reference cell array from the current array using the provider's lossless values. The derived scalar uses a zero-centered `[-maxAbs, +maxAbs]` range or `[-1, 1]` for a zero difference. The current pane's badge includes the quantity, selected component, unit, time, and regions. **Hide difference** or a change to the selection, source, or comparison restores the original frame and color settings.
 
 ### The Color-By Contract
 
@@ -212,7 +260,12 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   clip plane, chains segments into loops, and ear-clips the cap. Both `NativeVtkViewerWidget` and
   `DagmcViewerWidget` rebuild caps from `applyClip()` (never a separate event), mark them
   `role: 'clip-cap'`, apply the other enabled planes as clipping planes, and use the solid/block color.
-  Open shells, points and lines stay hollow; `clipCaps` defaults on.
+  Open shells, points and lines stay hollow; `clipCaps` defaults on. A clipped tetrahedral volume instead
+  renders a colored cross-section heatmap from the retained tetra connectivity (`rebuildVolumeSlice`);
+  past the shared `MAX_CAP_TRIANGLES` budget (100,000 tetrahedra) the scan is skipped, the cut stays
+  hollow, and the status line carries a `Clip cross-section skipped` note. The series boundary shell
+  keeps a fixed translucent opacity (0.16 mesh / 0.18 edges in `ExodusTimeSliderWidget.buildShell`);
+  Viewer Settings **Opacity** drives only the point cloud (`pointOpacity`, clamped 0.05–1).
 
 ### Dataset Inspector, Statistics, Export
 

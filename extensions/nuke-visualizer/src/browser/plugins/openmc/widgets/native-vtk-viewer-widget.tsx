@@ -33,6 +33,7 @@ import { Message, Widget } from '@theia/core/lib/browser';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import URI from '@theia/core/lib/common/uri';
 import { CommandRegistry, MessageService } from '@theia/core/lib/common';
+import { Emitter } from '@theia/core/lib/common/event';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { Tooltip, ViewBadge, ViewerNavBar, ViewCube } from 'nuke-essentials/lib/theme/browser/components';
 import type { ViewerNavAction, ViewCubeHandle } from 'nuke-essentials/lib/theme/browser/components';
@@ -110,7 +111,7 @@ import {
     packVolumeScalars
 } from '../../../viewer-core/volume-raycast';
 import { extractGridSlice, sliceToRgba, type GridSliceSource, type SliceAxis } from '../../../viewer-core/slice-view';
-import { buildClipCap } from '../../../viewer-core/capped-clip';
+import { buildClipCap, MAX_CAP_TRIANGLES } from '../../../viewer-core/capped-clip';
 import { buildAxesGrid, projectAxisLabels, type AxisGridModel, type ProjectedAxisLabel } from '../../../viewer-core/axes-grid';
 import { AxesGridOverlay } from '../../../viewer-settings/axes-grid-overlay';
 import {
@@ -166,6 +167,7 @@ import {
     ClipPlanesState,
     createClipPlanesState,
     setAllClipEnabled,
+    CLIP_AXES,
     toThreePlaneParamsArray,
     updateAxisClip,
     type AxisClipState
@@ -364,6 +366,19 @@ export interface NativeVtkViewerProps {
     glyphScale?: number;
 }
 
+/** True for objects owned by a field-series derived overlay (never dataset tuples). */
+function isDerivedOverlayObject(object: THREE.Object3D): boolean {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+        const role = current.userData?.['role'];
+        if (role === 'derived-overlay' || role === 'derived-seeds') {
+            return true;
+        }
+        current = current.parent;
+    }
+    return false;
+}
+
 /**
  * Native VTK viewer widget: renders tracks `.vtp` polylines,
  * collision `.vtp` point clouds, weight-windows `.vtr` rectilinear grids, and
@@ -401,6 +416,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     protected readonly commands!: CommandRegistry;
 
     protected fileUri: URI | undefined;
+    private retainVolumeCellFaces = false;
+    private keepNonFiniteThresholdValues = true;
     protected model: NativeVtkModel | undefined;
     protected classified: ClassifiedNativeVtkArrays | undefined;
     /** Flat grid cells behind the rendered voxel instances (recolor mapping). */
@@ -427,6 +444,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     protected rangeMode: ColorRangeMode = 'auto';
     protected customRange: [number, number] | undefined;
     protected shading: ViewerShadingMode = DEFAULT_VIEWER_SHADING_MODE;
+    /** True once a caller explicitly sets the shading (saved view, props, menu). */
+    private shadingExplicit = false;
+    private readonly viewerSettingsChanged = new Emitter<void>();
+    readonly onDidChangeViewerSettings = this.viewerSettingsChanged.event;
     protected clip: ClipPlanesState = createClipPlanesState();
     /** Active X/Y/Z tab of the header clip control (per-axis settings persist). */
     protected clipTab: ClipAxis = 'X';
@@ -510,11 +531,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private renderer: THREE.WebGLRenderer | undefined;
     private scene: THREE.Scene | undefined;
     private camera: THREE.PerspectiveCamera | undefined;
-    private dataGroup: THREE.Group | undefined;
+    protected dataGroup: THREE.Group | undefined;
     /** Closed-cut cap meshes (rebuilt from the active clip state). */
     private clipCaps = true;
     private clipCapGroup: THREE.Group | undefined;
     private clipCapKey: string | undefined;
+    /** Heatmap cross-section for a clipped tetrahedral volume. */
+    private volumeSlice: THREE.Mesh | undefined;
+    /** Pending coalesced volume-slice rebuild frame (clip drags rebuild at most once per frame). */
+    private volumeSliceFrame: number | undefined;
     /** Find Data dialog + transient query selection (viewport state, never document state). */
     private findDataOpen = false;
     private findDataSelection: { association: FindDataAssociation; name: string; indices: Uint32Array } | undefined;
@@ -531,6 +556,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private probeSamples: ProbeSample[] = [];
     /** World-anchored probe markers, kept outside the data group like the measure overlay. */
     private probeMarkerGroup: THREE.Group | undefined;
+    /** Canvas placement marker (point/plane pick), kept outside the data group like the probe markers. */
+    private placementMarkerGroup: THREE.Group | undefined;
+    private placementMarker: THREE.Mesh | undefined;
+    /** Pointer-down origin for the placement click guard (orbit drags must not place). */
+    private placementPointerOrigin?: { x: number; y: number };
     private probeProfileRunning = false;
     private probeProfileError: string | undefined;
     private probeProfileResult: ProbeLineResult | undefined;
@@ -697,7 +727,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.scalarBarVisible = props.scalarBarVisible;
             chromeChanged = true;
         }
-        if (props.shading !== undefined && isViewerShadingMode(props.shading) && props.shading !== this.shading) {
+        if (props.shading !== undefined && isViewerShadingMode(props.shading)) {
+            this.shadingExplicit = true;
             this.shading = props.shading;
             displayChanged = true;
         }
@@ -807,6 +838,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         if (colorsChanged || displayChanged || clipChanged || chromeChanged || warpChanged || thresholdChanged || glyphChanged) {
             this.update();
+            this.viewerSettingsChanged.fire();
         }
         if (colorsChanged) {
             // Comparison shared-range input: the active array's data range,
@@ -1060,7 +1092,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (!view || this.comparisonRangeEndpoint) {
             return;
         }
-        this.comparisonRangeEndpoint = comparisonRangeBus.link(view.sessionId, this.id, (range) => this.onComparisonRange(range));
+        this.comparisonRangeEndpoint = comparisonRangeBus.link(
+            view.sessionId,
+            this.id,
+            (range) => this.onComparisonRange(range),
+            this.comparisonRangeQuantity() !== undefined
+        );
         // A detach disposed the endpoint (and with it this view's range);
         // republish after every attach so the shared union stays complete.
         this.publishComparisonRange();
@@ -1073,7 +1110,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Union update from the range bus: cache it and apply it while shared range is on. */
-    private onComparisonRange(range: ComparisonRange | undefined): void {
+    protected onComparisonRange(range: ComparisonRange | undefined): void {
         const previous = this.comparisonUnion;
         const unchanged =
             previous === undefined ? range === undefined : range !== undefined && previous[0] === range[0] && previous[1] === range[1];
@@ -1087,9 +1124,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.update();
     }
 
-    /** Apply the union as a custom mapping window (no-op without a union). */
+    /** Apply the union as a custom mapping window. */
     private applyComparisonUnion(range: ComparisonRange | undefined): void {
         if (!range) {
+            this.applyProps({ rangeMode: this.comparisonRestoreRangeMode, customRange: this.comparisonRestoreCustomRange });
             return;
         }
         this.applyProps({ rangeMode: 'custom', customRange: [range[0], range[1]] });
@@ -1117,8 +1155,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Publish the active data range (undefined clears this pane's contribution). */
-    private publishComparisonRange(): void {
-        this.comparisonRangeEndpoint?.publish(this.getActiveDataRange());
+    protected publishComparisonRange(): void {
+        this.comparisonRangeEndpoint?.publish(this.getActiveDataRange(), this.comparisonRangeQuantity() ?? undefined);
+    }
+
+    /** Series hosts provide a physical quantity key or null while the displayed array is unavailable. */
+    protected comparisonRangeQuantity(): string | null | undefined {
+        return undefined;
     }
 
     /** (Re)subscribe the link endpoint when the viewed file changes; drops it while there is no linkable file. */
@@ -1299,6 +1342,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                           linkCameras: this.comparisonView.linkCameras,
                           sharedRange: this.comparisonView.sharedRange,
                           showLabels: this.comparisonView.showLabels,
+                          requiresMatchingQuantity: this.comparisonRangeQuantity() !== undefined,
                           ...(this.comparisonUnion ? { range: [this.comparisonUnion[0], this.comparisonUnion[1]] as const } : {})
                       }
                   }
@@ -2200,8 +2244,17 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.update();
     }
 
+    protected reloadDataset(): void {
+        if (this.fileUri) {
+            void this.setVtkFile(this.fileUri);
+        }
+    }
+
     /** Load a VTK file from disk through Theia's FileService (no HTTP fetch). */
-    async setVtkFile(uri: URI): Promise<void> {
+    async setVtkFile(uri: URI, options?: { retainVolumeCellFaces?: boolean; keepNonFiniteThresholdValues?: boolean }): Promise<void> {
+        const sameFile = this.fileUri?.toString() === uri.toString();
+        this.retainVolumeCellFaces = options?.retainVolumeCellFaces ?? (sameFile && this.retainVolumeCellFaces);
+        this.keepNonFiniteThresholdValues = options?.keepNonFiniteThresholdValues ?? (!sameFile || this.keepNonFiniteThresholdValues);
         this.fileUri = uri;
         this.ensureCameraLinkSubscription();
         this.id = `${NativeVtkViewerWidget.ID}:${uri.path.toString()}`;
@@ -2239,31 +2292,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         try {
             // Dispatcher (XML + legacy ASCII): the probe and this parse must
             // agree, or probed-OK legacy files fail here with an XML error.
-            const model = await parseNativeVtk(text, this.fileUri?.path.ext ?? '');
+            const model = await parseNativeVtk(text, this.fileUri?.path.ext ?? '', this.retainVolumeCellFaces);
             if (token !== this.loadToken) {
                 return;
             }
-            this.model = model;
-            this.classified = classifyNativeVtkArrays([...model.pointArrays, ...model.cellArrays]);
-            const fallback = defaultNativeColorBy(this.classified, model.family);
-            if (parseColorBy(this.colorBy) === undefined || !this.hasArray(this.colorBy)) {
-                this.setColorBy(fallback ?? SOLID_COLOR);
-            }
-            // A new dataset keeps the warp switch but re-defaults the array
-            // (the previous DISP may not exist here); warp stays a no-op
-            // until a 3-component point array is present.
-            const warpFallback = this.warpOptions()[0];
-            if (warpFallback && !this.warpOptions().some((option) => option.value === this.warpArray)) {
-                this.warpArray = warpFallback.value;
-            }
-            this.note = '';
-            this.isLoading = false;
-            this.statusMessage = '';
-            this.buildScene();
-            this.update();
-            // Comparison shared-range input after the dataset lands.
-            this.publishComparisonRange();
-            this.enforceComparisonSharedRange();
+            this.installVtkModel(model);
         } catch (error) {
             if (token !== this.loadToken) {
                 return;
@@ -2273,6 +2306,31 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.messageService.error(`Failed to parse VTK dataset: ${this.error}`);
             this.update();
         }
+    }
+
+    /** Replace rendered data while optionally retaining the same experiment's camera. */
+    protected installVtkModel(model: NativeVtkModel, fit = true): void {
+        this.model = model;
+        this.classified = classifyNativeVtkArrays([...model.pointArrays, ...model.cellArrays]);
+        const fallback = defaultNativeColorBy(this.classified, model.family);
+        if (parseColorBy(this.colorBy) === undefined || !this.hasArray(this.colorBy)) {
+            this.setColorBy(fallback ?? SOLID_COLOR);
+        }
+        // A new dataset keeps the warp switch but re-defaults the array
+        // (the previous DISP may not exist here); warp stays a no-op
+        // until a 3-component point array is present.
+        const warpFallback = this.warpOptions()[0];
+        if (warpFallback && !this.warpOptions().some((option) => option.value === this.warpArray)) {
+            this.warpArray = warpFallback.value;
+        }
+        this.note = '';
+        this.isLoading = false;
+        this.statusMessage = '';
+        this.buildScene(fit);
+        this.update();
+        // Comparison shared-range input after the dataset lands.
+        this.publishComparisonRange();
+        this.enforceComparisonSharedRange();
     }
 
     /** Download a screenshot of the current canvas (one-click PNG by default). */
@@ -2497,11 +2555,56 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (underlay) {
             box.expandByObject(underlay);
         }
-        const center: [number, number, number] = [(box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2];
+        this.fitBox(box);
+    }
+
+    /** Frame only geometry visible under the active cell threshold. */
+    fitThresholdSelection(): boolean {
+        const model = this.model;
+        const threshold = this.activeThreshold();
+        if (!model || !threshold || threshold.array.association !== 'cell') {
+            return false;
+        }
+        const { array, min, max } = threshold;
+        const positions = this.scenePositions();
+        const box = new THREE.Box3();
+        const point = new THREE.Vector3();
+        const include = (indices: Uint32Array, tupleOfVertex: (vertex: number) => number): void => {
+            for (let vertex = 0; vertex < indices.length; vertex++) {
+                if (
+                    thresholdTupleVisible(
+                        array.values,
+                        array.components,
+                        tupleOfVertex(vertex),
+                        this.component,
+                        min,
+                        max,
+                        this.keepNonFiniteThresholdValues
+                    )
+                ) {
+                    const offset = indices[vertex] * 3;
+                    box.expandByPoint(point.set(positions[offset], positions[offset + 1], positions[offset + 2]));
+                }
+            }
+        };
+        if (model.triangles) {
+            include(model.triangles, this.meshTupleIndex(model, array, model.triangles));
+        }
+        if (model.segments) {
+            include(model.segments, this.lineTupleIndex(model, array, model.segments));
+        }
+        return this.fitBox(box);
+    }
+
+    private fitBox(box: THREE.Box3): boolean {
+        if (box.isEmpty() || !this.camera || !this.orbitControls) {
+            return false;
+        }
         this.orbitControls.fitBounds([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
         // Mirror the orbit target for link publishes (fit is the only
         // widget-driven target change; a local pan re-anchors on the next fit).
-        this.linkTarget = center;
+        this.linkTarget = box.getCenter(new THREE.Vector3()).toArray();
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -2634,7 +2737,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                     <ViewerFileActions
                         disabled={disabled}
                         onScreenshot={() => this.saveScreenshot()}
-                        onReload={() => this.fileUri && this.setVtkFile(this.fileUri)}
+                        onReload={() => this.reloadDataset()}
                         exportMenu={
                             <ViewerExportMenu
                                 disabled={disabled}
@@ -2774,6 +2877,73 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         return Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.01, 1e-9);
     }
 
+    protected get surfacePickingEnabled(): boolean {
+        return false;
+    }
+
+    protected onSurfaceCellPicked(_cell: number): void {}
+
+    /** Subclasses arm point/plane placement by overriding this (canvas clicks then place instead of picking cells). */
+    protected get placementPointPickingEnabled(): boolean {
+        return false;
+    }
+
+    /** A placement click landed on the mesh: world-space point and normalized face normal. */
+    protected onPlacementPointPicked(_point: THREE.Vector3, _normal: THREE.Vector3): void {}
+
+    /** A placement click landed on no acceptable mesh hit (no callback, empty space, or a clipped-away triangle). */
+    protected onPlacementPickMiss(): void {}
+
+    private surfacePointerOrigin?: { x: number; y: number };
+
+    /**
+     * Canvas click while placement is armed: only triangle-soup mesh hits
+     * count, clip planes are honored, and an orbit drag is not a pick.
+     */
+    private pickPlacementPoint(event: MouseEvent): void {
+        const origin = this.placementPointerOrigin;
+        if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) {
+            return;
+        }
+        const planes = this.toThreePlanes();
+        const candidate = this.canvasDataIntersections(event).find(
+            (hit) =>
+                hit.object.visible &&
+                this.probeHitKind(hit.object) === 'mesh' &&
+                hit.face !== undefined &&
+                planes.every((plane) => plane.distanceToPoint(hit.point) >= -1e-9)
+        );
+        if (!candidate) {
+            this.onPlacementPickMiss();
+            return;
+        }
+        const point = candidate.point.clone();
+        const normalMatrix = new THREE.Matrix3().getNormalMatrix(candidate.object.matrixWorld);
+        const normal = (candidate.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().applyMatrix3(normalMatrix).normalize();
+        this.onPlacementPointPicked(point, normal);
+        this.renderScene();
+    }
+
+    private pickSurfaceCell(event: MouseEvent): void {
+        const model = this.model;
+        const origin = this.surfacePointerOrigin;
+        if (!model?.triangleCells || !origin || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) {
+            return;
+        }
+        const planes = this.toThreePlanes();
+        const candidate = this.canvasDataIntersections(event).find(
+            (hit) =>
+                hit.object.visible &&
+                this.probeHitKind(hit.object) === 'mesh' &&
+                hit.faceIndex !== undefined &&
+                planes.every((plane) => plane.distanceToPoint(hit.point) >= -1e-9)
+        );
+        const cell = candidate?.faceIndex != null ? model.triangleCells[candidate.faceIndex] : undefined;
+        if (cell !== undefined) {
+            this.onSurfaceCellPicked(cell);
+        }
+    }
+
     /**
      * Canvas click while the measure tool is active: raycast the data meshes
      * and record the surface point. Probe picking takes precedence on the same
@@ -2787,30 +2957,17 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.onProbeClick(event);
             return;
         }
+        if (this.placementPointPickingEnabled) {
+            this.pickPlacementPoint(event);
+            return;
+        }
         if (!this.measure.active) {
+            if (this.surfacePickingEnabled) {
+                this.pickSurfaceCell(event);
+            }
             return;
         }
-        const canvas = this.renderer?.domElement;
-        const camera = this.camera;
-        const dataGroup = this.dataGroup;
-        if (!canvas || !camera || !dataGroup) {
-            return;
-        }
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-            return;
-        }
-        const ndc = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-        const raycaster = new THREE.Raycaster();
-        raycaster.params.Points.threshold = this.measurePickTolerance();
-        raycaster.params.Line.threshold = this.measurePickTolerance();
-        raycaster.setFromCamera(ndc, camera);
-        // Data meshes only (never the measure overlay itself): a miss leaves
-        // the session untouched so stray clicks cannot commit bogus pairs.
-        const hit = raycaster.intersectObjects(dataGroup.children, true)[0];
+        const [hit] = this.canvasDataIntersections(event);
         if (!hit) {
             return;
         }
@@ -2831,27 +2988,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      */
     private onProbeClick(event: MouseEvent): void {
         const model = this.model;
-        const canvas = this.renderer?.domElement;
-        const camera = this.camera;
-        const dataGroup = this.dataGroup;
-        if (!model || !canvas || !camera || !dataGroup) {
+        if (!model) {
             return;
         }
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-            return;
-        }
-        const ndc = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-        const raycaster = new THREE.Raycaster();
-        raycaster.params.Points.threshold = this.measurePickTolerance();
-        raycaster.params.Line.threshold = this.measurePickTolerance();
-        raycaster.setFromCamera(ndc, camera);
         let intersection: THREE.Intersection | undefined;
         let kind: ProbeHit['kind'] | undefined;
-        for (const candidate of raycaster.intersectObjects(dataGroup.children, true)) {
+        for (const candidate of this.canvasDataIntersections(event)) {
             const classified = this.probeHitKind(candidate.object);
             if (classified !== undefined) {
                 intersection = candidate;
@@ -2882,6 +3024,31 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.probeSamples = [sample, ...this.probeSamples].slice(0, PROBE_SAMPLE_ROW_CAP);
         this.syncProbeMarkers();
         this.update();
+    }
+
+    private canvasDataIntersections(event: MouseEvent): THREE.Intersection[] {
+        const canvas = this.renderer?.domElement;
+        const camera = this.camera;
+        const dataGroup = this.dataGroup;
+        if (!canvas || !camera || !dataGroup) {
+            return [];
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return [];
+        }
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.params.Points.threshold = this.measurePickTolerance();
+        raycaster.params.Line.threshold = this.measurePickTolerance();
+        raycaster.setFromCamera(ndc, camera);
+        // Derived host overlays are viewport-only decorations: probe and
+        // measure must never map their triangles or segments onto dataset
+        // tuples. Clip caps stay hit-testable (they mirror the solid).
+        return raycaster.intersectObjects(dataGroup.children, true).filter((hit) => !isDerivedOverlayObject(hit.object));
     }
 
     /** Classify a data-group hit for probing (undefined = overlay or non-data geometry). */
@@ -2977,6 +3144,54 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         group.removeFromParent();
         this.probeMarkerGroup = undefined;
+    }
+
+    /**
+     * Create or move the single placement marker (outside `dataGroup`, so
+     * clipping and probes never touch it). `undefined` removes it. Sized from
+     * the dataset bounds via {@link measureMarkerSize} and accented like the
+     * newest probe marker.
+     */
+    protected showPlacementMarker(point?: [number, number, number]): void {
+        if (!point) {
+            this.clearPlacementMarker();
+            this.renderScene();
+            return;
+        }
+        if (!this.scene) {
+            return;
+        }
+        if (!this.placementMarkerGroup) {
+            this.placementMarkerGroup = new THREE.Group();
+            this.placementMarkerGroup.name = 'placement-marker';
+            this.scene.add(this.placementMarkerGroup);
+        }
+        if (!this.placementMarker) {
+            const geometry = new THREE.SphereGeometry(Math.max(this.measureMarkerSize * 1.5, 1e-9), 16, 12);
+            const material = new THREE.MeshBasicMaterial({ color: PROBE_MARKER_NEWEST_COLOR });
+            this.placementMarker = new THREE.Mesh(geometry, material);
+            this.placementMarkerGroup.add(this.placementMarker);
+        }
+        this.placementMarker.position.set(point[0], point[1], point[2]);
+        this.renderScene();
+    }
+
+    /** Dispose the placement marker geometry/material and detach its overlay group. */
+    private clearPlacementMarker(): void {
+        const group = this.placementMarkerGroup;
+        this.placementMarker = undefined;
+        this.placementMarkerGroup = undefined;
+        if (!group) {
+            return;
+        }
+        while (group.children.length > 0) {
+            const child = group.children.pop();
+            if (child instanceof THREE.Mesh) {
+                child.geometry.dispose();
+                (child.material as THREE.Material).dispose();
+            }
+        }
+        group.removeFromParent();
     }
 
     /**
@@ -3341,10 +3556,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // Invalidate any in-flight line-profile run (same guard pattern as loads).
         this.probeProfileToken++;
         this.clearProbeMarkers();
+        this.clearPlacementMarker();
         this.dropCameraLinkSubscription();
         this.dropComparisonRangeSubscription();
         this.comparisonView = undefined;
         this.comparisonUnion = undefined;
+        this.clearVolumeSlice();
+        this.viewerSettingsChanged.dispose();
         this.teardownRenderer();
         super.dispose();
     }
@@ -3383,7 +3601,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // inside this widget — plain canvas clicks otherwise leave focus on
         // <body> and Escape dead-ends.
         this.renderer.domElement.tabIndex = 0;
-        this.renderer.domElement.addEventListener('pointerdown', () => this.renderer?.domElement.focus());
+        this.renderer.domElement.addEventListener('pointerdown', (event) => {
+            if (this.surfacePickingEnabled && event.button === 0) {
+                this.surfacePointerOrigin = { x: event.clientX, y: event.clientY };
+            }
+            if (this.placementPointPickingEnabled && event.button === 0) {
+                this.placementPointerOrigin = { x: event.clientX, y: event.clientY };
+            }
+            this.renderer?.domElement.focus();
+        });
         this.renderer.localClippingEnabled = true;
         this.host.appendChild(this.renderer.domElement);
         this.scene = new THREE.Scene();
@@ -3410,6 +3636,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
     }
     private teardownRenderer(): void {
+        this.cancelVolumeSliceRebuild();
         this.contextMenuClose?.();
         this.contextMenuClose = undefined;
         this.resizeObserver?.disconnect();
@@ -3426,6 +3653,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.camera = undefined;
         this.dataGroup = undefined;
         this.measureGroup = undefined;
+        this.clearPlacementMarker();
     }
 
     private resizeRenderer(): void {
@@ -3461,7 +3689,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /** Rebuild the data group from the current model (new dataset only). */
-    private buildScene(): void {
+    private buildScene(fit = true): void {
         const model = this.model;
         if (!model || !this.scene || !this.camera) {
             return;
@@ -3485,6 +3713,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.probePicking = false;
         this.probeSamples = [];
         this.clearProbeMarkers();
+        // The placement marker belongs to the previous dataset; callers may
+        // re-show it for a frame swap, so only the marker is dropped here.
+        this.clearPlacementMarker();
         this.probeProfileRunning = false;
         this.probeProfileError = undefined;
         this.probeProfileResult = undefined;
@@ -3497,6 +3728,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // A fresh dataset drops a stale source layer (callers re-layer it
         // explicitly, DAGMC manifest parity).
         this.clearTallySource();
+        this.clearVolumeSlice();
+        // A surface extracted from a volumetric dataset is only the outer
+        // boundary; FEM concentration fields often hold zero there. Default
+        // to the full source-node cloud so the interior field is visible;
+        // the Shaded mode still shows the extracted surface.
+        if (!this.shadingExplicit && (model.volumeCells ?? 0) > 0) {
+            this.shading = 'points';
+            this.pointSize = Math.max(this.pointSize, 5);
+            this.viewerSettingsChanged.fire();
+        }
         this.dataGroup = new THREE.Group();
         this.voxelLayout = undefined;
         if (model.triangles && model.triangles.length > 0) {
@@ -3509,7 +3750,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             const mesh = this.buildTriangleMesh(positions);
             this.dataGroup.add(mesh);
             this.rebuildEdgeOverlays(this.dataGroup, mesh.geometry);
-            this.dataGroup.add(this.buildTrianglePoints(positions));
+            // Volume datasets keep every source node here, not just the
+            // extracted boundary corners: `points` shading then shows the
+            // interior field (exterior facets of a FEM concentration field
+            // often sit on a zero boundary condition).
+            this.dataGroup.add(this.buildVolumePoints(model));
         } else if (model.segments) {
             // Line datasets also carry a point cloud over the same vertices
             // (shared position buffer, zero-copy) so `points` shading mode has
@@ -3543,7 +3788,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // rewrite so cones sit on the warped positions.
         this.rewriteWarpPositions();
         this.refreshGlyphs();
-        this.fitView();
+        if (fit) {
+            this.fitView();
+        }
         this.recolor();
         this.rebuildAxesGridLines();
     }
@@ -3668,12 +3915,18 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         group.add(this.buildEdgeOverlay(meshGeometry, 'feature-edges'));
     }
 
-    /** Corner points over triangle data (shares the corner buffer); shown in `points` mode. */
-    private buildTrianglePoints(positions: Float32Array): THREE.Points {
+    /**
+     * Point cloud over every source node of a triangle dataset; shown in
+     * `points` mode. Value arrays index the source nodes, so this is the
+     * interior view for FEM volume meshes whose extracted boundary carries
+     * a boundary-condition value.
+     */
+    private buildVolumePoints(model: NativeVtkModel): THREE.Points {
+        const positions = this.decimatedPositions(model);
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.length), 3));
-        geometry.userData = { role: 'mesh-points' };
+        geometry.userData = { role: 'volume-points' };
         const material = new THREE.PointsMaterial({
             size: this.pointSize,
             vertexColors: true,
@@ -4088,6 +4341,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 const role = child.geometry.userData?.['role'];
                 if (role === 'grid-points') {
                     child.visible = this.volumeVisible && flags.pointsOnly;
+                } else if (role === 'volume-points') {
+                    child.visible = flags.pointsOnly;
                 } else {
                     child.visible = role === 'line-points' || role === 'mesh-points' ? flags.pointsOnly : true;
                 }
@@ -4124,6 +4379,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             }
         });
         this.rebuildClipCaps(planes);
+        // Coalesce clip-drag ticks: the tetra scan runs once per frame with
+        // the latest clip state instead of once per tick.
+        this.scheduleVolumeSliceRebuild();
         this.applyVolumeClipBox();
     }
 
@@ -4139,6 +4397,264 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.clipCapGroup = undefined;
     }
 
+    private clearVolumeSlice(): void {
+        this.cancelVolumeSliceRebuild();
+        if (!this.volumeSlice) {
+            return;
+        }
+        this.scene?.remove(this.volumeSlice);
+        this.volumeSlice.geometry.dispose();
+        (this.volumeSlice.material as THREE.Material).dispose();
+        this.volumeSlice = undefined;
+    }
+
+    /**
+     * Schedule the volume-slice rebuild on the next animation frame, coalescing
+     * repeated clip ticks into one scan with the latest state. Falls back to a
+     * synchronous rebuild where `requestAnimationFrame` is unavailable.
+     */
+    private scheduleVolumeSliceRebuild(): void {
+        if (this.volumeSliceFrame !== undefined) {
+            return;
+        }
+        const frame = globalThis.requestAnimationFrame;
+        if (typeof frame !== 'function') {
+            this.rebuildVolumeSlice();
+            return;
+        }
+        this.volumeSliceFrame = frame.call(globalThis, () => {
+            this.volumeSliceFrame = undefined;
+            if (this.isDisposed || !this.scene) {
+                return;
+            }
+            this.rebuildVolumeSlice();
+            this.renderScene();
+        });
+    }
+
+    /** Drop a pending coalesced volume-slice rebuild (teardown/dataset change). */
+    private cancelVolumeSliceRebuild(): void {
+        if (this.volumeSliceFrame !== undefined) {
+            globalThis.cancelAnimationFrame?.(this.volumeSliceFrame);
+            this.volumeSliceFrame = undefined;
+        }
+    }
+
+    /**
+     * Colored cross-section through a tetrahedral volume at the first enabled
+     * axis clip. The exterior surface of a FEM field is often a zero-boundary
+     * shell; the cut plane is the continuous heatmap of the interior values.
+     * Only point-array values interpolate; cell arrays use the tetra value.
+     * Tetra counts past the live-slice budget skip the scan (status note).
+     */
+    private rebuildVolumeSlice(): void {
+        this.clearVolumeSlice();
+        const budgetNotePrefix = 'Clip cross-section skipped';
+        if (this.note.startsWith(budgetNotePrefix)) {
+            this.note = '';
+        }
+        const model = this.model;
+        if (!model?.tetrahedra || model.tetrahedra.length < 4 || !this.clipCaps) {
+            return;
+        }
+        const axis = CLIP_AXES.find((entry) => this.clip[entry].enabled);
+        if (!axis) {
+            return;
+        }
+        const bounds = this.clipBounds();
+        if (!bounds) {
+            return;
+        }
+        const axisIndex = axis === 'X' ? 0 : axis === 'Y' ? 1 : 2;
+        const state = this.clip[axis];
+        const planeValue = bounds.min[axisIndex] + state.fraction * (bounds.max[axisIndex] - bounds.min[axisIndex]);
+        const sign = state.invert ? -1 : 1;
+        // Axis-aligned plane normal as scalars (the scan below is plain
+        // arithmetic on typed arrays — no per-tetrahedron Vector3 work).
+        const nx = axisIndex === 0 ? sign : 0;
+        const ny = axisIndex === 1 ? sign : 0;
+        const nz = axisIndex === 2 ? sign : 0;
+        const constant = -sign * planeValue;
+        const tetra = model.tetrahedra;
+        const tetraCells = model.tetraCells;
+        const tetraCount = Math.floor(tetra.length / 4);
+        // Live-slice budget (aligned with the clip-cap triangle budget): past
+        // it, scanning every tetrahedron per clip tick would freeze the
+        // viewer, so the cut stays hollow and the status line says why.
+        if (tetraCount > MAX_CAP_TRIANGLES) {
+            this.note = `${budgetNotePrefix} — ${tetraCount.toLocaleString()} tetrahedra exceed the ${MAX_CAP_TRIANGLES.toLocaleString()} live-slice budget; the cut stays hollow.`;
+            this.update();
+            return;
+        }
+        const positions = this.scenePositions();
+        const selection = parseColorBy(this.colorBy);
+        const array = selection && selection.kind !== 'solid' ? this.findArray(selection.kind, selection.name) : undefined;
+        const mapping = array ? this.scalarMappingFor(array) : undefined;
+        const solid = new THREE.Color(this.solidColor);
+        const solidRgb: readonly [number, number, number] = [solid.r, solid.g, solid.b];
+        const sample = (node: number): number | undefined =>
+            array ? tupleScalar(array.values, array.components, node, mapping?.component ?? MAGNITUDE_COMPONENT) : undefined;
+        const cellScalar = (tetraIndex: number): number | undefined => {
+            if (!array || array.association !== 'cell' || !tetraCells) {
+                return undefined;
+            }
+            const cell = tetraCells[tetraIndex];
+            return cell === undefined
+                ? undefined
+                : tupleScalar(array.values, array.components, cell, mapping?.component ?? MAGNITUDE_COMPONENT);
+        };
+        const colorOf = (scalar: number | undefined): readonly [number, number, number] => {
+            if (scalar === undefined || !mapping) {
+                return solidRgb;
+            }
+            return mapScalar(scalar, mapping) ?? solidRgb;
+        };
+        const outPositions: number[] = [];
+        const outColors: number[] = [];
+        const edges: readonly [number, number][] = [
+            [0, 1],
+            [0, 2],
+            [0, 3],
+            [1, 2],
+            [1, 3],
+            [2, 3]
+        ];
+        // Scratch slots reused for every tetrahedron (never allocated in the loop).
+        const cornerX = [0, 0, 0, 0];
+        const cornerY = [0, 0, 0, 0];
+        const cornerZ = [0, 0, 0, 0];
+        const distances = [0, 0, 0, 0];
+        const pointX = [0, 0, 0, 0];
+        const pointY = [0, 0, 0, 0];
+        const pointZ = [0, 0, 0, 0];
+        const pointScalar = [Number.NaN, Number.NaN, Number.NaN, Number.NaN];
+        const angles = [0, 0, 0, 0];
+        const order = [0, 1, 2, 3];
+        for (let tet = 0; tet < tetraCount; tet++) {
+            const base = tet * 4;
+            let positive = 0;
+            let negative = 0;
+            for (let corner = 0; corner < 4; corner++) {
+                const node = tetra[base + corner];
+                const x = positions[node * 3] ?? 0;
+                const y = positions[node * 3 + 1] ?? 0;
+                const z = positions[node * 3 + 2] ?? 0;
+                cornerX[corner] = x;
+                cornerY[corner] = y;
+                cornerZ[corner] = z;
+                const distance = nx * x + ny * y + nz * z + constant;
+                distances[corner] = distance;
+                if (distance >= 0) {
+                    positive++;
+                } else {
+                    negative++;
+                }
+            }
+            if (positive === 0 || negative === 0) {
+                continue;
+            }
+            const scalarFallback = cellScalar(tet);
+            let pointCount = 0;
+            for (const [a, b] of edges) {
+                const da = distances[a];
+                const db = distances[b];
+                if (da === 0 || db === 0 || da * db > 0) {
+                    continue;
+                }
+                const t = da / (da - db);
+                pointX[pointCount] = cornerX[a] + (cornerX[b] - cornerX[a]) * t;
+                pointY[pointCount] = cornerY[a] + (cornerY[b] - cornerY[a]) * t;
+                pointZ[pointCount] = cornerZ[a] + (cornerZ[b] - cornerZ[a]) * t;
+                const sa = sample(tetra[base + a]);
+                const sb = sample(tetra[base + b]);
+                pointScalar[pointCount] =
+                    sa !== undefined && sb !== undefined && array?.association === 'point'
+                        ? sa + (sb - sa) * t
+                        : (scalarFallback ?? Number.NaN);
+                pointCount++;
+            }
+            if (pointCount < 3) {
+                continue;
+            }
+            let centerX = 0;
+            let centerY = 0;
+            let centerZ = 0;
+            for (let at = 0; at < pointCount; at++) {
+                centerX += pointX[at];
+                centerY += pointY[at];
+                centerZ += pointZ[at];
+            }
+            centerX /= pointCount;
+            centerY /= pointCount;
+            centerZ /= pointCount;
+            // In-plane basis (the same cross products as the old Vector3 code).
+            let refX = 1;
+            let refY = 0;
+            const refZ = 0;
+            if (Math.abs(nx) > 0.9) {
+                refX = 0;
+                refY = 1;
+            }
+            let ux = ny * refZ - nz * refY;
+            let uy = nz * refX - nx * refZ;
+            let uz = nx * refY - ny * refX;
+            const uLength = Math.hypot(ux, uy, uz) || 1;
+            ux /= uLength;
+            uy /= uLength;
+            uz /= uLength;
+            let vx = ny * uz - nz * uy;
+            let vy = nz * ux - nx * uz;
+            let vz = nx * uy - ny * ux;
+            const vLength = Math.hypot(vx, vy, vz) || 1;
+            vx /= vLength;
+            vy /= vLength;
+            vz /= vLength;
+            for (let at = 0; at < pointCount; at++) {
+                const offsetX = pointX[at] - centerX;
+                const offsetY = pointY[at] - centerY;
+                const offsetZ = pointZ[at] - centerZ;
+                angles[at] = Math.atan2(offsetX * vx + offsetY * vy + offsetZ * vz, offsetX * ux + offsetY * uy + offsetZ * uz);
+            }
+            order[0] = 0;
+            order[1] = 1;
+            order[2] = 2;
+            order[3] = 3;
+            for (let at = 1; at < pointCount; at++) {
+                const key = order[at];
+                let slot = at - 1;
+                while (slot >= 0 && angles[order[slot]] > angles[key]) {
+                    order[slot + 1] = order[slot];
+                    slot--;
+                }
+                order[slot + 1] = key;
+            }
+            for (let at = 1; at + 1 < pointCount; at++) {
+                for (const entry of [order[0], order[at], order[at + 1]]) {
+                    outPositions.push(pointX[entry], pointY[entry], pointZ[entry]);
+                    const scalar = pointScalar[entry];
+                    outColors.push(...colorOf(Number.isNaN(scalar) ? undefined : scalar));
+                }
+            }
+        }
+        if (outPositions.length === 0) {
+            return;
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(outColors, 3));
+        const material = new THREE.MeshBasicMaterial({
+            vertexColors: true,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = 0;
+        this.volumeSlice = mesh;
+        this.scene?.add(mesh);
+    }
+
     /**
      * Rebuild solid caps for every enabled clip plane from the unclipped
      * triangle soup. Caps use the solid color and follow the same opacity;
@@ -4146,6 +4662,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * soups produce no cap (the hollow cut remains).
      */
     private rebuildClipCaps(planes: readonly THREE.Plane[]): void {
+        // A tetrahedral volume gets a colored cross-section from
+        // rebuildVolumeSlice instead of the solid surface cap.
+        if ((this.model?.tetrahedra?.length ?? 0) > 0) {
+            this.clearClipCaps();
+            return;
+        }
         const model = this.model;
         const key =
             this.clipCaps && model?.triangles
@@ -4206,12 +4728,26 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.applyShadingVisibility();
     }
 
+    protected clipBounds(): ReturnType<typeof boundingBoxFromPositions> {
+        return boundingBoxFromPositions(this.scenePositions());
+    }
+
+    /**
+     * Re-apply clipping and repaint after a subclass adds scene objects under
+     * the data group. Keeps the derived-overlay path on the same clip planes
+     * and render funnel as the base dataset.
+     */
+    protected reapplyClip(): void {
+        this.applyClip();
+        this.renderScene();
+    }
+
     private toThreePlanes(): THREE.Plane[] {
         if (!this.model) {
             return [];
         }
         // Clip follows the rendered scene (warped when warp is active).
-        const bounds = boundingBoxFromPositions(this.scenePositions());
+        const bounds = this.clipBounds();
         if (!bounds) {
             return [];
         }
@@ -4521,7 +5057,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const active = this.activeThreshold();
         const min = active ? active.min : array.range[0];
         const max = active ? active.max : array.range[1];
-        const coverage = countThresholdVisible(array.values, array.components, this.component, min, max);
+        const coverage = countThresholdVisible(array.values, array.components, this.component, min, max, this.keepNonFiniteThresholdValues);
         return {
             enabled: this.thresholdEnabled,
             min,
@@ -4547,7 +5083,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         collapseTriangleSoup(
             soup,
             hiddenTriangles(triangles.length / 3, tupleOfVertex, (tuple) =>
-                thresholdTupleVisible(array.values, array.components, tuple, component, min, max)
+                thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues)
             )
         );
     }
@@ -4566,7 +5102,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         collapseSegmentSoup(
             soup,
             hiddenSegments(segments.length / 2, tupleOfVertex, (tuple) =>
-                thresholdTupleVisible(array.values, array.components, tuple, component, min, max)
+                thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues)
             )
         );
     }
@@ -4585,7 +5121,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         const component = this.component;
-        const tupleVisible = (tuple: number): boolean => thresholdTupleVisible(array.values, array.components, tuple, component, min, max);
+        const tupleVisible = (tuple: number): boolean =>
+            thresholdTupleVisible(array.values, array.components, tuple, component, min, max, this.keepNonFiniteThresholdValues);
         if (role === 'mesh-points' && model.triangles && soup.length === model.triangles.length * 3) {
             collapseTriangleSoup(
                 soup,
@@ -4620,7 +5157,16 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         const component = this.component;
-        return (instance) => !thresholdTupleVisible(array.values, array.components, layout.cells[instance] ?? -1, component, min, max);
+        return (instance) =>
+            !thresholdTupleVisible(
+                array.values,
+                array.components,
+                layout.cells[instance] ?? -1,
+                component,
+                min,
+                max,
+                this.keepNonFiniteThresholdValues
+            );
     }
 
     // ------------------------------------------------------------------
@@ -4672,7 +5218,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         const { array, min, max } = active;
         if (array.association === 'point') {
-            return thresholdTupleVisible(array.values, array.components, point, this.component, min, max);
+            return thresholdTupleVisible(
+                array.values,
+                array.components,
+                point,
+                this.component,
+                min,
+                max,
+                this.keepNonFiniteThresholdValues
+            );
         }
         // Cell arrays test the first incident segment's cell (the track
         // polyline form); unmapped points stay visible (the nanColor rule).
@@ -4680,7 +5234,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (tuple === undefined) {
             return true;
         }
-        return thresholdTupleVisible(array.values, array.components, tuple, this.component, min, max);
+        return thresholdTupleVisible(array.values, array.components, tuple, this.component, min, max, this.keepNonFiniteThresholdValues);
     }
 
     /**
