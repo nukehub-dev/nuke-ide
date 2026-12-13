@@ -84,7 +84,11 @@ jobs:
         # pinned OpenFOAM line, with GeN-Foam reachable after sourcing.
         run: |
           set -e
+          # OpenFOAM's bashrc probes return non-zero internally; sourcing it
+          # under `set -e/-u` kills the step shell before anything runs.
+          set +eu
           source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          set -eu
           echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION WM_PROJECT_DIR=$WM_PROJECT_DIR"
           test "$WM_PROJECT_VERSION" = "$OPENFOAM_VERSION"
           command -v GeN-Foam blockMesh
