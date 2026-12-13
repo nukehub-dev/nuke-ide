@@ -113,7 +113,9 @@ jobs:
           NUKE_E2E_FFN: '1'
         run: |
           set -o pipefail
+          set +eu
           source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          set -eu
           NUKE_TEST_PYTHON="$(which python)" python -m pytest -v -rs \
             tests/e2e/test_ffn_guided_e2e.py \
             extensions/openfoam-studio/tests/python/test_ffn_service.py::test_build_guided_case_full_profile \
