@@ -95,6 +95,16 @@ const FALLBACK_TEMPLATES: readonly OpenFOAMTemplateCard[] = [
         buildable: true
     },
     {
+        id: '3d-small-esfr',
+        name: '3D SmallESFR core',
+        kind: 'reactor',
+        kindLabel: 'Reactor',
+        description: 'Fixed reduced SmallESFR sector with five radial regions and sodium thermal hydraulics.',
+        solver: 'GeN-Foam · diffusionNeutronics + onePhase',
+        parameterSummary: 'Power, inlet temperature, mass flow, steady/transient, end time, time step, MPI.',
+        buildable: true
+    },
+    {
         id: 'generic-pwr',
         name: 'Generic PWR fuel rod',
         kind: 'fuel',
@@ -118,6 +128,9 @@ export function defaultCaseNameForTemplate(templateId: string): string {
     }
     if (templateId === '2d-fftf') {
         return 'ffn-fftf';
+    }
+    if (templateId === '3d-small-esfr') {
+        return 'ffn-esfr';
     }
     if (templateId === 'generic-pwr') {
         return 'ffn-pwr';

@@ -418,7 +418,7 @@ export function applyTemplateValuesToState(
     metadata.templateParameters = parameters;
     metadata.modified = new Date().toISOString();
     next.templateId = template.id;
-    if (template.id === '2d-fftf') {
+    if (template.id === '2d-fftf' || template.id === '3d-small-esfr') {
         const { endTime, deltaT, processes, transient } = parameters;
         if (typeof endTime === 'number' && typeof deltaT === 'number' && (endTime !== next.run.endTime || deltaT !== next.run.deltaT)) {
             Object.assign(next.run, { endTime, deltaT, writeInterval: Math.max(endTime / 10, deltaT) });

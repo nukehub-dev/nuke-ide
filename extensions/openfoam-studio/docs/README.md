@@ -13,8 +13,8 @@ The extension ships:
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
 - a toolchain manager dialog that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally; when no suitable tree exists, its **Install in terminal** / **Repair in terminal** actions run the managed installer, which downloads, clones, and builds OpenFOAM and foamForNuclear under the NukeIDE toolchain root;
 - attempt-owned runtime evidence for saved runs, recording the solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison;
-- buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
-- read-only reference cards for SmallESFR, MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
+- buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
+- read-only reference cards for MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
 - an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
 - streamed run status/log/residuals with cancellation and session run history;
 - a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
@@ -41,8 +41,8 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 ## Current limitations
 
 - The OpenMC handoff reads an existing statepoint with foamForNuclear-compatible multi-group tallies; it does not run OpenMC transport.
-- `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `generic-pwr` is a fixed 2D r-z rod.
-- SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
+- `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `3d-small-esfr` is a fixed reduced sector, not the full 3D Gmsh assembly mesh. `generic-pwr` is a fixed 2D r-z rod.
+- MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported paths are a registered existing tree and the managed local source installer.
 - Toolchain registration only records an existing OpenFOAM v2606 tree and does not modify it; the managed installer (Install/Repair in terminal) downloads, clones, and builds ESI OpenFOAM v2606 and foamForNuclear v2512 under the NukeIDE toolchain root. Windows source scripts require WSL or a container.
 - Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or `chtMultiRegionFoam` on a rectangular fluid–solid channel or a named conformal Gmsh mesh, with local MPI. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.

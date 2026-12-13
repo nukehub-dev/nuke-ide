@@ -175,10 +175,11 @@ Editable copies are an additive `editableCopy` ownership record on an external p
 
 ## Templates
 
-`ffn_service.py` declares three buildable templates and six reference-only cards:
+`ffn_service.py` declares four buildable templates and five reference-only cards:
 
 - `slab-1d-1g` — guided one-group diffusion slab.
 - `2d-fftf` — fixed reduced 2D wedge core with five named radial zones, one-group diffusion, and sodium one-phase thermal hydraulics.
+- `3d-small-esfr` — fixed reduced sector core with five named radial zones, tutorial one-group reference cross sections, and sodium one-phase thermal hydraulics; axial zones, control-rod motion, perturbed states, and thermo-mechanical expansion are omitted.
 - `generic-pwr` — fixed 2D r-z OFFBEAT fuel rod with UO2/MOX, Zircaloy/SiC, ramp/constant power history, Lassmann/FBR burnup, and SCIANTIX fission-gas release.
 
 Each buildable descriptor carries `parameters` (key, label, kind, defaults, bounds, options, description), which the browser uses to render the fixed parameter form and build the `buildCase` request. Reference-only descriptors carry a `limitations` reason and no Build action. No template accepts raw dictionaries, shell commands, or arbitrary solver input.

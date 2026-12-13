@@ -86,6 +86,7 @@ The default guided parameters are the 1.5 m, 150-cell, 0.1 m × 0.1 m slab with 
 
 - `slab-1d-1g` builds the guided block-mesh slab described above.
 - `2d-fftf` builds a fixed reduced wedge core with five radial zones (`DRI_IFU`, `DRI_OFU`, `DRI_CR`, `DRI_GPL`, `DRI_GEM`), one-group diffusion, and sodium one-phase thermal hydraulics. Parameters are power, inlet temperature, mass flow, transient/steady, end time, time step, and processes.
+- `3d-small-esfr` builds a fixed reduced sector core with five radial zones (`innerCore`, `outerCore`, `radialReflector`, `follower`, `upperReflector`), the tutorial one-group reference cross sections with eight delayed groups, and sodium one-phase thermal hydraulics. Axial zones fold into the radial bands, control rods stay withdrawn, perturbed cross-section states are omitted, and there is no thermo-mechanical mesh expansion. Parameters are power, inlet temperature, mass flow, transient/steady, end time, time step, and processes.
 - `generic-pwr` builds a fixed 2D r-z OFFBEAT rod from `mesh.rod_2d_rz` with UO2/MOX fuel, Zircaloy/SiC cladding, a gap/FGR model, burnup, and a time-dependent linear heat rate. Parameters are the material cards, power history, burnup model, linear heat rate, initial temperature, end time in hours, axial slices, and processes.
 
 Unsupported template ids and unknown parameter keys return `openfoam.unsupported-template` or `openfoam.unknown-parameter` before any dependency gate. Reference-only cards stay in `listTutorials` with a `limitations` reason.
