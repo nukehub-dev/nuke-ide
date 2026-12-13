@@ -532,22 +532,119 @@ export class ViewerSettingsWidget extends ReactWidget {
                         onChange={() => this.applyPatch(host, { volumeShade: !volume.shade })}
                     />
                 </div>
-                {this.renderVolumeStops(host, volume.opacityStops)}
+                {this.renderVolumeCrop(host, volume)}
+                {this.renderVolumeStops(host, volume)}
             </div>
         );
     }
 
     /**
-     * Opacity curve editor: one row per control point with position (display
-     * intensity 0-100%) and alpha (0-100%). The viewer normalizes/sorts the
-     * list; this panel only emits the edited list.
+     * Smooth-volume crop window: absolute min/max per axis against the grid
+     * extent (defaults are the full extent). The raycast marches only inside
+     * the crop ∩ clip window, so the controls stay disabled until Smooth is
+     * on (boxes have no crop), following the Blend row's rule.
      */
-    protected renderVolumeStops(host: ViewerSettingsHost, stops: readonly OpacityStop[]): React.ReactNode {
+    protected renderVolumeCrop(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
+        const crop = volume.crop;
+        const extent = volume.cropExtent;
+        if (!crop || !extent) {
+            return undefined;
+        }
+        const axes = ['X', 'Y', 'Z'] as const;
+        const commit = (axisIndex: number, side: 'min' | 'max', input: HTMLInputElement): void => {
+            const value = parseFloat(input.value);
+            if (Number.isNaN(value)) {
+                return;
+            }
+            const min: [number, number, number] = [crop.min[0], crop.min[1], crop.min[2]];
+            const max: [number, number, number] = [crop.max[0], crop.max[1], crop.max[2]];
+            if (side === 'min') {
+                min[axisIndex] = value;
+            } else {
+                max[axisIndex] = value;
+            }
+            this.applyPatch(host, { volumeCrop: { min, max } });
+        };
+        const cropInput = (axis: string, axisIndex: number, side: 'min' | 'max'): React.ReactNode => {
+            const value = side === 'min' ? crop.min[axisIndex] : crop.max[axisIndex];
+            const bound = side === 'min' ? extent.min[axisIndex] : extent.max[axisIndex];
+            return (
+                <Tooltip
+                    content={`${axis} crop ${side} (${value}; grid extent ${extent.min[axisIndex]} to ${extent.max[axisIndex]})`}
+                    position="top"
+                >
+                    <input
+                        type="number"
+                        className="viewer-settings-range-input viewer-settings-volume-crop-input"
+                        aria-label={`Volume ${axis} crop ${side} value`}
+                        key={`volume-crop-${axis}-${side}-${value}-${bound}`}
+                        defaultValue={value}
+                        min={extent.min[axisIndex]}
+                        max={extent.max[axisIndex]}
+                        step="any"
+                        disabled={!volume.smooth}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                commit(axisIndex, side, e.currentTarget);
+                            }
+                        }}
+                        onBlur={(e) => commit(axisIndex, side, e.currentTarget)}
+                    />
+                </Tooltip>
+            );
+        };
+        return (
+            <>
+                <div className="viewer-settings-row">
+                    {this.renderRowLabel(
+                        'layers',
+                        'Crop',
+                        volume.smooth
+                            ? 'Crop the smooth volume to an axis-aligned window (samples outside never render); defaults are the full grid extent'
+                            : 'Crop applies to the smooth raycast only — turn on Smooth to use it'
+                    )}
+                    <Tooltip content="Reset the crop window to the full grid extent" position="top">
+                        <button
+                            className="theia-button secondary viewer-settings-volume-crop-reset"
+                            disabled={!volume.smooth}
+                            onClick={() => this.applyPatch(host, { volumeCrop: { min: extent.min, max: extent.max } })}
+                        >
+                            Reset
+                        </button>
+                    </Tooltip>
+                </div>
+                {axes.map((axis, axisIndex) => (
+                    <div className="viewer-settings-row viewer-settings-volume-crop-row" key={axis}>
+                        {this.renderRowLabel(
+                            'move',
+                            axis,
+                            `Volume crop window along ${axis} (grid extent ${extent.min[axisIndex]} to ${extent.max[axisIndex]})`
+                        )}
+                        <span className="viewer-settings-volume-stop-label">min</span>
+                        {cropInput(axis, axisIndex, 'min')}
+                        <span className="viewer-settings-volume-stop-label">max</span>
+                        {cropInput(axis, axisIndex, 'max')}
+                    </div>
+                ))}
+            </>
+        );
+    }
+
+    /**
+     * Opacity curve editor: the display-intensity histogram behind one row
+     * per control point, with position (display intensity 0-100%) and alpha
+     * (0-100%). The viewer normalizes/sorts the list; this panel only emits
+     * the edited list.
+     */
+    protected renderVolumeStops(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
+        const stops = volume.opacityStops;
+        const histogram = volume.histogram;
         const commit = (next: readonly OpacityStop[]): void => this.applyPatch(host, { volumeOpacityStops: next });
         const replace = (index: number, patch: Partial<OpacityStop>): void => {
             const next = stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
             commit(next);
         };
+        const histogramMax = histogram ? Math.max(1, ...histogram.bins) : 1;
         return (
             <div className="viewer-settings-volume-stops">
                 <div className="viewer-settings-row">
@@ -561,6 +658,28 @@ export class ViewerSettingsWidget extends ReactWidget {
                         </button>
                     </Tooltip>
                 </div>
+                {histogram && (
+                    <>
+                        <div
+                            className="viewer-settings-volume-histogram"
+                            role="img"
+                            aria-label={`Display-intensity histogram over ${histogram.finiteCount} sampled volume values`}
+                        >
+                            {histogram.bins.map((count, index) => (
+                                <span
+                                    key={index}
+                                    className="viewer-settings-volume-histogram-bar"
+                                    style={{ height: `${Math.max(2, Math.round((count / histogramMax) * 100))}%` }}
+                                />
+                            ))}
+                        </div>
+                        <div className="viewer-settings-volume-histogram-note">
+                            {histogram.sampledCount < histogram.totalCount
+                                ? `Sampled ${histogram.sampledCount} of ${histogram.totalCount} cells`
+                                : `${histogram.finiteCount} values`}
+                        </div>
+                    </>
+                )}
                 {stops.map((stop, index) => (
                     <div className="viewer-settings-volume-stop" key={`${index}-${stop.t}`}>
                         <span className="viewer-settings-volume-stop-label">t</span>
@@ -695,6 +814,7 @@ export class ViewerSettingsWidget extends ReactWidget {
             return undefined;
         }
         const enabled = slicePlanes.enabled;
+        const ortho = slicePlanes.preset === 'ortho';
         const degenerate = !(slicePlanes.max > slicePlanes.min);
         const extent = `${slicePlanes.min} to ${slicePlanes.max}`;
         const commitPosition = (input: HTMLInputElement): void => {
@@ -726,7 +846,7 @@ export class ViewerSettingsWidget extends ReactWidget {
             'slicePlanes',
             'Slice planes',
             'layers',
-            7,
+            8,
             slicePlanes.enabled,
             <div className="viewer-settings-group">
                 <div className="viewer-settings-row">
@@ -743,9 +863,28 @@ export class ViewerSettingsWidget extends ReactWidget {
                     />
                 </div>
                 <div className="viewer-settings-row viewer-settings-clip-tabs">
-                    {this.renderRowLabel('move', 'Axis', `Slice plane axis (position is measured along this axis, ${extent})`)}
+                    {this.renderRowLabel(
+                        'layers',
+                        'Preset',
+                        'Parallel shows evenly spaced planes along one axis; Ortho shows three perpendicular planes (X, Y, Z) at the shared position'
+                    )}
+                    {segmentedButton(slicePlanes.preset === 'parallel', 'Parallel', 'Parallel slice planes along one axis', !enabled, () =>
+                        this.applyPatch(host, { slicePlanesPreset: 'parallel' })
+                    )}
+                    {segmentedButton(slicePlanes.preset === 'ortho', 'Ortho', 'Three perpendicular planes, one per axis', !enabled, () =>
+                        this.applyPatch(host, { slicePlanesPreset: 'ortho' })
+                    )}
+                </div>
+                <div className="viewer-settings-row viewer-settings-clip-tabs">
+                    {this.renderRowLabel(
+                        'move',
+                        'Axis',
+                        ortho
+                            ? 'The Ortho preset shows one plane per axis, so the axis applies to Parallel only'
+                            : `Slice plane axis (position is measured along this axis, ${extent})`
+                    )}
                     {SLICE_AXES.map((axis) =>
-                        segmentedButton(slicePlanes.axis === axis, axis, `${axis} slice planes`, !enabled, () =>
+                        segmentedButton(slicePlanes.axis === axis, axis, `${axis} slice planes`, !enabled || ortho, () =>
                             this.applyPatch(host, { slicePlanesAxis: axis })
                         )
                     )}
@@ -754,7 +893,9 @@ export class ViewerSettingsWidget extends ReactWidget {
                     {this.renderRowLabel(
                         'graph',
                         'Position',
-                        `Absolute slice position along the ${slicePlanes.axis} axis (dataset extent ${extent})`
+                        ortho
+                            ? `Shared slice position, clamped into each axis extent (slider shown against the ${slicePlanes.axis} extent ${extent})`
+                            : `Absolute slice position along the ${slicePlanes.axis} axis (dataset extent ${extent})`
                     )}
                     <div className="viewer-settings-tip-fill">
                         <Tooltip content={`Slice ${slicePlanes.axis} position (${slicePlanes.position}; extent ${extent})`} position="top">
@@ -828,14 +969,16 @@ export class ViewerSettingsWidget extends ReactWidget {
                     {this.renderRowLabel(
                         'layers',
                         'Planes',
-                        'Parallel slice planes evenly spaced across the axis extent, centered on the position'
+                        ortho
+                            ? 'Ortho shows exactly three planes (one per axis); the count applies to Parallel only'
+                            : 'Parallel slice planes evenly spaced across the axis extent, centered on the position'
                     )}
                     {SLICE_PLANE_COUNTS.map((count) =>
                         segmentedButton(
                             slicePlanes.planeCount === count,
                             String(count),
                             `${count} slice plane${count === 1 ? '' : 's'}`,
-                            !enabled,
+                            !enabled || ortho,
                             () => this.applyPatch(host, { slicePlanesCount: count })
                         )
                     )}

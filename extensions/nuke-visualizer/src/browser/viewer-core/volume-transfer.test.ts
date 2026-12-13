@@ -30,12 +30,21 @@ import { getColormap } from './colormaps';
 import { MAGNITUDE_COMPONENT, mapScalar, normalizeToRange, type ScalarMapping } from './scalar-mapping';
 import {
     buildVolumeTransferLut,
+    computeVolumeOpacityHistogram,
     DEFAULT_OPACITY_STOPS,
+    DEFAULT_VOLUME_HISTOGRAM_BINS,
     DEFAULT_VOLUME_TRANSFER,
+    intersectVolumeCropBox,
     MAX_OPACITY_STOPS,
+    MAX_VOLUME_HISTOGRAM_BINS,
+    MAX_VOLUME_HISTOGRAM_SAMPLES,
     normalizeOpacityStops,
+    normalizeVolumeCropBox,
+    normalizeVolumeHistogramBins,
     sampleOpacity,
-    type OpacityStop
+    volumeCropIsFull,
+    type OpacityStop,
+    type VolumeCropBox
 } from './volume-transfer';
 
 function testMapping(overrides: Partial<ScalarMapping> = {}): ScalarMapping {
@@ -276,9 +285,109 @@ describe('buildVolumeTransferLut', () => {
         expect([invalidLog[0 * 4 + 3], invalidLog[1 * 4 + 3]]).toEqual([0, 0]);
     });
 
+    it('defaults to no crop (full extent) in the transfer options', () => {
+        expect(DEFAULT_VOLUME_TRANSFER.crop).toBeUndefined();
+    });
+
     it('defaults to MIP with shading off and the identity ramp', () => {
         expect(DEFAULT_VOLUME_TRANSFER.blendMode).toBe('mip');
         expect(DEFAULT_VOLUME_TRANSFER.shade).toBe(false);
         expect(DEFAULT_VOLUME_TRANSFER.opacityStops).toBe(DEFAULT_OPACITY_STOPS);
+    });
+});
+
+describe('computeVolumeOpacityHistogram', () => {
+    it('matches the analytic uniform distribution over the mapping range', () => {
+        // Values 0..99 over range [0, 100] with 10 bins: each decile holds
+        // exactly 10 values (t = v/100 lands in bin v/10).
+        const values = Array.from({ length: 100 }, (_unused, i) => i);
+        const histogram = computeVolumeOpacityHistogram(values, testMapping({ range: [0, 100] }), { binCount: 10 });
+        expect(histogram.bins).toEqual([10, 10, 10, 10, 10, 10, 10, 10, 10, 10]);
+        expect(histogram.edges).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
+        expect(histogram.sampledCount).toBe(100);
+        expect(histogram.totalCount).toBe(100);
+        expect(histogram.finiteCount).toBe(100);
+    });
+
+    it('matches a hand-computed skewed distribution and clamps outside the range', () => {
+        // Range [0, 10], 5 bins (width 2): [0,2): 0,1,1,0,-5(clamped 0) = 5 with
+        // the below-range value; [2,4): 2,3 = 2; [4,6): 5 = 1; [6,8): 0;
+        // [8,10]: 9,10,99(clamped 1) = 3.
+        const histogram = computeVolumeOpacityHistogram([0, 1, 1, 0, -5, 2, 3, 5, 9, 10, 99], testMapping(), { binCount: 5 });
+        expect(histogram.bins).toEqual([5, 2, 1, 0, 3]);
+        expect(histogram.finiteCount).toBe(11);
+    });
+
+    it('skips non-finite values without binning them', () => {
+        const histogram = computeVolumeOpacityHistogram([1, Number.NaN, 9, Number.POSITIVE_INFINITY], testMapping(), { binCount: 10 });
+        expect(histogram.sampledCount).toBe(4);
+        expect(histogram.finiteCount).toBe(2);
+        expect(histogram.bins[1]).toBe(1);
+        expect(histogram.bins[9]).toBe(1);
+        expect(histogram.bins.reduce((sum, count) => sum + count, 0)).toBe(2);
+    });
+
+    it('bins by log display intensity and skips non-positive values under log', () => {
+        const mapping = testMapping({ range: [1, 100], logScale: true });
+        // t(1)=0, t(10)=0.5, t(100)=1; 0 and negatives are unplaceable.
+        const histogram = computeVolumeOpacityHistogram([1, 10, 100, 0, -4], mapping, { binCount: 2 });
+        expect(histogram.bins).toEqual([1, 2]);
+        expect(histogram.sampledCount).toBe(5);
+        expect(histogram.finiteCount).toBe(3);
+    });
+
+    it('caps the visit with a deterministic stride on large inputs', () => {
+        const values = Array.from({ length: 1000 }, (_unused, i) => i % 10);
+        const histogram = computeVolumeOpacityHistogram(values, testMapping(), { binCount: 10, maxSamples: 100 });
+        // Stride 10 visits indices 0,10,20,... all value 0 -> bin 0 only.
+        expect(histogram.totalCount).toBe(1000);
+        expect(histogram.sampledCount).toBe(100);
+        expect(histogram.bins[0]).toBe(100);
+        expect(histogram.bins.reduce((sum, count) => sum + count, 0)).toBe(100);
+        expect(MAX_VOLUME_HISTOGRAM_SAMPLES).toBeGreaterThan(0);
+        expect(computeVolumeOpacityHistogram(values, testMapping(), { binCount: 10 }).sampledCount).toBeLessThanOrEqual(
+            MAX_VOLUME_HISTOGRAM_SAMPLES
+        );
+    });
+
+    it('normalizes bin counts and reports empty inputs', () => {
+        expect(normalizeVolumeHistogramBins(undefined)).toBe(DEFAULT_VOLUME_HISTOGRAM_BINS);
+        expect(normalizeVolumeHistogramBins(0)).toBe(DEFAULT_VOLUME_HISTOGRAM_BINS);
+        expect(normalizeVolumeHistogramBins(9999)).toBe(MAX_VOLUME_HISTOGRAM_BINS);
+        const empty = computeVolumeOpacityHistogram([], testMapping());
+        expect(empty.bins).toEqual(new Array(DEFAULT_VOLUME_HISTOGRAM_BINS).fill(0));
+        expect(empty.sampledCount).toBe(0);
+        expect(empty.finiteCount).toBe(0);
+    });
+});
+
+describe('volume crop box model', () => {
+    const extentMin: [number, number, number] = [0, 0, 0];
+    const extentMax: [number, number, number] = [10, 20, 30];
+
+    it('defaults an absent crop to the full extent', () => {
+        expect(normalizeVolumeCropBox(undefined, extentMin, extentMax)).toEqual({ min: [0, 0, 0], max: [10, 20, 30] });
+        expect(normalizeVolumeCropBox(null, extentMin, extentMax)).toEqual({ min: [0, 0, 0], max: [10, 20, 30] });
+        expect(volumeCropIsFull(normalizeVolumeCropBox(undefined, extentMin, extentMax), extentMin, extentMax)).toBe(true);
+    });
+
+    it('clamps each endpoint into its axis extent and orders swapped pairs', () => {
+        const crop: VolumeCropBox = { min: [-5, 25, 100], max: [5, 15, -2] };
+        expect(normalizeVolumeCropBox(crop, extentMin, extentMax)).toEqual({ min: [0, 15, 0], max: [5, 20, 30] });
+        expect(volumeCropIsFull(normalizeVolumeCropBox(crop, extentMin, extentMax), extentMin, extentMax)).toBe(false);
+    });
+
+    it('falls back to the extent edge for non-finite coordinates', () => {
+        const crop: VolumeCropBox = { min: [Number.NaN, 2, 3], max: [8, Number.POSITIVE_INFINITY, 4] };
+        expect(normalizeVolumeCropBox(crop, extentMin, extentMax)).toEqual({ min: [0, 2, 3], max: [8, 20, 4] });
+    });
+
+    it('detects a full-extent crop and intersects overlapping windows', () => {
+        expect(volumeCropIsFull({ min: [-9, -9, -9], max: [99, 99, 99] }, extentMin, extentMax)).toBe(true);
+        expect(intersectVolumeCropBox({ min: [0, 0, 0], max: [10, 10, 10] }, { min: [5, -1, 2], max: [20, 4, 8] })).toEqual({
+            min: [5, 0, 2],
+            max: [10, 4, 8]
+        });
+        expect(intersectVolumeCropBox({ min: [0, 0, 0], max: [1, 1, 1] }, { min: [2, 0, 0], max: [3, 1, 1] })).toBeUndefined();
     });
 });

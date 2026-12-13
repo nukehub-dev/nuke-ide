@@ -35,6 +35,7 @@ import {
     clipVolumeBox,
     createVolumeRaycastMesh,
     packVolumeScalars,
+    volumeCropPlacement,
     VOLUME_LUT_SIZE,
     type VolumeGrid,
     type VolumeRaycastHandle
@@ -150,6 +151,16 @@ describe('clipVolumeBox', () => {
     });
 });
 
+describe('volumeCropPlacement', () => {
+    it('places the full extent by default and clamps a partial window', () => {
+        expect(volumeCropPlacement(undefined, [0, 0, 0], [10, 20, 30])).toEqual({ center: [5, 10, 15], size: [10, 20, 30] });
+        expect(volumeCropPlacement({ min: [-5, 5, 0], max: [5, 99, 30] }, [0, 0, 0], [10, 20, 30])).toEqual({
+            center: [2.5, 12.5, 15],
+            size: [5, 15, 30]
+        });
+    });
+});
+
 describe('createVolumeRaycastMesh', () => {
     const grid: VolumeGrid = { dims: [2, 1, 1], min: [0, 0, 0], max: [2, 1, 1] };
 
@@ -171,10 +182,15 @@ describe('createVolumeRaycastMesh', () => {
             'boxMin',
             'clipMax',
             'clipMin',
+            'cropMax',
+            'cropMin',
             'lutMap',
             'shade',
             'volumeMap'
         ]);
+        // The crop window defaults to the full grid extent.
+        expect(uniforms['cropMin'].value.toArray()).toEqual([0, 0, 0]);
+        expect(uniforms['cropMax'].value.toArray()).toEqual([2, 1, 1]);
         const volume = uniforms['volumeMap'].value as THREE.Data3DTexture;
         expect([volume.image.width, volume.image.height, volume.image.depth]).toEqual([2, 1, 1]);
         handle.updateLut(buildVolumeLut(mapping, [0, 10], 0.5));
@@ -236,6 +252,38 @@ describe('volume raycast render options', () => {
         const handle = createHandle('composite', true);
         expect(uniformsOf(handle)['blendMode'].value).toBe(1);
         expect(uniformsOf(handle)['shade'].value).toBe(1);
+        handle.dispose();
+    });
+
+    it('plumbs an initial crop window and marches inside clip ∩ crop', () => {
+        const handle = createVolumeRaycastMesh({
+            grid,
+            scalars: packVolumeScalars([0, 10], [2, 1, 1], [0, 10]),
+            lut: buildVolumeLut(testMapping(), [0, 10], 1),
+            crop: { min: [0.5, 0, 0], max: [99, 1, 1] }
+        });
+        const uniforms = uniformsOf(handle);
+        // Out-of-extent endpoints clamp to the grid box.
+        expect(uniforms['cropMin'].value.toArray()).toEqual([0.5, 0, 0]);
+        expect(uniforms['cropMax'].value.toArray()).toEqual([2, 1, 1]);
+        const shader = (handle.mesh.material as THREE.ShaderMaterial).fragmentShader;
+        expect(shader).toContain('uniform vec3 cropMin');
+        expect(shader).toContain('uniform vec3 cropMax');
+        expect(shader).toContain('max(clipMin, cropMin)');
+        expect(shader).toContain('min(clipMax, cropMax)');
+        handle.dispose();
+    });
+
+    it('updates the crop window live and normalizes it against the grid extent', () => {
+        const handle = createHandle();
+        const uniforms = uniformsOf(handle);
+        handle.setRenderOptions({ crop: { min: [1, 0.25, 0], max: [3, 1, 1] } });
+        expect(uniforms['cropMin'].value.toArray()).toEqual([1, 0.25, 0]);
+        expect(uniforms['cropMax'].value.toArray()).toEqual([2, 1, 1]);
+        // A later full-extent update restores the default window.
+        handle.setRenderOptions({ crop: { min: [0, 0, 0], max: [2, 1, 1] } });
+        expect(uniforms['cropMin'].value.toArray()).toEqual([0, 0, 0]);
+        expect(uniforms['cropMax'].value.toArray()).toEqual([2, 1, 1]);
         handle.dispose();
     });
 

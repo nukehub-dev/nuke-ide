@@ -68,11 +68,179 @@ export const DEFAULT_OPACITY_STOPS: readonly OpacityStop[] = Object.freeze([
 /** How the raycast shader combines samples along a ray. */
 export type VolumeBlendMode = 'mip' | 'composite';
 
+/**
+ * Axis-aligned crop window in world coordinates (`min`/`max` per axis). The
+ * raycast shader marches only inside the intersection of this window with its
+ * clip window, so samples outside the crop never contribute. `undefined`
+ * (the default everywhere) means the full grid extent.
+ */
+export interface VolumeCropBox {
+    readonly min: readonly [number, number, number];
+    readonly max: readonly [number, number, number];
+}
+
 /** Volume transfer function state shared by settings, widgets, and the LUT builder. */
 export interface VolumeTransferOptions {
     readonly opacityStops: readonly OpacityStop[];
     readonly blendMode: VolumeBlendMode;
     readonly shade: boolean;
+    /** Crop window for the smooth raycast; absent means the full grid extent. */
+    readonly crop?: VolumeCropBox;
+}
+
+/**
+ * Clamp one crop coordinate into `[lo, hi]`; a non-finite coordinate falls
+ * back to the extent edge on its own side (`lo` for a min, `hi` for a max).
+ */
+function clampCropCoordinate(value: number, lo: number, hi: number, fallback: number): number {
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        return Number.isFinite(value) ? value : fallback;
+    }
+    if (!Number.isFinite(value)) {
+        return fallback;
+    }
+    const low = Math.min(lo, hi);
+    const high = Math.max(lo, hi);
+    return Math.min(high, Math.max(low, value));
+}
+
+/**
+ * Normalize a crop box against a grid extent: each endpoint clamps into its
+ * axis extent (swapped endpoints are tolerated by ordering each axis pair),
+ * and an absent crop becomes the full extent. Non-finite extent axes pass
+ * the crop coordinate through (or the other extent end) so a degenerate
+ * extent never invents coordinates. Pure.
+ */
+export function normalizeVolumeCropBox(
+    crop: VolumeCropBox | undefined | null,
+    extentMin: readonly [number, number, number],
+    extentMax: readonly [number, number, number]
+): VolumeCropBox {
+    const min: [number, number, number] = [0, 0, 0];
+    const max: [number, number, number] = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis++) {
+        const lo = Math.min(extentMin[axis], extentMax[axis]);
+        const hi = Math.max(extentMin[axis], extentMax[axis]);
+        const rawMin = crop ? crop.min[axis] : extentMin[axis];
+        const rawMax = crop ? crop.max[axis] : extentMax[axis];
+        const clampedMin = clampCropCoordinate(rawMin, lo, hi, lo);
+        const clampedMax = clampCropCoordinate(rawMax, lo, hi, hi);
+        min[axis] = Math.min(clampedMin, clampedMax);
+        max[axis] = Math.max(clampedMin, clampedMax);
+    }
+    return { min, max };
+}
+
+/** True when a (normalized) crop covers the extent on every axis. Pure. */
+export function volumeCropIsFull(
+    crop: VolumeCropBox,
+    extentMin: readonly [number, number, number],
+    extentMax: readonly [number, number, number]
+): boolean {
+    const normalized = normalizeVolumeCropBox(crop, extentMin, extentMax);
+    for (let axis = 0; axis < 3; axis++) {
+        if (normalized.min[axis] !== Math.min(extentMin[axis], extentMax[axis])) {
+            return false;
+        }
+        if (normalized.max[axis] !== Math.max(extentMin[axis], extentMax[axis])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Intersection of two crop boxes; undefined when they are disjoint on any
+ * axis (an empty window marches no samples). Pure.
+ */
+export function intersectVolumeCropBox(first: VolumeCropBox, second: VolumeCropBox): VolumeCropBox | undefined {
+    const min: [number, number, number] = [0, 0, 0];
+    const max: [number, number, number] = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis++) {
+        min[axis] = Math.max(first.min[axis], second.min[axis]);
+        max[axis] = Math.min(first.max[axis], second.max[axis]);
+        if (min[axis] > max[axis]) {
+            return undefined;
+        }
+    }
+    return { min, max };
+}
+
+/** Default bin count for the display-intensity histogram behind the opacity editor. */
+export const DEFAULT_VOLUME_HISTOGRAM_BINS = 32;
+
+/** Hard cap on histogram bins (the settings editor bars stay readable). */
+export const MAX_VOLUME_HISTOGRAM_BINS = 128;
+
+/** Hard cap on values visited when binning (large grids are stride-sampled). */
+export const MAX_VOLUME_HISTOGRAM_SAMPLES = 65536;
+
+/** Display-intensity histogram over sampled volume values (see {@link computeVolumeOpacityHistogram}). */
+export interface VolumeOpacityHistogram {
+    readonly binCount: number;
+    /** Counts per equal-width display-intensity bin (t in [0, 1]). */
+    readonly bins: readonly number[];
+    /** `binCount + 1` edges spanning [0, 1]. */
+    readonly edges: readonly number[];
+    /** Values actually visited (after stride sampling capped at the sample budget). */
+    readonly sampledCount: number;
+    /** Values in the source series the histogram was sampled from. */
+    readonly totalCount: number;
+    /** Visited values that placed into a bin (finite, and placeable under log scaling). */
+    readonly finiteCount: number;
+}
+
+/** Normalize a histogram bin request to [1, {@link MAX_VOLUME_HISTOGRAM_BINS}]; garbage falls back. Pure. */
+export function normalizeVolumeHistogramBins(value: unknown, fallback: number = DEFAULT_VOLUME_HISTOGRAM_BINS): number {
+    const parsed = typeof value === 'number' ? value : parseInt(String(value), 10);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+        return fallback;
+    }
+    return Math.min(parsed, MAX_VOLUME_HISTOGRAM_BINS);
+}
+
+/**
+ * Bin volume values by display intensity (the opacity editor's x axis: the
+ * value mapped through `mapping.range`/log, invert excluded — the same `t`
+ * the LUT samples). Visit is stride-capped at `maxSamples` (default
+ * {@link MAX_VOLUME_HISTOGRAM_SAMPLES}) so a large grid costs a bounded
+ * scan; `totalCount` reports the full input length. Non-finite values and
+ * values the log mapping cannot place (non-positive, or a non-positive
+ * range) are visited but never binned, matching their zero LUT alpha.
+ * Pure.
+ */
+export function computeVolumeOpacityHistogram(
+    values: ArrayLike<number>,
+    mapping: ScalarMapping,
+    options: { readonly binCount?: number; readonly maxSamples?: number } = {}
+): VolumeOpacityHistogram {
+    const binCount = normalizeVolumeHistogramBins(options.binCount);
+    const maxSamples =
+        options.maxSamples !== undefined && Number.isFinite(options.maxSamples) && options.maxSamples > 0
+            ? Math.floor(options.maxSamples)
+            : MAX_VOLUME_HISTOGRAM_SAMPLES;
+    const totalCount = values.length;
+    const stride = totalCount > maxSamples ? Math.ceil(totalCount / maxSamples) : 1;
+    const bins = new Array<number>(binCount).fill(0);
+    const edges: number[] = [];
+    for (let b = 0; b <= binCount; b++) {
+        edges.push(b / binCount);
+    }
+    const logAvailable = !mapping.logScale || (mapping.range[0] > 0 && mapping.range[1] > 0);
+    let sampledCount = 0;
+    let finiteCount = 0;
+    for (let i = 0; i < totalCount; i += stride) {
+        sampledCount++;
+        const value = values[i];
+        if (!Number.isFinite(value) || !logAvailable || (mapping.logScale && value <= 0)) {
+            continue;
+        }
+        finiteCount++;
+        const t = displayIntensity(value, mapping);
+        const index = Math.min(binCount - 1, Math.max(0, Math.floor(t * binCount)));
+        bins[index]++;
+    }
+    return { binCount, bins, edges, sampledCount, totalCount, finiteCount };
 }
 
 /** Defaults preserve the existing boxes + MIP presentation. */

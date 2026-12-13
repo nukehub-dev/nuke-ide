@@ -157,8 +157,13 @@ import {
 import type { ViewerDatasetHost } from '../../../dataset-inspector/dataset-inspector-model';
 import {
     DEFAULT_VOLUME_TRANSFER,
+    MAX_VOLUME_HISTOGRAM_SAMPLES,
     buildVolumeTransferLut,
+    computeVolumeOpacityHistogram,
     normalizeOpacityStops,
+    normalizeVolumeCropBox,
+    volumeCropIsFull,
+    type VolumeOpacityHistogram,
     type VolumeTransferOptions
 } from '../../../viewer-core/volume-transfer';
 import {
@@ -226,9 +231,12 @@ import {
     clampSlicePlaneOpacity,
     clampSlicePlanePosition,
     DEFAULT_SLICE_PLANE_OPACITY,
+    DEFAULT_SLICE_PLANES_PRESET,
     DEFAULT_SLICE_PLANE_RESOLUTION,
     normalizeSlicePlaneCount,
     normalizeSlicePlaneResolution,
+    normalizeSlicePlanesPreset,
+    orthoSlicePlanePositions,
     slicePlaneExtent,
     slicePlanePositions,
     ViewerSettingsHost,
@@ -242,7 +250,8 @@ import {
     viewerSnapDirection,
     type SlicePlaneCount,
     type SlicePlaneInterpolation,
-    type SlicePlaneResolution
+    type SlicePlaneResolution,
+    type SlicePlanesPreset
 } from '../../../viewer-settings/viewer-settings-model';
 import { ViewerMeasureLabel, type ViewerMeasureHandle } from './viewer-measure';
 import {
@@ -630,6 +639,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * outside the data.
      */
     private slicePlanesEnabled = false;
+    private slicePlanesPreset: SlicePlanesPreset = DEFAULT_SLICE_PLANES_PRESET;
     private slicePlanesAxis: SliceAxis = 'Z';
     private slicePlanesPosition: number | undefined;
     private slicePlanesResolution: SlicePlaneResolution = DEFAULT_SLICE_PLANE_RESOLUTION;
@@ -648,6 +658,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private volumeSmooth: VolumeRaycastHandle | undefined;
     /** Packed-texture identity (array + mapping + range): repack only on change. */
     private volumePackedKey: string | undefined;
+    /** Memoized display-intensity histogram (model + array + range identity). */
+    private volumeHistogramCache:
+        { readonly model: NativeVtkModel; readonly key: string; readonly histogram: VolumeOpacityHistogram } | undefined;
     /** Data range behind the packed texture (lookup refresh without re-upload). */
     private volumePackedRange: [number, number] | undefined;
     /** Layered source-bank point cloud ("+ Source" flow); independent color mapping from the dataset. */
@@ -1312,6 +1325,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const glyph = this.glyphSnapshot();
         const bivariate = selection && selection.kind === 'cell' ? this.bivariateCompanion(array) : undefined;
         const slicePlanes = this.slicePlaneSettingsSnapshot();
+        const volumeGrid = this.volumeSmoothGrid();
+        const volumeCrop = volumeGrid ? normalizeVolumeCropBox(this.volumeTransfer.crop, volumeGrid.min, volumeGrid.max) : undefined;
+        const volumeHistogram = volumeGrid ? this.volumeOpacityHistogram(volumeGrid) : undefined;
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -1350,14 +1366,20 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                       }
                   }
                 : {}),
-            ...(this.volumeSmoothGrid() !== undefined
+            ...(volumeGrid && volumeCrop
                 ? {
                       volume: {
                           visible: this.volumeVisible,
                           smooth: this.volumeMode === 'smooth',
                           opacityStops: this.volumeTransfer.opacityStops,
                           blendMode: this.volumeTransfer.blendMode,
-                          shade: this.volumeTransfer.shade
+                          shade: this.volumeTransfer.shade,
+                          crop: volumeCrop,
+                          cropExtent: {
+                              min: [...volumeGrid.min] as [number, number, number],
+                              max: [...volumeGrid.max] as [number, number, number]
+                          },
+                          ...(volumeHistogram ? { histogram: volumeHistogram } : {})
                       }
                   }
                 : {}),
@@ -1488,6 +1510,14 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.volumeTransfer = { ...this.volumeTransfer, shade: patch.volumeShade };
             volumeTransferChanged = true;
         }
+        if (patch.volumeCrop !== undefined) {
+            const grid = this.volumeSmoothGrid();
+            const crop = grid
+                ? normalizeVolumeCropBox(patch.volumeCrop, grid.min, grid.max)
+                : normalizeVolumeCropBox(patch.volumeCrop, patch.volumeCrop.min, patch.volumeCrop.max);
+            this.volumeTransfer = { ...this.volumeTransfer, crop: grid && volumeCropIsFull(crop, grid.min, grid.max) ? undefined : crop };
+            volumeTransferChanged = true;
+        }
         if (volumeTransferChanged) {
             this.refreshVolumeSmooth();
             this.renderScene();
@@ -1517,6 +1547,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 slicePlaneChanged = true;
                 if (!this.slicePlanesEnabled) {
                     this.clearSlicePlanes();
+                }
+            }
+            if (patch.slicePlanesPreset !== undefined) {
+                const preset = normalizeSlicePlanesPreset(patch.slicePlanesPreset);
+                if (preset !== this.slicePlanesPreset) {
+                    this.slicePlanesPreset = preset;
+                    slicePlaneChanged = true;
                 }
             }
             if (patch.slicePlanesAxis !== undefined && patch.slicePlanesAxis !== this.slicePlanesAxis) {
@@ -1751,9 +1788,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     // ------------------------------------------------------------------
 
     /**
-     * Whether slice planes are offered here. Temporal field-series playback
-     * opts out (per-frame extraction cost is unbudgeted); subclasses may
-     * override the hook when that changes.
+     * Whether slice planes are offered here. The base gate excludes the
+     * temporal field-series widget by id; `NativeFieldSeriesWidget`
+     * overrides the hook to opt in (extraction then runs on the displayed
+     * frame model only, rebuilt once per displayed-frame change through
+     * `buildScene` → `recolor` → the coalesced rAF rebuild).
      */
     protected slicePlanesOffered(): boolean {
         return !this.id.startsWith('native-field-series-widget');
@@ -1801,6 +1840,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
         return {
             enabled: this.slicePlanesEnabled,
+            preset: this.slicePlanesPreset,
             axis: this.slicePlanesAxis,
             position: this.effectiveSlicePlanePosition(bounds),
             min,
@@ -1921,15 +1961,21 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             this.setSlicePlanesHasData(false);
             return;
         }
-        const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
-        const center = this.effectiveSlicePlanePosition(bounds);
-        const positions = slicePlanePositions(min, max, center, this.slicePlanesCount);
+        const plan: { readonly axis: SliceAxis; readonly position: number }[] =
+            this.slicePlanesPreset === 'ortho'
+                ? orthoSlicePlanePositions(bounds, this.slicePlanesPosition ?? Number.NaN)
+                : slicePlanePositions(
+                      slicePlaneExtent(bounds, this.slicePlanesAxis)[0],
+                      slicePlaneExtent(bounds, this.slicePlanesAxis)[1],
+                      this.effectiveSlicePlanePosition(bounds),
+                      this.slicePlanesCount
+                  ).map((position) => ({ axis: this.slicePlanesAxis, position }));
         const group = new THREE.Group();
         group.name = 'slice-planes';
         group.userData['role'] = 'slice-plane';
-        for (const position of positions) {
+        for (const { axis, position } of plan) {
             const request: SliceRequest = {
-                axis: this.slicePlanesAxis === 'X' ? 'x' : this.slicePlanesAxis === 'Y' ? 'y' : 'z',
+                axis: axis === 'X' ? 'x' : axis === 'Y' ? 'y' : 'z',
                 position,
                 resolution: this.slicePlanesResolution,
                 interpolation: this.effectiveSlicePlaneInterpolation()
@@ -1938,7 +1984,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             if (!grid) {
                 continue;
             }
-            const mesh = this.buildSlicePlaneMesh(grid, mapping, position);
+            const mesh = this.buildSlicePlaneMesh(grid, mapping, position, axis);
             if (mesh) {
                 group.add(mesh);
             }
@@ -1957,7 +2003,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * outside-data cells never tint the plane. Grid row 0 is the v-min edge,
      * so the texture uploads unflipped and row 0 lands on the plane's -v side.
      */
-    private buildSlicePlaneMesh(grid: SliceGrid, mapping: ScalarMapping, requestedPosition: number): THREE.Mesh | undefined {
+    private buildSlicePlaneMesh(
+        grid: SliceGrid,
+        mapping: ScalarMapping,
+        requestedPosition: number,
+        axis: SliceAxis = this.slicePlanesAxis
+    ): THREE.Mesh | undefined {
         const uSize = grid.uMax - grid.uMin;
         const vSize = grid.vMax - grid.vMin;
         if (!(uSize >= 0) || !(vSize >= 0) || grid.width <= 0 || grid.height <= 0 || (uSize === 0 && vSize === 0)) {
@@ -2030,14 +2081,14 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         outline.name = 'slice-plane-outline';
         outline.userData['role'] = 'slice-plane-outline';
         mesh.add(outline);
-        const [xAxis, yAxis, zAxis] = SLICE_PLANE_BASES[this.slicePlanesAxis];
+        const [xAxis, yAxis, zAxis] = SLICE_PLANE_BASES[axis];
         mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
         const uCenter = (grid.uMin + grid.uMax) / 2;
         const vCenter = (grid.vMin + grid.vMax) / 2;
         const position = Number.isFinite(grid.position) ? grid.position : requestedPosition;
-        if (this.slicePlanesAxis === 'X') {
+        if (axis === 'X') {
             mesh.position.set(position, uCenter, vCenter);
-        } else if (this.slicePlanesAxis === 'Y') {
+        } else if (axis === 'Y') {
             mesh.position.set(uCenter, position, vCenter);
         } else {
             mesh.position.set(uCenter, vCenter, position);
@@ -2391,6 +2442,47 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
 
     /**
+     * Display-intensity histogram behind the opacity editor, sampled
+     * (stride-capped) from the same mapped cell array the smooth raycast
+     * packs, and memoized per model/array/range identity so snapshot reads
+     * never rescan the grid. Undefined without a mapped cell array matching
+     * the grid (Solid Color / point arrays), mirroring `refreshVolumeSmooth`.
+     */
+    private volumeOpacityHistogram(grid: VolumeGrid): VolumeOpacityHistogram | undefined {
+        const model = this.model;
+        if (!model) {
+            return undefined;
+        }
+        const selection = parseColorBy(this.colorBy);
+        const array = selection && selection.kind !== 'solid' ? this.findArray(selection.kind, selection.name) : undefined;
+        const mapping = array ? this.scalarMappingFor(array) : undefined;
+        if (!array || !mapping || array.association !== 'cell') {
+            return undefined;
+        }
+        const tupleCount = Math.floor(array.values.length / Math.max(1, array.components));
+        const nCells = grid.dims[0] * grid.dims[1] * grid.dims[2];
+        if (tupleCount !== nCells) {
+            return undefined;
+        }
+        const key = `${array.name}:${array.components}:${array.values.length}:${mapping.component}:${mapping.range[0]}:${mapping.range[1]}:${mapping.logScale}`;
+        const cached = this.volumeHistogramCache;
+        if (cached && cached.model === model && cached.key === key) {
+            return cached.histogram;
+        }
+        const stride = tupleCount > MAX_VOLUME_HISTOGRAM_SAMPLES ? Math.ceil(tupleCount / MAX_VOLUME_HISTOGRAM_SAMPLES) : 1;
+        const sampled = new Float64Array(Math.ceil(tupleCount / stride));
+        for (let t = 0, index = 0; t < tupleCount; t += stride, index++) {
+            sampled[index] = tupleScalar(array.values, array.components, t, mapping.component);
+        }
+        const histogram: VolumeOpacityHistogram = {
+            ...computeVolumeOpacityHistogram(sampled, mapping),
+            totalCount: tupleCount
+        };
+        this.volumeHistogramCache = { model, key, histogram };
+        return histogram;
+    }
+
+    /**
      * Reconcile the smooth raycast mesh with the current mode and color-by
      * array: builds it on first switch (falling back to boxes when the grid
      * is missing or WebGL2 3D textures fail), repacks the volume texture on
@@ -2463,7 +2555,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                     scalars,
                     lut: this.volumeLut(mapping, [dataMin, dataMax]),
                     blendMode: this.volumeTransfer.blendMode,
-                    shade: this.volumeTransfer.shade
+                    shade: this.volumeTransfer.shade,
+                    ...(this.volumeTransfer.crop ? { crop: this.volumeTransfer.crop } : {})
                 });
                 this.volumePackedKey = key;
                 // Drawn after translucent shells so the interior stays
@@ -2485,7 +2578,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             }
         } else {
             smooth.updateLut(this.volumeLut(mapping, this.volumePackedRange ?? [0, 0]));
-            smooth.setRenderOptions({ blendMode: this.volumeTransfer.blendMode, shade: this.volumeTransfer.shade });
+            smooth.setRenderOptions({
+                blendMode: this.volumeTransfer.blendMode,
+                shade: this.volumeTransfer.shade,
+                // Always re-apply (full extent when no crop is stored) so a
+                // reset clears the previous crop uniforms instead of keeping them.
+                crop: this.volumeTransfer.crop ?? { min: grid.min, max: grid.max }
+            });
         }
         this.applyVolumeClipBox();
         this.updateVolumeVisibility();

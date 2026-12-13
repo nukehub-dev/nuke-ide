@@ -448,6 +448,41 @@
     padding: 2px 8px;
 }
 
+/* Display-intensity histogram behind the opacity editor: flex bars scaled
+   to the tallest bin, theme tokens only (no canvas colors to drift). */
+.viewer-settings-volume-histogram {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 36px;
+    padding: 2px 0;
+    border-bottom: 1px solid var(--theia-input-border);
+}
+
+.viewer-settings-volume-histogram-bar {
+    flex: 1 1 0;
+    min-width: 1px;
+    background: var(--theia-focusBorder);
+    opacity: 0.55;
+}
+
+.viewer-settings-volume-histogram-note {
+    font-size: 10px;
+    line-height: 13px;
+    color: var(--theia-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+
+.viewer-settings-volume-crop-reset {
+    min-width: 0;
+    padding: 2px 8px;
+}
+
+.viewer-settings-volume-crop-input {
+    flex: 1 1 48px;
+    min-width: 0;
+}
+
 .viewer-settings-slice-preview-wrap {
     margin-top: 4px;
 }
