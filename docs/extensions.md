@@ -103,7 +103,7 @@ Nuclear reactor multiphysics through **foamForNuclear (FFN)**, the OpenFOAM-base
 
 - Five-tab workbench (Case, Materials & Nuclear Data, Run, Results, Sweeps) with a persistent project header, inline environment checklist, and a New Project template modal
 - `.nuke-openfoam` project open/save/reopen, recent paths, validation, and unsaved-change handling
-- Buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, and OFFBEAT `generic-pwr` templates with fixed parameter forms; SmallESFR, MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO cards stay reference-only
+- Buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, and OFFBEAT `generic-pwr` templates with fixed parameter forms; MSR, HTGR, SFR, OFFBEAT fuel-pin, and TRISO cards stay reference-only
 - Environment probe for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC
 - Toolchain panel that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally without cloning or building
 - Attempt-owned runtime evidence for solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison that never rewrites history

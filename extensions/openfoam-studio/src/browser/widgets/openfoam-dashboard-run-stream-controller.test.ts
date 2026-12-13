@@ -25,7 +25,13 @@
 // *****************************************************************************
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RunFfnCaseResult, RunFfnStreamEventsResult } from '../../common/openfoam-studio-protocol';
+import type {
+    ActiveFfnStream,
+    CancelFfnRunResult,
+    RunFfnCaseResult,
+    RunFfnStreamEventsResult,
+    RunFfnStreamStartResult
+} from '../../common/openfoam-studio-protocol';
 import {
     OPENFOAM_RUN_STREAM_POLL_BACKOFF_MS,
     OPENFOAM_RUN_STREAM_POLL_INTERVAL_MS,
@@ -52,6 +58,30 @@ function streamResult(overrides: Partial<RunFfnStreamEventsResult> = {}): RunFfn
     };
 }
 
+function streamStartResult(overrides: Partial<RunFfnStreamStartResult> = {}): RunFfnStreamStartResult {
+    return {
+        success: true,
+        jobId: 'job-9',
+        events: [],
+        findings: [],
+        ...overrides
+    };
+}
+
+function cancelResult(overrides: Partial<CancelFfnRunResult> = {}): CancelFfnRunResult {
+    return {
+        success: true,
+        jobId: 'job-1',
+        found: true,
+        cancelled: true,
+        findings: [],
+        ...overrides
+    };
+}
+
+const ACTIVE_STREAM: ActiveFfnStream = { jobId: 'job-7', runId: 'run-7', startedAt: '2024-01-01T00:00:00.000Z' };
+const PROJECT_FILE = 'project.nuke-openfoam';
+
 function caseResult(overrides: Partial<RunFfnCaseResult> = {}): RunFfnCaseResult {
     return {
         success: true,
@@ -76,6 +106,9 @@ interface HarnessState {
     runResult?: RunFfnCaseResult;
     statusMessage?: OpenFOAMRunStreamStatusMessage;
     now: number;
+    disposed: boolean;
+    selectedRunId?: string;
+    projectFile?: string;
 }
 
 function createHarness(fetchImpl?: (request: { jobId: string; after?: number }) => Promise<RunFfnStreamEventsResult>) {
@@ -92,9 +125,19 @@ function createHarness(fetchImpl?: (request: { jobId: string; after?: number }) 
         runBusy: true,
         runResult: undefined,
         statusMessage: undefined,
-        now: RUN_NOW
+        now: RUN_NOW,
+        disposed: false,
+        selectedRunId: undefined,
+        projectFile: PROJECT_FILE
     };
     const fetchStreamEvents = vi.fn(fetchImpl ?? (() => Promise.resolve(streamResult())));
+    const startStreamRun = vi.fn(() => Promise.resolve(streamStartResult()));
+    const runBlockingCase = vi.fn(() => Promise.resolve(caseResult({ success: true })));
+    const cancelStreamRun = vi.fn(() => Promise.resolve(cancelResult()));
+    const reloadSavedRunsOnStartAbort = vi.fn(() => Promise.resolve());
+    const notifyRunGate = vi.fn();
+    const resetRunSelection = vi.fn();
+    const errorMessage = vi.fn((error: unknown) => (error instanceof Error ? error.message : String(error)));
     const setSnapshot = vi.fn((snapshot: OpenFOAMRunStreamSnapshot) => {
         state.snapshot = snapshot;
     });
@@ -146,6 +189,23 @@ function createHarness(fetchImpl?: (request: { jobId: string; after?: number }) 
         setRunResult: (result) => {
             state.runResult = result;
         },
+        startStreamRun,
+        runBlockingCase,
+        cancelStreamRun,
+        reloadSavedRunsOnStartAbort,
+        isStreamCancelling: () => state.streamCancelling,
+        isRunBusy: () => state.runBusy,
+        isDisposed: () => state.disposed,
+        getProjectFile: () => state.projectFile,
+        errorMessage,
+        setRunStartedAt: (startedAt) => {
+            state.runStartedAt = startedAt;
+        },
+        setSelectedRunId: (runId) => {
+            state.selectedRunId = runId;
+        },
+        notifyRunGate,
+        resetRunSelection,
         setStatusMessage,
         solverCompletionMessage,
         reloadSavedRuns,
@@ -164,7 +224,14 @@ function createHarness(fetchImpl?: (request: { jobId: string; after?: number }) 
         notifyPollFailure,
         notifyPollRecovered,
         reloadSavedRuns,
-        refresh
+        refresh,
+        startStreamRun,
+        runBlockingCase,
+        cancelStreamRun,
+        reloadSavedRunsOnStartAbort,
+        notifyRunGate,
+        resetRunSelection,
+        errorMessage
     };
 }
 
@@ -672,5 +739,395 @@ describe('OpenFOAMDashboardRunStreamController', () => {
         expect(harness.state.statusMessage).toEqual({ tone: 'info', text: 'solver finished with k-eff 1.04.' });
         expect(harness.reloadSavedRuns).toHaveBeenCalledTimes(1);
         expect(harness.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('begins a run by resetting stream state and opening the running history row', async () => {
+        const harness = createHarness();
+        harness.state.snapshot = { ...createRunStreamSnapshot(), keff: 9, logLines: ['stale'] };
+        harness.state.nextSequence = 9;
+        harness.state.pollFailures = 3;
+        harness.state.streamCancelling = true;
+        harness.state.runResult = caseResult({ keff: 1 });
+        harness.state.entryId = 'run-old';
+        harness.state.selectedRunId = 'run-old';
+        harness.state.jobId = 'job-old';
+        const entryId = harness.controller.beginRun('OpenFOAM');
+        expect(entryId).toBe(`run-${RUN_NOW}`);
+        expect(harness.state.runStartedAt).toBe(RUN_NOW);
+        expect(harness.state.entryId).toBe(entryId);
+        expect(harness.state.selectedRunId).toBe(entryId);
+        expect(harness.state.runBusy).toBe(true);
+        expect(harness.state.runResult).toBeUndefined();
+        expect(harness.state.snapshot).toEqual(createRunStreamSnapshot());
+        expect(harness.state.nextSequence).toBe(0);
+        expect(harness.state.pollFailures).toBe(0);
+        expect(harness.state.streamCancelling).toBe(false);
+        expect(harness.state.active).toBe(false);
+        expect(harness.state.jobId).toBeUndefined();
+        expect(harness.state.runHistory).toEqual([
+            { id: entryId, status: 'running', startedAt: new Date(RUN_NOW).toISOString(), logTail: '', artifacts: [] }
+        ]);
+        expect(harness.state.statusMessage).toEqual({ tone: 'info', text: 'Starting streamed OpenFOAM run…' });
+        expect(harness.notifyRunGate).toHaveBeenCalledWith('Wait for the current operation.');
+        expect(harness.resetRunSelection).toHaveBeenCalledTimes(1);
+        expect(harness.notifyRunGate.mock.invocationCallOrder[0]).toBeLessThan(harness.resetRunSelection.mock.invocationCallOrder[0]);
+        expect(harness.resetRunSelection.mock.invocationCallOrder[0]).toBeLessThan(harness.refresh.mock.invocationCallOrder[0]);
+        expect(harness.refresh).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(OPENFOAM_RUN_TIMER_INTERVAL_MS);
+        expect(harness.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('attaches a successfully started stream job and schedules polling', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        const request = { projectFile: PROJECT_FILE };
+        harness.startStreamRun.mockResolvedValue(
+            streamStartResult({ events: [{ type: 'progress', sequence: 1, keff: 1.0, line: 'started' }] })
+        );
+        await harness.controller.startRunStream({ request, solver: 'OpenFOAM', entryId: 'run-1', projectFile: PROJECT_FILE });
+        expect(harness.startStreamRun).toHaveBeenCalledWith(request);
+        expect(harness.state.jobId).toBe('job-9');
+        expect(harness.state.active).toBe(true);
+        expect(harness.state.snapshot.keff).toBe(1.0);
+        expect(harness.state.snapshot.logLines).toEqual(['started']);
+        expect(harness.state.nextSequence).toBe(1);
+        expect(harness.state.runBusy).toBe(true);
+        expect(harness.state.statusMessage).toEqual({
+            tone: 'info',
+            text: 'OpenFOAM is running. Live progress and the log update while it runs.'
+        });
+        expect(harness.runBlockingCase).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(OPENFOAM_RUN_STREAM_POLL_INTERVAL_MS);
+        expect(harness.fetchStreamEvents).toHaveBeenCalledTimes(1);
+        expect(harness.fetchStreamEvents).toHaveBeenCalledWith({ jobId: 'job-9', after: 1 });
+    });
+
+    it('aborts a thrown stream start with the lost-connection reason and an awaited reload', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        harness.state.selectedRunId = 'run-1';
+        harness.state.runHistory = [
+            { id: 'run-1', status: 'running', startedAt: new Date(RUN_STARTED_AT).toISOString(), logTail: '', artifacts: [] }
+        ];
+        harness.startStreamRun.mockRejectedValue(new Error('socket closed'));
+        harness.controller.startRunTimer();
+        await harness.controller.startRunStream({
+            request: { projectFile: PROJECT_FILE },
+            solver: 'OpenFOAM',
+            entryId: 'run-1',
+            projectFile: PROJECT_FILE
+        });
+        expect(harness.state.runBusy).toBe(false);
+        expect(harness.state.runHistory).toEqual([]);
+        expect(harness.state.selectedRunId).toBeUndefined();
+        expect(harness.state.entryId).toBeUndefined();
+        expect(harness.state.jobId).toBeUndefined();
+        expect(harness.state.statusMessage).toEqual({
+            tone: 'error',
+            text: 'OpenFOAM Studio lost the connection while starting the solver.'
+        });
+        expect(harness.runBlockingCase).not.toHaveBeenCalled();
+        expect(harness.reloadSavedRunsOnStartAbort).toHaveBeenCalledTimes(1);
+        expect(harness.reloadSavedRunsOnStartAbort.mock.invocationCallOrder[0]).toBeLessThan(harness.refresh.mock.invocationCallOrder[0]);
+        expect(harness.refresh).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(OPENFOAM_RUN_TIMER_INTERVAL_MS * 3);
+        expect(harness.refresh).toHaveBeenCalledTimes(1);
+        expect(harness.fetchStreamEvents).not.toHaveBeenCalled();
+    });
+
+    it('aborts a stream start refused for an already-active stream', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        harness.startStreamRun.mockResolvedValue(
+            streamStartResult({
+                success: false,
+                jobId: undefined,
+                error: 'Another run is already streaming.',
+                findings: [{ severity: 'error', code: 'openfoam.active-stream', message: 'already streaming' }]
+            })
+        );
+        await harness.controller.startRunStream({
+            request: { projectFile: PROJECT_FILE },
+            solver: 'OpenFOAM',
+            entryId: 'run-1',
+            projectFile: PROJECT_FILE
+        });
+        expect(harness.state.runBusy).toBe(false);
+        expect(harness.state.entryId).toBeUndefined();
+        expect(harness.state.statusMessage).toEqual({ tone: 'error', text: 'Another run is already streaming.' });
+        expect(harness.runBlockingCase).not.toHaveBeenCalled();
+        expect(harness.reloadSavedRunsOnStartAbort).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to the blocking run after an ordinary stream-start failure', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        const request = { projectFile: PROJECT_FILE };
+        const blocking = caseResult({ success: true, keff: 1.07, logTail: 'blocking done', artifacts: ['/out'] });
+        harness.startStreamRun.mockResolvedValue(
+            streamStartResult({ success: false, jobId: undefined, error: 'Streaming unavailable.', findings: [] })
+        );
+        harness.runBlockingCase.mockResolvedValue(blocking);
+        await harness.controller.startRunStream({ request, solver: 'OpenFOAM', entryId: 'run-1', projectFile: PROJECT_FILE });
+        expect(harness.runBlockingCase).toHaveBeenCalledWith(request);
+        expect(harness.setStatusMessage.mock.calls.map(([message]) => message.text)).toEqual([
+            'Streaming unavailable. Falling back to the blocking solver run; live progress is not available.',
+            'solver finished with k-eff 1.07.'
+        ]);
+        expect(harness.state.runResult).toBe(blocking);
+        expect(harness.state.runHistory[0]).toMatchObject({ status: 'succeeded', logTail: 'blocking done', artifacts: ['/out'] });
+        expect(harness.state.entryId).toBeUndefined();
+        expect(harness.state.runBusy).toBe(false);
+        expect(harness.state.active).toBe(false);
+        expect(harness.reloadSavedRuns).toHaveBeenCalledTimes(1);
+        expect(harness.reloadSavedRunsOnStartAbort).not.toHaveBeenCalled();
+        expect(harness.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops a stream start that resolves after dispose', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        let resolveStart: (start: RunFfnStreamStartResult) => void = () => undefined;
+        harness.startStreamRun.mockImplementation(
+            () =>
+                new Promise<RunFfnStreamStartResult>((resolve) => {
+                    resolveStart = resolve;
+                })
+        );
+        harness.controller.startRunTimer();
+        const pending = harness.controller.startRunStream({
+            request: { projectFile: PROJECT_FILE },
+            solver: 'OpenFOAM',
+            entryId: 'run-1',
+            projectFile: PROJECT_FILE
+        });
+        harness.state.disposed = true;
+        harness.controller.dispose();
+        resolveStart(streamStartResult({ events: [{ type: 'progress', sequence: 1, keff: 5, line: 'late' }] }));
+        await pending;
+        expect(harness.state.jobId).toBeUndefined();
+        expect(harness.state.active).toBe(false);
+        expect(harness.state.snapshot).toEqual(createRunStreamSnapshot());
+        expect(harness.state.runResult).toBeUndefined();
+        expect(harness.state.statusMessage).toBeUndefined();
+        expect(harness.runBlockingCase).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(OPENFOAM_RUN_TIMER_INTERVAL_MS * 3);
+        expect(harness.fetchStreamEvents).not.toHaveBeenCalled();
+        expect(harness.refresh).not.toHaveBeenCalled();
+    });
+
+    it('drops a stream start for a superseded history entry or a changed project', async () => {
+        const superseded = createHarness();
+        superseded.state.jobId = undefined;
+        superseded.state.active = false;
+        superseded.startStreamRun.mockImplementation(() => {
+            superseded.state.entryId = 'run-2';
+            return Promise.resolve(streamStartResult());
+        });
+        await superseded.controller.startRunStream({
+            request: { projectFile: PROJECT_FILE },
+            solver: 'OpenFOAM',
+            entryId: 'run-1',
+            projectFile: PROJECT_FILE
+        });
+        expect(superseded.state.jobId).toBeUndefined();
+        expect(superseded.state.active).toBe(false);
+        expect(superseded.state.statusMessage).toBeUndefined();
+        expect(superseded.runBlockingCase).not.toHaveBeenCalled();
+        expect(superseded.reloadSavedRunsOnStartAbort).not.toHaveBeenCalled();
+
+        const changedProject = createHarness();
+        changedProject.state.jobId = undefined;
+        changedProject.state.active = false;
+        changedProject.startStreamRun.mockImplementation(() => {
+            changedProject.state.projectFile = 'other.nuke-openfoam';
+            return Promise.resolve(streamStartResult());
+        });
+        await changedProject.controller.startRunStream({
+            request: { projectFile: PROJECT_FILE },
+            solver: 'OpenFOAM',
+            entryId: 'run-1',
+            projectFile: PROJECT_FILE
+        });
+        expect(changedProject.state.jobId).toBeUndefined();
+        expect(changedProject.state.active).toBe(false);
+        expect(changedProject.state.statusMessage).toBeUndefined();
+    });
+
+    it('records a failed result when the blocking fallback throws', async () => {
+        const harness = createHarness();
+        const failure = new Error('bridge died');
+        harness.runBlockingCase.mockRejectedValue(failure);
+        await harness.controller.runBlockingFallback({ projectFile: PROJECT_FILE }, 'run-1', 'Streaming unavailable.');
+        expect(harness.errorMessage).toHaveBeenCalledWith(failure);
+        expect(harness.state.runResult).toEqual({
+            success: false,
+            logTail: '',
+            artifacts: [],
+            findings: [],
+            error: 'Solver run failed: bridge died'
+        });
+        expect(harness.state.runHistory[0]).toMatchObject({ status: 'failed', error: 'Solver run failed: bridge died' });
+        expect(harness.state.statusMessage).toEqual({ tone: 'error', text: 'Solver run failed: bridge died' });
+        expect(harness.state.entryId).toBeUndefined();
+        expect(harness.state.runBusy).toBe(false);
+        expect(harness.reloadSavedRuns).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops a blocking result for a superseded entry and skips the finally cleanup', async () => {
+        const harness = createHarness();
+        harness.runBlockingCase.mockImplementation(() => {
+            harness.state.entryId = 'run-2';
+            return Promise.resolve(caseResult({ success: true }));
+        });
+        await harness.controller.runBlockingFallback({ projectFile: PROJECT_FILE }, 'run-1', 'Note.');
+        expect(harness.state.runResult).toBeUndefined();
+        expect(harness.state.runHistory).toEqual([]);
+        expect(harness.state.statusMessage).toEqual({
+            tone: 'info',
+            text: 'Note. Falling back to the blocking solver run; live progress is not available.'
+        });
+        expect(harness.state.runBusy).toBe(true);
+        expect(harness.reloadSavedRuns).not.toHaveBeenCalled();
+        expect(harness.refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies a blocking result but skips cleanup when the project changed', async () => {
+        const harness = createHarness();
+        harness.runBlockingCase.mockImplementation(() => {
+            harness.state.projectFile = 'other.nuke-openfoam';
+            return Promise.resolve(caseResult({ success: true, keff: 1.02 }));
+        });
+        await harness.controller.runBlockingFallback({ projectFile: PROJECT_FILE }, 'run-1', 'Note.');
+        expect(harness.state.runResult).toMatchObject({ success: true, keff: 1.02 });
+        expect(harness.state.runHistory[0]?.status).toBe('succeeded');
+        expect(harness.state.runBusy).toBe(true);
+        expect(harness.reloadSavedRuns).not.toHaveBeenCalled();
+    });
+
+    it('does not cancel without a job or while a cancellation is already in flight', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        await harness.controller.cancelRunStream();
+        expect(harness.cancelStreamRun).not.toHaveBeenCalled();
+        expect(harness.state.statusMessage).toBeUndefined();
+        expect(harness.refresh).not.toHaveBeenCalled();
+
+        harness.state.jobId = 'job-1';
+        harness.state.streamCancelling = true;
+        await harness.controller.cancelRunStream();
+        expect(harness.cancelStreamRun).not.toHaveBeenCalled();
+        expect(harness.state.statusMessage).toBeUndefined();
+        expect(harness.refresh).not.toHaveBeenCalled();
+    });
+
+    it('reports a requested cancellation and keeps cancelling until polling finishes', async () => {
+        const harness = createHarness();
+        await harness.controller.cancelRunStream();
+        expect(harness.cancelStreamRun).toHaveBeenCalledWith({ jobId: 'job-1' });
+        expect(harness.state.streamCancelling).toBe(true);
+        expect(harness.setStatusMessage.mock.calls.map(([message]) => message.text)).toEqual([
+            'Cancelling the solver run…',
+            'Cancel requested; waiting for the solver to stop.'
+        ]);
+        expect(harness.state.statusMessage).toEqual({ tone: 'info', text: 'Cancel requested; waiting for the solver to stop.' });
+        expect(harness.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('clears cancelling and reports the backend error when cancellation is refused', async () => {
+        const harness = createHarness();
+        harness.cancelStreamRun.mockResolvedValue(
+            cancelResult({ success: false, found: false, cancelled: false, error: 'Job job-1 is gone.' })
+        );
+        await harness.controller.cancelRunStream();
+        expect(harness.state.streamCancelling).toBe(false);
+        expect(harness.state.statusMessage).toEqual({ tone: 'error', text: 'Job job-1 is gone.' });
+        expect(harness.refresh).toHaveBeenCalledTimes(2);
+
+        const fallback = createHarness();
+        fallback.cancelStreamRun.mockResolvedValue(cancelResult({ success: false, cancelled: false, error: undefined }));
+        await fallback.controller.cancelRunStream();
+        expect(fallback.state.streamCancelling).toBe(false);
+        expect(fallback.state.statusMessage).toEqual({ tone: 'error', text: 'The solver run could not be cancelled.' });
+    });
+
+    it('clears cancelling and reports the formatted error when cancellation throws', async () => {
+        const harness = createHarness();
+        const failure = new Error('backend gone');
+        harness.cancelStreamRun.mockRejectedValue(failure);
+        await harness.controller.cancelRunStream();
+        expect(harness.errorMessage).toHaveBeenCalledWith(failure);
+        expect(harness.state.streamCancelling).toBe(false);
+        expect(harness.state.statusMessage).toEqual({ tone: 'error', text: 'Cancel failed: backend gone' });
+        expect(harness.refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('reattaches a running saved stream and schedules polling', async () => {
+        const harness = createHarness();
+        harness.state.jobId = undefined;
+        harness.state.active = false;
+        harness.state.runBusy = false;
+        harness.state.entryId = undefined;
+        harness.state.runResult = caseResult({ keff: 1 });
+        harness.state.snapshot = { ...createRunStreamSnapshot(), keff: 9, logLines: ['stale'] };
+        harness.state.nextSequence = 5;
+        harness.state.pollFailures = 2;
+        const attached = harness.controller.attachActiveStream(ACTIVE_STREAM, PROJECT_FILE);
+        expect(attached).toBe(true);
+        expect(harness.state.runBusy).toBe(true);
+        expect(harness.state.runResult).toBeUndefined();
+        expect(harness.state.jobId).toBe('job-7');
+        expect(harness.state.entryId).toBe('run-7');
+        expect(harness.state.snapshot).toEqual(createRunStreamSnapshot());
+        expect(harness.state.nextSequence).toBe(0);
+        expect(harness.state.pollFailures).toBe(0);
+        expect(harness.state.active).toBe(true);
+        expect(harness.state.runStartedAt).toBe(Date.parse(ACTIVE_STREAM.startedAt));
+        expect(harness.state.runHistory).toEqual([
+            { id: 'run-7', startedAt: ACTIVE_STREAM.startedAt, status: 'running', logTail: '', artifacts: [] }
+        ]);
+        expect(harness.state.selectedRunId).toBe('run-7');
+        expect(harness.state.statusMessage).toEqual({ tone: 'info', text: 'Reconnected to the running OpenFOAM solver.' });
+        await vi.advanceTimersByTimeAsync(OPENFOAM_RUN_STREAM_POLL_INTERVAL_MS);
+        expect(harness.fetchStreamEvents).toHaveBeenCalledWith({ jobId: 'job-7', after: 0 });
+    });
+
+    it('does not attach a stream for a busy or active run, or a stale project', () => {
+        const busy = createHarness();
+        busy.state.jobId = undefined;
+        busy.state.active = false;
+        expect(busy.controller.attachActiveStream(ACTIVE_STREAM, PROJECT_FILE)).toBe(false);
+        expect(busy.state.jobId).toBeUndefined();
+        expect(busy.state.entryId).toBe('run-1');
+        expect(busy.state.runHistory).toEqual([]);
+        expect(busy.state.statusMessage).toBeUndefined();
+
+        const active = createHarness();
+        active.state.runBusy = false;
+        expect(active.controller.attachActiveStream(ACTIVE_STREAM, PROJECT_FILE)).toBe(false);
+        expect(active.state.jobId).toBe('job-1');
+        expect(active.state.entryId).toBe('run-1');
+
+        const staleProject = createHarness();
+        staleProject.state.jobId = undefined;
+        staleProject.state.active = false;
+        staleProject.state.runBusy = false;
+        staleProject.state.projectFile = 'other.nuke-openfoam';
+        expect(staleProject.controller.attachActiveStream(ACTIVE_STREAM, PROJECT_FILE)).toBe(false);
+        expect(staleProject.state.jobId).toBeUndefined();
+        expect(staleProject.state.statusMessage).toBeUndefined();
+        expect(staleProject.state.runHistory).toEqual([]);
+
+        const absent = createHarness();
+        absent.state.runBusy = false;
+        absent.state.active = false;
+        expect(absent.controller.attachActiveStream(undefined, PROJECT_FILE)).toBe(false);
+        expect(absent.state.jobId).toBe('job-1');
+        expect(absent.state.statusMessage).toBeUndefined();
     });
 });

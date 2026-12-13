@@ -254,8 +254,8 @@ const GUIDED_ONE_GROUP_ZONE: OpenFOAMNuclearDataZone = {
  *
  * The guided `slab-1d-1g` case is a 1.5 m, 150-cell one-group diffusion slab
  * with the foamForNuclear tutorial cross sections. Other known template ids
- * return the same guided scaffold so the dashboard can describe why they are
- * not buildable yet.
+ * return the same guided scaffold; buildable templates replace it with their
+ * builder state after a build.
  */
 export function createDefaultOpenFOAMState(templateId: string = 'slab-1d-1g'): OpenFOAMCaseState {
     const now = new Date().toISOString();

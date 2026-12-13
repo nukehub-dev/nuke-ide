@@ -29,7 +29,13 @@ import * as THREE from 'three';
 import type { ClipPlanesState } from './clip-plane';
 import { clampClipFraction } from './clip-plane';
 import type { ScalarMapping } from './scalar-mapping';
-import { buildVolumeTransferLut, DEFAULT_VOLUME_TRANSFER, type VolumeBlendMode } from './volume-transfer';
+import {
+    buildVolumeTransferLut,
+    DEFAULT_VOLUME_TRANSFER,
+    normalizeVolumeCropBox,
+    type VolumeBlendMode,
+    type VolumeCropBox
+} from './volume-transfer';
 
 /**
  * Smooth tally-volume rendering for the DAGMC drape scene: the same mesh
@@ -161,10 +167,32 @@ export function clipVolumeBox(
     };
 }
 
-/** Live blend/shading update; omitted fields keep their current value. */
+/**
+ * Center + full-size box placement for a crop window over a grid (see
+ * {@link volumeCropPlacement}).
+ */
+export function volumeCropPlacement(
+    crop: VolumeCropBox | undefined | null,
+    extentMin: readonly [number, number, number],
+    extentMax: readonly [number, number, number]
+): VolumeBoxPlacement {
+    const normalized = normalizeVolumeCropBox(crop, extentMin, extentMax);
+    return {
+        center: [
+            (normalized.min[0] + normalized.max[0]) / 2,
+            (normalized.min[1] + normalized.max[1]) / 2,
+            (normalized.min[2] + normalized.max[2]) / 2
+        ],
+        size: [normalized.max[0] - normalized.min[0], normalized.max[1] - normalized.min[1], normalized.max[2] - normalized.min[2]]
+    };
+}
+
+/** Live blend/shading/crop update; omitted fields keep their current value. */
 export interface VolumeRenderOptions {
     readonly blendMode?: VolumeBlendMode;
     readonly shade?: boolean;
+    /** Crop window in world coordinates; normalized against the grid extent. */
+    readonly crop?: VolumeCropBox;
 }
 
 /** Live handle for one raycast volume mesh (owned by the widget). */
@@ -172,7 +200,7 @@ export interface VolumeRaycastHandle {
     readonly mesh: THREE.Mesh;
     /** Replace the RGBA lookup (same 256 entries); cheap, no re-upload of the volume. */
     updateLut(lut: Uint8Array): void;
-    /** Switch MIP/composite and gradient shading without rebuilding the volume. */
+    /** Switch MIP/composite, gradient shading, and the crop window without rebuilding the volume. */
     setRenderOptions(options: VolumeRenderOptions): void;
     /** Move/resize the raycast box (clip sections). */
     setBox(center: readonly [number, number, number], size: readonly [number, number, number]): void;
@@ -197,6 +225,10 @@ uniform vec3 boxMax;
 // whole dataset into the cut region rather than cutting it.
 uniform vec3 clipMin;
 uniform vec3 clipMax;
+// Crop window (Volume section): the march runs inside the intersection
+// with the clip window above, so cropped-out samples never contribute.
+uniform vec3 cropMin;
+uniform vec3 cropMax;
 // 0 = maximum-intensity projection (default), 1 = front-to-back composite.
 uniform int blendMode;
 // 1 = headlight gradient shading (opt-in; unlit MIP stays the default).
@@ -210,9 +242,11 @@ layout(location = 0) out highp vec4 pc_fragColor;
 #define SHADE_AMBIENT 0.35
 #define SHADE_DIFFUSE 0.65
 vec2 boxHit(vec3 ro, vec3 rd) {
+    vec3 winMin = max(clipMin, cropMin);
+    vec3 winMax = min(clipMax, cropMax);
     vec3 inv = 1.0 / rd;
-    vec3 t0 = (clipMin - ro) * inv;
-    vec3 t1 = (clipMax - ro) * inv;
+    vec3 t0 = (winMin - ro) * inv;
+    vec3 t1 = (winMax - ro) * inv;
     vec3 tmin = min(t0, t1);
     vec3 tmax = max(t0, t1);
     return vec2(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
@@ -319,8 +353,10 @@ export function createVolumeRaycastMesh(options: {
     lut: Uint8Array<ArrayBuffer>;
     blendMode?: VolumeBlendMode;
     shade?: boolean;
+    crop?: VolumeCropBox;
 }): VolumeRaycastHandle {
-    const { grid, scalars, lut, blendMode = 'mip', shade = false } = options;
+    const { grid, scalars, lut, blendMode = 'mip', shade = false, crop } = options;
+    const initialCrop = normalizeVolumeCropBox(crop, grid.min, grid.max);
     const [nx, ny, nz] = grid.dims;
     if (!(nx > 0 && ny > 0 && nz > 0)) {
         throw new Error('Volume raycast needs a non-empty grid');
@@ -363,6 +399,8 @@ export function createVolumeRaycastMesh(options: {
             boxMax: { value: new THREE.Vector3(...grid.max) },
             clipMin: { value: new THREE.Vector3(...grid.min) },
             clipMax: { value: new THREE.Vector3(...grid.max) },
+            cropMin: { value: new THREE.Vector3(...initialCrop.min) },
+            cropMax: { value: new THREE.Vector3(...initialCrop.max) },
             blendMode: { value: blendMode === 'composite' ? 1 : 0 },
             shade: { value: shade ? 1 : 0 }
         },
@@ -395,6 +433,13 @@ export function createVolumeRaycastMesh(options: {
             }
             if (next.shade !== undefined) {
                 (material.uniforms['shade'] as THREE.IUniform<number>).value = next.shade ? 1 : 0;
+            }
+            if (next.crop !== undefined) {
+                const boxMin = (material.uniforms['boxMin'] as THREE.IUniform<THREE.Vector3>).value;
+                const boxMax = (material.uniforms['boxMax'] as THREE.IUniform<THREE.Vector3>).value;
+                const normalized = normalizeVolumeCropBox(next.crop, boxMin.toArray(), boxMax.toArray());
+                (material.uniforms['cropMin'] as THREE.IUniform<THREE.Vector3>).value.set(...normalized.min);
+                (material.uniforms['cropMax'] as THREE.IUniform<THREE.Vector3>).value.set(...normalized.max);
             }
         },
         setBox(center: readonly [number, number, number], boxSize: readonly [number, number, number]): void {

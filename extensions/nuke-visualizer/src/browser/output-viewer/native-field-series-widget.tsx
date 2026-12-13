@@ -852,6 +852,18 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         return this.referenceBounds ?? super.clipBounds();
     }
 
+    /**
+     * Slice planes are offered during temporal playback: extraction runs
+     * client-side on the currently displayed frame's (upstream-decimated)
+     * model only. A frame swap goes through `installVtkModel` → `buildScene`
+     * (which clears the previous frame's planes and resets the no-data flag)
+     * → `recolor`, which schedules one coalesced rAF rebuild — so planes
+     * rebuild once per displayed step, never per animation render or orbit.
+     */
+    protected override slicePlanesOffered(): boolean {
+        return true;
+    }
+
     protected override reloadDataset(): void {
         this.placementPoint = undefined;
         this.placementBase = undefined;

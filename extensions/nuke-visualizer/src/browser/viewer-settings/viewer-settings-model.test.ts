@@ -29,8 +29,11 @@ import { describe, expect, it } from 'vitest';
 import {
     clampSlicePlaneOpacity,
     clampSlicePlanePosition,
+    DEFAULT_SLICE_PLANES_PRESET,
     normalizeSlicePlaneCount,
     normalizeSlicePlaneResolution,
+    normalizeSlicePlanesPreset,
+    orthoSlicePlanePositions,
     RANGE_SLIDER_STEPS,
     slicePlaneExtent,
     slicePlanePositions,
@@ -445,6 +448,50 @@ describe('viewer-settings-model slice-plane contract', () => {
         expect(clampSlicePlaneOpacity(Number.NaN)).toBe(0.9);
     });
 
+    it('normalizes the preset onto parallel/ortho with parallel as the default', () => {
+        expect(DEFAULT_SLICE_PLANES_PRESET).toBe('parallel');
+        expect(normalizeSlicePlanesPreset('parallel')).toBe('parallel');
+        expect(normalizeSlicePlanesPreset('ortho')).toBe('ortho');
+        expect(normalizeSlicePlanesPreset(undefined)).toBe('parallel');
+        expect(normalizeSlicePlanesPreset(null)).toBe('parallel');
+        expect(normalizeSlicePlanesPreset('bogus')).toBe('parallel');
+        expect(normalizeSlicePlanesPreset(3)).toBe('parallel');
+    });
+
+    it('clamps the shared ortho position into each axis extent independently', () => {
+        const bounds = { min: [-1, -2, -3] as [number, number, number], max: [10, 20, 30] as [number, number, number] };
+        // Inside every extent: the shared value wins on all three planes.
+        expect(orthoSlicePlanePositions(bounds, 5)).toEqual([
+            { axis: 'X', position: 5 },
+            { axis: 'Y', position: 5 },
+            { axis: 'Z', position: 5 }
+        ]);
+        // Past each upper end: each plane pins to its own axis maximum.
+        expect(orthoSlicePlanePositions(bounds, 99)).toEqual([
+            { axis: 'X', position: 10 },
+            { axis: 'Y', position: 20 },
+            { axis: 'Z', position: 30 }
+        ]);
+        // Below each lower end: each plane pins to its own axis minimum.
+        expect(orthoSlicePlanePositions(bounds, -99)).toEqual([
+            { axis: 'X', position: -1 },
+            { axis: 'Y', position: -2 },
+            { axis: 'Z', position: -3 }
+        ]);
+        // Mixed extents: inside X/Z but past Y's top, so only Y clamps.
+        expect(orthoSlicePlanePositions({ min: [0, 0, 0], max: [10, 4, 10] }, 7)).toEqual([
+            { axis: 'X', position: 7 },
+            { axis: 'Y', position: 4 },
+            { axis: 'Z', position: 7 }
+        ]);
+        // Non-finite positions pin to each axis midpoint.
+        expect(orthoSlicePlanePositions(bounds, Number.NaN)).toEqual([
+            { axis: 'X', position: 4.5 },
+            { axis: 'Y', position: 9 },
+            { axis: 'Z', position: 13.5 }
+        ]);
+    });
+
     it('reads the per-axis extent out of slice bounds', () => {
         const bounds = { min: [-1, -2, -3] as [number, number, number], max: [10, 20, 30] as [number, number, number] };
         expect(slicePlaneExtent(bounds, 'X')).toEqual([-1, 10]);
@@ -459,6 +506,7 @@ describe('viewer-settings-model slice-plane contract', () => {
             hasDataset: true,
             slicePlanes: {
                 enabled: true,
+                preset: 'parallel',
                 axis: 'Y',
                 position: 2.5,
                 min: -5,
@@ -475,6 +523,7 @@ describe('viewer-settings-model slice-plane contract', () => {
         expect(snapshot.slicePlanes?.hasData).toBe(false);
         const patch: ViewerSettingsPatch = {
             slicePlanesEnabled: true,
+            slicePlanesPreset: 'ortho',
             slicePlanesAxis: 'X',
             slicePlanesPosition: 1.25,
             slicePlanesResolution: 512,
@@ -484,6 +533,8 @@ describe('viewer-settings-model slice-plane contract', () => {
         };
         expect(patch.slicePlanesPosition).toBe(1.25);
         expect(patch.slicePlanesCount).toBe(5);
+        expect(patch.slicePlanesPreset).toBe('ortho');
+        expect(snapshot.slicePlanes?.preset).toBe('parallel');
     });
 
     it('leaves the slice-plane section absent without sliceable geometry', () => {
@@ -493,6 +544,42 @@ describe('viewer-settings-model slice-plane contract', () => {
             hasDataset: true
         };
         expect(snapshot.slicePlanes).toBeUndefined();
+    });
+});
+
+describe('viewer-settings-model volume crop and histogram contract', () => {
+    it('carries the crop window, its extent, and the histogram additively', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/grid.vti',
+            title: 'grid.vti',
+            hasDataset: true,
+            volume: {
+                visible: true,
+                smooth: true,
+                opacityStops: [{ t: 0, alpha: 0 }],
+                blendMode: 'mip',
+                shade: false,
+                crop: { min: [1, 0, 2], max: [3, 4, 5] },
+                cropExtent: { min: [0, 0, 0], max: [4, 4, 6] },
+                histogram: { binCount: 2, bins: [3, 1], edges: [0, 0.5, 1], sampledCount: 4, totalCount: 4, finiteCount: 4 }
+            }
+        };
+        expect(snapshot.volume?.crop?.min).toEqual([1, 0, 2]);
+        expect(snapshot.volume?.cropExtent?.max).toEqual([4, 4, 6]);
+        expect(snapshot.volume?.histogram?.bins).toEqual([3, 1]);
+        const patch: ViewerSettingsPatch = { volumeCrop: { min: [0, 0, 0], max: [4, 4, 6] } };
+        expect(patch.volumeCrop?.max).toEqual([4, 4, 6]);
+    });
+
+    it('leaves crop and histogram absent on plain volume snapshots', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/grid.vti',
+            title: 'grid.vti',
+            hasDataset: true,
+            volume: { visible: true, smooth: false, opacityStops: [], blendMode: 'composite', shade: true }
+        };
+        expect(snapshot.volume?.crop).toBeUndefined();
+        expect(snapshot.volume?.histogram).toBeUndefined();
     });
 });
 

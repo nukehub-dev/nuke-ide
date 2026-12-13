@@ -30,7 +30,7 @@ import type { ClipAxis, ClipPlanesState } from '../viewer-core/clip-plane';
 import type { BoundsCorner } from '../viewer-core/orbit-controls';
 import type { ViewerShadingMode } from '../viewer-core/shading-mode';
 import type { SliceAxis } from '../viewer-core/slice-view';
-import type { OpacityStop, VolumeBlendMode } from '../viewer-core/volume-transfer';
+import type { OpacityStop, VolumeBlendMode, VolumeCropBox, VolumeOpacityHistogram } from '../viewer-core/volume-transfer';
 import type { ViewerState } from '../viewer-core/viewer-state';
 import type { WarpScaleMode } from '../viewer-core/warp-vectors';
 
@@ -220,6 +220,20 @@ export interface ViewerVolumeSettings {
     readonly opacityStops: readonly OpacityStop[];
     readonly blendMode: VolumeBlendMode;
     readonly shade: boolean;
+    /**
+     * Effective crop window (absolute, already clamped to `cropExtent`);
+     * absent when the host cannot report one. Viewport state for the smooth
+     * raycast only — not part of the saved-view schema.
+     */
+    readonly crop?: VolumeCropBox;
+    /** Grid extent the crop is clamped against; present whenever `crop` is. */
+    readonly cropExtent?: VolumeCropBox;
+    /**
+     * Display-intensity histogram behind the opacity editor (sampled over
+     * the active volume values); absent when no mapped cell array can be
+     * sampled (e.g. Solid Color).
+     */
+    readonly histogram?: VolumeOpacityHistogram;
 }
 
 /** One 2D slice preview for the Slice section (RGBA, row-major). */
@@ -252,6 +266,16 @@ export type SlicePlaneCount = (typeof SLICE_PLANE_COUNTS)[number];
 /** Sampling between data samples for a slice plane (triangle data always uses `nearest`). */
 export type SlicePlaneInterpolation = 'nearest' | 'linear';
 
+/**
+ * Slice-plane layout preset: `parallel` is the count of evenly spaced planes
+ * along one axis; `ortho` is exactly three mutually perpendicular planes
+ * (one per axis) at the shared position clamped into each axis' extent.
+ */
+export type SlicePlanesPreset = 'parallel' | 'ortho';
+
+/** Default slice-plane preset (the original single-axis layout). */
+export const DEFAULT_SLICE_PLANES_PRESET: SlicePlanesPreset = 'parallel';
+
 /** Default slice-plane grid resolution. */
 export const DEFAULT_SLICE_PLANE_RESOLUTION: SlicePlaneResolution = 256;
 
@@ -269,6 +293,8 @@ export const DEFAULT_SLICE_PLANE_OPACITY = 0.9;
  */
 export interface ViewerSlicePlaneSettings {
     readonly enabled: boolean;
+    /** Layout preset; `planeCount` applies only in `parallel` mode. */
+    readonly preset: SlicePlanesPreset;
     readonly axis: SliceAxis;
     readonly position: number;
     readonly min: number;
@@ -356,6 +382,34 @@ export function slicePlanePositions(min: number, max: number, center: number, co
     const step = (hi - lo) / (planes - 1);
     const middle = (planes - 1) / 2;
     return Array.from({ length: planes }, (_unused, index) => at + (index - middle) * step);
+}
+
+/** Normalize a slice-plane preset request (only `ortho` survives; anything else is `parallel`). Pure. */
+export function normalizeSlicePlanesPreset(value: unknown): SlicePlanesPreset {
+    return value === 'ortho' ? 'ortho' : DEFAULT_SLICE_PLANES_PRESET;
+}
+
+/** One ortho-preset plane: an axis plus its clamped absolute position. */
+export interface OrthoSlicePlanePosition {
+    readonly axis: SliceAxis;
+    readonly position: number;
+}
+
+const ORTHO_SLICE_AXES: readonly SliceAxis[] = ['X', 'Y', 'Z'];
+
+/**
+ * The three ortho-preset planes for `bounds`: one per axis (X, Y, Z in
+ * order), each at the shared numeric `position` clamped into that axis'
+ * extent (a non-finite position pins to each axis' midpoint). Pure.
+ */
+export function orthoSlicePlanePositions(
+    bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] },
+    position: number
+): OrthoSlicePlanePosition[] {
+    return ORTHO_SLICE_AXES.map((axis) => {
+        const [min, max] = slicePlaneExtent(bounds, axis);
+        return { axis, position: clampSlicePlanePosition(position, min, max) };
+    });
 }
 
 /**
@@ -491,11 +545,15 @@ export interface ViewerSettingsPatch {
     readonly volumeOpacityStops?: readonly OpacityStop[];
     readonly volumeBlendMode?: VolumeBlendMode;
     readonly volumeShade?: boolean;
+    /** Absolute smooth-volume crop window (hosts clamp to the grid extent; full extent resets). */
+    readonly volumeCrop?: VolumeCropBox;
     readonly sliceAxis?: SliceAxis;
     readonly sliceFraction?: number;
     readonly sliceSmooth?: boolean;
     /** Slice-plane master switch (in-3D textured planes). */
     readonly slicePlanesEnabled?: boolean;
+    /** Slice-plane layout preset (hosts normalize; garbage is `parallel`). */
+    readonly slicePlanesPreset?: SlicePlanesPreset;
     readonly slicePlanesAxis?: SliceAxis;
     /** Absolute slice-plane position along the axis (hosts clamp to the data extent). */
     readonly slicePlanesPosition?: number;

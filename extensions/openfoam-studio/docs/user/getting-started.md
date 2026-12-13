@@ -194,14 +194,14 @@ On the empty-project landing page, select **Use template** for a default-named p
 | `slab-1d-1g`       | Guided  | GeN-Foam `diffusionNeutronics`    | Buildable |
 | `2d-fftf`          | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `generic-pwr`      | Fuel    | OFFBEAT thermo-mechanics + burnup | Buildable |
-| `3d-small-esfr`    | Reactor | GeN-Foam                          | Reference |
+| `3d-small-esfr`    | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `msr`              | Reactor | GeN-Foam                          | Reference |
 | `htgr`             | Reactor | GeN-Foam                          | Reference |
 | `sfr`              | Reactor | GeN-Foam                          | Reference |
 | `offbeat-fuel-pin` | Fuel    | OFFBEAT                           | Reference |
 | `triso-benchmark`  | Fuel    | OFFBEAT                           | Reference |
 
-Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
+Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, `ffn-esfr`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
 
 ### Guided slab
 
@@ -224,6 +224,10 @@ The form is grouped into **Mesh**, **Time**, **Physics**, and **Output**. It acc
 ### 2D FFTF
 
 `2d-fftf` is a fixed reduced 2D FFTF wedge core with five named regions (`DRI_IFU`, `DRI_OFU`, `DRI_CR`, `DRI_GPL`, `DRI_GEM`), one-group diffusion, and sodium one-phase thermal hydraulics. The parameter surface is power, inlet temperature, mass flow, steady/transient initialization, end time, time step, and MPI processes. It is not the full upstream LOFWOS loop geometry.
+
+### 3D SmallESFR
+
+`3d-small-esfr` is a fixed reduced SmallESFR sector with five named regions (`innerCore`, `outerCore`, `radialReflector`, `follower`, `upperReflector`), one-group diffusion using the tutorial reference cross sections, and sodium one-phase thermal hydraulics. The parameter surface is power (default 800 MW), inlet temperature (default 668 K), mass flow, steady/transient initialization, end time, time step, and MPI processes. It is not the full upstream 3D Gmsh assembly mesh: axial zones fold into the radial bands, control rods stay withdrawn, and there is no thermo-mechanical mesh expansion.
 
 ### Generic PWR fuel rod
 
