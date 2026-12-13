@@ -149,8 +149,10 @@ def test_catalog_marks_buildable_templates_and_parameter_schemas() -> None:
     assert templates["generic-pwr"]["buildable"] is True
     assert templates["3d-small-esfr"]["buildable"] is True
     assert templates["3d-small-esfr"]["parameters"]
-    assert templates["msr"]["buildable"] is False
-    assert templates["msr"]["limitations"]
+    assert templates["msr"]["buildable"] is True
+    assert templates["msr"]["parameters"]
+    assert templates["htgr"]["buildable"] is False
+    assert templates["htgr"]["limitations"]
 
     fftf_keys = {parameter["key"] for parameter in templates["2d-fftf"]["parameters"]}
     assert fftf_keys == {
@@ -190,6 +192,23 @@ def test_catalog_marks_buildable_templates_and_parameter_schemas() -> None:
     assert templates["2d-fftf"]["parameterSummary"]
     assert templates["generic-pwr"]["parameterSummary"]
     assert templates["3d-small-esfr"]["parameterSummary"]
+    msr_keys = {parameter["key"] for parameter in templates["msr"]["parameters"]}
+    assert msr_keys == {
+        "power",
+        "inletTemperature",
+        "hxTemperature",
+        "massFlowRate",
+        "transient",
+        "endTime",
+        "deltaT",
+        "processes",
+    }
+    msr_defaults = {p["key"]: p["defaultValue"] for p in templates["msr"]["parameters"]}
+    assert msr_defaults["power"] == pytest.approx(2.0e7)
+    assert msr_defaults["inletTemperature"] == pytest.approx(900.0)
+    assert msr_defaults["hxTemperature"] == pytest.approx(900.0)
+    assert msr_defaults["massFlowRate"] == pytest.approx(1250.0)
+    assert templates["msr"]["parameterSummary"]
 
 
 def test_unknown_and_out_of_range_parameters_fail_before_dependencies(tmp_path: Path) -> None:
@@ -229,10 +248,25 @@ def test_unknown_and_out_of_range_parameters_fail_before_dependencies(tmp_path: 
     assert result["success"] is False
     assert "openfoam.invalid-parameters" in _codes(result)
 
+    request = _build_request(tmp_path, "msr", {"power": 1.0})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.invalid-parameters" in _codes(result)
+
+    request = _build_request(tmp_path, "msr", {"hxTemperature": 100})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.invalid-parameters" in _codes(result)
+
+    request = _build_request(tmp_path, "msr", {"geometry": "closed-loop"})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.unknown-parameter" in _codes(result)
+
 
 def test_template_process_cap_fails_before_dependencies(tmp_path: Path) -> None:
-    """FFTF, SmallESFR, and generic-PWR builds reject more than 64 processes up front."""
-    for template_id in ("2d-fftf", "3d-small-esfr", "generic-pwr"):
+    """FFTF, SmallESFR, MSFR, and generic-PWR builds reject more than 64 processes up front."""
+    for template_id in ("2d-fftf", "3d-small-esfr", "msr", "generic-pwr"):
         request = _build_request(tmp_path, template_id, {"processes": 65})
         result = ffn_service.build_case(request)
         assert result["success"] is False
@@ -241,7 +275,7 @@ def test_template_process_cap_fails_before_dependencies(tmp_path: Path) -> None:
 
 def test_reference_only_template_is_rejected(tmp_path: Path) -> None:
     """Reference cards stay unbuildable."""
-    request = _build_request(tmp_path, "msr")
+    request = _build_request(tmp_path, "htgr")
     result = ffn_service.build_case(request)
     assert result["success"] is False
     assert "openfoam.unsupported-template" in _codes(result)
@@ -320,6 +354,61 @@ def test_small_esfr_state_maps_parameters_and_zones() -> None:
     assert defaults["run"]["endTime"] == pytest.approx(1.0)
 
 
+def test_msfr_state_maps_parameters_and_bands() -> None:
+    """The MSFR state carries the reduced wedge band map and tutorial XS values."""
+    state = ffn_service.msfr_state(
+        {
+            "power": 3.0e7,
+            "inletTemperature": 950,
+            "hxTemperature": 850,
+            "massFlowRate": 2000,
+            "transient": True,
+            "endTime": 50,
+            "deltaT": 0.5,
+            "processes": 4,
+        }
+    )
+    assert state["templateId"] == "msr"
+    assert state["solver"] == "GeN-Foam"
+    params = state["metadata"]["templateParameters"]
+    assert params["power"] == pytest.approx(3.0e7)
+    assert params["inletTemperature"] == pytest.approx(950)
+    assert params["hxTemperature"] == pytest.approx(850)
+    assert params["massFlowRate"] == pytest.approx(2000)
+    assert state["mesh"]["geometry"] == "2d-msfr-wedge"
+    assert [zone["name"] for zone in state["mesh"]["radialZones"]] == [
+        "main_fd",
+        "intermed",
+        "hx",
+        "pump",
+    ]
+    zones = {zone["name"]: zone for zone in state["nuclearData"]["zones"]}
+    assert set(zones) == {"main_fd", "intermed", "hx", "pump"}
+    core = zones["main_fd"]
+    assert core["fuelFraction"] == pytest.approx(1.0)
+    assert len(core["removalXS"]) == 6
+    assert core["removalXS"] == pytest.approx([6.8997, 3.9555, 1.7741, 1.9834, 1.6377, 3.5663])
+    assert core["nuFissionXS"][0] == pytest.approx(0.575548)
+    assert len(core["scatteringMatrixP0"]) == 6
+    assert all(len(row) == 6 for row in core["scatteringMatrixP0"])
+    assert len(core["decayConstant"]) == 8
+    assert len(core["delayedFraction"]) == 8
+    # Every loop zone carries the same fissile reference state.
+    assert zones["hx"]["removalXS"] == pytest.approx(core["removalXS"])
+    assert zones["pump"]["nuFissionXS"] == pytest.approx(core["nuFissionXS"])
+    assert state["run"]["transient"] is True
+    assert state["run"]["processes"] == 4
+    assert ffn_service._validate_state(state) == []
+
+    defaults = ffn_service.msfr_state()
+    default_params = defaults["metadata"]["templateParameters"]
+    assert default_params["power"] == pytest.approx(2.0e7)
+    assert default_params["inletTemperature"] == pytest.approx(900.0)
+    assert default_params["hxTemperature"] == pytest.approx(900.0)
+    assert default_params["transient"] is False
+    assert defaults["run"]["endTime"] == pytest.approx(1.0)
+
+
 def test_generic_pwr_state_maps_materials_and_axial_slices() -> None:
     """The fuel state carries material cards, power history, and axial slices."""
     state = ffn_service.generic_pwr_state(
@@ -387,6 +476,29 @@ def test_fake_ffn_builds_small_esfr_without_ffn(
     assert result["state"]["metadata"]["templateParameters"]["power"] == pytest.approx(8.0e8)
 
 
+def test_fake_ffn_builds_msfr_without_ffn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake API build writes the MSFR project and case without foamForNuclear."""
+    fake = _fake_ffn()
+    monkeypatch.setattr(ffn_service, "HAS_FFN", True)
+    monkeypatch.setattr(ffn_service, "_import_ffn", lambda: fake)
+    request = _build_request(
+        tmp_path,
+        "msr",
+        {"power": 2.0e7, "inletTemperature": 900, "hxTemperature": 900, "processes": 1},
+    )
+    result = ffn_service.build_case(request)
+    assert result["success"] is True, result.get("error")
+    case_directory = Path(result["caseDirectory"])
+    assert (case_directory / "system" / "controlDict").is_file()
+    assert (case_directory / "0").is_dir()
+    assert Path(result["projectFile"]).is_file()
+    assert result["state"]["templateId"] == "msr"
+    assert result["state"]["metadata"]["templateParameters"]["power"] == pytest.approx(2.0e7)
+    assert result["state"]["metadata"]["templateParameters"]["hxTemperature"] == pytest.approx(
+        900.0
+    )
+
+
 def test_fake_ffn_builds_generic_pwr_without_offbeat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -422,6 +534,20 @@ def test_ffn_api_surface_matches_builder_expectations() -> None:
         Pr=5.6664993e-3,
     )
     assert sodium.rho == pytest.approx(1000.0)
+
+    salt = ffn.thermo.SodiumBoussinesq(
+        pRef=1.0e5,
+        molWeight=33.4266,
+        rho0=4125.0,
+        T0=900.0,
+        beta=2.0e-4,
+        Cp=1600.0,
+        Hf=0.0,
+        mu=0.01,
+        Pr=8.0,
+    )
+    assert salt.rho0 == pytest.approx(4125.0)
+    assert salt.Cp == pytest.approx(1600.0)
 
     settings = ffn.OffbeatCase(caseFolder="api-surface-check").settings
     for name in (
@@ -467,6 +593,22 @@ def test_build_small_esfr_real_environment(tmp_path: Path) -> None:
     if not status.get("ffnAvailable"):
         pytest.skip("foamForNuclear is not available in this environment.")
     result = ffn_service.build_case(_build_request(tmp_path, "3d-small-esfr"))
+    assert result["success"] is True, result.get("error")
+    case_directory = Path(result["caseDirectory"])
+    assert (case_directory / "system" / "controlDict").is_file()
+    assert (case_directory / "system" / "neutroRegion" / "blockMeshDict").is_file()
+    assert (case_directory / "system" / "fluidRegion" / "blockMeshDict").is_file()
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not FFN_GATE, reason="Set NUKE_E2E_FFN=1 to build real templates.")
+def test_build_msfr_real_environment(tmp_path: Path) -> None:
+    """Build the MSFR template with the real foamForNuclear API."""
+    pytest.importorskip("foamForNuclear")
+    status = ffn_service.check_environment({})
+    if not status.get("ffnAvailable"):
+        pytest.skip("foamForNuclear is not available in this environment.")
+    result = ffn_service.build_case(_build_request(tmp_path, "msr"))
     assert result["success"] is True, result.get("error")
     case_directory = Path(result["caseDirectory"])
     assert (case_directory / "system" / "controlDict").is_file()

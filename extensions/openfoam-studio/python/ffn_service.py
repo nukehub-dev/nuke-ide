@@ -89,11 +89,13 @@ GUIDED_TEMPLATE_ID = "slab-1d-1g"
 FFTF_TEMPLATE_ID = "2d-fftf"
 GENERIC_PWR_TEMPLATE_ID = "generic-pwr"
 SMALL_ESFR_TEMPLATE_ID = "3d-small-esfr"
+MSR_TEMPLATE_ID = "msr"
 BUILDABLE_TEMPLATE_IDS = (
     GUIDED_TEMPLATE_ID,
     FFTF_TEMPLATE_ID,
     GENERIC_PWR_TEMPLATE_ID,
     SMALL_ESFR_TEMPLATE_ID,
+    MSR_TEMPLATE_ID,
 )
 GUIDED_APPLICATION = "GeN-Foam"
 GUIDED_LOG_NAME = "log.GeN-Foam"
@@ -150,6 +152,85 @@ SMALL_ESFR_DECAY_CONSTANT = [
     0.666488,
     1.63478,
     3.5546,
+]
+MSFR_RADIAL_BANDS = (
+    ("main_fd", 0.03, 0.58),
+    ("intermed", 0.58, 0.70),
+    ("hx", 0.70, 1.00),
+    ("pump", 1.00, 1.20),
+)
+MSFR_AXIAL_LENGTH = 2.0
+MSFR_AXIAL_CELLS = 20
+MSFR_RADIAL_CELLS = 6
+MSFR_REMOVAL_XS = [6.8997, 3.9555, 1.7741, 1.9834, 1.6377, 3.5663]
+MSFR_NU_FISSION_XS = [0.575548, 0.375454, 0.410838, 0.622968, 1.46677, 4.75878]
+MSFR_POWER_XS = [
+    6.724365e-12,
+    4.680294e-12,
+    5.246877e-12,
+    7.979881e-12,
+    1.879635e-11,
+    6.102401e-11,
+]
+MSFR_DIFFUSION_COEFFICIENT = [
+    2.37201e-02,
+    1.57889e-02,
+    1.00235e-02,
+    1.20842e-02,
+    1.15336e-02,
+    1.10383e-02,
+]
+MSFR_INVERSE_VELOCITY = [
+    3.98817e-08,
+    7.53428e-08,
+    2.70487e-07,
+    6.64997e-07,
+    1.82189e-06,
+    6.58196e-06,
+]
+MSFR_SCATTERING_MATRIX_P0 = [
+    [1.31256e01, 5.83832e00, 6.72449e-01, 4.11807e-03, 3.01140e-04, 2.29682e-06],
+    [0.0, 2.14970e01, 3.72399e00, 6.07869e-03, 4.41122e-04, 3.08183e-06],
+    [0.0, 0.0, 3.41489e01, 1.41648e00, 2.84155e-03, 2.63610e-05],
+    [0.0, 0.0, 0.0, 2.65878e01, 1.28694e00, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 2.81406e01, 2.10919e-01],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 2.75169e01],
+]
+MSFR_CHI_PROMPT = [
+    3.62177e-01,
+    5.17463e-01,
+    1.18866e-01,
+    1.33766e-03,
+    1.55352e-04,
+    1.39796e-06,
+]
+MSFR_CHI_DELAYED = [
+    3.61655e-03,
+    3.71356e-01,
+    5.97245e-01,
+    2.41325e-02,
+    3.58438e-03,
+    6.57753e-05,
+]
+MSFR_DELAYED_FRACTION = [
+    2.11458e-04,
+    4.23139e-04,
+    3.73700e-04,
+    5.78902e-04,
+    8.92969e-04,
+    1.42609e-04,
+    1.92601e-04,
+    3.73898e-05,
+]
+MSFR_DECAY_CONSTANT = [
+    1.24667e-02,
+    2.82917e-02,
+    4.25244e-02,
+    1.33042e-01,
+    2.92467e-01,
+    6.66488e-01,
+    1.63478e00,
+    3.09961e00,
 ]
 PWR_FUEL_LENGTH = 0.3
 PWR_PLENUM_LENGTH = 0.02
@@ -357,6 +438,54 @@ SMALL_ESFR_PARAMETERS = [
     _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=64),
 ]
 
+MSFR_PARAMETERS = [
+    _parameter(
+        "power", "Reactor power", "number", 2.0e7, unit="W", minimum=1e6, maximum=1e9, step=1e6
+    ),
+    _parameter(
+        "inletTemperature",
+        "Salt inlet temperature",
+        "number",
+        900.0,
+        unit="K",
+        minimum=250,
+        maximum=1200,
+        step=1,
+    ),
+    _parameter(
+        "hxTemperature",
+        "Heat exchanger temperature",
+        "number",
+        900.0,
+        unit="K",
+        minimum=250,
+        maximum=1200,
+        step=1,
+        description="Fixed temperature of the heat-exchanger structure that cools the salt.",
+    ),
+    _parameter(
+        "massFlowRate",
+        "Salt mass flow",
+        "number",
+        1250.0,
+        unit="kg/s",
+        minimum=1,
+        maximum=1e6,
+        step=10,
+        description="Full-core flow; the default gives a 10 K core rise at the default 20 MW power.",
+    ),
+    _parameter(
+        "transient",
+        "Transient",
+        "boolean",
+        False,
+        description="Run a transient instead of the steady-state initialization.",
+    ),
+    _parameter("endTime", "End time", "number", 1.0, unit="s", minimum=1e-6, maximum=1e6, step=1),
+    _parameter("deltaT", "Time step", "number", 1.0, unit="s", minimum=1e-9, maximum=1e4, step=0.1),
+    _parameter("processes", "MPI processes", "integer", 1, minimum=1, maximum=64),
+]
+
 GENERIC_PWR_PARAMETERS = [
     _parameter(
         "fuelMaterial",
@@ -476,17 +605,20 @@ TUTORIAL_CATALOG = [
         "parameters": SMALL_ESFR_PARAMETERS,
     },
     {
-        "id": "msr",
+        "id": MSR_TEMPLATE_ID,
         "name": "Molten salt reactor",
         "kind": "reactor",
         "description": (
-            "Molten-salt reactor reference with liquid-fuel salt neutronics and porous "
-            "thermal hydraulics."
+            "Fixed reduced 2D MSFR loop sector with six-group liquid-fuel diffusion, precursor "
+            "drift, and molten-salt thermal hydraulics. The closed tutorial loop becomes radial "
+            "core, intermediate, heat-exchanger, and pump bands on a 2-degree wedge; cross "
+            "sections stay at the tutorial reference state."
         ),
-        "buildable": False,
-        "solver": "GeN-Foam",
+        "buildable": True,
+        "solver": "GeN-Foam · diffusionNeutronics + onePhase",
         "reference": "foamForNuclear reactor case 2D_MSFR",
-        "limitations": "Reference only: liquid-fuel salt properties need a dedicated card set.",
+        "parameterSummary": "Power, inlet and heat-exchanger temperatures, mass flow, steady/transient, end time, time step, MPI.",
+        "parameters": MSFR_PARAMETERS,
     },
     {
         "id": "htgr",
@@ -1032,6 +1164,127 @@ def small_esfr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]
     }
 
 
+def _msfr_zone(name: str) -> dict[str, Any]:
+    """Build one MSFR zone carrying the tutorial reference cross sections.
+
+    Every loop zone in the tutorial (pump, core, intermediate, heat
+    exchanger) carries the same six-group reference state: the salt is
+    fissile throughout the loop. Delayed data use the tutorial eight
+    precursor groups.
+    """
+    return {
+        "name": name,
+        "fuelFraction": 1.0,
+        "removalXS": list(MSFR_REMOVAL_XS),
+        "nuFissionXS": list(MSFR_NU_FISSION_XS),
+        "powerXS": list(MSFR_POWER_XS),
+        "scatteringMatrixP0": [list(row) for row in MSFR_SCATTERING_MATRIX_P0],
+        "discFactor": [1.0] * 6,
+        "chiPrompt": list(MSFR_CHI_PROMPT),
+        "chiDelayed": list(MSFR_CHI_DELAYED),
+        "inverseVelocity": list(MSFR_INVERSE_VELOCITY),
+        "diffusionCoefficient": list(MSFR_DIFFUSION_COEFFICIENT),
+        "integralFlux": [1.0] * 6,
+        "decayConstant": list(MSFR_DECAY_CONSTANT),
+        "delayedFraction": list(MSFR_DELAYED_FRACTION),
+    }
+
+
+def msfr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create the fixed reduced 2D MSFR loop-sector state.
+
+    The tutorial is a closed r-z salt loop (core, intermediate leg, heat
+    exchanger, pump) run as three staged cases: a thermal-hydraulics
+    steady state, an energy steady state with the velocity frozen, then a
+    10 s transient. This reduced model folds that sequence into one coupled
+    case on a 2-degree wedge sector: the loop zones become radial bands
+    (main_fd core inside, then intermed, the cooled hx band, and the pump
+    return band outside) with salt entering at the bottom and leaving at
+    the top, fluid mechanics stays solved, and the salt properties,
+    fixed-temperature heat exchanger, six-group cross sections, eight
+    precursor groups, and liquid-fuel precursor drift keep their tutorial
+    values. The tutorial pump momentum source is omitted: the pinned
+    foamForNuclear Pump wrapper cannot be constructed or exported, and
+    the reduced sector is driven by its inlet flow boundary instead; the
+    pump band keeps its name and cross sections. The perturbed
+    TFuel/rhoCool cross-section states, the porousKEpsilon turbulence
+    model, and the heat-exchanger patch albedo are omitted; cross
+    sections are frozen at the tutorial reference state (900 K,
+    4125 kg/m3), turbulence is laminar, and every wall patch uses the
+    tutorial 0.1 albedo. The default 1250 kg/s full-core flow gives a
+    10 K core rise at the default 20 MW power
+    (20 MW / (1250 kg/s * 1600 J/kg/K)).
+    """
+    params = parameters if isinstance(parameters, dict) else {}
+    now = _now()
+    power = _positive_float(params.get("power"), 2.0e7)
+    inlet = _positive_float(params.get("inletTemperature"), 900.0)
+    hx_temperature = _positive_float(params.get("hxTemperature"), 900.0)
+    mass_flow = _positive_float(params.get("massFlowRate"), 1250.0)
+    transient = bool(params.get("transient", False))
+    end_time = _positive_float(params.get("endTime"), 1200.0 if transient else 1.0)
+    delta_t = _positive_float(params.get("deltaT"), 1.0)
+    processes = _positive_int(params.get("processes"), 1)
+    zones = [_msfr_zone(name) for name, _inner, _outer in MSFR_RADIAL_BANDS]
+    return {
+        "metadata": {
+            "name": "Molten salt reactor",
+            "description": (
+                "Fixed reduced 2D MSFR loop sector with coupled six-group liquid-fuel "
+                "diffusion and molten-salt thermal hydraulics."
+            ),
+            "created": now,
+            "modified": now,
+            "templateParameters": {
+                "power": power,
+                "inletTemperature": inlet,
+                "hxTemperature": hx_temperature,
+                "massFlowRate": mass_flow,
+                "transient": transient,
+                "endTime": end_time,
+                "deltaT": delta_t,
+                "processes": processes,
+            },
+        },
+        "solver": GUIDED_APPLICATION,
+        "templateId": MSR_TEMPLATE_ID,
+        "mesh": {
+            "kind": "blockMesh",
+            "region": "neutroRegion",
+            "length": MSFR_AXIAL_LENGTH,
+            "crossSection": [
+                2 * MSFR_RADIAL_BANDS[-1][2],
+                2 * MSFR_RADIAL_BANDS[-1][2],
+            ],
+            "cells": MSFR_AXIAL_CELLS,
+            "geometry": "2d-msfr-wedge",
+            "wedgeAngle": FFTF_WEDGE_ANGLE,
+            "radialZones": [
+                {"name": name, "innerRadius": inner, "outerRadius": outer}
+                for name, inner, outer in MSFR_RADIAL_BANDS
+            ],
+        },
+        "nuclearData": {"stateName": "reference", "zones": zones},
+        "boundaryConditions": [
+            {"patch": "inlet", "kind": "fixedValue", "value": 0.0},
+            {"patch": "outlet", "kind": "zeroGradient"},
+            {"patch": "outer", "kind": "wall"},
+            {"patch": "front", "kind": "symmetry"},
+            {"patch": "back", "kind": "symmetry"},
+        ],
+        "run": {
+            "endTime": end_time,
+            "deltaT": delta_t,
+            "writeInterval": max(end_time / 10.0, delta_t),
+            "writeControl": "adjustableRunTime",
+            "adjustTimeStep": transient,
+            "processes": processes,
+            "transient": transient,
+        },
+        "artifacts": {},
+    }
+
+
 def generic_pwr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create the fixed generic PWR fuel-rod state."""
     params = parameters if isinstance(parameters, dict) else {}
@@ -1115,6 +1368,8 @@ def _state_for_template(template_id: str, parameters: Any) -> dict[str, Any]:
         return fftf_state(params)
     if template_id == SMALL_ESFR_TEMPLATE_ID:
         return small_esfr_state(params)
+    if template_id == MSR_TEMPLATE_ID:
+        return msfr_state(params)
     if template_id == GENERIC_PWR_TEMPLATE_ID:
         return generic_pwr_state(params)
     raise ValueError(f"Template '{template_id}' is not buildable.")
@@ -1345,6 +1600,31 @@ def _validate_small_esfr_parameters(parameters: dict[str, Any]) -> list[dict[str
     return findings
 
 
+def _validate_msfr_parameters(parameters: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the fixed reduced MSFR parameter surface."""
+    findings: list[dict[str, Any]] = []
+    _validate_positive_parameter(parameters, "power", findings, minimum=1e6, maximum=1e9)
+    _validate_positive_parameter(
+        parameters, "inletTemperature", findings, minimum=250, maximum=1200
+    )
+    _validate_positive_parameter(parameters, "hxTemperature", findings, minimum=250, maximum=1200)
+    _validate_positive_parameter(parameters, "massFlowRate", findings, minimum=1, maximum=1e6)
+    _validate_positive_parameter(parameters, "endTime", findings, minimum=1e-6, maximum=1e6)
+    _validate_positive_parameter(parameters, "deltaT", findings, minimum=1e-9, maximum=1e4)
+    _validate_integer_parameter(parameters, "processes", findings, maximum=MAX_GUIDED_PROCESSES)
+    transient = parameters.get("transient")
+    if transient is not None and not isinstance(transient, bool):
+        findings.append(
+            _finding(
+                "error",
+                "openfoam.invalid-parameters",
+                "transient must be a boolean.",
+                path="parameters.transient",
+            )
+        )
+    return findings
+
+
 def _validate_generic_pwr_parameters(parameters: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate the fixed generic PWR fuel-rod parameter surface."""
     findings: list[dict[str, Any]] = []
@@ -1387,6 +1667,8 @@ def _validate_template_parameters(template_id: str, parameters: Any) -> list[dic
         findings.extend(_validate_fftf_parameters(parameters))
     elif template_id == SMALL_ESFR_TEMPLATE_ID:
         findings.extend(_validate_small_esfr_parameters(parameters))
+    elif template_id == MSR_TEMPLATE_ID:
+        findings.extend(_validate_msfr_parameters(parameters))
     elif template_id == GENERIC_PWR_TEMPLATE_ID:
         findings.extend(_validate_generic_pwr_parameters(parameters))
     return findings
@@ -1785,6 +2067,8 @@ def _build_model(state: dict[str, Any], case_directory: Path) -> Any:
         return _build_fftf_model(ffn, state, case_directory)
     if template == SMALL_ESFR_TEMPLATE_ID:
         return _build_small_esfr_model(ffn, state, case_directory)
+    if template == MSR_TEMPLATE_ID:
+        return _build_msfr_model(ffn, state, case_directory)
     if template == GENERIC_PWR_TEMPLATE_ID:
         return _build_generic_pwr_model(ffn, state, case_directory)
     raise ValueError(f"Template '{template}' is not buildable.")
@@ -2433,6 +2717,296 @@ def _build_small_esfr_model(ffn: Any, state: dict[str, Any], case_directory: Pat
     coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TFuel")
     coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TClad")
     coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TStructMech")
+
+    model = ffn.Case(
+        solvers=solvers,
+        coupling=coupling,
+        timeFolders=[time_folder],
+        caseFolder=case_directory.name,
+    )
+    settings = model.settings
+    settings.application = GUIDED_APPLICATION
+    settings.startTime = 0
+    settings.endTime = _positive_float(state.get("run", {}).get("endTime"), 1.0)
+    settings.deltaT = _positive_float(state.get("run", {}).get("deltaT"), 1.0)
+    settings.writeControl = str(state.get("run", {}).get("writeControl") or "adjustableRunTime")
+    settings.writeInterval = _positive_float(state.get("run", {}).get("writeInterval"), 1.0)
+    settings.runTimeModifiable = True
+    settings.adjustTimeStep = transient
+    _export_model(model, case_directory)
+    return model
+
+
+def _build_msfr_mesh(ffn: Any, region: str) -> Any:
+    """Build the fixed reduced MSFR wedge mesh with its four radial loop bands."""
+    mesh = ffn.mesh
+
+    block_mesh = mesh.BlockMesh(region=region)
+    blocks = []
+    for name, inner, outer in MSFR_RADIAL_BANDS:
+        blocks.append(
+            block_mesh.create_wedge(
+                name,
+                inner,
+                outer,
+                0.0,
+                MSFR_AXIAL_LENGTH,
+                FFTF_WEDGE_ANGLE,
+                MSFR_RADIAL_CELLS,
+                MSFR_AXIAL_CELLS,
+            )
+        )
+
+    front = mesh.Face("front", boundaryType="wedge")
+    back = mesh.Face("back", boundaryType="wedge")
+    bottom = mesh.Face("inlet")
+    top = mesh.Face("outlet")
+    inner_face = mesh.Face("inner", boundaryType="wall")
+    outer_face = mesh.Face("outer", boundaryType="wall")
+    for block in blocks:
+        front.add_sub_face(block.frontFace())
+        back.add_sub_face(block.backFace())
+        bottom.add_sub_face(block.bottomFace())
+        top.add_sub_face(block.topFace())
+    inner_face.add_sub_face(blocks[0].leftFace())
+    outer_face.add_sub_face(blocks[-1].rightFace())
+    for face in (front, back, bottom, top, inner_face, outer_face):
+        block_mesh.add_boundary(face)
+    return block_mesh
+
+
+def _apply_msfr_flux_boundaries(ffn: Any, field: Any) -> None:
+    """Apply the tutorial albedo neutron-flux boundaries to the MSFR sector."""
+    bc = ffn.boundaryConditions
+
+    field.set_boundary_condition("front", bc.Wedge())
+    field.set_boundary_condition("back", bc.Wedge())
+    for patch in ("inlet", "outlet", "inner", "outer"):
+        field.set_boundary_condition(patch, bc.AlbedoSP3(1.0, gamma=0.1))
+
+
+def _build_msfr_model(ffn: Any, state: dict[str, Any], case_directory: Path) -> Any:
+    """Build the fixed reduced MSFR loop sector through the foamForNuclear API."""
+    params = state.get("metadata", {}).get("templateParameters", {})
+    if not isinstance(params, dict):
+        params = {}
+    power = _positive_float(params.get("power"), 2.0e7) / FFTF_FULL_CIRCLE_SCALE
+    inlet_temperature = _positive_float(params.get("inletTemperature"), 900.0)
+    hx_temperature = _positive_float(params.get("hxTemperature"), 900.0)
+    mass_flow = _positive_float(params.get("massFlowRate"), 1250.0) / FFTF_FULL_CIRCLE_SCALE
+    transient = bool(state.get("run", {}).get("transient", params.get("transient", False)))
+    processes = _positive_int(state.get("run", {}).get("processes"), 1)
+
+    neutro_mesh = _build_msfr_mesh(ffn, "neutroRegion")
+    fluid_mesh = _build_msfr_mesh(ffn, "fluidRegion")
+
+    time_folder = ffn.TimeFolder(0)
+    default_flux = ffn.fields.Field("defaultFlux", region="neutroRegion")
+    default_flux.dimensions = ffn.fields.Dimension(default="flux")
+    # The tutorial initializes the flux to 1 with its physical (tiny)
+    # power cross sections; the FFTF builders' 1e21 guess suits their
+    # unit power cross sections instead.
+    default_flux.internalField = 1.0
+    _apply_msfr_flux_boundaries(ffn, default_flux)
+    time_folder.append(default_flux)
+
+    temperature = ffn.fields.Field("T", region="fluidRegion")
+    temperature.dimensions = ffn.fields.Dimension(default="T")
+    temperature.internalField = inlet_temperature
+    temperature.set_boundary_condition(
+        "inlet", ffn.boundaryConditions.FixedValue(inlet_temperature)
+    )
+    temperature.set_boundary_condition("outlet", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("inner", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("outer", ffn.boundaryConditions.ZeroGradient())
+    temperature.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    temperature.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(temperature)
+
+    velocity = ffn.fields.Field("U", region="fluidRegion")
+    velocity.dimensions = ffn.fields.Dimension(default="U")
+    # The tutorial starts from rest; the sector inlet velocity from the
+    # mass-flow boundary is far below the FFTF builders' 1 m/s guess.
+    velocity.internalField = ffn.common.Vector(0, 0, 0)
+    velocity.set_boundary_condition(
+        "inlet",
+        ffn.boundaryConditions.FlowRateInletVelocity(
+            value=ffn.common.Vector(0, 0, 1),
+            massFlowRate=mass_flow,
+            extrapolateProfile=True,
+        ),
+    )
+    velocity.set_boundary_condition("outlet", ffn.boundaryConditions.ZeroGradient())
+    velocity.set_boundary_condition("inner", ffn.boundaryConditions.Slip())
+    velocity.set_boundary_condition("outer", ffn.boundaryConditions.Slip())
+    velocity.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    velocity.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(velocity)
+
+    pressure = ffn.fields.Field("p", region="fluidRegion")
+    pressure.dimensions = ffn.fields.Dimension(default="p")
+    pressure.internalField = 1e5
+    pressure.set_boundary_condition("inlet", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("outlet", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("inner", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("outer", ffn.boundaryConditions.Calculated(1e5))
+    pressure.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    pressure.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(pressure)
+
+    pressure_rgh = ffn.fields.Field("p_rgh", region="fluidRegion")
+    pressure_rgh.dimensions = ffn.fields.Dimension(default="p")
+    pressure_rgh.internalField = 1e5
+    pressure_rgh.set_boundary_condition("inlet", ffn.boundaryConditions.FixedFluxPressure(1e5))
+    pressure_rgh.set_boundary_condition("outlet", ffn.boundaryConditions.FixedValue(1e5))
+    pressure_rgh.set_boundary_condition("inner", ffn.boundaryConditions.ZeroGradient())
+    pressure_rgh.set_boundary_condition("outer", ffn.boundaryConditions.ZeroGradient())
+    pressure_rgh.set_boundary_condition("front", ffn.boundaryConditions.Wedge())
+    pressure_rgh.set_boundary_condition("back", ffn.boundaryConditions.Wedge())
+    time_folder.append(pressure_rgh)
+
+    neutronics_solver = ffn.solvers.NeutronicsSolver(
+        region="neutroRegion",
+        solver="diffusionNeutronics",
+        mesh=neutro_mesh,
+        power=power,
+        liquidFuel=True,
+        fastNeutrons=True,
+    )
+    neutronics_solver.fields.append(default_flux)
+    neutronics_solver.timeFolder = time_folder
+    neutronics_solver.fvSchemes.ddtSchemes["default"] = "backward" if transient else "steadyState"
+    neutronics_solver.fvSchemes.divSchemes["div(phi_,precStar_)"] = "Gauss upwind"
+    neutronics_solver.fvSchemes.laplacianSchemes["default"] = "Gauss linear uncorrected"
+    neutronics_solver.fvSchemes.snGradSchemes["default"] = "uncorrected"
+    _configure_decomposition(ffn, neutronics_solver, processes)
+    nuclear_data = neutronics_solver.nuclearData
+    nuclear_data.add_state(
+        ffn.nuclearData.NuclearDataState(
+            name=str(state.get("nuclearData", {}).get("stateName") or "reference"),
+            zones=[
+                _make_nuclear_zone(ffn, zone)
+                for zone in state.get("nuclearData", {}).get("zones", [])
+                if isinstance(zone, dict)
+            ],
+        )
+    )
+
+    thermal_solver = ffn.solvers.thermal_hydraulics.OnePhase(
+        region="fluidRegion",
+        mesh=fluid_mesh,
+        removeBaffles=True,
+    )
+    # Tutorial salt at its 900 K reference point: Boussinesq equation of
+    # state (rho0 4125 kg/m3, beta 2e-4 /K) with Cp 1600, mu 0.01, Pr 8.
+    thermal_solver.fluid.thermophysicalProperties = ffn.thermo.SodiumBoussinesq(
+        pRef=1.0e5,
+        molWeight=33.4266,
+        rho0=4125.0,
+        T0=900.0,
+        beta=2.0e-4,
+        Cp=1600.0,
+        Hf=0.0,
+        mu=0.01,
+        Pr=8.0,
+    )
+    thermal_solver.fluid.turbulenceProperties.simulationType = "laminar"
+    # The pump band stays a passive zone: the pinned Pump wrapper cannot
+    # export its momentum source, so the inlet flow boundary drives the
+    # reduced channel (see msfr_state).
+    thermal_solver.structures.append(
+        ffn.porous_medium.Structure(
+            zones=["pump"],
+            volumeFraction=0.0,
+            Dh=1.0,
+        )
+    )
+    thermal_solver.structures.append(
+        ffn.porous_medium.Structure(
+            zones=["main_fd", "intermed"],
+            volumeFraction=0.0,
+            Dh=1.0,
+        )
+    )
+    heat_exchanger = ffn.porous_medium.Structure(
+        zones=["hx"],
+        volumeFraction=0.6,
+        Dh=0.01,
+    )
+    heat_exchanger.powerModel = ffn.porous_medium.power_models.FixedTemperature(
+        volumetricArea=200.0,
+        T=hx_temperature,
+        Cp=1600.0,
+        rho=4125.0,
+        powerDensity=0.0,
+    )
+    thermal_solver.structures.append(heat_exchanger)
+    thermal_solver.fluid_structure.dragModels.append(
+        ffn.porous_medium.drag.ReynoldsPower(
+            coeff=0.5, exp=-0.25, zones=["pump", "main_fd", "intermed", "hx"]
+        )
+    )
+    thermal_solver.fluid_structure.heatTransferModels.append(
+        ffn.porous_medium.heat_transfer.Constant(value=10000.0, zones=["hx"])
+    )
+    thermal_solver.fvSchemes.ddtSchemes["default"] = "backward"
+    div_schemes = thermal_solver.fvSchemes.divSchemes
+    div_schemes["default"] = "none"
+    div_schemes["div(alphaRhoPhi,U)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhiNu,U)"] = "Gauss linear"
+    div_schemes["div(alphaRhoPhi,he)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhi,K)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhi.*,k.*)"] = "Gauss upwind"
+    div_schemes["div(alphaRhoPhi.*,epsilon.*)"] = "Gauss upwind"
+    thermal_solver.fvSchemes.laplacianSchemes["default"] = "Gauss linear uncorrected"
+    thermal_solver.fvSchemes.snGradSchemes["default"] = "uncorrected"
+    thermal_solution = ffn.numerics.fvSolution()
+    thermal_solution.add_fvSolutionSolver(
+        "p_rgh.*",
+        ffn.numerics.fvSolutionSolver(solver="GAMG", smoother="DIC", tolerance=1e-8, relTol=0),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        "e.*",
+        ffn.numerics.fvSolutionSolver(
+            solver="smoothSolver",
+            smoother="symGaussSeidel",
+            tolerance=1e-8,
+            relTol=0,
+            minIter=0,
+        ),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        "h.*",
+        ffn.numerics.fvSolutionSolver(
+            solver="smoothSolver",
+            smoother="symGaussSeidel",
+            tolerance=1e-8,
+            relTol=0,
+            minIter=0,
+        ),
+    )
+    thermal_solution.add_fvSolutionSolver(
+        ".*",
+        ffn.numerics.fvSolutionSolver(
+            solver="PBiCGStab",
+            preconditioner="diagonal",
+            tolerance=1e-6,
+            relTol=0.001,
+        ),
+    )
+    thermal_solver.fvSolution = thermal_solution
+    thermal_solver.pimpleOptions.nOuterCorrectors = 2
+    _configure_decomposition(ffn, thermal_solver, processes)
+
+    solvers = ffn.solvers.Solvers([neutronics_solver, thermal_solver])
+    coupling = ffn.coupling.Coupling(solvers)
+    coupling.add_field_transfer(
+        neutronics_solver, thermal_solver, "powerDensity", "powerDensityLiquid"
+    )
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TCool")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "thermo:rho", "rhoCool")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "T", "TFuel")
+    coupling.add_field_transfer(thermal_solver, neutronics_solver, "U", "U")
 
     model = ffn.Case(
         solvers=solvers,

@@ -105,6 +105,16 @@ const FALLBACK_TEMPLATES: readonly OpenFOAMTemplateCard[] = [
         buildable: true
     },
     {
+        id: 'msr',
+        name: 'Molten salt reactor',
+        kind: 'reactor',
+        kindLabel: 'Reactor',
+        description: 'Fixed reduced MSFR sector with six-group liquid-fuel diffusion and molten-salt thermal hydraulics.',
+        solver: 'GeN-Foam · diffusionNeutronics + onePhase',
+        parameterSummary: 'Power, inlet and heat-exchanger temperatures, mass flow, steady/transient, end time, time step, MPI.',
+        buildable: true
+    },
+    {
         id: 'generic-pwr',
         name: 'Generic PWR fuel rod',
         kind: 'fuel',
@@ -131,6 +141,9 @@ export function defaultCaseNameForTemplate(templateId: string): string {
     }
     if (templateId === '3d-small-esfr') {
         return 'ffn-esfr';
+    }
+    if (templateId === 'msr') {
+        return 'ffn-msfr';
     }
     if (templateId === 'generic-pwr') {
         return 'ffn-pwr';

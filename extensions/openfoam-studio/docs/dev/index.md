@@ -43,7 +43,7 @@ The package declares a frontend entry at `lib/browser/openfoam-studio-frontend-m
 - **Project suffix**: `.nuke-openfoam`.
 - **State schema**: `0.1.0`.
 - **Target FFN**: `v2512`; **target OpenFOAM**: ESI `v2606`.
-- **Buildable templates**: `slab-1d-1g`, `2d-fftf`, `3d-small-esfr`, `generic-pwr`.
+- **Buildable templates**: `slab-1d-1g`, `2d-fftf`, `3d-small-esfr`, `msr`, `generic-pwr`.
 - **Toolchain manifests**: version-1 descriptors under `~/.nuke-ide/toolchains/openfoam-studio`; projects store only a logical id.
 - **AI evidence**: `nuke.openfoam.readEngineeringEvidence` accepts opaque Studio-issued ids and revalidates the owning build or attempt revision.
 - **No raw dictionaries**: the Python bridge is the only writer of OpenFOAM files.
