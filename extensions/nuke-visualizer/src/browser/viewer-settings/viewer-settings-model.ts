@@ -237,6 +237,127 @@ export interface ViewerSliceSettings {
     readonly smooth: boolean;
 }
 
+/** Grid resolutions offered by the slice-plane section (cells across the larger in-plane extent). */
+export const SLICE_PLANE_RESOLUTIONS = [128, 256, 512] as const;
+
+/** One offered slice-plane resolution. */
+export type SlicePlaneResolution = (typeof SLICE_PLANE_RESOLUTIONS)[number];
+
+/** Plane counts offered by the slice-plane section. */
+export const SLICE_PLANE_COUNTS = [1, 3, 5] as const;
+
+/** One offered slice-plane count. */
+export type SlicePlaneCount = (typeof SLICE_PLANE_COUNTS)[number];
+
+/** Sampling between data samples for a slice plane (triangle data always uses `nearest`). */
+export type SlicePlaneInterpolation = 'nearest' | 'linear';
+
+/** Default slice-plane grid resolution. */
+export const DEFAULT_SLICE_PLANE_RESOLUTION: SlicePlaneResolution = 256;
+
+/** Default slice-plane opacity. */
+export const DEFAULT_SLICE_PLANE_OPACITY = 0.9;
+
+/**
+ * Slice-plane section of a settings snapshot: textured cross-section planes
+ * rendered in the 3D view through the active color-by field/mapping. Present
+ * only when the dataset has sliceable geometry (the extraction bounds exist);
+ * absent otherwise so the panel hides the whole section. `position` is the
+ * absolute coordinate along `axis`, already clamped to `[min, max]` (the data
+ * extent along that axis). `hasData` is false when extraction produced no
+ * plane at the current settings (the panel shows its muted no-data hint).
+ */
+export interface ViewerSlicePlaneSettings {
+    readonly enabled: boolean;
+    readonly axis: SliceAxis;
+    readonly position: number;
+    readonly min: number;
+    readonly max: number;
+    readonly resolution: SlicePlaneResolution;
+    readonly interpolation: SlicePlaneInterpolation;
+    /** True for triangle (polydata) data, where only nearest sampling applies. */
+    readonly interpolationDisabled: boolean;
+    readonly planeCount: SlicePlaneCount;
+    readonly opacity: number;
+    readonly hasData: boolean;
+}
+
+/**
+ * Clamp an absolute slice-plane position to `[min, max]`. A non-finite
+ * position pins to the extent midpoint (the fresh-dataset default); swapped
+ * endpoints are tolerated. Pure.
+ */
+export function clampSlicePlanePosition(position: number, min: number, max: number): number {
+    const lo = Math.min(min, max);
+    const hi = Math.max(min, max);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+        return Number.isFinite(position) ? position : 0;
+    }
+    if (!Number.isFinite(position)) {
+        return lo + (hi - lo) / 2;
+    }
+    return Math.min(hi, Math.max(lo, position));
+}
+
+/** Nearest offered plane count for a requested value (1/3/5; non-finite pins to 1). Pure. */
+export function normalizeSlicePlaneCount(value: number): SlicePlaneCount {
+    if (!Number.isFinite(value) || value < 2) {
+        return 1;
+    }
+    return value < 4 ? 3 : 5;
+}
+
+/** Nearest offered grid resolution for a requested value (non-finite pins to the default). Pure. */
+export function normalizeSlicePlaneResolution(value: number): SlicePlaneResolution {
+    if (!Number.isFinite(value)) {
+        return DEFAULT_SLICE_PLANE_RESOLUTION;
+    }
+    let best: SlicePlaneResolution = DEFAULT_SLICE_PLANE_RESOLUTION;
+    for (const candidate of SLICE_PLANE_RESOLUTIONS) {
+        if (Math.abs(candidate - value) < Math.abs(best - value)) {
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+/** Clamp a slice-plane opacity to [0, 1] (non-finite pins to the default). Pure. */
+export function clampSlicePlaneOpacity(value: number): number {
+    if (!Number.isFinite(value)) {
+        return DEFAULT_SLICE_PLANE_OPACITY;
+    }
+    return Math.min(1, Math.max(0, value));
+}
+
+/** Axis extent `[min, max]` taken from slice bounds. Pure. */
+export function slicePlaneExtent(
+    bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] },
+    axis: SliceAxis
+): readonly [number, number] {
+    const index = axis === 'X' ? 0 : axis === 'Y' ? 1 : 2;
+    return [bounds.min[index], bounds.max[index]];
+}
+
+/**
+ * Absolute positions for `count` evenly spaced slice planes across the axis
+ * extent `[min, max]`, centered on `center` (clamped to the extent): the span
+ * covers the full extent, so planes past either end fall outside the data and
+ * extract to nothing (callers skip them). A degenerate extent or a count of 1
+ * yields just the clamped center. Pure.
+ */
+export function slicePlanePositions(min: number, max: number, center: number, count: number): number[] {
+    const lo = Math.min(min, max);
+    const hi = Math.max(min, max);
+    const at = clampSlicePlanePosition(center, lo, hi);
+    const planes = normalizeSlicePlaneCount(count);
+    if (planes <= 1 || !(hi > lo)) {
+        return [at];
+    }
+    const step = (hi - lo) / (planes - 1);
+    const middle = (planes - 1) / 2;
+    return Array.from({ length: planes }, (_unused, index) => at + (index - middle) * step);
+}
+
 /**
  * Warp-by-vector section (FEM magnified deformation); absent unless the
  * dataset carries a 3-component point array (nodal DISP today). The viewer
@@ -318,6 +439,8 @@ export interface ViewerSettingsSnapshot {
     readonly tallyVolume?: ViewerTallyVolumeSettings;
     readonly volume?: ViewerVolumeSettings;
     readonly slice?: ViewerSliceSettings;
+    /** In-3D slice planes; absent when the dataset has no sliceable geometry. */
+    readonly slicePlanes?: ViewerSlicePlaneSettings;
     readonly warp?: ViewerWarpSettings;
     readonly glyph?: ViewerGlyphSettings;
     readonly solidColor?: ViewerColorSettings;
@@ -371,6 +494,18 @@ export interface ViewerSettingsPatch {
     readonly sliceAxis?: SliceAxis;
     readonly sliceFraction?: number;
     readonly sliceSmooth?: boolean;
+    /** Slice-plane master switch (in-3D textured planes). */
+    readonly slicePlanesEnabled?: boolean;
+    readonly slicePlanesAxis?: SliceAxis;
+    /** Absolute slice-plane position along the axis (hosts clamp to the data extent). */
+    readonly slicePlanesPosition?: number;
+    /** Slice-plane grid resolution (hosts normalize to an offered value). */
+    readonly slicePlanesResolution?: number;
+    readonly slicePlanesInterpolation?: SlicePlaneInterpolation;
+    /** Slice-plane count (hosts normalize to 1/3/5). */
+    readonly slicePlanesCount?: number;
+    /** Slice-plane opacity in [0, 1] (hosts clamp). */
+    readonly slicePlanesOpacity?: number;
     readonly warpEnabled?: boolean;
     readonly warpArray?: string;
     readonly warpScaleMode?: WarpScaleMode;

@@ -29,6 +29,7 @@ import * as React from 'react';
 import * as THREE from 'three';
 import { injectable, postConstruct } from '@theia/core/shared/inversify';
 import { Emitter } from '@theia/core/lib/common/event';
+import URI from '@theia/core/lib/common/uri';
 import { NukeCheckbox, NukeSelect, NukeSlider, ViewBadge } from 'nuke-essentials/lib/theme/browser/components';
 import { NativeVtkViewerWidget, type NativeVtkViewerProps } from '../plugins/openmc/widgets/native-vtk-viewer-widget';
 import {
@@ -44,6 +45,7 @@ import { MAGNITUDE_COMPONENT, VECTOR_COMPONENT_LABELS, componentOptions, tupleSc
 import { boundingBoxFromPositions, CLIP_AXES, createClipPlanesState } from '../viewer-core/clip-plane';
 import type { ComparisonRange } from '../viewer-core/comparison-session';
 import { TimeStepControls } from '../viewer-core/time-step-controls';
+import type { ScreenshotOptions } from '../viewer-core/canvas-screenshot';
 import {
     NativeFieldSeriesSource,
     NativeSeriesDerivedOverlay,
@@ -857,6 +859,55 @@ export class NativeFieldSeriesWidget extends NativeVtkViewerWidget {
         this.placementCommittedOffset = 0;
         this.showPlacementMarker(undefined);
         this.requestFrame();
+    }
+
+    /**
+     * Screenshot of the displayed frame through the inherited export menu.
+     * The parent derives the filename from `fileUri`, which here is the
+     * per-frame artifact, so the synchronous capture runs against a
+     * synthetic base carrying the dataset label and the displayed step's
+     * written time, then the frame URI is restored. Both screenshot paths
+     * refuse capture until the requested frame's revision is on screen, so
+     * a click during a frame load cannot save the previous time under the
+     * new one's name.
+     */
+    override saveScreenshot(options: ScreenshotOptions = {}): void {
+        if (!this.seriesFrameReady()) {
+            return;
+        }
+        const originalUri = this.fileUri;
+        this.fileUri = new URI(`file:///${this.screenshotFilenamePrefix()}`);
+        try {
+            super.saveScreenshot(options);
+        } finally {
+            this.fileUri = originalUri;
+        }
+    }
+
+    override async copyScreenshot(options: ScreenshotOptions = {}): Promise<void> {
+        if (!this.seriesFrameReady()) {
+            return;
+        }
+        await super.copyScreenshot(options);
+    }
+
+    /** True when the canvas shows the currently requested frame (not a stale or unavailable one). */
+    private seriesFrameReady(): boolean {
+        return this.displayedFrame?.revision === this.revision && !this.frameUnavailable;
+    }
+
+    /** Filename prefix: dataset label plus the displayed step's written time, download-sanitized. */
+    private screenshotFilenamePrefix(): string {
+        const sanitize = (value: string): string =>
+            value
+                .replace(/[^\w-]+/g, '-')
+                .replace(/-+/g, '-')
+                .replace(/^-|-$/g, '');
+        const parts = [
+            this.source ? sanitize(this.source.label) : '',
+            this.source ? sanitize(this.source.steps[this.stepIndex]?.id ?? '') : ''
+        ].filter(Boolean);
+        return parts.join('-') || 'run-fields';
     }
 
     private stepLabel(index: number): string {

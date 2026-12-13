@@ -43,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential flex bison cmake \
+            build-essential flex libfl-dev bison cmake \
             libopenmpi-dev openmpi-bin libfftw3-dev zlib1g-dev libreadline-dev
 
       - name: Set up Python

@@ -66,6 +66,12 @@ cancellation, and failure settle one inline dismissible notice, and the pre-expo
 raises one error notification; a shell without `MediaRecorder` refuses with a clear message. See
 `docs/user/base-visualizer.md`.
 
+The same widget hosts the shared `ViewerExportMenu` in its header with `placement="below"` (the popover opens under the
+header trigger; the bottom-bar default opens upward). Capture runs `captureRendererScreenshot` over this widget's own
+host-sized, `preserveDrawingBuffer: true`, `alpha: true` renderer, so the full PNG/JPEG/WebP × 1×/2×/4× pack (transparency,
+clipboard copy) applies to the current step with no scale degradation; filenames are `<file>-step-<n>` plus the timestamp.
+The menu disables while loading or while an animation export is recording, so a capture resize can never fight the recorder.
+
 ### Tagged surface picking
 
 `NativeSurfaceSelectionWidget` consumes an owned native VTK surface, a scalar cell-tag array and a catalog. It maps clicks through the native triangle-to-cell table, respects clipping, and uses the selection overlay for the chosen group. The host owns the domain IDs, display labels, validation, and edits. Isolation uses native cell thresholding.
@@ -74,7 +80,7 @@ Legacy volume inspection can pass `retainVolumeCellFaces` to `NativeVtkViewerWid
 
 ### Managed native field series
 
-`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel.
+`NativeFieldSeriesWidget` reuses the native VTK renderer and `TimeStepControls` from Exodus and XDMF playback. A caller supplies a `NativeFieldSeriesSource` with exact time labels, units, regions, compatible quantities, and opaque references to available region fields. The provider owns data access and converts only the requested region selection at one time. The widget reads that artifact through the native VTK budget, coalesces changes while loading and discards stale results. Frame loads preserve camera, clip, and active fixed range for the same field. Open series can participate in **Compare Open Views**. Frame and shared-range changes refresh the bound Viewer Settings panel. The inherited native bottom bar carries the shared `ViewerExportMenu` (Dataset CSV/VTK included, acting on the displayed frame file); `saveScreenshot` overrides the filename prefix to `<source label>-<step id>` because the parent derives it from the per-frame `fileUri`, and both screenshot paths refuse capture until the requested frame's revision is displayed.
 
 A saved-results host can read and set visible region IDs on an open series without replacing its
 time or quantity. A source selection can carry a vector component and an axis clip in world
@@ -256,6 +262,15 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   or linear) and paints RGBA through the active `ScalarMapping`. `ViewerSettingsHost.getSlicePreview` is
   optional; `viewer-settings/slice-preview.tsx` only paints the returned buffer and never moves the camera.
   Solid Color falls back to the first one-tuple-per-cell array so a grid always has a useful preview.
+- **Slice planes** — `viewer-core/slice-extraction.ts` extracts arbitrary-axis slices from the decoded
+  `NativeVtkModel` client-side: rectilinear/image sampling (nearest cell, or trilinear for point arrays)
+  and triangle–plane intersection segments rasterized onto the slice grid for polydata. A zero in-plane
+  extent (flat data) yields a one-cell row/column instead of declining. `NativeVtkViewerWidget` renders
+  each grid as a textured plane (same colormap/range/log mapping as color-by, `depthWrite: false`,
+  scene-level group outside `dataGroup` so clip/caps/picking never touch it), rebuilt coalesced on
+  settings patches; counts 1/3/5 space planes evenly across the axis extent. Temporal field-series
+  playback opts out via `slicePlanesOffered()` until per-frame extraction is budgeted. Slice state is
+  viewport-only (not persisted in saved views), like measure.
 - **Clip caps** — `viewer-core/capped-clip.ts::buildClipCap` intersects a closed triangle soup with the
   clip plane, chains segments into loops, and ear-clips the cap. Both `NativeVtkViewerWidget` and
   `DagmcViewerWidget` rebuild caps from `applyClip()` (never a separate event), mark them
@@ -284,8 +299,10 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   `plotly-theme.ts` and owns primary-axis, legend, modebar, and background colors. Do not force
   `theme="dark"` or a `plotly_dark` template in a widget; pass data/trace colors only.
 - **Export** — `viewer-core/canvas-screenshot.ts` resolves format/scale/transparency, captures through a
-  temporarily resized renderer (`captureRendererScreenshot`), and downloads/copies the data URL. The
-  props-only `viewer-export-menu.tsx` sits in `ViewerFileActions`; the one-click PNG path stays.
+  temporarily resized renderer (`captureRendererScreenshot`), and downloads/copies the data URL. Formats are the
+  closed PNG/JPEG/WebP set at 1×/2×/4× (no SVG/PDF path exists). The props-only `viewer-export-menu.tsx` sits in
+  `ViewerFileActions` on the native bottom bar (inherited by the field-series viewer), the DAGMC/geometry bars, and
+  the Exodus header (`placement="below"`); the one-click PNG path stays.
   `base.export` (Python) writes CSV/VTK/glTF for the CLI and automation path; the native viewer's Dataset CSV/VTK
   buttons call it through `VisualizerBackendService.runBaseCommand` and download the temporary result. The mesh-quality
   popover uses the same runner for `base.mesh-quality` and opens the returned `.vtp`/`.vtu` through `WorkspaceService`.

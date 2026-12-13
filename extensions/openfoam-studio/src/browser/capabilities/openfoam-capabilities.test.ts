@@ -356,7 +356,9 @@ describe('OpenFOAMCapabilities', () => {
             { path: 'endTime', after: 2 },
             { path: 'deltaT', after: 0.1 }
         ]);
-        expect(harness.state.manager.getState()).toEqual(draft);
+        // setState may bump metadata.modified by a millisecond; compare the rest exactly.
+        const before = harness.state.manager.getState();
+        expect({ ...before, metadata: { ...before.metadata, modified: draft.metadata.modified } }).toEqual(draft);
         const applied = await harness.capabilities.applyTemplateParameters({ proposalId: preview.handle });
         expect(applied.ok).toBe(true);
         expect(harness.state.manager.getState()).toMatchObject({ endTime: 2, deltaT: 0.1 });

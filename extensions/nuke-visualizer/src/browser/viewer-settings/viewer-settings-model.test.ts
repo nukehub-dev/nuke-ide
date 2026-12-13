@@ -27,7 +27,13 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+    clampSlicePlaneOpacity,
+    clampSlicePlanePosition,
+    normalizeSlicePlaneCount,
+    normalizeSlicePlaneResolution,
     RANGE_SLIDER_STEPS,
+    slicePlaneExtent,
+    slicePlanePositions,
     VIEWER_SETTINGS_WIDGET_IDS,
     VIEWER_SNAP_ACTIONS,
     isViewerSettingsWidgetId,
@@ -381,6 +387,112 @@ describe('viewer-settings-model glyph contract', () => {
             hasDataset: true
         };
         expect(snapshot.glyph).toBeUndefined();
+    });
+});
+
+describe('viewer-settings-model slice-plane contract', () => {
+    it('clamps positions to the axis extent and pins non-finite input to the midpoint', () => {
+        expect(clampSlicePlanePosition(2.5, 0, 10)).toBe(2.5);
+        expect(clampSlicePlanePosition(-4, 0, 10)).toBe(0);
+        expect(clampSlicePlanePosition(44, 0, 10)).toBe(10);
+        expect(clampSlicePlanePosition(Number.NaN, 0, 10)).toBe(5);
+        expect(clampSlicePlanePosition(Number.POSITIVE_INFINITY, -2, 6)).toBe(2);
+        expect(clampSlicePlanePosition(3, 4, 4)).toBe(4);
+        // Swapped endpoints still produce a clamped value inside the extent.
+        expect(clampSlicePlanePosition(99, 10, 0)).toBe(10);
+        expect(clampSlicePlanePosition(-99, 10, 0)).toBe(0);
+    });
+
+    it('spreads counts evenly across the extent centered on the position', () => {
+        expect(slicePlanePositions(0, 10, 5, 1)).toEqual([5]);
+        expect(slicePlanePositions(0, 10, 5, 3)).toEqual([0, 5, 10]);
+        expect(slicePlanePositions(0, 10, 5, 5)).toEqual([0, 2.5, 5, 7.5, 10]);
+        expect(slicePlanePositions(-10, 10, 0, 3)).toEqual([-10, 0, 10]);
+        // Off-center positions keep the extent-wide spacing; out-of-extent
+        // planes are left for the extractor to decline (no clamped duplicates).
+        expect(slicePlanePositions(0, 10, 2, 3)).toEqual([-3, 2, 7]);
+        expect(slicePlanePositions(0, 10, 8, 5)).toEqual([3, 5.5, 8, 10.5, 13]);
+        // The center itself clamps into the extent first.
+        expect(slicePlanePositions(0, 10, 99, 3)).toEqual([5, 10, 15]);
+        expect(slicePlanePositions(0, 10, -99, 1)).toEqual([0]);
+        // Degenerate extents and invalid counts collapse to the single center plane.
+        expect(slicePlanePositions(4, 4, 9, 5)).toEqual([4]);
+        expect(slicePlanePositions(0, 10, Number.NaN, 3)).toEqual([0, 5, 10]);
+        expect(slicePlanePositions(0, 10, 5, 2)).toEqual([0, 5, 10]);
+    });
+
+    it('normalizes counts, resolutions, and opacity onto the offered values', () => {
+        expect(normalizeSlicePlaneCount(1)).toBe(1);
+        expect(normalizeSlicePlaneCount(0)).toBe(1);
+        expect(normalizeSlicePlaneCount(Number.NaN)).toBe(1);
+        expect(normalizeSlicePlaneCount(2)).toBe(3);
+        expect(normalizeSlicePlaneCount(3)).toBe(3);
+        expect(normalizeSlicePlaneCount(4)).toBe(5);
+        expect(normalizeSlicePlaneCount(5)).toBe(5);
+        expect(normalizeSlicePlaneCount(500)).toBe(5);
+
+        expect(normalizeSlicePlaneResolution(128)).toBe(128);
+        expect(normalizeSlicePlaneResolution(256)).toBe(256);
+        expect(normalizeSlicePlaneResolution(512)).toBe(512);
+        expect(normalizeSlicePlaneResolution(64)).toBe(128);
+        expect(normalizeSlicePlaneResolution(200)).toBe(256);
+        expect(normalizeSlicePlaneResolution(4096)).toBe(512);
+        expect(normalizeSlicePlaneResolution(Number.NaN)).toBe(256);
+
+        expect(clampSlicePlaneOpacity(0.5)).toBe(0.5);
+        expect(clampSlicePlaneOpacity(-1)).toBe(0);
+        expect(clampSlicePlaneOpacity(2)).toBe(1);
+        expect(clampSlicePlaneOpacity(Number.NaN)).toBe(0.9);
+    });
+
+    it('reads the per-axis extent out of slice bounds', () => {
+        const bounds = { min: [-1, -2, -3] as [number, number, number], max: [10, 20, 30] as [number, number, number] };
+        expect(slicePlaneExtent(bounds, 'X')).toEqual([-1, 10]);
+        expect(slicePlaneExtent(bounds, 'Y')).toEqual([-2, 20]);
+        expect(slicePlaneExtent(bounds, 'Z')).toEqual([-3, 30]);
+    });
+
+    it('carries the slice-plane section and patch fields', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/grid.vti',
+            title: 'grid.vti',
+            hasDataset: true,
+            slicePlanes: {
+                enabled: true,
+                axis: 'Y',
+                position: 2.5,
+                min: -5,
+                max: 5,
+                resolution: 256,
+                interpolation: 'linear',
+                interpolationDisabled: false,
+                planeCount: 3,
+                opacity: 0.9,
+                hasData: false
+            }
+        };
+        expect(snapshot.slicePlanes?.planeCount).toBe(3);
+        expect(snapshot.slicePlanes?.hasData).toBe(false);
+        const patch: ViewerSettingsPatch = {
+            slicePlanesEnabled: true,
+            slicePlanesAxis: 'X',
+            slicePlanesPosition: 1.25,
+            slicePlanesResolution: 512,
+            slicePlanesInterpolation: 'nearest',
+            slicePlanesCount: 5,
+            slicePlanesOpacity: 0.5
+        };
+        expect(patch.slicePlanesPosition).toBe(1.25);
+        expect(patch.slicePlanesCount).toBe(5);
+    });
+
+    it('leaves the slice-plane section absent without sliceable geometry', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'native-vtk-viewer-widget:/tmp/cloud.vtp',
+            title: 'cloud.vtp',
+            hasDataset: true
+        };
+        expect(snapshot.slicePlanes).toBeUndefined();
     });
 });
 

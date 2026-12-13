@@ -111,6 +111,7 @@ import {
     packVolumeScalars
 } from '../../../viewer-core/volume-raycast';
 import { extractGridSlice, sliceToRgba, type GridSliceSource, type SliceAxis } from '../../../viewer-core/slice-view';
+import { extractSlice, sliceBounds, type SliceGrid, type SliceRequest } from '../../../viewer-core/slice-extraction';
 import { buildClipCap, MAX_CAP_TRIANGLES } from '../../../viewer-core/capped-clip';
 import { buildAxesGrid, projectAxisLabels, type AxisGridModel, type ProjectedAxisLabel } from '../../../viewer-core/axes-grid';
 import { AxesGridOverlay } from '../../../viewer-settings/axes-grid-overlay';
@@ -222,14 +223,26 @@ import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { ViewerQualityMenu, type MeshQualityMetric } from './viewer-quality-menu';
 import { DATASET_INSPECTOR_COMMAND_ID, VIEWER_SETTINGS_COMMAND_ID } from '../../../commands/panel-commands';
 import {
+    clampSlicePlaneOpacity,
+    clampSlicePlanePosition,
+    DEFAULT_SLICE_PLANE_OPACITY,
+    DEFAULT_SLICE_PLANE_RESOLUTION,
+    normalizeSlicePlaneCount,
+    normalizeSlicePlaneResolution,
+    slicePlaneExtent,
+    slicePlanePositions,
     ViewerSettingsHost,
     ViewerSettingsPatch,
     ViewerSettingsSnapshot,
     ViewerGlyphSettings,
+    ViewerSlicePlaneSettings,
     ViewerSlicePreview,
     ViewerSliceSettings,
     ViewerThresholdSettings,
-    viewerSnapDirection
+    viewerSnapDirection,
+    type SlicePlaneCount,
+    type SlicePlaneInterpolation,
+    type SlicePlaneResolution
 } from '../../../viewer-settings/viewer-settings-model';
 import { ViewerMeasureLabel, type ViewerMeasureHandle } from './viewer-measure';
 import {
@@ -276,6 +289,18 @@ const AxesGridOverlayHost = React.forwardRef<AxesGridOverlayHandle, { visible: b
 
 /** Data-group child name of the scene underlay holder (subclass ghost content lives one level down). */
 const UNDERLAY_GROUP_NAME = 'underlay';
+
+/**
+ * Local plane axes per slice axis: columns are the world directions of the
+ * plane's local X (u), local Y (v), and local Z (normal). The Y slice uses a
+ * -Y normal so the (u, v) = (x, z) mapping stays a proper rotation (the
+ * material is DoubleSide, so the normal sign never hides the plane).
+ */
+const SLICE_PLANE_BASES: Record<SliceAxis, readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3]> = {
+    X: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)],
+    Y: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)],
+    Z: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]
+};
 
 /**
  * Probe-history marker styling: the newest sample is accented cyan, older
@@ -596,6 +621,29 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private orthoSliceAxis: SliceAxis = 'Z';
     private orthoSliceFraction = 0.5;
     private orthoSliceSmooth = false;
+    /**
+     * In-3D slice-plane state (Viewer Settings Slice planes section): textured
+     * cross-sections through the active color-by field, rendered in the scene
+     * (never the data group) so clipping never cuts them. `position` stays raw
+     * (undefined = extent midpoint) and clamps against the current bounds on
+     * every read/rebuild, so a dataset or axis switch can never strand it
+     * outside the data.
+     */
+    private slicePlanesEnabled = false;
+    private slicePlanesAxis: SliceAxis = 'Z';
+    private slicePlanesPosition: number | undefined;
+    private slicePlanesResolution: SlicePlaneResolution = DEFAULT_SLICE_PLANE_RESOLUTION;
+    private slicePlanesInterpolation: SlicePlaneInterpolation = 'nearest';
+    private slicePlanesCount: SlicePlaneCount = 1;
+    private slicePlanesOpacity = DEFAULT_SLICE_PLANE_OPACITY;
+    /** Live slice-plane meshes (scene-level group; disposed on rebuild/toggle/dataset change). */
+    private slicePlaneGroup: THREE.Group | undefined;
+    /** Pending coalesced slice-plane rebuild frame (same pattern as the volume slice). */
+    private slicePlanesFrame: number | undefined;
+    /** Whether the last rebuild produced any plane (drives the panel no-data hint). */
+    private slicePlanesHasData = true;
+    /** Memoized extraction bounds per model identity (snapshots read bounds often). */
+    private slicePlaneBoundsCache: { model: NativeVtkModel; bounds: NonNullable<ReturnType<typeof sliceBounds>> } | undefined;
     /** Live smooth raycast handle (owned here; textures release on dispose). */
     private volumeSmooth: VolumeRaycastHandle | undefined;
     /** Packed-texture identity (array + mapping + range): repack only on change. */
@@ -1263,6 +1311,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const warpArray = this.resolvedWarpArray();
         const glyph = this.glyphSnapshot();
         const bivariate = selection && selection.kind === 'cell' ? this.bivariateCompanion(array) : undefined;
+        const slicePlanes = this.slicePlaneSettingsSnapshot();
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -1315,6 +1364,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             ...(this.sliceSource() !== undefined
                 ? { slice: { axis: this.orthoSliceAxis, fraction: this.orthoSliceFraction, smooth: this.orthoSliceSmooth } }
                 : {}),
+            ...(slicePlanes ? { slicePlanes } : {}),
             ...(warpOptions.length > 0 && warpArray !== undefined
                 ? {
                       warp: {
@@ -1457,6 +1507,59 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             sliceChanged = true;
         }
         if (sliceChanged) {
+            this.update();
+        }
+        let slicePlaneChanged = false;
+        let slicePlaneOpacityChanged = false;
+        if (this.slicePlanesOffered()) {
+            if (patch.slicePlanesEnabled !== undefined && patch.slicePlanesEnabled !== this.slicePlanesEnabled) {
+                this.slicePlanesEnabled = patch.slicePlanesEnabled;
+                slicePlaneChanged = true;
+                if (!this.slicePlanesEnabled) {
+                    this.clearSlicePlanes();
+                }
+            }
+            if (patch.slicePlanesAxis !== undefined && patch.slicePlanesAxis !== this.slicePlanesAxis) {
+                this.slicePlanesAxis = patch.slicePlanesAxis;
+                slicePlaneChanged = true;
+            }
+            if (patch.slicePlanesPosition !== undefined && Number.isFinite(patch.slicePlanesPosition)) {
+                this.slicePlanesPosition = patch.slicePlanesPosition;
+                slicePlaneChanged = true;
+            }
+            if (patch.slicePlanesResolution !== undefined) {
+                const resolution = normalizeSlicePlaneResolution(patch.slicePlanesResolution);
+                if (resolution !== this.slicePlanesResolution) {
+                    this.slicePlanesResolution = resolution;
+                    slicePlaneChanged = true;
+                }
+            }
+            if (patch.slicePlanesInterpolation !== undefined && patch.slicePlanesInterpolation !== this.slicePlanesInterpolation) {
+                this.slicePlanesInterpolation = patch.slicePlanesInterpolation;
+                slicePlaneChanged = true;
+            }
+            if (patch.slicePlanesCount !== undefined) {
+                const count = normalizeSlicePlaneCount(patch.slicePlanesCount);
+                if (count !== this.slicePlanesCount) {
+                    this.slicePlanesCount = count;
+                    slicePlaneChanged = true;
+                }
+            }
+            if (patch.slicePlanesOpacity !== undefined && Number.isFinite(patch.slicePlanesOpacity)) {
+                const opacity = clampSlicePlaneOpacity(patch.slicePlanesOpacity);
+                if (opacity !== this.slicePlanesOpacity) {
+                    this.slicePlanesOpacity = opacity;
+                    slicePlaneOpacityChanged = true;
+                }
+            }
+        }
+        if (slicePlaneChanged) {
+            this.scheduleSlicePlaneRebuild();
+            this.update();
+        } else if (slicePlaneOpacityChanged) {
+            // Opacity alone never re-extracts: retint the live planes in place.
+            this.applySlicePlaneOpacity();
+            this.renderScene();
             this.update();
         }
         let bivariateChanged = false;
@@ -1635,6 +1738,311 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             return undefined;
         }
         return { width: slice.width, height: slice.height, rgba: sliceToRgba(slice, mapping), range: slice.range };
+    }
+
+    // ------------------------------------------------------------------
+    // In-3D slice planes: textured cross-section planes through the active
+    // color-by field/mapping, extracted client-side from the decoded model
+    // (viewer-core/slice-extraction) and rendered as scene-level meshes —
+    // never in the data group, so clip planes, recolor paint passes, and
+    // probe/measure picking never touch them. Rebuilds coalesce onto one
+    // animation frame like the clip volume slice; every color-path edit
+    // (recolor) plus every slice-plane patch schedules one.
+    // ------------------------------------------------------------------
+
+    /**
+     * Whether slice planes are offered here. Temporal field-series playback
+     * opts out (per-frame extraction cost is unbudgeted); subclasses may
+     * override the hook when that changes.
+     */
+    protected slicePlanesOffered(): boolean {
+        return !this.id.startsWith('native-field-series-widget');
+    }
+
+    /** Extraction bounds for the current model (memoized per model identity). */
+    private slicePlaneBounds(): NonNullable<ReturnType<typeof sliceBounds>> | undefined {
+        const model = this.model;
+        if (!model) {
+            this.slicePlaneBoundsCache = undefined;
+            return undefined;
+        }
+        if (this.slicePlaneBoundsCache?.model === model) {
+            return this.slicePlaneBoundsCache.bounds;
+        }
+        const bounds = sliceBounds(model);
+        this.slicePlaneBoundsCache = bounds ? { model, bounds } : undefined;
+        return bounds;
+    }
+
+    /** Effective slice position: the stored absolute coordinate clamped to the axis extent. */
+    private effectiveSlicePlanePosition(bounds: NonNullable<ReturnType<typeof sliceBounds>>): number {
+        const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
+        return clampSlicePlanePosition(this.slicePlanesPosition ?? Number.NaN, min, max);
+    }
+
+    /** Linear interpolation exists only for grid sampling; triangle data stays nearest. */
+    private slicePlaneInterpolationDisabled(): boolean {
+        return this.model?.family === 'polydata';
+    }
+
+    private effectiveSlicePlaneInterpolation(): SlicePlaneInterpolation {
+        return this.slicePlaneInterpolationDisabled() ? 'nearest' : this.slicePlanesInterpolation;
+    }
+
+    /** Slice-plane section for the snapshot; absent without sliceable geometry. */
+    private slicePlaneSettingsSnapshot(): ViewerSlicePlaneSettings | undefined {
+        if (!this.slicePlanesOffered()) {
+            return undefined;
+        }
+        const bounds = this.slicePlaneBounds();
+        if (!bounds) {
+            return undefined;
+        }
+        const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
+        return {
+            enabled: this.slicePlanesEnabled,
+            axis: this.slicePlanesAxis,
+            position: this.effectiveSlicePlanePosition(bounds),
+            min,
+            max,
+            resolution: this.slicePlanesResolution,
+            interpolation: this.slicePlanesInterpolation,
+            interpolationDisabled: this.slicePlaneInterpolationDisabled(),
+            planeCount: this.slicePlanesCount,
+            opacity: this.slicePlanesOpacity,
+            hasData: this.slicePlanesHasData
+        };
+    }
+
+    /** Record whether extraction produced planes (panel hint); fires only on change. */
+    private setSlicePlanesHasData(hasData: boolean): void {
+        if (hasData === this.slicePlanesHasData) {
+            return;
+        }
+        this.slicePlanesHasData = hasData;
+        this.viewerSettingsChanged.fire();
+    }
+
+    /**
+     * Schedule the slice-plane rebuild on the next animation frame, coalescing
+     * drag ticks into one extraction with the latest state (the volume-slice
+     * pattern). Falls back to a synchronous rebuild where
+     * `requestAnimationFrame` is unavailable.
+     */
+    private scheduleSlicePlaneRebuild(): void {
+        if (!this.slicePlanesEnabled || !this.slicePlanesOffered()) {
+            this.clearSlicePlanes();
+            return;
+        }
+        if (this.slicePlanesFrame !== undefined) {
+            return;
+        }
+        const frame = globalThis.requestAnimationFrame;
+        if (typeof frame !== 'function') {
+            this.rebuildSlicePlanes();
+            this.renderScene();
+            return;
+        }
+        this.slicePlanesFrame = frame.call(globalThis, () => {
+            this.slicePlanesFrame = undefined;
+            if (this.isDisposed || !this.scene) {
+                return;
+            }
+            this.rebuildSlicePlanes();
+            this.renderScene();
+        });
+    }
+
+    /** Drop a pending coalesced slice-plane rebuild (teardown/dataset change). */
+    private cancelSlicePlaneRebuild(): void {
+        if (this.slicePlanesFrame !== undefined) {
+            globalThis.cancelAnimationFrame?.(this.slicePlanesFrame);
+            this.slicePlanesFrame = undefined;
+        }
+    }
+
+    /** Cancel any pending rebuild and dispose the live planes (toggle-off/dataset/dispose). */
+    private clearSlicePlanes(): void {
+        this.cancelSlicePlaneRebuild();
+        this.clearSlicePlaneMeshes();
+    }
+
+    /** Remove the plane group from the scene and dispose geometries, materials, and textures. */
+    private clearSlicePlaneMeshes(): void {
+        const group = this.slicePlaneGroup;
+        if (!group) {
+            return;
+        }
+        group.parent?.remove(group);
+        group.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+                child.geometry.dispose();
+                const material = child.material as THREE.MeshBasicMaterial;
+                material.map?.dispose();
+                material.dispose();
+            } else if (child instanceof THREE.Line) {
+                child.geometry.dispose();
+                (child.material as THREE.Material).dispose();
+            }
+        });
+        this.slicePlaneGroup = undefined;
+    }
+
+    /** Retint the live planes after an opacity-only edit (no re-extraction). */
+    private applySlicePlaneOpacity(): void {
+        this.slicePlaneGroup?.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+                (child.material as THREE.MeshBasicMaterial).opacity = this.slicePlanesOpacity;
+            }
+        });
+    }
+
+    /**
+     * Rebuild every slice plane from the active color-by field and mapping.
+     * Planes whose extraction declines (outside the data, no intersection)
+     * simply do not appear; when none produce a grid the hasData flag drops
+     * so the panel shows its no-data hint instead of a stale plane.
+     */
+    private rebuildSlicePlanes(): void {
+        this.clearSlicePlaneMeshes();
+        if (!this.slicePlanesEnabled || !this.slicePlanesOffered()) {
+            this.setSlicePlanesHasData(true);
+            return;
+        }
+        const model = this.model;
+        const bounds = this.slicePlaneBounds();
+        if (!model || !this.scene || !bounds) {
+            return;
+        }
+        const selection = parseColorBy(this.colorBy);
+        const array = selection && selection.kind !== 'solid' ? this.findArray(selection.kind, selection.name) : undefined;
+        const mapping = array ? this.scalarMappingFor(array) : undefined;
+        if (!array || !mapping) {
+            this.setSlicePlanesHasData(false);
+            return;
+        }
+        const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
+        const center = this.effectiveSlicePlanePosition(bounds);
+        const positions = slicePlanePositions(min, max, center, this.slicePlanesCount);
+        const group = new THREE.Group();
+        group.name = 'slice-planes';
+        group.userData['role'] = 'slice-plane';
+        for (const position of positions) {
+            const request: SliceRequest = {
+                axis: this.slicePlanesAxis === 'X' ? 'x' : this.slicePlanesAxis === 'Y' ? 'y' : 'z',
+                position,
+                resolution: this.slicePlanesResolution,
+                interpolation: this.effectiveSlicePlaneInterpolation()
+            };
+            const grid = extractSlice(model, this.colorBy, this.component, request);
+            if (!grid) {
+                continue;
+            }
+            const mesh = this.buildSlicePlaneMesh(grid, mapping, position);
+            if (mesh) {
+                group.add(mesh);
+            }
+        }
+        if (group.children.length > 0) {
+            this.scene.add(group);
+            this.slicePlaneGroup = group;
+        }
+        this.setSlicePlanesHasData(group.children.length > 0);
+    }
+
+    /**
+     * One textured plane for an extracted grid: the canvas is painted through
+     * the same scalar mapping as the 3D color-by (same colormap tables, range,
+     * log, and invert state), with non-finite samples left transparent so
+     * outside-data cells never tint the plane. Grid row 0 is the v-min edge,
+     * so the texture uploads unflipped and row 0 lands on the plane's -v side.
+     */
+    private buildSlicePlaneMesh(grid: SliceGrid, mapping: ScalarMapping, requestedPosition: number): THREE.Mesh | undefined {
+        const uSize = grid.uMax - grid.uMin;
+        const vSize = grid.vMax - grid.vMin;
+        if (!(uSize >= 0) || !(vSize >= 0) || grid.width <= 0 || grid.height <= 0 || (uSize === 0 && vSize === 0)) {
+            return undefined;
+        }
+        // Flat data (one in-plane extent is zero) slices to a line; render it as
+        // a ribbon at least ~1% of the in-plane diagonal thick so the
+        // intersection stays visible at normal zoom (a one-cell ribbon is a hairline).
+        const minThickness = Math.hypot(uSize, vSize) * 0.01;
+        const geometryWidth = uSize > 0 ? uSize : Math.max(vSize / grid.height, minThickness);
+        const geometryHeight = vSize > 0 ? vSize : Math.max(uSize / grid.width, minThickness);
+        const canvas = document.createElement('canvas');
+        canvas.width = grid.width;
+        canvas.height = grid.height;
+        const context = canvas.getContext('2d');
+        if (!context) {
+            return undefined;
+        }
+        const image = context.createImageData(grid.width, grid.height);
+        const pixels = image.data;
+        const toByte = (channel: number): number => Math.round(Math.min(1, Math.max(0, channel)) * 255);
+        const count = grid.width * grid.height;
+        for (let i = 0; i < count; i++) {
+            const value = grid.values[i];
+            if (!Number.isFinite(value)) {
+                continue;
+            }
+            const color = mapScalar(value, mapping);
+            if (!color) {
+                continue;
+            }
+            const at = i * 4;
+            pixels[at] = toByte(color[0]);
+            pixels[at + 1] = toByte(color[1]);
+            pixels[at + 2] = toByte(color[2]);
+            pixels[at + 3] = 255;
+        }
+        context.putImageData(image, 0, 0);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.flipY = false;
+        // Swatch bytes round-trip through the linear pipeline back to the exact
+        // colormap/legend colors (same treatment the 2D preview relies on).
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        const geometry = new THREE.PlaneGeometry(geometryWidth, geometryHeight);
+        const material = new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            opacity: this.slicePlanesOpacity,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = 'slice-plane';
+        mesh.userData['role'] = 'slice-plane';
+        // Rectangle outline so the plane stays discoverable where its texture
+        // colors happen to match the surface behind it.
+        const halfWidth = geometryWidth / 2;
+        const halfHeight = geometryHeight / 2;
+        const outlineGeometry = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(-halfWidth, -halfHeight, 0),
+            new THREE.Vector3(halfWidth, -halfHeight, 0),
+            new THREE.Vector3(halfWidth, halfHeight, 0),
+            new THREE.Vector3(-halfWidth, halfHeight, 0)
+        ]);
+        const outline = new THREE.LineLoop(
+            outlineGeometry,
+            new THREE.LineBasicMaterial({ color: 0x808080, transparent: true, opacity: 0.9, depthWrite: false })
+        );
+        outline.name = 'slice-plane-outline';
+        outline.userData['role'] = 'slice-plane-outline';
+        mesh.add(outline);
+        const [xAxis, yAxis, zAxis] = SLICE_PLANE_BASES[this.slicePlanesAxis];
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+        const uCenter = (grid.uMin + grid.uMax) / 2;
+        const vCenter = (grid.vMin + grid.vMax) / 2;
+        const position = Number.isFinite(grid.position) ? grid.position : requestedPosition;
+        if (this.slicePlanesAxis === 'X') {
+            mesh.position.set(position, uCenter, vCenter);
+        } else if (this.slicePlanesAxis === 'Y') {
+            mesh.position.set(uCenter, position, vCenter);
+        } else {
+            mesh.position.set(uCenter, vCenter, position);
+        }
+        return mesh;
     }
 
     /** Dataset Inspector: summary of the loaded model (no-op until a dataset lands). */
@@ -3562,6 +3970,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.comparisonView = undefined;
         this.comparisonUnion = undefined;
         this.clearVolumeSlice();
+        this.clearSlicePlanes();
         this.viewerSettingsChanged.dispose();
         this.teardownRenderer();
         super.dispose();
@@ -3637,6 +4046,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
     private teardownRenderer(): void {
         this.cancelVolumeSliceRebuild();
+        this.clearSlicePlanes();
         this.contextMenuClose?.();
         this.contextMenuClose = undefined;
         this.resizeObserver?.disconnect();
@@ -3729,6 +4139,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // explicitly, DAGMC manifest parity).
         this.clearTallySource();
         this.clearVolumeSlice();
+        // Slice planes belong to the previous dataset (textures included);
+        // the rebuild below re-extracts them when still enabled.
+        this.clearSlicePlanes();
+        this.slicePlanesHasData = true;
         // A surface extracted from a volumetric dataset is only the outer
         // boundary; FEM concentration fields often hold zero there. Default
         // to the full source-node cloud so the interior field is visible;
@@ -4055,6 +4469,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (!model || !this.dataGroup) {
             return;
         }
+        // Slice planes paint through the same mapping, so every recolor-path
+        // edit (field/component/range/colormap/invert/log) re-extracts them on
+        // the next coalesced frame (no-op while disabled).
+        this.scheduleSlicePlaneRebuild();
         // Keep the smooth volume in step with the new mapping (no-op
         // without a volume grid); the lookup refreshes even when only the
         // range or colormap changed. The source layer repaints from its own

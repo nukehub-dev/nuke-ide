@@ -89,6 +89,8 @@ export function buildViewerExportOptions(format: ScreenshotFormat, scale: Screen
 
 export interface ViewerExportMenuProps {
     readonly disabled?: boolean;
+    /** Popover side of the trigger: `above` for bottom-bar hosts (default), `below` for header hosts. */
+    readonly placement?: 'above' | 'below';
     /** Download/export with the selected options. */
     readonly onExport: (options: ScreenshotOptions) => void;
     /** Copy to the clipboard with the selected options; when omitted the Copy action stays disabled. */
@@ -97,7 +99,13 @@ export interface ViewerExportMenuProps {
     readonly onExportData?: (format: 'csv' | 'vtk') => void;
 }
 
-export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({ disabled = false, onExport, onCopy, onExportData }) => {
+export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({
+    disabled = false,
+    placement = 'above',
+    onExport,
+    onCopy,
+    onExportData
+}) => {
     const [open, setOpen] = React.useState(false);
     const [format, setFormat] = React.useState<ScreenshotFormat>('png');
     const [scale, setScale] = React.useState<ScreenshotScale>(1);
@@ -165,7 +173,12 @@ export const ViewerExportMenu: React.FC<ViewerExportMenuProps> = ({ disabled = f
                 </button>
             </Tooltip>
             {open && (
-                <div className="viewer-export-popover" role="dialog" aria-label="Screenshot export options">
+                <div
+                    className="viewer-export-popover"
+                    style={placement === 'below' ? { bottom: 'auto', top: 'calc(100% + 8px)' } : undefined}
+                    role="dialog"
+                    aria-label="Screenshot export options"
+                >
                     <div className="viewer-export-title">Screenshot</div>
                     <div className="viewer-export-row">
                         <span className="viewer-export-label">Format</span>

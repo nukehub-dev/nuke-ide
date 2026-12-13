@@ -211,6 +211,28 @@ X/Y/Z orthoslices, a position slider, a Smooth switch (linear blend between
 two cell layers), and a live 2D preview painted with the active colormap.
 The preview is a data inspection aid; the 3D camera never moves.
 
+### Slice planes
+
+The native viewer also draws cross-sections **in the 3D view** as textured
+planes, for any dataset with sliceable geometry (grids, polydata, meshes):
+
+| Control          | What It Does                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| **Slice planes** | Show or hide the planes                                                                           |
+| **Axis**         | X / Y / Z plane normal                                                                            |
+| **Position**     | Absolute coordinate along the axis (planes ignore clipping; clipping still hides the 3D geometry) |
+| **Resolution**   | Slice grid resolution across the plane (128–512)                                                  |
+| **Sampling**     | Nearest or linear interpolation (grids only; triangle data is always nearest)                     |
+| **Planes**       | 1, 3, or 5 evenly spaced parallel planes across the axis extent                                   |
+| **Opacity**      | Plane opacity                                                                                     |
+
+Planes are colored by the active color-by field with the same colormap, range,
+and log/invert state as the 3D geometry. A plane outside the data (or with no
+intersection) simply does not appear, and the section reports
+"No slice data at this position." Flat surfaces slice to a line along the
+intersection. Slice planes are a still-view aid: they are not offered during
+temporal playback.
+
 ### Find Data
 
 The magnifier button on the native VTK/tally viewer bottom bar opens
@@ -306,12 +328,20 @@ viewport) and an **Export** menu for the rest:
   `ClipboardItem`; otherwise a warning suggests downloading instead
 
 Files download with the dataset name and a timestamp, e.g.
-`fuel_pin.vtk-20261028-120000.png`.
+`fuel_pin.vtk-20261028-120000.png`. The format list is closed: PNG, JPEG, and
+WebP only — there is no SVG or PDF screenshot export.
 
-The same menu has a **Dataset** section with **CSV** and **VTK** buttons. They
-run the headless `base.export` command on the loaded dataset and download the
-result. This needs `vtk` in the active Python environment; a missing
-dependency shows an error instead of a partial file.
+The same export menu rides the temporal series viewers: the **Run fields**
+playback bottom bar and the Exodus time-series header. Series filenames also
+carry the current step — `<dataset>-<written time>-<timestamp>.<ext>` for run
+fields and `<dataset>-step-<n>-<timestamp>.<ext>` for the time-series viewer.
+
+The native viewer's bottom-bar menu also has a **Dataset** section with **CSV**
+and **VTK** buttons. They run the headless `base.export` command on the loaded
+dataset and download the result. This needs `vtk` in the active Python
+environment; a missing dependency shows an error instead of a partial file.
+Run fields playback keeps that native bottom bar, Dataset section included;
+the time-series viewer's header menu offers the screenshot export only.
 
 ---
 
@@ -340,7 +370,9 @@ Color by / Map / legend / background controls as the other viewers and the
 step in the Viewer Settings Playback section. Extraction needs `netCDF4` (or
 `meshio` for the single-step fallback) in the Python environment. XDMF,
 VTKHDF, and VTX field exports use the same viewer through **Playback** in the
-field viewer header; see below.
+field viewer header; see below. The header's export (camera) button opens the
+shared screenshot menu for the current step (see [Screenshots](#screenshots));
+the record button beside it is the animation export below.
 
 ### Animation Export
 
