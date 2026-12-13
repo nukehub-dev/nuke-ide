@@ -253,11 +253,20 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
 ### Volume, Slice, Clip Caps
 
 - **Volume** — `viewer-core/volume-transfer.ts` owns the opacity-stop model (`normalizeOpacityStops`,
-  `sampleOpacity`, `buildVolumeTransferLut`) and blend/shade options; `volume-raycast.ts` consumes it in the
-  GLSL3 raycast. `NativeVtkViewerWidget.volumeSmoothGrid()` returns a grid for any `rectilinear`/`image`
+  `sampleOpacity`, `buildVolumeTransferLut`), blend/shade options, the pure crop-box model
+  (`normalizeVolumeCropBox`, `intersectVolumeCropBox`, `volumeCropIsFull`), and the display-intensity
+  histogram behind the opacity editor (`computeVolumeOpacityHistogram`: stride-capped sampling, bins over
+  the LUT's `t`, log-unplaceable values skipped). `volume-raycast.ts` consumes the transfer function in the
+  GLSL3 raycast and marches inside the crop ∩ clip window (`cropMin`/`cropMax` uniforms, full extent by
+  default). `NativeVtkViewerWidget.volumeSmoothGrid()` returns a grid for any `rectilinear`/`image`
   model with axes, so `.vti`, `.vtr`, `.vts`, random-ray, weight-window and tally grids all expose the
   Viewer Settings **Volume** section. Defaults are the legacy boxes + MIP/unlit look; `opacityStops` is a
-  display-intensity ramp (not raw data), and the global opacity slider is a separate multiplier.
+  display-intensity ramp (not raw data), and the global opacity slider is a separate multiplier. The crop
+  window is smooth-raycast viewport state (clamped per dataset grid, not in the saved-view schema), like
+  slice planes. **Isosurface value shells are deferred**: no client-side marching-cubes/tetrahedra path
+  exists in-tree to reuse — tally contours are server-side (`openmc.tally-contour`, opening a sibling tab),
+  so in-volume shells need a new client extractor over the packed grid (the exact missing piece), not a
+  Python shortcut.
 - **Slice** — `viewer-core/slice-view.ts` extracts cell-centered X/Y/Z slices (`extractGridSlice`, nearest
   or linear) and paints RGBA through the active `ScalarMapping`. `ViewerSettingsHost.getSlicePreview` is
   optional; `viewer-settings/slice-preview.tsx` only paints the returned buffer and never moves the camera.
@@ -268,9 +277,12 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   extent (flat data) yields a one-cell row/column instead of declining. `NativeVtkViewerWidget` renders
   each grid as a textured plane (same colormap/range/log mapping as color-by, `depthWrite: false`,
   scene-level group outside `dataGroup` so clip/caps/picking never touch it), rebuilt coalesced on
-  settings patches; counts 1/3/5 space planes evenly across the axis extent. Temporal field-series
-  playback opts out via `slicePlanesOffered()` until per-frame extraction is budgeted. Slice state is
-  viewport-only (not persisted in saved views), like measure.
+  settings patches; the `parallel` preset spaces counts 1/3/5 evenly across the axis extent, and the
+  `ortho` preset (`orthoSlicePlanePositions`) renders exactly three planes at the shared position clamped
+  into each axis extent. `NativeFieldSeriesWidget` overrides `slicePlanesOffered()` to opt temporal
+  playback in: extraction runs on the displayed frame's decimated model only, rebuilt once per step
+  change via `installVtkModel` → `buildScene` (clears the previous frame's planes) → `recolor` → the
+  coalesced rAF rebuild. Slice state is viewport-only (not persisted in saved views), like measure.
 - **Clip caps** — `viewer-core/capped-clip.ts::buildClipCap` intersects a closed triangle soup with the
   clip plane, chains segments into loops, and ear-clips the cap. Both `NativeVtkViewerWidget` and
   `DagmcViewerWidget` rebuild caps from `applyClip()` (never a separate event), mark them

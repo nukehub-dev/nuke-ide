@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: active-view context and prompt actions give NukeAI the dataset, tab, selection, color-by, camera, and probe state
 - nuke-visualizer: view recipes replay color-by, camera, clip, probe, compare, and capture steps with one confirmation for writes
 - nuke-visualizer: native viewer gains slice planes (axis/position/resolution, 1/3/5 parallel planes) colored by the active field
+- nuke-visualizer: slice planes follow temporal playback, gain an Ortho preset, and volume rendering adds an opacity histogram
+  and crop box
 - nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
 - openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
@@ -126,6 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: NukeAI previews template and custom-case edits, run plans, view recipes, and project creation with confirmation and undo
 - openfoam-studio: NukeAI gains Explain this sweep and Fix readiness with AI actions, and run explanations fall back to the latest
   saved attempt
+- openfoam-studio: the SmallESFR starter is now buildable (reduced wedge-sector model ported from the FFN tutorial and qualified
+  by a real run)
 - openfoam-studio: imported cases can become editable copies with one reversible `controlDict` end-time edit without changing the source
 - openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog

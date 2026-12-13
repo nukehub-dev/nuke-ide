@@ -198,11 +198,19 @@ gain a **Volume** section in Viewer Settings:
 | **Smooth**        | Trilinear raycast volume instead of per-cell voxel boxes (WebGL2)                                  |
 | **Blend**         | `MIP` keeps the hottest sample per ray; `Composite` accumulates front-to-back alpha                |
 | **Shade**         | Gradient headlight shading inside the volume                                                       |
+| **Crop**          | Absolute min/max window per axis for the smooth raycast (defaults are the full grid extent)        |
 | **Opacity curve** | Piecewise-linear alpha over display intensity; add/remove points, Reset returns to the linear ramp |
 
 The opacity curve is the volume transfer function: the x position is display
 intensity after the active colormap range/log mapping, and the alpha is the
-sample opacity. MIP remains the default so existing tally views look unchanged.
+sample opacity. Behind the curve, a display-intensity histogram shows how
+many sampled volume values fall in each intensity bin (large grids are
+stride-sampled), so you can place opacity points where the data actually
+is. The **Crop** window limits the smooth raycast to an axis-aligned box:
+samples outside it never render, and the window intersects the Clip
+section's planes. Crop values clamp to each dataset's grid extent, and the
+controls are disabled while the voxel-box representation is showing. MIP
+remains the default so existing tally views look unchanged.
 
 ### Slice
 
@@ -216,22 +224,24 @@ The preview is a data inspection aid; the 3D camera never moves.
 The native viewer also draws cross-sections **in the 3D view** as textured
 planes, for any dataset with sliceable geometry (grids, polydata, meshes):
 
-| Control          | What It Does                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------- |
-| **Slice planes** | Show or hide the planes                                                                           |
-| **Axis**         | X / Y / Z plane normal                                                                            |
-| **Position**     | Absolute coordinate along the axis (planes ignore clipping; clipping still hides the 3D geometry) |
-| **Resolution**   | Slice grid resolution across the plane (128–512)                                                  |
-| **Sampling**     | Nearest or linear interpolation (grids only; triangle data is always nearest)                     |
-| **Planes**       | 1, 3, or 5 evenly spaced parallel planes across the axis extent                                   |
-| **Opacity**      | Plane opacity                                                                                     |
+| Control          | What It Does                                                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slice planes** | Show or hide the planes                                                                                                                                   |
+| **Preset**       | `Parallel` (planes along one axis) or `Ortho` (one plane per axis, X/Y/Z)                                                                                 |
+| **Axis**         | X / Y / Z plane normal (Parallel only)                                                                                                                    |
+| **Position**     | Absolute coordinate along the axis; in Ortho the shared value clamps into each axis extent (planes ignore clipping; clipping still hides the 3D geometry) |
+| **Resolution**   | Slice grid resolution across the plane (128–512)                                                                                                          |
+| **Sampling**     | Nearest or linear interpolation (grids only; triangle data is always nearest)                                                                             |
+| **Planes**       | 1, 3, or 5 evenly spaced parallel planes across the axis extent (Parallel only; Ortho is always 3)                                                        |
+| **Opacity**      | Plane opacity                                                                                                                                             |
 
 Planes are colored by the active color-by field with the same colormap, range,
 and log/invert state as the 3D geometry. A plane outside the data (or with no
 intersection) simply does not appear, and the section reports
 "No slice data at this position." Flat surfaces slice to a line along the
-intersection. Slice planes are a still-view aid: they are not offered during
-temporal playback.
+intersection. In temporal field-series playback (Run fields), slice planes
+follow the displayed step: changing step, field, or regions rebuilds the
+planes from that frame, so a plane never shows a previous frame's data.
 
 ### Find Data
 

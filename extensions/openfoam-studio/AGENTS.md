@@ -54,8 +54,9 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
   formatting; the widget is a renderer.
 - Templates: `slab-1d-1g` (guided), `2d-fftf` (fixed reduced wedge core with sodium one-phase TH),
-  and `generic-pwr` (fixed 2D r-z OFFBEAT rod) are buildable through the FFN API. `3d-small-esfr`,
-  `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
+  `generic-pwr` (fixed 2D r-z OFFBEAT rod), and `3d-small-esfr` (reduced 2° wedge sector ported from the FFN
+  `3D_SmallESFR` tutorial, qualified by a gated real build+run) are buildable through the FFN API. `msr`,
+  `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
   `<project>.nuke-openfoam` and `<project>/` and never start the solver.
 - Custom readiness scopes the probe to mesh build, local run, remote preparation, or saved-field reading. Remote connection checks
   are explicit and read-only. Guided templates keep their own environment checks. See `docs/dev/python-backends.md`.

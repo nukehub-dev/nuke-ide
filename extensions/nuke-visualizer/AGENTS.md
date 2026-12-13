@@ -42,9 +42,12 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   shade); Viewer Settings `ViewerVolumeSettings` keeps the ramp and defaults to the legacy MIP look.
 - Orthoslices use `viewer-core/slice-view.ts`; `ViewerSettingsHost.getSlicePreview` returns RGBA for the Slice section,
   and `slice-preview.tsx` only paints it. Never move the 3D camera from the preview.
-- Slice planes (native viewer only, not temporal playback) use `viewer-core/slice-extraction.ts` client-side over the
-  decoded model and render as textured planes in a scene-level group outside `dataGroup`; they ignore clipping, follow the
-  active color-by mapping, and are viewport-only state (not saved views). See `docs/user/base-visualizer.md`.
+- Slice planes use `viewer-core/slice-extraction.ts` client-side over the decoded model and render as textured planes
+  (with outlines; flat data slices to a thickened ribbon) in a scene-level group outside `dataGroup`; they ignore clipping,
+  follow the active color-by mapping, and are viewport-only state (not saved views). The temporal field-series viewer opts in
+  via `slicePlanesOffered()`; the Ortho preset renders one plane per axis at per-axis clamped positions. Volume transfer adds an
+  opacity histogram and an axis crop box (raycast uniforms, viewport state); isosurface shells remain deferred (no client marching
+  path in tree). See `docs/user/base-visualizer.md`.
 - Clip caps use `viewer-core/capped-clip.ts` on closed triangle soups; `clipCaps` defaults on, caps follow solid/block
   colors, and open/point/line data stays hollow. Rebuild caps from `applyClip()`, never a separate event.
 - Dataset Inspector (`src/browser/dataset-inspector/`, `ViewerDatasetHost`) binds like Viewer Settings; hosts expose
