@@ -452,6 +452,14 @@
     margin-top: 4px;
 }
 
+/* Slice-plane notes (no-data hint + ignore-clipping hint): same muted
+   status-line treatment as the Uncertainty/comparison notes. */
+.viewer-settings-slice-plane-note {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--theia-descriptionForeground);
+}
+
 /* Bivariate (mean + relative error) section: the shared UncertaintyEditor
    owns its own rows/legend; the panel adds only the muted limitation notes. */
 .viewer-settings-uncertainty {

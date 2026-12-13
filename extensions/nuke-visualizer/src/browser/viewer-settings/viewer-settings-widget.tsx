@@ -53,6 +53,8 @@ import {
     rangeSliderToValue,
     rangeValueToSlider,
     resolveViewerSettingsTargetId,
+    SLICE_PLANE_COUNTS,
+    SLICE_PLANE_RESOLUTIONS,
     VIEWER_SNAP_ACTIONS,
     ViewerSettingsHost,
     ViewerSettingsPatch,
@@ -99,8 +101,12 @@ export class ViewerSettingsWidget extends ReactWidget {
 
     protected activeViewer: Widget | undefined;
     private readonly viewerListeners = new DisposableCollection();
-    /** Panel-local collapsed sections (CAD TreeSection pattern); viewer state is never cached here. */
-    protected collapsedSections = new Set<string>();
+    /**
+     * Panel-local collapsed sections (CAD TreeSection pattern); viewer state
+     * is never cached here. Slice planes start collapsed: the planes are an
+     * on-demand inspection aid, not part of the everyday display rows.
+     */
+    protected collapsedSections = new Set<string>(['slicePlanes']);
     /** One-shot timer that refreshes the panel while a viewer is still loading. */
     protected datasetPoll: number | undefined;
 
@@ -366,6 +372,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                             {this.renderUncertaintySection(host, snapshot)}
                             {this.renderVolumeSection(host, snapshot)}
                             {this.renderSliceSection(host, snapshot)}
+                            {this.renderSlicePlanesSection(host, snapshot)}
                             {this.renderClipSection(host, snapshot)}
                             {this.renderStepSection(host, snapshot)}
                             {this.renderMeasureSection(host, snapshot)}
@@ -670,6 +677,193 @@ export class ViewerSettingsWidget extends ReactWidget {
                         label={`${slice.axis} slice`}
                         emptyMessage="This dataset has no cell-grid slice to preview."
                     />
+                </div>
+            </div>
+        );
+    }
+
+    /**
+     * In-3D slice planes: textured cross-sections through the active color-by
+     * field (same colormap/range state as the 3D representation). The host
+     * only reports the section when the dataset has sliceable geometry, so
+     * absent means the whole section hides. Starts collapsed (panel-local);
+     * every control but the master switch disables while planes are off.
+     */
+    protected renderSlicePlanesSection(host: ViewerSettingsHost, snapshot: ViewerSettingsSnapshot): React.ReactNode {
+        const slicePlanes = snapshot.slicePlanes;
+        if (!slicePlanes) {
+            return undefined;
+        }
+        const enabled = slicePlanes.enabled;
+        const degenerate = !(slicePlanes.max > slicePlanes.min);
+        const extent = `${slicePlanes.min} to ${slicePlanes.max}`;
+        const commitPosition = (input: HTMLInputElement): void => {
+            const value = parseFloat(input.value);
+            if (Number.isNaN(value)) {
+                return;
+            }
+            this.applyPatch(host, { slicePlanesPosition: value });
+        };
+        const segmentedButton = (
+            selected: boolean,
+            label: string,
+            tooltip: string,
+            disabled: boolean,
+            onSelect: () => void
+        ): React.ReactNode => (
+            <Tooltip key={label} content={tooltip} position="top">
+                <button
+                    className={`theia-button${selected ? '' : ' secondary'} viewer-settings-clip-tab`}
+                    aria-pressed={selected}
+                    disabled={disabled}
+                    onClick={onSelect}
+                >
+                    {label}
+                </button>
+            </Tooltip>
+        );
+        return this.renderSection(
+            'slicePlanes',
+            'Slice planes',
+            'layers',
+            7,
+            slicePlanes.enabled,
+            <div className="viewer-settings-group">
+                <div className="viewer-settings-row">
+                    {this.renderRowLabel(
+                        'layers',
+                        'Slice planes',
+                        'Show textured cross-section planes through the active color-by field (same colormap and range as the 3D view)'
+                    )}
+                    <NukeSwitch
+                        className="viewer-settings-slice-planes-enabled"
+                        ariaLabel="Slice planes enabled"
+                        checked={slicePlanes.enabled}
+                        onChange={() => this.applyPatch(host, { slicePlanesEnabled: !slicePlanes.enabled })}
+                    />
+                </div>
+                <div className="viewer-settings-row viewer-settings-clip-tabs">
+                    {this.renderRowLabel('move', 'Axis', `Slice plane axis (position is measured along this axis, ${extent})`)}
+                    {SLICE_AXES.map((axis) =>
+                        segmentedButton(slicePlanes.axis === axis, axis, `${axis} slice planes`, !enabled, () =>
+                            this.applyPatch(host, { slicePlanesAxis: axis })
+                        )
+                    )}
+                </div>
+                <div className="viewer-settings-row">
+                    {this.renderRowLabel(
+                        'graph',
+                        'Position',
+                        `Absolute slice position along the ${slicePlanes.axis} axis (dataset extent ${extent})`
+                    )}
+                    <div className="viewer-settings-tip-fill">
+                        <Tooltip content={`Slice ${slicePlanes.axis} position (${slicePlanes.position}; extent ${extent})`} position="top">
+                            <NukeSlider
+                                className="viewer-settings-slice-plane-position"
+                                ariaLabel={`Slice plane ${slicePlanes.axis} position`}
+                                min={0}
+                                max={RANGE_SLIDER_STEPS}
+                                step={1}
+                                value={rangeValueToSlider(slicePlanes.position, slicePlanes.min, slicePlanes.max)}
+                                disabled={!enabled || degenerate}
+                                onChange={(thumb) =>
+                                    this.applyPatch(host, {
+                                        slicePlanesPosition: rangeSliderToValue(thumb, slicePlanes.min, slicePlanes.max)
+                                    })
+                                }
+                            />
+                        </Tooltip>
+                    </div>
+                    <Tooltip content={`Exact slice position along ${slicePlanes.axis} (extent ${extent})`} position="top">
+                        <input
+                            type="number"
+                            className="viewer-settings-range-input viewer-settings-slice-plane-position-input"
+                            aria-label={`Slice plane ${slicePlanes.axis} position value`}
+                            key={`slice-plane-position-${slicePlanes.position}`}
+                            defaultValue={slicePlanes.position}
+                            min={slicePlanes.min}
+                            max={slicePlanes.max}
+                            step="any"
+                            disabled={!enabled || degenerate}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    commitPosition(e.currentTarget);
+                                }
+                            }}
+                            onBlur={(e) => commitPosition(e.currentTarget)}
+                        />
+                    </Tooltip>
+                </div>
+                <div className="viewer-settings-row">
+                    {this.renderRowLabel('symbol-method', 'Resolution', 'Slice grid resolution (cells across the larger in-plane extent)')}
+                    <NukeSelect
+                        className="viewer-settings-slice-plane-resolution"
+                        ariaLabel="Slice plane resolution"
+                        value={String(slicePlanes.resolution)}
+                        options={SLICE_PLANE_RESOLUTIONS.map((resolution) => ({ value: String(resolution), label: String(resolution) }))}
+                        disabled={!enabled}
+                        onChange={(value) => this.applyPatch(host, { slicePlanesResolution: parseInt(value, 10) })}
+                    />
+                </div>
+                <div className="viewer-settings-row viewer-settings-clip-tabs">
+                    {this.renderRowLabel(
+                        'symbol-method',
+                        'Sampling',
+                        slicePlanes.interpolationDisabled
+                            ? 'Triangle data samples nearest only; linear sampling applies to grid data'
+                            : 'How the slice grid samples the field (nearest cell, or linear interpolation on grid data)'
+                    )}
+                    {segmentedButton(
+                        slicePlanes.interpolation === 'nearest',
+                        'Nearest',
+                        'Nearest sample',
+                        !enabled || slicePlanes.interpolationDisabled,
+                        () => this.applyPatch(host, { slicePlanesInterpolation: 'nearest' })
+                    )}
+                    {segmentedButton(
+                        slicePlanes.interpolation === 'linear',
+                        'Linear',
+                        'Linear interpolation (grid data only)',
+                        !enabled || slicePlanes.interpolationDisabled,
+                        () => this.applyPatch(host, { slicePlanesInterpolation: 'linear' })
+                    )}
+                </div>
+                <div className="viewer-settings-row viewer-settings-clip-tabs">
+                    {this.renderRowLabel(
+                        'layers',
+                        'Planes',
+                        'Parallel slice planes evenly spaced across the axis extent, centered on the position'
+                    )}
+                    {SLICE_PLANE_COUNTS.map((count) =>
+                        segmentedButton(
+                            slicePlanes.planeCount === count,
+                            String(count),
+                            `${count} slice plane${count === 1 ? '' : 's'}`,
+                            !enabled,
+                            () => this.applyPatch(host, { slicePlanesCount: count })
+                        )
+                    )}
+                </div>
+                <div className="viewer-settings-row">
+                    {this.renderRowLabel('circle-outline', 'Opacity', 'Slice plane opacity')}
+                    <div className="viewer-settings-tip-fill">
+                        <Tooltip content="Slice plane opacity" position="top">
+                            <NukeSlider
+                                className="viewer-settings-slice-plane-opacity"
+                                ariaLabel="Slice plane opacity"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={Math.round(slicePlanes.opacity * 100)}
+                                disabled={!enabled}
+                                onChange={(value) => this.applyPatch(host, { slicePlanesOpacity: value / 100 })}
+                            />
+                        </Tooltip>
+                    </div>
+                </div>
+                {enabled && !slicePlanes.hasData && <div className="viewer-settings-slice-plane-note">No slice data at this position.</div>}
+                <div className="viewer-settings-slice-plane-note">
+                    Slice planes use absolute positions and ignore clipping; clipping still hides the 3D geometry.
                 </div>
             </div>
         );
