@@ -25,28 +25,51 @@
 // *****************************************************************************
 
 /**
- * Run-stream polling, timer, and finish path for the OpenFOAM dashboard.
+ * Run setup, start, streaming, cancel, reconnect, and finish path for the
+ * OpenFOAM dashboard.
  *
- * Owns the bounded poll loop, the run-refresh interval, stream-event folding,
- * and the terminal-run projection that were inline in the dashboard widget.
- * Widget-owned state (snapshot, run result, history, busy flags, and the
- * transient status notification) stays in the widget and is reached only
- * through the injected callbacks, so rendering remains a widget concern.
+ * Owns run begin (`beginRun`), the stream start and its blocking fallback
+ * (`startRunStream`, `runBlockingFallback`), the bounded poll loop, the
+ * run-refresh interval, stream-event folding, cancellation
+ * (`cancelRunStream`), saved-run reattach (`attachActiveStream`), and the
+ * terminal-run projection that were inline in the dashboard widget.
+ * Widget-owned state (snapshot, run result, history, busy flags, the
+ * selected run, the transient status notification, and project/runtime
+ * resolution) stays in the widget and is reached only through the injected
+ * callbacks, so rendering remains a widget concern. The widget also keeps
+ * the preflight that precedes a run (dirty-project save, custom readiness
+ * probe, solver and run-gate resolution, restart origin) and builds the
+ * run request; `runGuidedCase` delegates to `beginRun` + `startRunStream`.
  * Timer and clock functions default to the current globals at call time,
  * which keeps the controller testable without a DOM.
+ *
+ * Remaining widget clusters, not yet extracted (line ranges in
+ * `openfoam-dashboard-widget.tsx` at the time of writing):
+ * - Results summary: `summarizeResults`/`resultsSummary`, lines 2439-2498.
+ * - Sweeps: `planSweep` through `openSweepAttempt` (including
+ *   `cancelSweepVariant`, which shares the cancel RPC), lines 5494-5739.
+ * - Toolchain logic: `loadToolchains` through `removeToolchain`,
+ *   lines 6376-6608.
+ * - Per-tab renders: `render()` and the `render*` methods (including the
+ *   toolchain panel/summary and sweep renders), line 5753 to end of file.
  *
  * @module openfoam-studio/browser/widgets
  */
 
 import type {
+    ActiveFfnStream,
+    CancelFfnRunRequest,
+    CancelFfnRunResult,
     FfnRunEvent,
+    RunFfnCaseRequest,
     RunFfnCaseResult,
     RunFfnStreamEventsRequest,
-    RunFfnStreamEventsResult
+    RunFfnStreamEventsResult,
+    RunFfnStreamStartResult
 } from '../../common/openfoam-studio-protocol';
 import { appendRunHistory } from './openfoam-dashboard-tabs';
 import type { OpenFOAMRunHistoryEntry } from './openfoam-dashboard-tabs';
-import { isTerminalStreamStatus, reduceRunEvents, streamLogText } from './openfoam-run-stream';
+import { createRunStreamSnapshot, isTerminalStreamStatus, reduceRunEvents, streamLogText } from './openfoam-run-stream';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 
 /** Delay before the next stream poll, in milliseconds. */
@@ -65,6 +88,18 @@ export const OPENFOAM_RUN_TIMER_INTERVAL_MS = 1000;
 export interface OpenFOAMRunStreamStatusMessage {
     tone: 'info' | 'error';
     text: string;
+}
+
+/** Inputs for one streamed run start, built by the hosting widget. */
+export interface OpenFOAMRunStreamStartOptions {
+    /** Backend run request for the project being started. */
+    request: RunFfnCaseRequest;
+    /** Solver label used in the running status text. */
+    solver: string | undefined;
+    /** History-row id opened by `beginRun` for this start. */
+    entryId: string;
+    /** Project file captured when the start began; a change drops the result. */
+    projectFile: string;
 }
 
 /** Capabilities the controller needs from the hosting widget. */
@@ -105,8 +140,34 @@ export interface OpenFOAMRunStreamControllerDeps {
     getRunStartedAt: () => number | undefined;
     /** Store whether a solver run is busy. */
     setRunBusy: (busy: boolean) => void;
-    /** Store the latest solver run result. */
-    setRunResult: (result: RunFfnCaseResult) => void;
+    /** Store the latest solver run result (undefined while a run starts). */
+    setRunResult: (result: RunFfnCaseResult | undefined) => void;
+    /** Start a streamed run through the backend. */
+    startStreamRun: (request: RunFfnCaseRequest) => Promise<RunFfnStreamStartResult>;
+    /** Run a case through the blocking bridge (the stream-start fallback). */
+    runBlockingCase: (request: RunFfnCaseRequest) => Promise<RunFfnCaseResult>;
+    /** Ask the backend to cancel a streamed job. */
+    cancelStreamRun: (request: CancelFfnRunRequest) => Promise<CancelFfnRunResult>;
+    /** Awaited saved-run reload after an aborted stream start (no latest selection). */
+    reloadSavedRunsOnStartAbort: () => Promise<void>;
+    /** Whether a streamed-job cancellation is already in flight. */
+    isStreamCancelling: () => boolean;
+    /** Whether a solver run is currently busy. */
+    isRunBusy: () => boolean;
+    /** Whether the hosting widget has been disposed. */
+    isDisposed: () => boolean;
+    /** Current project file, used to drop stale run-start results. */
+    getProjectFile: () => string | undefined;
+    /** Format an unknown thrown error for a status message. */
+    errorMessage: (error: unknown) => string;
+    /** Store the start time of the current run, in epoch milliseconds. */
+    setRunStartedAt: (startedAt: number) => void;
+    /** Store the selected run-history row id. */
+    setSelectedRunId: (runId: string | undefined) => void;
+    /** Report a run-gate reason through the widget's deduplicated notice. */
+    notifyRunGate: (reason: string) => void;
+    /** Clear the retained summary result and saved-run selection for a new run. */
+    resetRunSelection: () => void;
     /** Report a status notification through the widget's status setter. */
     setStatusMessage: (message: OpenFOAMRunStreamStatusMessage) => void;
     /** Completion text for a succeeded run, formatted by the widget. */
@@ -334,6 +395,201 @@ export class OpenFOAMDashboardRunStreamController {
             })
         );
         this.deps.setEntryId(undefined);
+    }
+
+    /**
+     * Open the running history row and reset the stream state for a new run.
+     *
+     * The hosting widget runs its preflight (dirty save, custom probe, run
+     * gate) and builds the request; this prepares the busy/stream state and
+     * returns the history-row id the start is checked against.
+     */
+    public beginRun(solver: string | undefined): string {
+        this.deps.setRunBusy(true);
+        this.deps.notifyRunGate('Wait for the current operation.');
+        this.deps.setRunResult(undefined);
+        this.deps.resetRunSelection();
+        this.deps.setSnapshot(createRunStreamSnapshot());
+        this.deps.setNextSequence(0);
+        this.deps.setPollFailures(0);
+        this.deps.setStreamCancelling(false);
+        this.deps.setActive(false);
+        this.deps.setJobId(undefined);
+        const startedAt = this.now();
+        this.deps.setRunStartedAt(startedAt);
+        this.startRunTimer();
+        const entryId = `run-${startedAt}`;
+        this.deps.setEntryId(entryId);
+        this.deps.setRunHistory(
+            appendRunHistory(this.deps.getRunHistory(), {
+                id: entryId,
+                status: 'running',
+                startedAt: new Date(startedAt).toISOString(),
+                logTail: '',
+                artifacts: []
+            })
+        );
+        this.deps.setSelectedRunId(entryId);
+        this.deps.setStatusMessage({ tone: 'info', text: `Starting streamed ${solver} run…` });
+        this.deps.refresh();
+        return entryId;
+    }
+
+    /**
+     * Start a solver run through the streaming RPC.
+     *
+     * The start request is followed by a bounded poll loop. A dropped
+     * connection or an already-active stream aborts the start; any other
+     * start failure falls back to the blocking bridge exactly once, so an
+     * older backend or a transient streaming error still produces a result.
+     */
+    public async startRunStream(options: OpenFOAMRunStreamStartOptions): Promise<void> {
+        const { request, solver, entryId, projectFile } = options;
+        let start: RunFfnStreamStartResult | undefined;
+        try {
+            start = await this.deps.startStreamRun(request);
+        } catch {
+            // A disconnected start request may already have reached the backend.
+            start = undefined;
+        }
+        if (this.deps.isDisposed() || this.deps.getProjectFile() !== projectFile || this.deps.getEntryId() !== entryId) {
+            return;
+        }
+        if (start?.success === true && start.jobId !== undefined) {
+            this.deps.setJobId(start.jobId);
+            this.deps.setActive(true);
+            this.applyStreamEvents(start.events);
+            this.deps.setStatusMessage({
+                tone: 'info',
+                text: `${solver} is running. Live progress and the log update while it runs.`
+            });
+            this.schedulePoll();
+            this.deps.refresh();
+            return;
+        }
+        const reason = start?.error ?? 'OpenFOAM Studio lost the connection while starting the solver.';
+        if (!start || start.findings.some(({ code }) => code === 'openfoam.active-stream')) {
+            this.stopRunTimer();
+            this.deps.setRunBusy(false);
+            this.deps.setRunHistory(this.deps.getRunHistory().filter(({ id }) => id !== entryId));
+            this.deps.setSelectedRunId(undefined);
+            this.deps.setEntryId(undefined);
+            this.deps.setStatusMessage({ tone: 'error', text: reason });
+            await this.deps.reloadSavedRunsOnStartAbort();
+            this.deps.refresh();
+            return;
+        }
+        await this.runBlockingFallback(request, entryId, reason);
+    }
+
+    /** Blocking fallback used when the streaming start request fails. */
+    public async runBlockingFallback(request: RunFfnCaseRequest, entryId: string, note: string): Promise<void> {
+        this.deps.setActive(false);
+        this.deps.setJobId(undefined);
+        this.deps.setNextSequence(0);
+        this.deps.setEntryId(entryId);
+        this.deps.setStatusMessage({
+            tone: 'info',
+            text: `${note} Falling back to the blocking solver run; live progress is not available.`
+        });
+        this.deps.refresh();
+        try {
+            const result = await this.deps.runBlockingCase(request);
+            if (this.deps.getEntryId() !== entryId) {
+                return;
+            }
+            this.deps.setRunResult(result);
+            this.finishRunHistory(result.success ? 'succeeded' : 'failed', result, result.error);
+            this.deps.setStatusMessage(
+                result.success
+                    ? { tone: 'info', text: this.deps.solverCompletionMessage(result.keff) }
+                    : { tone: 'error', text: result.error ?? 'The solver run did not complete.' }
+            );
+        } catch (error) {
+            if (this.deps.getEntryId() !== entryId) {
+                return;
+            }
+            const message = `Solver run failed: ${this.deps.errorMessage(error)}`;
+            const failed: RunFfnCaseResult = {
+                success: false,
+                logTail: '',
+                artifacts: [],
+                findings: [],
+                error: message
+            };
+            this.deps.setRunResult(failed);
+            this.finishRunHistory('failed', failed, message);
+            this.deps.setStatusMessage({ tone: 'error', text: message });
+        } finally {
+            if (
+                this.deps.getProjectFile() === request.projectFile &&
+                (this.deps.getEntryId() === undefined || this.deps.getEntryId() === entryId)
+            ) {
+                this.stopRunTimer();
+                this.deps.setRunBusy(false);
+                this.deps.reloadSavedRuns();
+                this.deps.refresh();
+            }
+        }
+    }
+
+    /** Cancel the active streamed job; polling decides when it has stopped. */
+    public async cancelRunStream(): Promise<void> {
+        const jobId = this.deps.getJobId();
+        if (jobId === undefined || this.deps.isStreamCancelling()) {
+            return;
+        }
+        this.deps.setStreamCancelling(true);
+        this.deps.setStatusMessage({ tone: 'info', text: 'Cancelling the solver run…' });
+        this.deps.refresh();
+        try {
+            const result = await this.deps.cancelStreamRun({ jobId });
+            if (!result.success) {
+                this.deps.setStreamCancelling(false);
+                this.deps.setStatusMessage({ tone: 'error', text: result.error ?? 'The solver run could not be cancelled.' });
+            } else {
+                this.deps.setStatusMessage({ tone: 'info', text: 'Cancel requested; waiting for the solver to stop.' });
+            }
+        } catch (error) {
+            this.deps.setStreamCancelling(false);
+            this.deps.setStatusMessage({ tone: 'error', text: `Cancel failed: ${this.deps.errorMessage(error)}` });
+        }
+        this.deps.refresh();
+    }
+
+    /**
+     * Reattach live monitoring to a running saved job after a reload.
+     *
+     * Returns whether the stream was attached; the caller keeps owning the
+     * saved-run list and the selection that follow the reattach.
+     */
+    public attachActiveStream(activeStream: ActiveFfnStream | undefined, projectFile: string): boolean {
+        if (activeStream === undefined || this.deps.isRunBusy() || this.deps.isActive() || this.deps.getProjectFile() !== projectFile) {
+            return false;
+        }
+        this.deps.setRunBusy(true);
+        this.deps.setRunResult(undefined);
+        this.deps.setJobId(activeStream.jobId);
+        this.deps.setEntryId(activeStream.runId);
+        this.deps.setSnapshot(createRunStreamSnapshot());
+        this.deps.setNextSequence(0);
+        this.deps.setPollFailures(0);
+        this.deps.setActive(true);
+        this.deps.setRunStartedAt(Date.parse(activeStream.startedAt));
+        this.startRunTimer();
+        this.deps.setRunHistory(
+            appendRunHistory(this.deps.getRunHistory(), {
+                id: activeStream.runId,
+                startedAt: activeStream.startedAt,
+                status: 'running',
+                logTail: '',
+                artifacts: []
+            })
+        );
+        this.deps.setSelectedRunId(activeStream.runId);
+        this.deps.setStatusMessage({ tone: 'info', text: 'Reconnected to the running OpenFOAM solver.' });
+        this.schedulePoll();
+        return true;
     }
 
     private now(): number {

@@ -159,7 +159,6 @@ import {
 } from './openfoam-dashboard-model';
 import type { OpenFOAMActionGate, OpenFOAMDashboardForm, OpenFOAMTemplateCard, ReadinessTone } from './openfoam-dashboard-model';
 import {
-    appendRunHistory,
     buildResultsReport,
     dashboardTab,
     dashboardTabDomId,
@@ -566,7 +565,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected streamSnapshot: OpenFOAMRunStreamSnapshot = createRunStreamSnapshot();
     protected streamEntryId?: string;
 
-    /** Poll loop, run-refresh timers, and finish path for the streamed run; state stays here. */
+    /** Run setup, start, poll loop, timers, cancel, reconnect, and finish path; state stays here. */
     private readonly runStreamController = new OpenFOAMDashboardRunStreamController({
         fetchStreamEvents: (request) => this.frontendService.runCaseStreamEvents(request),
         getJobId: () => this.streamJobId,
@@ -622,6 +621,30 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         },
         notifyPollRecovered: () => {
             this.statusMessage = { tone: 'info', text: 'Live progress restored.' };
+        },
+        startStreamRun: (request) => this.frontendService.runCaseStream(request),
+        runBlockingCase: (request) => this.frontendService.runCase(request),
+        cancelStreamRun: (request) => this.frontendService.cancelRun(request),
+        reloadSavedRunsOnStartAbort: async () => {
+            await this.loadSavedRuns();
+        },
+        isStreamCancelling: () => this.streamCancelling,
+        isRunBusy: () => this.runBusy,
+        isDisposed: () => this.isDisposed,
+        getProjectFile: () => this.projectFile(),
+        errorMessage: (error) => this.errorMessage(error),
+        setRunStartedAt: (startedAt) => {
+            this.runStartedAt = startedAt;
+        },
+        setSelectedRunId: (runId) => {
+            this.selectedRunId = runId;
+        },
+        notifyRunGate: (reason) => {
+            this.noticeRunGate(reason);
+        },
+        resetRunSelection: () => {
+            this.summaryResult = undefined;
+            this.selectedSavedRunId = undefined;
         },
         refresh: () => this.refresh()
     });
@@ -2210,9 +2233,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     /**
      * Start a solver run through the streaming RPC.
      *
-     * The start request is followed by a bounded poll loop. A start failure
-     * falls back to the blocking bridge exactly once, so an older backend or a
-     * transient streaming error still produces a run result.
+     * Preflight (dirty save, custom probe, run gate) stays here; the run
+     * setup, stream start, and blocking fallback run in the run-stream
+     * controller. A start failure falls back to the blocking bridge exactly
+     * once, so an older backend or a transient streaming error still
+     * produces a run result.
      */
     protected async runGuidedCase(restart?: OpenFOAMRestartPoint): Promise<void> {
         const custom = this.customProject;
@@ -2235,72 +2260,14 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             this.refresh();
             return;
         }
-        this.runBusy = true;
-        this.noticeRunGate('Wait for the current operation.');
-        this.runResult = undefined;
-        this.summaryResult = undefined;
-        this.selectedSavedRunId = undefined;
-        this.streamSnapshot = createRunStreamSnapshot();
-        this.streamNextSequence = 0;
-        this.streamPollFailures = 0;
-        this.streamCancelling = false;
-        this.streamActive = false;
-        this.streamJobId = undefined;
-        this.runStartedAt = Date.now();
-        this.startRunTimer();
-        const entryId = `run-${this.runStartedAt}`;
-        this.streamEntryId = entryId;
-        this.runHistory = appendRunHistory(this.runHistory, {
-            id: entryId,
-            status: 'running',
-            startedAt: new Date(this.runStartedAt).toISOString(),
-            logTail: '',
-            artifacts: []
-        });
-        this.selectedRunId = entryId;
-        this.statusMessage = { tone: 'info', text: `Starting streamed ${solver} run…` };
-        this.refresh();
+        const entryId = this.runStreamController.beginRun(solver);
         const request = {
             projectFile,
             saveRun: true,
             restart,
             ...(this.workspaceRoot() === undefined ? {} : { workingDirectory: this.workspaceRoot() })
         };
-        let start;
-        try {
-            start = await this.frontendService.runCaseStream(request);
-        } catch {
-            // A disconnected start request may already have reached the backend.
-            start = undefined;
-        }
-        if (this.isDisposed || this.projectFile() !== projectFile || this.streamEntryId !== entryId) {
-            return;
-        }
-        if (start?.success === true && start.jobId !== undefined) {
-            this.streamJobId = start.jobId;
-            this.streamActive = true;
-            this.applyStreamEvents(start.events);
-            this.statusMessage = {
-                tone: 'info',
-                text: `${solver} is running. Live progress and the log update while it runs.`
-            };
-            this.scheduleStreamPoll();
-            this.refresh();
-            return;
-        }
-        const reason = start?.error ?? 'OpenFOAM Studio lost the connection while starting the solver.';
-        if (!start || start.findings.some(({ code }) => code === 'openfoam.active-stream')) {
-            this.stopRunTimer();
-            this.runBusy = false;
-            this.runHistory = this.runHistory.filter(({ id }) => id !== entryId);
-            this.selectedRunId = undefined;
-            this.streamEntryId = undefined;
-            this.statusMessage = { tone: 'error', text: reason };
-            await this.loadSavedRuns();
-            this.refresh();
-            return;
-        }
-        await this.runBlockingFallback(request, entryId, reason);
+        await this.runStreamController.startRunStream({ request, solver, entryId, projectFile });
     }
 
     /** Proposed launch runtime for the existing Continue confirmation. */
@@ -2448,72 +2415,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         entryId: string,
         note: string
     ): Promise<void> {
-        this.streamActive = false;
-        this.streamJobId = undefined;
-        this.streamNextSequence = 0;
-        this.streamEntryId = entryId;
-        this.statusMessage = {
-            tone: 'info',
-            text: `${note} Falling back to the blocking solver run; live progress is not available.`
-        };
-        this.refresh();
-        try {
-            const result = await this.frontendService.runCase(request);
-            if (this.streamEntryId !== entryId) {
-                return;
-            }
-            this.runResult = result;
-            this.finishRunHistory(result.success ? 'succeeded' : 'failed', result, result.error);
-            this.statusMessage = result.success
-                ? { tone: 'info', text: this.solverCompletionMessage(result.keff) }
-                : { tone: 'error', text: result.error ?? 'The solver run did not complete.' };
-        } catch (error) {
-            if (this.streamEntryId !== entryId) {
-                return;
-            }
-            const message = `Solver run failed: ${this.errorMessage(error)}`;
-            const failed: RunFfnCaseResult = {
-                success: false,
-                logTail: '',
-                artifacts: [],
-                findings: [],
-                error: message
-            };
-            this.runResult = failed;
-            this.finishRunHistory('failed', failed, message);
-            this.statusMessage = { tone: 'error', text: message };
-        } finally {
-            if (this.projectFile() === request.projectFile && (this.streamEntryId === undefined || this.streamEntryId === entryId)) {
-                this.stopRunTimer();
-                this.runBusy = false;
-                void this.loadSavedRuns(true);
-                this.refresh();
-            }
-        }
+        await this.runStreamController.runBlockingFallback(request, entryId, note);
     }
 
     /** Cancel the active streamed job; polling decides when it has stopped. */
     protected async cancelRun(): Promise<void> {
-        const jobId = this.streamJobId;
-        if (jobId === undefined || this.streamCancelling) {
-            return;
-        }
-        this.streamCancelling = true;
-        this.statusMessage = { tone: 'info', text: 'Cancelling the solver run…' };
-        this.refresh();
-        try {
-            const result = await this.frontendService.cancelRun({ jobId });
-            if (!result.success) {
-                this.streamCancelling = false;
-                this.statusMessage = { tone: 'error', text: result.error ?? 'The solver run could not be cancelled.' };
-            } else {
-                this.statusMessage = { tone: 'info', text: 'Cancel requested; waiting for the solver to stop.' };
-            }
-        } catch (error) {
-            this.streamCancelling = false;
-            this.statusMessage = { tone: 'error', text: `Cancel failed: ${this.errorMessage(error)}` };
-        }
-        this.refresh();
+        await this.runStreamController.cancelRunStream();
     }
 
     protected startRunTimer(): void {
@@ -2997,28 +2904,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             }
             this.savedRuns = runs;
             this.savedRunFindings = findings;
-            if (activeStream && !this.runBusy && !this.streamActive && this.projectFile() === projectFile) {
-                this.runBusy = true;
-                this.runResult = undefined;
-                this.streamJobId = activeStream.jobId;
-                this.streamEntryId = activeStream.runId;
-                this.streamSnapshot = createRunStreamSnapshot();
-                this.streamNextSequence = 0;
-                this.streamPollFailures = 0;
-                this.streamActive = true;
-                this.runStartedAt = Date.parse(activeStream.startedAt);
-                this.startRunTimer();
-                this.runHistory = appendRunHistory(this.runHistory, {
-                    id: activeStream.runId,
-                    startedAt: activeStream.startedAt,
-                    status: 'running',
-                    logTail: '',
-                    artifacts: []
-                });
-                this.selectedRunId = activeStream.runId;
-                this.statusMessage = { tone: 'info', text: 'Reconnected to the running OpenFOAM solver.' };
-                this.scheduleStreamPoll();
-            }
+            this.runStreamController.attachActiveStream(activeStream, projectFile);
             if (
                 !this.runBusy &&
                 this.selectedSavedRunId !== '' &&
