@@ -151,8 +151,6 @@ import {
     OPENFOAM_GUIDED_TEMPLATE_ID,
     partitionTemplates,
     runCaseGate,
-    runSweepGate,
-    summarizeGate,
     summarizeNuclearData,
     templateKindLabel,
     validateOpenFOAMForm
@@ -205,8 +203,10 @@ import {
     validateTemplateProjectFields
 } from './openfoam-template-parameters';
 import type { OpenFOAMTemplateParameterValues } from './openfoam-template-parameters';
-import { createRunStreamSnapshot, streamLogText, streamResiduals, summaryFromRun } from './openfoam-run-stream';
+import { createRunStreamSnapshot, streamLogText, streamResiduals } from './openfoam-run-stream';
 import { OpenFOAMDashboardRunStreamController } from './openfoam-dashboard-run-stream-controller';
+import { OpenFOAMDashboardSummarizeController } from './openfoam-dashboard-summarize-controller';
+import { OpenFOAMDashboardSweepsController } from './openfoam-dashboard-sweeps-controller';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 import { defaultCaseNameForTemplate, fallbackBuildableTemplates, OpenFOAMNewProjectDialog } from './openfoam-new-project-dialog';
 import { customProjectFindings, isCustomProject, newCustomCase } from '../../common/openfoam-custom-state';
@@ -334,14 +334,7 @@ import { parseOpenFoamHandoffPayload } from './openfoam-openmc-handoff-payload';
 import type { OpenFOAMOpenMcHandoffPayload } from './openfoam-openmc-handoff-payload';
 import { nextSweepVariant, OPENFOAM_SWEEP_PARAMETERS, sweepBaseNeedsBuild } from '../../common/openfoam-sweep';
 import type { FfnSweepVariant, OpenFOAMSweepParameter, SavedFfnSweep } from '../../common/openfoam-sweep';
-import {
-    formatSweepDeltaKeff,
-    formatSweepValue,
-    parseSweepValues,
-    sweepParameterOptions,
-    sweepStatusLabel,
-    sweepStatusTone
-} from './openfoam-sweep-model';
+import { formatSweepDeltaKeff, formatSweepValue, sweepParameterOptions, sweepStatusLabel, sweepStatusTone } from './openfoam-sweep-model';
 
 /** Widget id registered with the Theia `WidgetManager`. */
 export const OPENFOAM_DASHBOARD_WIDGET_ID = 'openfoam-dashboard';
@@ -649,6 +642,121 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         refresh: () => this.refresh()
     });
 
+    /** Summary gate, case-directory derivation, summarize request, and Results projection; state stays here. */
+    private readonly summarizeController = new OpenFOAMDashboardSummarizeController({
+        summarizeResultsRpc: (request) => this.frontendService.summarizeResults(request),
+        getSummaryResult: () => this.summaryResult,
+        setSummaryResult: (result) => {
+            this.summaryResult = result;
+        },
+        getSummarizeBusy: () => this.summarizeBusy,
+        setSummarizeBusy: (busy) => {
+            this.summarizeBusy = busy;
+        },
+        getSelectedSavedRun: () => this.selectedSavedRun(),
+        getRunResult: () => this.runResult,
+        isStreamActive: () => this.streamActive,
+        getStreamSnapshot: () => this.streamSnapshot,
+        getCaseDirectory: () => this.caseDirectory(),
+        getStateProjectPath: () => this.stateManager.projectPath,
+        isCustomProject: () => this.customProject !== undefined,
+        isActiveTemplateBuilt: () => this.activeTemplateBuilt(),
+        isBuildBusy: () => this.buildBusy,
+        isRunBusy: () => this.runBusy,
+        isSweepBusy: () => this.sweepBusy,
+        errorMessage: (error) => this.errorMessage(error),
+        setStatusMessage: (message) => {
+            this.statusMessage = message;
+        },
+        showResultsTab: () => {
+            this.showTab('results');
+        },
+        refresh: () => this.refresh()
+    });
+
+    /** Sweep planning, saving, running, cancelling, exporting, and refresh timer; state stays here. */
+    private readonly sweepsController = new OpenFOAMDashboardSweepsController({
+        listSweeps: (projectFile) => this.frontendService.listSweeps(projectFile),
+        createSweep: (request) => this.frontendService.createSweep(request),
+        startSweepVariant: (request) => this.frontendService.startSweepVariant(request),
+        cancelRun: (request) => this.frontendService.cancelRun(request),
+        exportSweep: (request) => this.frontendService.exportSweep(request),
+        openArtifact: (file) => this.openArtifact(file),
+        getSweepStopRequested: () => this.sweepStopRequested,
+        setSweepStopRequested: (requested) => {
+            this.sweepStopRequested = requested;
+        },
+        getSweepSaving: () => this.sweepSaving,
+        setSweepSaving: (saving) => {
+            this.sweepSaving = saving;
+        },
+        getSweepExporting: () => this.sweepExporting,
+        setSweepExporting: (exporting) => {
+            this.sweepExporting = exporting;
+        },
+        getSweepCancelling: () => this.sweepCancelling,
+        setSweepCancelling: (cancelling) => {
+            this.sweepCancelling = cancelling;
+        },
+        getSweepRequest: () => this.sweepRequest,
+        setSweepRequest: (request) => {
+            this.sweepRequest = request;
+        },
+        getSweepOperation: () => this.sweepOperation,
+        setSweepOperation: (operation) => {
+            this.sweepOperation = operation;
+        },
+        getSweepDraft: () => this.sweepDraft,
+        setSweepDraft: (draft) => {
+            this.sweepDraft = draft;
+        },
+        getSavedSweeps: () => this.savedSweeps,
+        setSavedSweeps: (sweeps) => {
+            this.savedSweeps = sweeps;
+        },
+        getSelectedSweepId: () => this.selectedSweepId,
+        setSelectedSweepId: (sweepId) => {
+            this.selectedSweepId = sweepId;
+        },
+        getSweepParameter: () => this.sweepParameter,
+        setSweepParameter: (parameter) => {
+            this.sweepParameter = parameter;
+        },
+        getSweepValues: () => this.sweepValues,
+        setSweepValues: (values) => {
+            this.sweepValues = values;
+        },
+        setSweepFindings: (findings) => {
+            this.sweepFindings = findings;
+        },
+        setSweepStorageFindings: (findings) => {
+            this.sweepStorageFindings = findings;
+        },
+        getSweepError: () => this.sweepError,
+        setSweepError: (error) => {
+            this.sweepError = error;
+        },
+        getSweepBusy: () => this.sweepBusy,
+        setSweepBusy: (busy) => {
+            this.sweepBusy = busy;
+        },
+        getProjectFile: () => this.stateManager.projectPath,
+        isProjectDirty: () => this.stateManager.dirty,
+        isDisposed: () => this.isDisposed,
+        isDashboardActive: () => this.dashboardActive,
+        isSweepsTabActive: () => this.activeTab === 'sweeps',
+        getSweepTemplateId: () => (this.customProject ? 'custom' : this.activeTemplateId),
+        getCustomProject: () => this.customProject,
+        getCustomProbe: () => this.customProbe,
+        isRunBusy: () => this.runBusy,
+        isCustomBusy: () => this.customBusy,
+        isBuildBusy: () => this.buildBusy,
+        isSummarizeBusy: () => this.summarizeBusy,
+        getEnvironment: () => this.environment,
+        errorMessage: (error) => this.errorMessage(error),
+        refresh: () => this.refresh()
+    });
+
     /** Latest results summary. */
     protected summaryResult?: SummarizeFfnResultsResult;
     protected savedRuns: SavedFfnRun[] = [];
@@ -777,7 +885,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     protected sweepCancelling = false;
     protected sweepRequest = 0;
     protected sweepOperation = 0;
-    protected sweepRefreshTimer?: number;
 
     /** Backing field for `statusMessage`; notifications are transient, so this stays undefined after a notify. */
     private statusMessageBacking?: StatusMessage;
@@ -1176,17 +1283,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Results-summary gate for the active, built template. */
     protected activeSummaryGate(): OpenFOAMActionGate {
-        if (this.customProject) {
-            return { enabled: false };
-        }
-        if (!this.activeTemplateBuilt()) {
-            return { enabled: false, reason: 'Build the selected template before summarizing results.' };
-        }
-        return summarizeGate({
-            caseDirectory: this.summaryCaseDirectory(),
-            busy: this.summarizeBusy,
-            otherActionBusy: this.buildBusy || this.runBusy || this.sweepBusy
-        });
+        return this.summarizeController.activeSummaryGate();
     }
 
     /** Findings for the active template's editable surface. */
@@ -1261,22 +1358,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected resetSweeps(): void {
-        window.clearTimeout(this.sweepRefreshTimer);
-        this.sweepRequest++;
-        this.sweepOperation++;
-        this.sweepDraft = undefined;
-        this.savedSweeps = [];
-        this.selectedSweepId = undefined;
-        this.sweepParameter = undefined;
-        this.sweepValues = '';
-        this.sweepFindings = [];
-        this.sweepStorageFindings = [];
-        this.sweepError = undefined;
-        this.sweepBusy = false;
-        this.sweepStopRequested = false;
-        this.sweepSaving = false;
-        this.sweepExporting = false;
-        this.sweepCancelling = false;
+        this.sweepsController.resetSweeps();
     }
 
     /** Clear run, log, results, and sweep state after a project switch or rebuild. */
@@ -2438,63 +2520,12 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Read k-eff, power, residuals, and artifacts from the built case. */
     protected async summarizeResults(): Promise<boolean> {
-        const caseDirectory = this.summaryCaseDirectory();
-        const gate = this.activeSummaryGate();
-        if (!gate.enabled || caseDirectory === undefined) {
-            this.statusMessage = { tone: 'error', text: gate.reason ?? 'There is no case directory to summarize.' };
-            this.refresh();
-            return false;
-        }
-        this.summarizeBusy = true;
-        this.summaryResult = undefined;
-        this.statusMessage = undefined;
-        this.refresh();
-        try {
-            const result = await this.frontendService.summarizeResults({
-                caseDirectory,
-                ...(this.stateManager.projectPath === undefined ? {} : { projectFile: this.stateManager.projectPath })
-            });
-            if (this.summaryCaseDirectory() !== caseDirectory) {
-                return false;
-            }
-            this.summaryResult = result;
-            this.statusMessage = result.success
-                ? { tone: 'info', text: 'Results summarized from the case directory.' }
-                : { tone: 'error', text: result.error ?? 'The results could not be summarized.' };
-            return result.success;
-        } catch (error) {
-            this.statusMessage = { tone: 'error', text: `Results summary failed: ${this.errorMessage(error)}` };
-            return false;
-        } finally {
-            this.summarizeBusy = false;
-            this.refresh();
-        }
+        return this.summarizeController.summarizeResults();
     }
 
     /** Results shown by the Results tab: a real summary or the latest run. */
     protected resultsSummary(): SummarizeFfnResultsResult | undefined {
-        if (this.summaryResult !== undefined) {
-            return this.summaryResult;
-        }
-        const saved = this.selectedSavedRun();
-        if (saved !== undefined) {
-            return saved.result === undefined ? undefined : summaryFromRun(saved.result, undefined);
-        }
-        if (this.runResult !== undefined) {
-            return summaryFromRun(this.runResult, streamResiduals(this.streamSnapshot));
-        }
-        if (this.streamActive) {
-            const live: RunFfnCaseResult = {
-                success: true,
-                ...(this.streamSnapshot.keff === undefined ? {} : { keff: this.streamSnapshot.keff }),
-                ...(this.streamSnapshot.power === undefined ? {} : { power: this.streamSnapshot.power }),
-                logTail: streamLogText(this.streamSnapshot),
-                artifacts: [],
-                findings: []
-            };
-            return summaryFromRun(live, streamResiduals(this.streamSnapshot));
-        }
-        return undefined;
+        return this.summarizeController.resultsSummary();
     }
 
     protected selectedSavedRun(): SavedFfnRun | undefined {
@@ -2512,8 +2543,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected summaryCaseDirectory(): string | undefined {
-        const selected = this.selectedSavedRun();
-        return selected === undefined ? this.caseDirectory() : selected.caseDirectory;
+        return this.summarizeController.summaryCaseDirectory();
     }
 
     protected resultsPreferences(): OpenFOAMResultsPreferences | undefined {
@@ -3571,10 +3601,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Summarize, then reveal the Results tab. */
     protected async summarizeAndShowResults(): Promise<void> {
-        await this.summarizeResults();
-        if (this.summaryResult !== undefined) {
-            this.showTab('results');
-        }
+        await this.summarizeController.summarizeAndShowResults();
     }
 
     /** Write a portable Markdown report beside the saved project. */
@@ -5483,253 +5510,47 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected selectedSweep(): SavedFfnSweep | undefined {
-        return this.savedSweeps.find((sweep) => sweep.id === this.selectedSweepId);
+        return this.sweepsController.selectedSweep();
     }
 
     protected draftSweepParameter(): OpenFOAMSweepParameter | undefined {
-        const options = sweepParameterOptions(this.customProject ? 'custom' : this.activeTemplateId);
-        return options.find((option) => option === this.sweepParameter) ?? options[0];
+        return this.sweepsController.draftSweepParameter();
     }
 
     protected planSweep(): void {
-        const parameter = this.draftSweepParameter();
-        if (parameter === undefined) {
-            return;
-        }
-        const { values, findings } = parseSweepValues(parameter, this.sweepValues);
-        this.sweepFindings = findings;
-        this.sweepError = undefined;
-        this.sweepDraft = findings.length === 0 ? { parameter, values } : undefined;
-        this.refresh();
+        this.sweepsController.planSweep();
     }
 
     protected async readSweeps(projectFile: string): Promise<SavedFfnSweep[] | undefined> {
-        const request = ++this.sweepRequest;
-        const response = await this.frontendService.listSweeps(projectFile);
-        if (this.isDisposed || request !== this.sweepRequest || this.stateManager.projectPath !== projectFile) {
-            return undefined;
-        }
-        this.savedSweeps = response.sweeps;
-        this.sweepStorageFindings = response.success ? response.findings : [];
-        this.selectedSweepId ??= response.sweeps[0]?.id;
-        this.refresh();
-        if (!response.success) {
-            throw new Error(response.findings[0]?.message ?? 'Could not read saved sweeps.');
-        }
-        return response.sweeps;
+        return this.sweepsController.readSweeps(projectFile);
     }
 
     protected async refreshSweeps(): Promise<void> {
-        window.clearTimeout(this.sweepRefreshTimer);
-        const projectFile = this.stateManager.projectPath;
-        if (projectFile === undefined || this.sweepBusy) {
-            return;
-        }
-        try {
-            await this.readSweeps(projectFile);
-        } catch (error) {
-            if (this.stateManager.projectPath === projectFile && !this.isDisposed) {
-                this.sweepError = this.errorMessage(error);
-                this.refresh();
-            }
-        }
-        if (
-            this.activeTab === 'sweeps' &&
-            this.dashboardActive &&
-            !this.isDisposed &&
-            !this.sweepBusy &&
-            this.sweepRunningAttempt()?.status === 'running'
-        ) {
-            this.sweepRefreshTimer = window.setTimeout(() => void this.refreshSweeps(), 1500);
-        }
+        await this.sweepsController.refreshSweeps();
     }
 
     protected sweepRunningAttempt() {
-        return nextSweepVariant(this.selectedSweep())?.attempts.at(-1);
+        return this.sweepsController.sweepRunningAttempt();
     }
 
     protected async saveSweep(): Promise<void> {
-        const projectFile = this.stateManager.projectPath;
-        const draft = this.sweepDraft;
-        if (projectFile === undefined || draft === undefined || this.stateManager.dirty || this.sweepSaving) {
-            return;
-        }
-        const operation = this.sweepOperation;
-        this.sweepSaving = true;
-        this.sweepError = undefined;
-        this.refresh();
-        try {
-            const response = await this.frontendService.createSweep({ projectFile, ...draft });
-            if (this.sweepOperation !== operation || this.isDisposed) {
-                return;
-            }
-            if (!response.sweep) {
-                throw new Error(response.findings[0]?.message ?? 'Could not save the sweep.');
-            }
-            this.sweepRequest++;
-            const saved = response.sweep;
-            this.savedSweeps = [saved, ...this.savedSweeps.filter((sweep) => sweep.id !== saved.id)];
-            this.selectedSweepId = response.sweep.id;
-            this.sweepDraft = undefined;
-        } catch (error) {
-            if (this.sweepOperation === operation) {
-                this.sweepError = this.errorMessage(error);
-            }
-        } finally {
-            if (this.sweepOperation === operation) {
-                this.sweepSaving = false;
-                this.refresh();
-            }
-        }
+        await this.sweepsController.saveSweep();
     }
 
     protected sweepRunReason(sweep: SavedFfnSweep | undefined): string | undefined {
-        if (sweep === undefined) {
-            return this.sweepDraft ? 'Save the sweep before running it.' : 'Plan and save a sweep before running it.';
-        }
-        const variant = nextSweepVariant(sweep);
-        if (variant === undefined) {
-            return 'All sweep variants completed.';
-        }
-        if (OPENFOAM_SWEEP_PARAMETERS[sweep.parameter].templateId === 'custom') {
-            if (this.runBusy || this.customBusy || this.sweepBusy || variant.attempts.at(-1)?.status === 'running') {
-                return 'Wait for the current solver operation.';
-            }
-            const draft = this.customProject;
-            if (draft?.kind !== 'custom') {
-                return 'Open the authored heated or fluid–solid case.';
-            }
-            return customReadinessReason(
-                customReadiness({
-                    action: 'local',
-                    probe: this.customProbe,
-                    mesh: { kind: 'block' },
-                    solver: sweep.customSolver ?? 'buoyantPimpleFoam',
-                    processes: sweep.processes
-                })
-            );
-        }
-        return runSweepGate({
-            hasPlan: true,
-            environment: this.environment,
-            processes: sweep.processes,
-            projectFile: this.stateManager.projectPath,
-            busy: this.sweepBusy || variant.attempts.at(-1)?.status === 'running',
-            otherActionBusy: this.buildBusy || this.runBusy || this.summarizeBusy
-        }).reason;
+        return this.sweepsController.sweepRunReason(sweep);
     }
 
     protected async runSweep(): Promise<void> {
-        const projectFile = this.stateManager.projectPath;
-        const active = this.selectedSweep();
-        if (projectFile === undefined || active === undefined || this.sweepRunReason(active) !== undefined) {
-            return;
-        }
-        const operation = ++this.sweepOperation;
-        this.sweepBusy = true;
-        this.sweepStopRequested = false;
-        this.sweepError = undefined;
-        window.clearTimeout(this.sweepRefreshTimer);
-        this.refresh();
-        const current = () => !this.isDisposed && operation === this.sweepOperation;
-        try {
-            let sweep: SavedFfnSweep | undefined = active;
-            let variant = nextSweepVariant(sweep);
-            let retryRunId = variant?.attempts.at(-1)?.runId;
-            while (current() && variant !== undefined) {
-                const { index, attempts } = variant;
-                const response = await this.frontendService.startSweepVariant({ projectFile, sweepId: active.id, index, retryRunId });
-                if (!response.success) {
-                    throw new Error(response.error ?? response.findings[0]?.message ?? 'Could not start the sweep variant.');
-                }
-                retryRunId = undefined;
-                while (current()) {
-                    sweep = (await this.readSweeps(projectFile))?.find((entry) => entry.id === active.id);
-                    if (!current()) {
-                        return;
-                    }
-                    const last = sweep?.variants[index - 1]?.attempts[attempts.length];
-                    if (last === undefined) {
-                        throw new Error('The solver started but its saved attempt could not be read.');
-                    }
-                    if (last.status !== 'running') {
-                        if (last.status !== 'succeeded') {
-                            return;
-                        }
-                        break;
-                    }
-                    await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
-                }
-                variant = nextSweepVariant(sweep);
-                if (this.sweepStopRequested || variant?.attempts.length) {
-                    return;
-                }
-            }
-        } catch (error) {
-            if (current()) {
-                this.sweepError = this.errorMessage(error);
-            }
-        } finally {
-            if (current()) {
-                this.sweepBusy = false;
-                this.refresh();
-                void this.refreshSweeps();
-            }
-        }
+        await this.sweepsController.runSweep();
     }
 
     protected async cancelSweepVariant(jobId: string): Promise<void> {
-        const operation = this.sweepOperation;
-        this.sweepStopRequested = true;
-        this.sweepCancelling = true;
-        this.sweepError = undefined;
-        this.refresh();
-        try {
-            const result = await this.frontendService.cancelRun({ jobId });
-            if (!result.success) {
-                throw new Error(result.error ?? result.findings[0]?.message ?? 'Could not cancel the sweep variant.');
-            }
-        } catch (error) {
-            if (this.sweepOperation === operation) {
-                this.sweepError = this.errorMessage(error);
-            }
-        } finally {
-            if (this.sweepOperation === operation) {
-                this.sweepCancelling = false;
-                this.refresh();
-                void this.refreshSweeps();
-            }
-        }
+        await this.sweepsController.cancelSweepVariant(jobId);
     }
 
     protected async exportSweepComparison(sweepId: string, format: 'csv' | 'json'): Promise<void> {
-        const projectFile = this.stateManager.projectPath;
-        if (projectFile === undefined) {
-            return;
-        }
-        const operation = this.sweepOperation;
-        this.sweepExporting = true;
-        this.sweepError = undefined;
-        this.refresh();
-        try {
-            const result = await this.frontendService.exportSweep({ projectFile, sweepId, format });
-            if (this.sweepOperation !== operation || this.isDisposed) {
-                return;
-            }
-            if (result.artifact === undefined) {
-                throw new Error(result.findings[0]?.message ?? 'Could not export the sweep comparison.');
-            }
-            await this.openArtifact(result.artifact);
-        } catch (error) {
-            if (this.sweepOperation === operation) {
-                this.sweepError = this.errorMessage(error);
-            }
-        } finally {
-            if (this.sweepOperation === operation) {
-                this.sweepExporting = false;
-                this.refresh();
-            }
-        }
+        await this.sweepsController.exportSweepComparison(sweepId, format);
     }
 
     protected openSweepAttempt(runId: string): void {
