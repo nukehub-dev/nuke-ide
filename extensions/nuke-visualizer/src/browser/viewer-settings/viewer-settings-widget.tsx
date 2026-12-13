@@ -817,7 +817,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                         slicePlanes.interpolation === 'nearest',
                         'Nearest',
                         'Nearest sample',
-                        !enabled || slicePlanes.interpolationDisabled,
+                        !enabled,
                         () => this.applyPatch(host, { slicePlanesInterpolation: 'nearest' })
                     )}
                     {segmentedButton(

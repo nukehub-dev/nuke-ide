@@ -1880,6 +1880,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 const material = child.material as THREE.MeshBasicMaterial;
                 material.map?.dispose();
                 material.dispose();
+            } else if (child instanceof THREE.Line) {
+                child.geometry.dispose();
+                (child.material as THREE.Material).dispose();
             }
         });
         this.slicePlaneGroup = undefined;
@@ -1961,9 +1964,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             return undefined;
         }
         // Flat data (one in-plane extent is zero) slices to a line; render it as
-        // a one-cell-thick ribbon so the intersection stays visible.
-        const geometryWidth = uSize > 0 ? uSize : vSize / grid.height;
-        const geometryHeight = vSize > 0 ? vSize : uSize / grid.width;
+        // a ribbon at least ~1% of the in-plane diagonal thick so the
+        // intersection stays visible at normal zoom (a one-cell ribbon is a hairline).
+        const minThickness = Math.hypot(uSize, vSize) * 0.01;
+        const geometryWidth = uSize > 0 ? uSize : Math.max(vSize / grid.height, minThickness);
+        const geometryHeight = vSize > 0 ? vSize : Math.max(uSize / grid.width, minThickness);
         const canvas = document.createElement('canvas');
         canvas.width = grid.width;
         canvas.height = grid.height;
@@ -2008,6 +2013,23 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const mesh = new THREE.Mesh(geometry, material);
         mesh.name = 'slice-plane';
         mesh.userData['role'] = 'slice-plane';
+        // Rectangle outline so the plane stays discoverable where its texture
+        // colors happen to match the surface behind it.
+        const halfWidth = geometryWidth / 2;
+        const halfHeight = geometryHeight / 2;
+        const outlineGeometry = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(-halfWidth, -halfHeight, 0),
+            new THREE.Vector3(halfWidth, -halfHeight, 0),
+            new THREE.Vector3(halfWidth, halfHeight, 0),
+            new THREE.Vector3(-halfWidth, halfHeight, 0)
+        ]);
+        const outline = new THREE.LineLoop(
+            outlineGeometry,
+            new THREE.LineBasicMaterial({ color: 0x808080, transparent: true, opacity: 0.9, depthWrite: false })
+        );
+        outline.name = 'slice-plane-outline';
+        outline.userData['role'] = 'slice-plane-outline';
+        mesh.add(outline);
         const [xAxis, yAxis, zAxis] = SLICE_PLANE_BASES[this.slicePlanesAxis];
         mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
         const uCenter = (grid.uMin + grid.uMax) / 2;
