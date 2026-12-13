@@ -243,6 +243,18 @@ intersection. In temporal field-series playback (Run fields), slice planes
 follow the displayed step: changing step, field, or regions rebuilds the
 planes from that frame, so a plane never shows a previous frame's data.
 
+**Slice View pane.** Open **Slice View** from the View menu or the command
+palette (`Visualizer: Open Slice View`) to see the current slice planes as
+2D heatmaps in a dockable sidebar panel. In Parallel mode the pane shows
+the single current plane; in Ortho mode it stacks the three planes
+(**YZ**, **XZ**, **XY**) at the shared position clamped into each axis
+extent, with the in-plane axis ranges under each heatmap. The pane follows
+the active viewer tab and updates live with the Slice planes controls;
+it is read-only — it never moves the 3D camera or changes settings, so
+use Viewer Settings → Slice planes to move the planes. With no viewer
+open, no sliceable data, or slice planes disabled, the pane shows a muted
+hint instead of a heatmap.
+
 ### Find Data
 
 The magnifier button on the native VTK/tally viewer bottom bar opens
@@ -308,9 +320,11 @@ saved into the dataset.
 
 Viewer Settings → **View → View state** has **Save** and **Restore**. Save
 captures the camera, color mapping, shading, opacity, clip/threshold/warp,
-volume/slice, legend, and grid settings for that viewer tab; Restore applies
-them again after a reload. Entries live in the `nukeVisualizer.viewerStates`
-preference, keyed by the viewer tab.
+volume, slice, slice planes, legend, and grid settings for that viewer tab;
+Restore applies them again after a reload. Entries live in the
+`nukeVisualizer.viewerStates` preference, keyed by the viewer tab. Saved
+views written before slice planes were captured restore with slice planes
+off and the Parallel preset.
 
 ### Camera
 
