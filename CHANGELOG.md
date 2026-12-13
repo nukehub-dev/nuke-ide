@@ -98,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: XDMF/VTKHDF/VTX field viewers probe point/line values across every exported time with CSV export
 - nuke-visualizer: active-view context and prompt actions give NukeAI the dataset, tab, selection, color-by, camera, and probe state
 - nuke-visualizer: view recipes replay color-by, camera, clip, probe, compare, and capture steps with one confirmation for writes
+- nuke-visualizer: native viewer gains slice planes (axis/position/resolution, 1/3/5 parallel planes) colored by the active field
+- nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
 - openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
 - openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused
