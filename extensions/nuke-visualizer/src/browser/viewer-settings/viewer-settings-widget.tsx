@@ -813,12 +813,8 @@ export class ViewerSettingsWidget extends ReactWidget {
                             ? 'Triangle data samples nearest only; linear sampling applies to grid data'
                             : 'How the slice grid samples the field (nearest cell, or linear interpolation on grid data)'
                     )}
-                    {segmentedButton(
-                        slicePlanes.interpolation === 'nearest',
-                        'Nearest',
-                        'Nearest sample',
-                        !enabled,
-                        () => this.applyPatch(host, { slicePlanesInterpolation: 'nearest' })
+                    {segmentedButton(slicePlanes.interpolation === 'nearest', 'Nearest', 'Nearest sample', !enabled, () =>
+                        this.applyPatch(host, { slicePlanesInterpolation: 'nearest' })
                     )}
                     {segmentedButton(
                         slicePlanes.interpolation === 'linear',
