@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-cad: Example projects adds a full 360° tokamak with 12 TF coils, patterned inner legs, and a full-torus build
 - nuke-cad: Example projects adds an ARC V3A 10° blanket-sector sample with FLiBe, tungsten, shield, and outer-wall layers
+- nuke-cad: Primitive, Defeature, and MultiTransform can now be created from the ribbon, shortcut bar, and command palette
+- nuke-cad: boolean tool bodies can be picked directly in the viewport (dialog dropdowns remain as fallback)
+- nuke-cad: feature dialogs explain preview failures and CoilSweep previews live; Distance X/Y and Block sketch tools join the
+  More menu
+- nuke-cad: Feature Tree and Model Outline rows are keyboard-navigable (Enter/Space selects)
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
 - nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
