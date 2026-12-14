@@ -29,8 +29,8 @@ Capability ids are stable registry identifiers. Chat calls use sanitized tool na
 
 ## World model
 
-- State shape: `OpenFOAMCaseState { metadata, templateId, solver, mesh, nuclearData, boundaryConditions, run, artifacts }`. Buildable templates are `slab-1d-1g`, `2d-fftf`, and `generic-pwr`; the other catalog cards are read-only references.
-- `slab-1d-1g` is one-group neutron diffusion on a structured slab. `2d-fftf` is a fixed reduced wedge core with sodium thermal hydraulics. `generic-pwr` is a fixed OFFBEAT r-z fuel rod. Never describe the references as buildable.
+- State shape: `OpenFOAMCaseState { metadata, templateId, solver, mesh, nuclearData, boundaryConditions, run, artifacts }`. Buildable templates are `slab-1d-1g`, `2d-fftf`, `generic-pwr`, `3d-small-esfr`, `msr`, and `htgr`; the other catalog cards are read-only references.
+- `slab-1d-1g` is one-group neutron diffusion on a structured slab. `2d-fftf` is a fixed reduced wedge core with sodium thermal hydraulics. `generic-pwr` is a fixed OFFBEAT r-z fuel rod. `3d-small-esfr` is a fixed reduced wedge-sector sodium-cooled fast reactor. `msr` is a fixed reduced radial-band wedge molten-salt reactor. `htgr` is a fixed reduced pebble-bed wedge reactor. Never describe the references as buildable.
 - The environment probe reports the selected Python interpreter, foamForNuclear, foamlib, ESI OpenFOAM v2606, GeN-Foam, optional MPI, and optional OpenMC. A build needs foamForNuclear and a workspace; a run also needs foamlib, OpenFOAM, and the solver executable.
 - Cross-section vectors and raw dictionaries stay out of the chat. Report zone names, group counts, mesh settings, and run settings only.
 
@@ -79,7 +79,7 @@ Summarize and validate the active draft first. The existing preview tool accepts
 
 For a blank case, call `nuke_openfoam_previewTemplateParameters` with `draftName` and optional `solver`, `blockSize` in metres, `blockCells`, and supported numeric `parameters`. Include only values the user supplied. Show the remaining findings and apply the proposal ID after confirmation. The created draft is unsaved and incomplete inputs stay unset.
 
-For a template, call `nuke_openfoam_createProject` with `{ "templateId": "slab-1d-1g" | "2d-fftf" | "generic-pwr", "name": "...", "parameters"?: { ... } }`. It creates an unsaved project, applies the template defaults plus any validated overrides, and returns an undo token. It never builds a case, writes a project file, or starts a solver; the user must review the Case tab, then **Save As**, then **Build case**. Reference-only templates are refused. Show the template, name, solver, and changed parameters before asking for confirmation.
+For a template, call `nuke_openfoam_createProject` with `{ "templateId": "slab-1d-1g" | "2d-fftf" | "generic-pwr" | "3d-small-esfr" | "msr" | "htgr", "name": "...", "parameters"?: { ... } }`. It creates an unsaved project, applies the template defaults plus any validated overrides, and returns an undo token. It never builds a case, writes a project file, or starts a solver; the user must review the Case tab, then **Save As**, then **Build case**. Reference-only templates are refused. Show the template, name, solver, and changed parameters before asking for confirmation.
 
 ## Hard boundary
 
