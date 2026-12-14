@@ -168,7 +168,7 @@ jobs:
                    "extensions/nuke-visualizer/tests/python" \
                    "extensions/openmc-studio/tests/python" \
                    "extensions/openfoam-studio/tests/python"; do
-            [ -e "${d%% *}" ] || continue
+            compgen -G "${d%% *}" > /dev/null || continue
             echo "=== pytest chunk: $d ==="
             # shellcheck disable=SC2086 -- chunk strings intentionally word-split/globbed
             "$PY" -m pytest --cov --cov-append --cov-fail-under=0 -q $d || exit 1
