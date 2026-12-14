@@ -32,6 +32,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `-std`/`-rel-err` companion and blends surfaces/voxel blocks toward the mask color; smooth volume/slice stays mean-only.
   DAGMC adds categorical `Material|Volume|Group` (`dagmc-color-by.ts` + shared `material-colors`): no scalar mapping or
   legend, and Viewer Settings hides the colormap/Invert/Log/range/threshold/legend rows (`colormap.disabled`).
+  The tally drape's smooth volume carries its own second transfer state (`tallyVolumeTransfer`, session-only — DAGMC views
+  have no saved-view channel) driving the shared Blend/Shade/Crop/opacity-curve rows in Display.
 - `NativeFieldSeriesWidget` keeps an optional host-scoped derived overlay (`native-field-series-derived.ts`) rendered in
   the same scene as ordinary playback. Hosts own geometry generation and saved definitions; the shared overlay API only
   validates/publishes bounded VTP refs, preserves camera/clip/region state, and excludes overlay/seed objects from probe

@@ -45,7 +45,14 @@ import { isWarpScaleMode, WARP_EXAGGERATION_SPEC, WARP_SCALE_MODES } from '../vi
 import { DEFAULT_GLYPH_DENSITY, DEFAULT_GLYPH_SCALE, GLYPH_DENSITY_SPEC, GLYPH_SCALE_SPEC } from '../viewer-core/glyph-layout';
 import { SLICE_AXES } from '../viewer-core/slice-view';
 import { suggestIsovalue } from '../viewer-core/isosurface';
-import { DEFAULT_OPACITY_STOPS, MAX_OPACITY_STOPS, type OpacityStop } from '../viewer-core/volume-transfer';
+import {
+    DEFAULT_OPACITY_STOPS,
+    MAX_OPACITY_STOPS,
+    type OpacityStop,
+    type VolumeBlendMode,
+    type VolumeCropBox,
+    type VolumeOpacityHistogram
+} from '../viewer-core/volume-transfer';
 import { SlicePreview } from './slice-preview';
 import { parseViewerState, serializeViewerState } from '../viewer-core/viewer-state';
 import { UncertaintyEditor } from './uncertainty-editor';
@@ -62,6 +69,31 @@ import {
     ViewerSettingsSnapshot
 } from './viewer-settings-model';
 import './viewer-settings.css';
+
+/**
+ * Common shape the shared smooth-volume transfer rows render from: the native
+ * grid volume section and the DAGMC drape tally section both provide it, so
+ * Blend/Shade/Crop/opacity-curve rows exist exactly once. Patch emission
+ * differs per host (flat `volume*` fields vs the tally partial patch), which
+ * the handlers encapsulate.
+ */
+interface VolumeTransferRowShape {
+    readonly smooth: boolean;
+    readonly opacityStops: readonly OpacityStop[];
+    readonly blendMode: VolumeBlendMode;
+    readonly shade: boolean;
+    readonly crop?: VolumeCropBox;
+    readonly cropExtent?: VolumeCropBox;
+    readonly histogram?: VolumeOpacityHistogram;
+}
+
+/** Per-host transfer patch emitters for the shared rows. */
+interface VolumeTransferRowHandlers {
+    readonly onBlendMode: (mode: VolumeBlendMode) => void;
+    readonly onShade: (shade: boolean) => void;
+    readonly onCrop: (crop: VolumeCropBox) => void;
+    readonly onOpacityStops: (stops: readonly OpacityStop[]) => void;
+}
 
 /**
  * Viewer Settings sidebar panel: display settings for the active native 3D
@@ -400,6 +432,7 @@ export class ViewerSettingsWidget extends ReactWidget {
             scalarMapping && snapshot.scalarBar && this.renderScalarBar(host, snapshot),
             snapshot.tallyVolume && this.renderTallyVolume(host, snapshot),
             snapshot.tallyVolume && this.renderTallyVolumeSmooth(host, snapshot),
+            snapshot.tallyVolume && this.renderTallyVolumeTransfer(host, snapshot),
             snapshot.warp && this.renderWarp(host, snapshot),
             snapshot.warp && this.renderWarpScale(host, snapshot),
             snapshot.glyph && this.renderGlyph(host, snapshot),
@@ -482,6 +515,12 @@ export class ViewerSettingsWidget extends ReactWidget {
         // Blend, Shade, crop, and the opacity curve all drive the smooth
         // raycast, which has no grid to march here.
         const raycastAvailable = volume.smoothAvailable !== false;
+        const handlers: VolumeTransferRowHandlers = {
+            onBlendMode: (mode) => this.applyPatch(host, { volumeBlendMode: mode }),
+            onShade: (shade) => this.applyPatch(host, { volumeShade: shade }),
+            onCrop: (crop) => this.applyPatch(host, { volumeCrop: crop }),
+            onOpacityStops: (stops) => this.applyPatch(host, { volumeOpacityStops: stops })
+        };
         return (
             <div className="viewer-settings-group">
                 <div className="viewer-settings-row">
@@ -508,49 +547,59 @@ export class ViewerSettingsWidget extends ReactWidget {
                         />
                     </div>
                 )}
-                {raycastAvailable && (
-                    <div className="viewer-settings-row">
-                        {this.renderRowLabel(
-                            'combine',
-                            'Blend',
-                            'MIP keeps the hottest sample per ray; MinIP keeps the coolest; Composite accumulates front-to-back alpha'
-                        )}
-                        <NukeSelect
-                            className="viewer-settings-volume-blend"
-                            ariaLabel="Volume blend mode"
-                            value={volume.blendMode}
-                            options={[
-                                { value: 'mip', label: 'MIP' },
-                                { value: 'minip', label: 'MinIP' },
-                                { value: 'composite', label: 'Composite' }
-                            ]}
-                            disabled={!volume.smooth}
-                            onChange={(value) => {
-                                if (value === 'mip' || value === 'minip' || value === 'composite') {
-                                    this.applyPatch(host, { volumeBlendMode: value });
-                                }
-                            }}
-                        />
-                    </div>
-                )}
-                {raycastAvailable && (
-                    <div className="viewer-settings-row">
-                        {this.renderRowLabel(
-                            'lightbulb',
-                            'Shade',
-                            'Gradient headlight shading inside the volume (composite, MIP, or MinIP)'
-                        )}
-                        <NukeSwitch
-                            className="viewer-settings-volume-shade"
-                            ariaLabel="Shade volume"
-                            checked={volume.shade}
-                            onChange={() => this.applyPatch(host, { volumeShade: !volume.shade })}
-                        />
-                    </div>
-                )}
-                {raycastAvailable && this.renderVolumeCrop(host, volume)}
-                {raycastAvailable && this.renderVolumeStops(host, volume)}
+                {raycastAvailable && this.renderVolumeBlendRow(volume, handlers)}
+                {raycastAvailable && this.renderVolumeShadeRow(volume, handlers)}
+                {raycastAvailable && this.renderVolumeCrop(volume, handlers)}
+                {raycastAvailable && this.renderVolumeStops(volume, handlers)}
                 {this.renderVolumeIsosurfaces(host, volume)}
+            </div>
+        );
+    }
+
+    /**
+     * Blend-mode row (shared by the native volume section and the DAGMC
+     * drape tally rows): disabled until Smooth is on, following the native
+     * rule that boxes have no blend mode.
+     */
+    protected renderVolumeBlendRow(shape: VolumeTransferRowShape, handlers: VolumeTransferRowHandlers): React.ReactNode {
+        return (
+            <div className="viewer-settings-row">
+                {this.renderRowLabel(
+                    'combine',
+                    'Blend',
+                    'MIP keeps the hottest sample per ray; MinIP keeps the coolest; Composite accumulates front-to-back alpha'
+                )}
+                <NukeSelect
+                    className="viewer-settings-volume-blend"
+                    ariaLabel="Volume blend mode"
+                    value={shape.blendMode}
+                    options={[
+                        { value: 'mip', label: 'MIP' },
+                        { value: 'minip', label: 'MinIP' },
+                        { value: 'composite', label: 'Composite' }
+                    ]}
+                    disabled={!shape.smooth}
+                    onChange={(value) => {
+                        if (value === 'mip' || value === 'minip' || value === 'composite') {
+                            handlers.onBlendMode(value);
+                        }
+                    }}
+                />
+            </div>
+        );
+    }
+
+    /** Gradient-shading row (shared; the switch itself stays enabled in boxes mode, native parity). */
+    protected renderVolumeShadeRow(shape: VolumeTransferRowShape, handlers: VolumeTransferRowHandlers): React.ReactNode {
+        return (
+            <div className="viewer-settings-row">
+                {this.renderRowLabel('lightbulb', 'Shade', 'Gradient headlight shading inside the volume (composite, MIP, or MinIP)')}
+                <NukeSwitch
+                    className="viewer-settings-volume-shade"
+                    ariaLabel="Shade volume"
+                    checked={shape.shade}
+                    onChange={() => handlers.onShade(!shape.shade)}
+                />
             </div>
         );
     }
@@ -669,9 +718,9 @@ export class ViewerSettingsWidget extends ReactWidget {
      * the crop ∩ clip window, so the controls stay disabled until Smooth is
      * on (boxes have no crop), following the Blend row's rule.
      */
-    protected renderVolumeCrop(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
-        const crop = volume.crop;
-        const extent = volume.cropExtent;
+    protected renderVolumeCrop(shape: VolumeTransferRowShape, handlers: VolumeTransferRowHandlers): React.ReactNode {
+        const crop = shape.crop;
+        const extent = shape.cropExtent;
         if (!crop || !extent) {
             return undefined;
         }
@@ -688,7 +737,7 @@ export class ViewerSettingsWidget extends ReactWidget {
             } else {
                 max[axisIndex] = value;
             }
-            this.applyPatch(host, { volumeCrop: { min, max } });
+            handlers.onCrop({ min, max });
         };
         const cropInput = (axis: string, axisIndex: number, side: 'min' | 'max'): React.ReactNode => {
             const value = side === 'min' ? crop.min[axisIndex] : crop.max[axisIndex];
@@ -707,7 +756,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                         min={extent.min[axisIndex]}
                         max={extent.max[axisIndex]}
                         step="any"
-                        disabled={!volume.smooth}
+                        disabled={!shape.smooth}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                                 commit(axisIndex, side, e.currentTarget);
@@ -724,15 +773,15 @@ export class ViewerSettingsWidget extends ReactWidget {
                     {this.renderRowLabel(
                         'layers',
                         'Crop',
-                        volume.smooth
+                        shape.smooth
                             ? 'Crop the smooth volume to an axis-aligned window (samples outside never render); defaults are the full grid extent'
                             : 'Crop applies to the smooth raycast only — turn on Smooth to use it'
                     )}
                     <Tooltip content="Reset the crop window to the full grid extent" position="top">
                         <button
                             className="theia-button secondary viewer-settings-volume-crop-reset"
-                            disabled={!volume.smooth}
-                            onClick={() => this.applyPatch(host, { volumeCrop: { min: extent.min, max: extent.max } })}
+                            disabled={!shape.smooth}
+                            onClick={() => handlers.onCrop({ min: extent.min, max: extent.max })}
                         >
                             Reset
                         </button>
@@ -761,10 +810,10 @@ export class ViewerSettingsWidget extends ReactWidget {
      * (0-100%). The viewer normalizes/sorts the list; this panel only emits
      * the edited list.
      */
-    protected renderVolumeStops(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
-        const stops = volume.opacityStops;
-        const histogram = volume.histogram;
-        const commit = (next: readonly OpacityStop[]): void => this.applyPatch(host, { volumeOpacityStops: next });
+    protected renderVolumeStops(shape: VolumeTransferRowShape, handlers: VolumeTransferRowHandlers): React.ReactNode {
+        const stops = shape.opacityStops;
+        const histogram = shape.histogram;
+        const commit = (next: readonly OpacityStop[]): void => handlers.onOpacityStops(next);
         const replace = (index: number, patch: Partial<OpacityStop>): void => {
             const next = stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
             commit(next);
@@ -1735,6 +1784,44 @@ export class ViewerSettingsWidget extends ReactWidget {
                     onChange={() => this.applyPatch(host, { tallyVolumeSmooth: !tallyVolume.smooth })}
                 />
             </div>
+        );
+    }
+
+    /**
+     * DAGMC drape transfer rows under the tally Smooth row: the shared
+     * Blend/Shade/Crop/opacity-curve renderers driven by the drape's own
+     * transfer state, emitting `tallyVolumeTransfer` partial patches. Shown
+     * only when the smooth path is available (tally grid + mapped cell
+     * array); inside, rows follow the native gating (Blend/Crop disabled
+     * until Smooth is on, boxes mode unchanged).
+     */
+    protected renderTallyVolumeTransfer(host: ViewerSettingsHost, snapshot: ViewerSettingsSnapshot): React.ReactNode {
+        const tallyVolume = snapshot.tallyVolume;
+        if (!tallyVolume || tallyVolume.smoothAvailable === false) {
+            return undefined;
+        }
+        const shape: VolumeTransferRowShape = {
+            smooth: tallyVolume.smooth,
+            opacityStops: tallyVolume.opacityStops ?? DEFAULT_OPACITY_STOPS,
+            blendMode: tallyVolume.blendMode ?? 'mip',
+            shade: tallyVolume.shade ?? false,
+            crop: tallyVolume.crop,
+            cropExtent: tallyVolume.cropExtent,
+            histogram: tallyVolume.histogram
+        };
+        const handlers: VolumeTransferRowHandlers = {
+            onBlendMode: (mode) => this.applyPatch(host, { tallyVolumeTransfer: { blendMode: mode } }),
+            onShade: (shade) => this.applyPatch(host, { tallyVolumeTransfer: { shade } }),
+            onCrop: (crop) => this.applyPatch(host, { tallyVolumeTransfer: { crop } }),
+            onOpacityStops: (stops) => this.applyPatch(host, { tallyVolumeTransfer: { opacityStops: stops } })
+        };
+        return (
+            <React.Fragment key="tally-volume-transfer">
+                {this.renderVolumeBlendRow(shape, handlers)}
+                {this.renderVolumeShadeRow(shape, handlers)}
+                {this.renderVolumeCrop(shape, handlers)}
+                {this.renderVolumeStops(shape, handlers)}
+            </React.Fragment>
         );
     }
 

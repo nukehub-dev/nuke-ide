@@ -263,6 +263,53 @@ export const DEFAULT_VOLUME_TRANSFER: VolumeTransferOptions = Object.freeze({
     shade: false
 });
 
+/**
+ * Merge one partial transfer edit into the current options, normalizing every
+ * field the patch carries: opacity stops go through
+ * {@link normalizeOpacityStops}, the blend mode through
+ * {@link normalizeVolumeBlendMode} (unknown values keep the current mode),
+ * and a crop box clamps into `extent` (when given) with a full-extent result
+ * stored as undefined (the "no crop" state). Without an extent a crop box is
+ * only endpoint-ordered against itself. Absent patch fields keep their
+ * current values; a patch carrying no known field returns `current` itself.
+ * Pure.
+ */
+export function applyVolumeTransferPatch(
+    current: VolumeTransferOptions,
+    patch: Partial<VolumeTransferOptions> | undefined | null,
+    extent?: VolumeCropBox
+): VolumeTransferOptions {
+    if (!patch) {
+        return current;
+    }
+    let { opacityStops, blendMode, shade, crop } = current;
+    let changed = false;
+    if (patch.opacityStops !== undefined) {
+        opacityStops = Array.isArray(patch.opacityStops) ? normalizeOpacityStops(patch.opacityStops) : current.opacityStops;
+        changed = true;
+    }
+    if (patch.blendMode !== undefined) {
+        blendMode = normalizeVolumeBlendMode(patch.blendMode, current.blendMode);
+        changed = true;
+    }
+    if (patch.shade !== undefined) {
+        shade = typeof patch.shade === 'boolean' ? patch.shade : current.shade;
+        changed = true;
+    }
+    if (patch.crop !== undefined) {
+        changed = true;
+        if (patch.crop && Array.isArray(patch.crop.min) && Array.isArray(patch.crop.max)) {
+            const normalized = extent
+                ? normalizeVolumeCropBox(patch.crop, extent.min, extent.max)
+                : normalizeVolumeCropBox(patch.crop, patch.crop.min, patch.crop.max);
+            crop = extent && volumeCropIsFull(normalized, extent.min, extent.max) ? undefined : normalized;
+        } else {
+            crop = current.crop;
+        }
+    }
+    return changed ? { opacityStops, blendMode, shade, ...(crop ? { crop } : {}) } : current;
+}
+
 function clampUnit(value: number): number {
     return Math.min(1, Math.max(0, value));
 }

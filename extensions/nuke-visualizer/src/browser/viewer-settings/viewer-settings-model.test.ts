@@ -686,6 +686,81 @@ describe('viewer-settings-model volume isosurface contract', () => {
     });
 });
 
+describe('viewer-settings-model tally volume transfer contract', () => {
+    it('carries the drape transfer fields and the partial patch additively', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'dagmc-viewer-widget:/tmp/fuel_pin_volumes.vtm',
+            title: 'fuel_pin_volumes.vtm',
+            hasDataset: true,
+            tallyVolume: {
+                visible: true,
+                smooth: true,
+                smoothAvailable: true,
+                opacityStops: [
+                    { t: 0, alpha: 0 },
+                    { t: 1, alpha: 1 }
+                ],
+                blendMode: 'composite',
+                shade: true,
+                crop: { min: [1, 0, 2], max: [3, 4, 5] },
+                cropExtent: { min: [0, 0, 0], max: [4, 4, 6] },
+                histogram: { binCount: 2, bins: [3, 1], edges: [0, 0.5, 1], sampledCount: 4, totalCount: 4, finiteCount: 4 }
+            }
+        };
+        expect(snapshot.tallyVolume?.smoothAvailable).toBe(true);
+        expect(snapshot.tallyVolume?.blendMode).toBe('composite');
+        expect(snapshot.tallyVolume?.shade).toBe(true);
+        expect(snapshot.tallyVolume?.crop?.min).toEqual([1, 0, 2]);
+        expect(snapshot.tallyVolume?.cropExtent?.max).toEqual([4, 4, 6]);
+        expect(snapshot.tallyVolume?.histogram?.bins).toEqual([3, 1]);
+        const patch: ViewerSettingsPatch = {
+            tallyVolumeTransfer: {
+                opacityStops: [{ t: 0.5, alpha: 0.75 }],
+                blendMode: 'minip',
+                shade: false,
+                crop: { min: [0, 0, 0], max: [4, 4, 6] }
+            }
+        };
+        expect(patch.tallyVolumeTransfer?.blendMode).toBe('minip');
+        expect(patch.tallyVolumeTransfer?.opacityStops).toEqual([{ t: 0.5, alpha: 0.75 }]);
+        expect(patch.tallyVolumeTransfer?.crop?.max).toEqual([4, 4, 6]);
+    });
+
+    it('keeps the legacy visible/smooth-only tally shape valid and absent transfer fields undefined', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'dagmc-viewer-widget:/tmp/fuel_pin_volumes.vtm',
+            title: 'fuel_pin_volumes.vtm',
+            hasDataset: true,
+            tallyVolume: { visible: false, smooth: false }
+        };
+        expect(snapshot.tallyVolume?.visible).toBe(false);
+        expect(snapshot.tallyVolume?.smooth).toBe(false);
+        expect(snapshot.tallyVolume?.smoothAvailable).toBeUndefined();
+        expect(snapshot.tallyVolume?.opacityStops).toBeUndefined();
+        expect(snapshot.tallyVolume?.blendMode).toBeUndefined();
+        expect(snapshot.tallyVolume?.crop).toBeUndefined();
+        expect(snapshot.tallyVolume?.histogram).toBeUndefined();
+    });
+
+    it('reports smooth unavailable while carrying the transfer state', () => {
+        const snapshot: ViewerSettingsSnapshot = {
+            widgetId: 'dagmc-viewer-widget:/tmp/fuel_pin_volumes.vtm',
+            title: 'fuel_pin_volumes.vtm',
+            hasDataset: true,
+            tallyVolume: {
+                visible: true,
+                smooth: false,
+                smoothAvailable: false,
+                opacityStops: [{ t: 0, alpha: 0 }],
+                blendMode: 'mip',
+                shade: false
+            }
+        };
+        expect(snapshot.tallyVolume?.smoothAvailable).toBe(false);
+        expect(snapshot.tallyVolume?.opacityStops).toEqual([{ t: 0, alpha: 0 }]);
+    });
+});
+
 describe('viewer-settings-model range slider', () => {
     it('round-trips thumbs and values over the data span', () => {
         expect(rangeSliderToValue(0, 2, 10)).toBe(2);

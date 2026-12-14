@@ -30,7 +30,13 @@ import type { ClipAxis, ClipPlanesState } from '../viewer-core/clip-plane';
 import type { BoundsCorner } from '../viewer-core/orbit-controls';
 import type { ViewerShadingMode } from '../viewer-core/shading-mode';
 import type { SliceAxis } from '../viewer-core/slice-view';
-import type { OpacityStop, VolumeBlendMode, VolumeCropBox, VolumeOpacityHistogram } from '../viewer-core/volume-transfer';
+import type {
+    OpacityStop,
+    VolumeBlendMode,
+    VolumeCropBox,
+    VolumeOpacityHistogram,
+    VolumeTransferOptions
+} from '../viewer-core/volume-transfer';
 import type { ViewerState } from '../viewer-core/viewer-state';
 import type { WarpScaleMode } from '../viewer-core/warp-vectors';
 
@@ -201,11 +207,32 @@ export interface ViewerAxesGridSettings {
     readonly visible: boolean;
 }
 
-/** Tally-volume section (DAGMC drape interior); absent without a loaded tally volume. */
+/**
+ * Tally-volume section (DAGMC drape interior); absent without a loaded tally
+ * volume. Additive transfer fields mirror {@link ViewerVolumeSettings}: the
+ * drape smooth raycast carries its own transfer state (stops/blend/shade/
+ * crop + display-intensity histogram), reported whenever a tally volume is
+ * loaded so pre-transfer consumers reading only `visible`/`smooth` keep
+ * working. `smoothAvailable` is false without a tally grid plus a mapped
+ * cell array matching it (Solid Color, point arrays, categorical modes);
+ * absent reads as available (the legacy shape).
+ */
 export interface ViewerTallyVolumeSettings {
     readonly visible: boolean;
     /** Smooth trilinear raycast instead of per-cell voxel boxes. */
     readonly smooth: boolean;
+    /** False when no tally grid + mapped cell array resolve for the smooth path. */
+    readonly smoothAvailable?: boolean;
+    /** Editable opacity ramp of the drape's own transfer state. */
+    readonly opacityStops?: readonly OpacityStop[];
+    readonly blendMode?: VolumeBlendMode;
+    readonly shade?: boolean;
+    /** Effective crop window (absolute, clamped to `cropExtent`); absent without a grid. */
+    readonly crop?: VolumeCropBox;
+    /** Tally grid extent the crop is clamped against; present whenever `crop` is. */
+    readonly cropExtent?: VolumeCropBox;
+    /** Display-intensity histogram behind the opacity editor (cached at pack time). */
+    readonly histogram?: VolumeOpacityHistogram;
 }
 
 /**
@@ -629,6 +656,8 @@ export interface ViewerSettingsPatch {
     readonly bivariate?: BivariateOptions;
     readonly tallyVolumeVisible?: boolean;
     readonly tallyVolumeSmooth?: boolean;
+    /** Partial DAGMC drape transfer edit (stops/blend/shade/crop; hosts normalize, a full crop clears). */
+    readonly tallyVolumeTransfer?: Partial<VolumeTransferOptions>;
     readonly volumeVisible?: boolean;
     readonly volumeSmooth?: boolean;
     readonly volumeOpacityStops?: readonly OpacityStop[];
