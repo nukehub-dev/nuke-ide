@@ -315,6 +315,14 @@ const AxesGridOverlayHost = React.forwardRef<AxesGridOverlayHandle, { visible: b
 const UNDERLAY_GROUP_NAME = 'underlay';
 
 /**
+ * Panel hint for grid isosurface shells enabled while the opaque voxel volume
+ * shows with Smooth off: the shells march inside that volume, so they look
+ * like nothing happened until Smooth or Clip reveals them. Snapshot-computed
+ * (the shell field is cached), never stored note state.
+ */
+const GRID_ISOSURFACE_VISIBILITY_HINT = 'Shells march inside the opaque volume — turn on Smooth or use Clip to reveal them.';
+
+/**
  * Local plane axes per slice axis: columns are the world directions of the
  * plane's local X (u), local Y (v), and local Z (normal). The Y slice uses a
  * -Y normal so the (u, v) = (x, z) mapping stays a proper rotation (the
@@ -1400,6 +1408,17 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const volumeCrop = volumeGrid ? normalizeVolumeCropBox(this.volumeTransfer.crop, volumeGrid.min, volumeGrid.max) : undefined;
         const volumeHistogram = volumeGrid ? this.volumeOpacityHistogram(volumeGrid) : undefined;
         const isoField = this.isosurfaceField();
+        // Grid shells march inside the opaque voxel volume, so with Smooth off
+        // enabling them looks like a no-op. Computed here from the cached field
+        // and live volume state (snapshot reads stay cheap; the Smooth toggle
+        // does not rebuild shells), so it appears/disappears with the toggles.
+        // A stored note (budget truncation, missing field) keeps precedence;
+        // tetrahedral shells on surface meshes never get the hint.
+        const isoNote =
+            this.volumeIsosurfaceNote ||
+            (isoField?.kind === 'grid' && this.volumeIsosurfacesEnabled && this.volumeVisible && this.volumeMode !== 'smooth'
+                ? GRID_ISOSURFACE_VISIBILITY_HINT
+                : undefined);
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -1470,7 +1489,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                                         range: isoField.range,
                                         triangleCount: this.volumeIsosurfaceTriangles,
                                         truncated: this.volumeIsosurfaceTruncated,
-                                        ...(this.volumeIsosurfaceNote ? { note: this.volumeIsosurfaceNote } : {})
+                                        ...(isoNote ? { note: isoNote } : {})
                                     }
                                 }
                               : {})
@@ -4794,6 +4813,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.renderer.setSize(width, height, false);
         this.camera.aspect = width / height;
         this.camera.updateProjectionMatrix();
+        // Refit after a container resize (e.g. Viewer Settings opening) only
+        // while the camera still sits at the last fit pose; the handle clears
+        // that eligibility on any navigation, so this never fights the user
+        // or a restored saved view.
+        this.orbitControls?.refitFittedBounds();
         this.renderScene();
     }
 

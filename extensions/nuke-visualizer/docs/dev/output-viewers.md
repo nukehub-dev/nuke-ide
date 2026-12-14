@@ -297,7 +297,11 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
     accepted cost is tet-diagonal faceting bias, pinned by analytic sphere radius/area tests
     (24³ grid, r=0.75: radius within 0.03, area within 6%). Grid shells extract from the boundary axes,
     so warp (a polydata scene-position concept) does not apply to them, and they coexist with the
-    smooth raycast on the same dataset.
+    smooth raycast on the same dataset. With the opaque boxes showing (Smooth off, volume visible) the
+    snapshot appends a visibility hint to the shell note ("Shells march inside the opaque volume — turn
+    on Smooth or use Clip to reveal them."); it is computed in `getViewerSettingsSnapshot` from the
+    cached grid field kind plus the live visible/smooth state (no shell rebuild on Smooth toggles, cheap
+    reads), a stored budget-truncation note keeps precedence, and tetrahedral shells never get it.
 - **DAGMC tally-volume drape (histogram/crop rows deliberately absent)** — `DagmcViewerWidget`'s
   `tallyVolume` section (visible/smooth only) does not reuse the native transfer rows: its smooth path
   builds the legacy `buildVolumeLut` (there is no editable opacity-stop/blend/shade state for histogram
@@ -382,6 +386,16 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   `viewerStateToPatch`/`viewerStateFromSnapshot` bridge to Viewer Settings. The panel stores serialized
   states in `nukeVisualizer.viewerStates` keyed by viewer tab id; Save/Restore sit in View → View state.
   `orbit-controls.ts` exposes `getPose`/`setPose` for the camera half.
+- **Resize refit** — the orbit handle records the pose + bounds of its last `fitBounds` call.
+  `NativeVtkViewerWidget.resizeRenderer` (the `ResizeObserver`/`onResize` funnel) calls
+  `refitFittedBounds()`, which re-frames those bounds at the new camera aspect only while the current
+  pose still equals the fitted pose within `ORBIT_POSE_EPSILON` (relative, `orbitPosesEqual`). A gesture
+  ending away from the fitted pose, `setViewDirection`/`zoomBy` (nav-bar/ViewCube snaps, linked-pane
+  drives), and `setPose` (saved-view restore) all clear eligibility until the next explicit fit, so a
+  resize never fights navigation or restores. The fit distance itself is aspect-aware:
+  `fitDistanceForRadius(radius, aspect, fov)` preserves the legacy `ORBIT_FIT_FACTOR` distance at
+  aspect >= 1 and scales it by the limiting (horizontal) FOV below that — the legacy formula ignored
+  aspect, so a plain re-fit after a panel shrink would have re-applied the identical distance.
 
 ---
 

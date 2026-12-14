@@ -216,7 +216,8 @@ export interface ViewerTallyVolumeSettings {
  * resolves a shell field for the dataset kind; absent otherwise so the
  * panel hides the subsection. `values` are raw field units (not display
  * intensities); an empty list means the feature is off. `note` carries the
- * budget truncation message.
+ * budget truncation message, or the grid-visibility hint when shells march
+ * inside the opaque (non-Smooth) volume.
  */
 export interface ViewerIsosurfaceSettings {
     readonly enabled: boolean;
