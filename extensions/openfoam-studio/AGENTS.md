@@ -53,8 +53,8 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   resolves project runtime settings and workspace defaults for spawn requests. Pure models own form
   defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
   formatting; the widget is a renderer. Dashboard controllers own the run-stream, summarize, sweeps,
-  and toolchain-action clusters plus the Run-tab Solver-log render (cluster map in the run-stream
-  controller header); the widget delegates one line per method.
+  and toolchain-action clusters plus the Run-tab Solver-log, Environment-card, and Case parameter-form
+  renders (cluster map in the run-stream controller header); the widget delegates one line per method.
 - Templates: `slab-1d-1g` (guided), `2d-fftf` (fixed reduced wedge core with sodium one-phase TH),
   `generic-pwr` (fixed 2D r-z OFFBEAT rod), `3d-small-esfr` (reduced 2° wedge sector ported from the FFN
   `3D_SmallESFR` tutorial), `msr` (reduced radial-band wedge port of FFN `2D_MSFR`; pump momentum omitted

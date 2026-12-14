@@ -47,20 +47,25 @@
  * (`openfoam-dashboard-summarize-controller.ts`), the sweeps cluster
  * (`openfoam-dashboard-sweeps-controller.ts`, including its refresh timer),
  * the toolchain actions (`openfoam-dashboard-toolchain-controller.ts`:
- * load, resolve, select, register, validate, pin, remove), and the Run
- * tab Solver log render pilot (`openfoam-dashboard-run-render.tsx`); the
- * widget (10027 lines at the time of writing) delegates to each
- * controller one line per method.
+ * load, resolve, select, register, validate, pin, remove), the Run tab
+ * Solver log render (`openfoam-dashboard-run-render.tsx`), the Environment
+ * card render (`openfoam-dashboard-environment-render.tsx`), and the Case
+ * parameter-form renders (`openfoam-dashboard-case-render.tsx`); the
+ * widget (9744 lines at the time of writing) delegates to each controller
+ * one line per method.
  *
  * Remaining widget clusters, not yet extracted (line ranges in
- * `openfoam-dashboard-widget.tsx`, 10027 lines at the time of writing):
- * - Per-tab renders: `render()` at line 5665 to end of file, including
- *   the custom renders (lines 4622, 5095, 5233), the toolchain
- *   panel/summary renders (lines 6329, 6425), the Environment and Case
- *   tabs (lines 6471, 6721), Materials (line 7083), the remaining Run
- *   tab sections (line 7295; only the Solver log section moved), Results
- *   (line 8192), and Sweeps (line 9733).
- * - Sweep attempt navigation: `openSweepAttempt`, line 5642 (a Results tab
+ * `openfoam-dashboard-widget.tsx`, 9744 lines at the time of writing):
+ * - Per-tab renders: `render()` at line 5696 to end of file, including
+ *   the custom renders (lines 4653, 5126, 5264), the toolchain
+ *   panel/summary renders (lines 6360, 6456; 24 distinct widget members
+ *   combined, so they stay until the host surface shrinks), the Case tab
+ *   composition (line 6606; its parameter-form sections moved, the
+ *   quick-start guide at line 6232 and built-case card at line 6736 stay),
+ *   Materials (line 6814), the remaining Run tab sections (line 7026;
+ *   only the Solver log section moved), Results (line 7923), and Sweeps
+ *   (line 9464).
+ * - Sweep attempt navigation: `openSweepAttempt`, line 5673 (a Results tab
  *   switch only, kept with the widget's navigation).
  *
  * @module openfoam-studio/browser/widgets
