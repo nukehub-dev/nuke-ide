@@ -237,6 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: sample placement waits for the selected frame and offsets along the stored plane normal
 - nuke-visualizer: clipped volumes over 100k cells keep a hollow cut with a status note instead of stalling, and playback reuses
   the boundary shell across steps
+- nuke-visualizer: the slice position readout and slider follow in-3D plane drags live instead of updating only on release
 - openfoam-studio: benchmarks, reports, sweeps, and heat budgets follow the selected attempt inputs and exact write
 - openfoam-studio: the installer builds OpenFOAM and FFN under the managed root; the environment card links to toolchain selection
 - openfoam-studio: remote batches start before downloads and incomplete checkpoints stay scoped to the affected write
@@ -257,6 +258,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   toolchain is ready
 - openfoam-studio: dashboard action outcomes now appear as IDE notifications instead of inline status boxes
 - openfoam-studio: Results summary accepts the case directory recorded by the active project, not only saved-run cases
+- openfoam-studio: AI project creation lists all six buildable starters (SmallESFR, MSFR, and HTGR included)
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that
