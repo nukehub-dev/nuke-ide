@@ -13,12 +13,12 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Register an existing OpenFOAM v2606 installation in **Case → Environment**, validate its source script and foamForNuclear stack, then pin it per project or globally.
 - Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.
 - Open, save, and reopen `.nuke-openfoam` projects with recent paths that are checked against the filesystem and unsaved-change protection.
-- Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, the reduced `3d-small-esfr` sector, the reduced `msr` molten-salt sector, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
-- Review the reactor and fuel references under the Case tab disclosure (HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
+- Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, the reduced `3d-small-esfr` sector, the reduced `msr` molten-salt sector, the reduced `htgr` pebble-bed sector, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
+- Review the reactor and fuel references under the Case tab disclosure (SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
 - Import OpenMC nuclear data from a statepoint, auto-detect domains, preview ranges, then apply to a patched project copy.
 - Stream a solver run with live phase, time, k-eff, power, residuals, and log lines; cancel it and inspect session history.
 - Review a case before launch with grouped setup, runtime, mesh, and solver findings that jump to the owning field, log line, patch, or artifact.
-- Read k-eff, power, residual charts, and generated artifacts. Open saved FFTF and OFFBEAT fields by region and time, view XDMF/VTKHDF/VTX artifacts, or export a Markdown report. Compare saved FFTF coolant and power metrics or OFFBEAT rod metrics against a reference run.
+- Read k-eff, power, residual charts, and generated artifacts. Open saved wedge-template (FFTF, SmallESFR, MSFR, HTGR) and OFFBEAT fields by region and time, view XDMF/VTKHDF/VTX artifacts, or export a Markdown report. Compare saved wedge coolant/salt/helium and power metrics, HTGR peak pebble temperature, or OFFBEAT rod metrics against a reference run.
 - Review saved-run completion, convergence, conservation, and field availability as independent checks, and export a self-contained engineering report with matching JSON evidence.
 - Inspect the runtime that actually launched a saved attempt — solver, launcher, process count, toolchain selection, and observed OpenFOAM/Python versions — and preview changed values before Continue.
 - Run the laminar channel benchmark and a three-grid mesh-convergence study, then open a dockable run monitor and Results outline that link charts to exact written fields.
@@ -31,7 +31,7 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 ## What is not here yet
 
 - Generic geometry or raw OpenFOAM dictionary editing beyond the editable-copy numeric `controlDict` entries.
-- Buildable MSR, HTGR, SFR, OFFBEAT fuel-pin, or TRISO templates.
+- Buildable SFR, OFFBEAT fuel-pin, or TRISO templates.
 - A bundled FFN/OpenFOAM container. (The managed OpenFOAM/FFN clone-and-build installer does exist; see [Toolchains](toolchains.md).)
 - NukeAI-driven run control or raw-dictionary authoring.
 - Qualification of SSH/Slurm and live NukeAI providers without a configured target.

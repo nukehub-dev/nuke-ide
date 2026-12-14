@@ -296,6 +296,165 @@ def test_model_metrics_use_area_weights_and_power_at_the_saved_write(tmp_path, m
     }
 
 
+def test_small_esfr_model_metrics_match_fftf_shape(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    write_field(case / "0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+    (case / "log.GeN-Foam").write_text(
+        "Time = 0.5\nTotal power in nuclearFuelPin = 101 W\nTotal power in nuclearFuelPin = 110 W\n"
+    )
+
+    class Patch:
+        n_cells = 2
+
+        def __init__(self, values):
+            self.cell_data = {"T": np.array(values), "Area": np.array([1.0, 3.0])}
+
+        def compute_cell_sizes(self, *, length, volume):
+            return self
+
+    def read_blocks(_case, _shards, time, patches, fields):
+        assert patches == ("/fluidRegion/patch/inlet", "/fluidRegion/patch/outlet")
+        assert fields == ("T",)
+        return {
+            "fluidRegion": {"boundary": {"inlet": Patch([500, 600]), "outlet": Patch([560, 620])}}
+        }
+
+    monkeypatch.setattr(ffn_model_metrics, "read_case_blocks", read_blocks)
+    response = ffn_model_metrics.summarize_run_model(
+        {
+            "caseDirectory": str(case),
+            "templateId": "3d-small-esfr",
+            "wedgeAngle": 2,
+            "fullCorePower": 8.0e8,
+        }
+    )
+    assert response["success"] is True
+    assert response["time"] == {"id": "0.5", "unit": "s"}
+    metrics = dict(response["metrics"])
+    assert metrics.pop("wedgeTargetPower") == pytest.approx(8.0e8 * 2 / 360)
+    assert metrics == {
+        "coolantInletTemperature": 575.0,
+        "coolantOutletTemperature": 605.0,
+        "coolantTemperatureRise": 30.0,
+        "fullCorePower": 8.0e8,
+        "wedgeFuelPinPower": 110.0,
+    }
+    assert response["findings"] == []
+
+
+def test_msr_model_metrics_omit_fuel_pin_power(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    write_field(case / "0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+    (case / "log.GeN-Foam").write_text("Time = 0.5\npower: 100 W\n")
+
+    class Patch:
+        n_cells = 2
+
+        def __init__(self, values):
+            self.cell_data = {"T": np.array(values), "Area": np.array([1.0, 3.0])}
+
+        def compute_cell_sizes(self, *, length, volume):
+            return self
+
+    def read_blocks(_case, _shards, time, patches, fields):
+        assert fields == ("T",)
+        return {
+            "fluidRegion": {"boundary": {"inlet": Patch([900, 900]), "outlet": Patch([910, 910])}}
+        }
+
+    monkeypatch.setattr(ffn_model_metrics, "read_case_blocks", read_blocks)
+    response = ffn_model_metrics.summarize_run_model(
+        {
+            "caseDirectory": str(case),
+            "templateId": "msr",
+            "wedgeAngle": 2,
+            "fullCorePower": 2.0e7,
+        }
+    )
+    assert response["success"] is True
+    metrics = dict(response["metrics"])
+    assert metrics.pop("wedgeTargetPower") == pytest.approx(2.0e7 * 2 / 360)
+    assert metrics == {
+        "coolantInletTemperature": 900.0,
+        "coolantOutletTemperature": 910.0,
+        "coolantTemperatureRise": 10.0,
+        "fullCorePower": 2.0e7,
+    }
+    assert response["findings"] == []
+
+
+def test_htgr_model_metrics_include_peak_pebble_temperature(tmp_path, monkeypatch):
+    case = tmp_path / "case"
+    write_field(case / "0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+    write_field(case / "0.5/fluidRegion", "Tfav.nuclearSteadyStatePebble", "0 0 0 1 0 0 0")
+
+    class Patch:
+        n_cells = 2
+
+        def __init__(self, values):
+            self.cell_data = {"T": np.array(values), "Area": np.array([1.0, 3.0])}
+
+        def compute_cell_sizes(self, *, length, volume):
+            return self
+
+    class Grid:
+        n_cells = 2
+
+        def __init__(self, **data):
+            self.cell_data = {field: np.array(values) for field, values in data.items()}
+
+    def read_blocks(_case, _shards, time, patches, fields):
+        if patches == ("/fluidRegion/patch/inlet", "/fluidRegion/patch/outlet"):
+            assert fields == ("T",)
+            return {
+                "fluidRegion": {
+                    "boundary": {"inlet": Patch([520, 520]), "outlet": Patch([970, 970])}
+                }
+            }
+        assert patches == ("/fluidRegion/internalMesh",)
+        assert fields == ("Tfav.nuclearSteadyStatePebble",)
+        return {
+            "fluidRegion": {
+                "internalMesh": Grid(**{"Tfav.nuclearSteadyStatePebble": [800.0, 1100.0]})
+            }
+        }
+
+    monkeypatch.setattr(ffn_model_metrics, "read_case_blocks", read_blocks)
+    response = ffn_model_metrics.summarize_run_model(
+        {
+            "caseDirectory": str(case),
+            "templateId": "htgr",
+            "wedgeAngle": 2,
+            "fullCorePower": 1.0e7,
+        }
+    )
+    assert response["success"] is True
+    assert response["metrics"]["peakPebbleFuelTemperature"] == 1100.0
+    assert response["metrics"]["coolantInletTemperature"] == 520.0
+    assert response["metrics"]["coolantOutletTemperature"] == 970.0
+    assert response["metrics"]["wedgeTargetPower"] == pytest.approx(1.0e7 * 2 / 360)
+    assert "wedgeFuelPinPower" not in response["metrics"]
+    assert response["findings"] == []
+
+
+def test_wedge_field_inventory_covers_esfr_msr_and_htgr(tmp_path):
+    for template_id in ("3d-small-esfr", "msr", "htgr"):
+        case = tmp_path / template_id
+        write_field(case / "0.5/fluidRegion", "T", "0 0 0 1 0 0 0")
+        write_field(case / "0.5/fluidRegion", "U", "0 1 -1 0 0 0 0", vector=True)
+        write_field(case / "0.5/neutroRegion", "powerDensity", "1 -1 -3 0 0 0 0")
+        if template_id == "htgr":
+            write_field(case / "0.5/fluidRegion", "Tfav.nuclearSteadyStatePebble", "0 0 0 1 0 0 0")
+        result = ffn_fields.list_run_fields({"caseDirectory": str(case), "templateId": template_id})
+        assert result["success"] is True, result
+        regions = {region["id"]: region for region in result["regions"]}
+        fluid_fields = {field["name"] for field in regions["fluidRegion"]["times"][0]["fields"]}
+        assert fluid_fields >= {"T", "U"}
+        if template_id == "htgr":
+            assert "Tfav.nuclearSteadyStatePebble" in fluid_fields
+        assert regions["neutroRegion"]["times"][0]["fields"][0]["name"] == "powerDensity"
+
+
 def test_rod_metrics_restrict_peak_temperature_to_fuel_and_use_vector_magnitude(
     tmp_path, monkeypatch
 ):

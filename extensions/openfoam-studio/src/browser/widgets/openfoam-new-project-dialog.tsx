@@ -115,6 +115,16 @@ const FALLBACK_TEMPLATES: readonly OpenFOAMTemplateCard[] = [
         buildable: true
     },
     {
+        id: 'htgr',
+        name: 'HTGR core',
+        kind: 'reactor',
+        kindLabel: 'Reactor',
+        description: 'Fixed reduced HTR-10 pebble-bed sector with a pebble/TRISO core structure and helium thermal hydraulics.',
+        solver: 'GeN-Foam · diffusionNeutronics + onePhase',
+        parameterSummary: 'Power, inlet temperature, mass flow, steady/transient, end time, time step, MPI.',
+        buildable: true
+    },
+    {
         id: 'generic-pwr',
         name: 'Generic PWR fuel rod',
         kind: 'fuel',
@@ -144,6 +154,9 @@ export function defaultCaseNameForTemplate(templateId: string): string {
     }
     if (templateId === 'msr') {
         return 'ffn-msfr';
+    }
+    if (templateId === 'htgr') {
+        return 'ffn-htgr';
     }
     if (templateId === 'generic-pwr') {
         return 'ffn-pwr';

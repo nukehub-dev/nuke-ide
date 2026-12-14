@@ -24,7 +24,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 # SPDX-License-Identifier: BSD-2-Clause
 # *****************************************************************************
-"""Model-specific summaries of completed FFTF and OFFBEAT attempts."""
+"""Model-specific summaries of completed wedge-core and OFFBEAT attempts."""
 
 from __future__ import annotations
 
@@ -95,8 +95,14 @@ def _patch_area_mean(patch: Any, field: Any) -> float:
     return average
 
 
-def _fftf_metrics(
-    case: Path, shards: list[Path], time: float, time_id: str, request: dict, findings: list
+def _wedge_metrics(
+    case: Path,
+    shards: list[Path],
+    time: float,
+    time_id: str,
+    request: dict,
+    findings: list,
+    template: str,
 ) -> dict[str, float]:
     metrics = {}
     power = request.get("fullCorePower")
@@ -112,31 +118,36 @@ def _fftf_metrics(
             "The saved run inputs do not have both a valid full-core power and wedge angle.",
         )
 
-    try:
-        fuel_pin_power = _last_fuel_pin_power(case / "log.GeN-Foam", time)
-        if fuel_pin_power is None:
+    # Only the fuel-pin wedge templates report a nuclearFuelPin power line;
+    # the liquid-fuel and pebble templates carry no such solver summary.
+    if template in ("2d-fftf", "3d-small-esfr"):
+        try:
+            fuel_pin_power = _last_fuel_pin_power(case / "log.GeN-Foam", time)
+            if fuel_pin_power is None:
+                _add_warning(
+                    findings,
+                    "openfoam.wedge-fuel-pin-power-unavailable",
+                    "The solver log has no fuel-pin power at this written time.",
+                )
+            else:
+                metrics["wedgeFuelPinPower"] = fuel_pin_power
+        except OSError as error:
             _add_warning(
                 findings,
                 "openfoam.wedge-fuel-pin-power-unavailable",
-                "The solver log has no fuel-pin power at this written time.",
+                "Could not read fuel-pin power.",
+                error,
             )
-        else:
-            metrics["wedgeFuelPinPower"] = fuel_pin_power
-    except OSError as error:
-        _add_warning(
-            findings,
-            "openfoam.wedge-fuel-pin-power-unavailable",
-            "Could not read fuel-pin power.",
-            error,
-        )
 
-    temperature = field_definition("2d-fftf", "fluidRegion", "T")
+    temperature = field_definition(template, "fluidRegion", "T")
     if not _field_sources(shards, "fluidRegion", time_id, temperature):
         _add_warning(
             findings,
             "openfoam.coolant-metrics-unavailable",
             "The coolant temperature field is missing or incomplete.",
         )
+        if template == "htgr":
+            _add_pebble_peak(case, shards, time, time_id, metrics, findings)
         return metrics
 
     try:
@@ -151,6 +162,8 @@ def _fftf_metrics(
             "Could not read coolant boundary temperatures.",
             error,
         )
+        if template == "htgr":
+            _add_pebble_peak(case, shards, time, time_id, metrics, findings)
         return metrics
 
     for patch, key in (
@@ -170,7 +183,43 @@ def _fftf_metrics(
         metrics["coolantTemperatureRise"] = (
             metrics["coolantOutletTemperature"] - metrics["coolantInletTemperature"]
         )
+    if template == "htgr":
+        _add_pebble_peak(case, shards, time, time_id, metrics, findings)
     return metrics
+
+
+def _add_pebble_peak(
+    case: Path, shards: list[Path], time: float, time_id: str, metrics: dict, findings: list
+) -> None:
+    """Add the peak pebble fuel average temperature from the saved steady field."""
+    field = field_definition("htgr", "fluidRegion", "Tfav.nuclearSteadyStatePebble")
+    if field is None or not _field_sources(shards, "fluidRegion", time_id, field):
+        _add_warning(
+            findings,
+            "openfoam.pebble-field-unavailable",
+            "The saved pebble fuel temperature field is missing or incomplete.",
+        )
+        return
+    try:
+        blocks = read_case_blocks(
+            case,
+            shards,
+            time,
+            ("/fluidRegion/internalMesh",),
+            ("Tfav.nuclearSteadyStatePebble",),
+        )
+        grid = blocks["fluidRegion"]["internalMesh"]
+        peak = float(cell_values(grid, field).max())
+        if not math.isfinite(peak):
+            raise ValueError("Pebble fuel temperature is not finite.")
+        metrics["peakPebbleFuelTemperature"] = peak
+    except (KeyError, TypeError, AttributeError, ValueError, OSError, RuntimeError) as error:
+        _add_warning(
+            findings,
+            "openfoam.pebble-metrics-unavailable",
+            "Could not sample the pebble fuel temperature field.",
+            error,
+        )
 
 
 def _rod_metrics(
@@ -235,8 +284,8 @@ def summarize_run_model(request: dict[str, Any]) -> dict[str, Any]:
     try:
         case = Path(request["caseDirectory"]).resolve(strict=True)
         template = request.get("templateId")
-        if template not in ("2d-fftf", "generic-pwr"):
-            raise ValueError("Select a completed FFTF or OFFBEAT run.")
+        if template not in ("2d-fftf", "3d-small-esfr", "msr", "htgr", "generic-pwr"):
+            raise ValueError("Select a completed wedge-core or OFFBEAT run.")
         shards = _shards(case, request.get("processes"))
         latest = next(
             (
@@ -253,15 +302,15 @@ def summarize_run_model(request: dict[str, Any]) -> dict[str, Any]:
             )
         time, time_id = latest
         findings = []
-        fftf = template == "2d-fftf"
+        wedge = template != "generic-pwr"
         metrics = (
-            _fftf_metrics(case, shards, time, time_id, request, findings)
-            if fftf
+            _wedge_metrics(case, shards, time, time_id, request, findings, template)
+            if wedge
             else _rod_metrics(case, shards, time, time_id, findings)
         )
         return {
             "success": bool(metrics),
-            "time": {"id": time_id, "unit": "s" if fftf else "h"},
+            "time": {"id": time_id, "unit": "s" if wedge else "h"},
             "metrics": metrics,
             "findings": findings,
         }

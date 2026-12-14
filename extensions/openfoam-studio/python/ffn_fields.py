@@ -67,13 +67,28 @@ class Field:
 
 
 _TEMPERATURE = (0, 0, 0, 1, 0, 0, 0)
+_WEDGE_FIELDS = {
+    "fluidRegion": (
+        Field("T", "Coolant temperature", "K", _TEMPERATURE),
+        Field("U", "Coolant velocity", "m/s", (0, 1, -1, 0, 0, 0, 0), 3),
+    ),
+    "neutroRegion": (Field("powerDensity", "Power density", "W/m³", (1, -1, -3, 0, 0, 0, 0)),),
+}
 _FIELDS = {
-    "2d-fftf": {
+    "2d-fftf": _WEDGE_FIELDS,
+    "3d-small-esfr": _WEDGE_FIELDS,
+    "msr": _WEDGE_FIELDS,
+    "htgr": {
         "fluidRegion": (
-            Field("T", "Coolant temperature", "K", _TEMPERATURE),
-            Field("U", "Coolant velocity", "m/s", (0, 1, -1, 0, 0, 0, 0), 3),
+            *_WEDGE_FIELDS["fluidRegion"],
+            Field(
+                "Tfav.nuclearSteadyStatePebble",
+                "Pebble fuel average temperature",
+                "K",
+                _TEMPERATURE,
+            ),
         ),
-        "neutroRegion": (Field("powerDensity", "Power density", "W/m³", (1, -1, -3, 0, 0, 0, 0)),),
+        "neutroRegion": _WEDGE_FIELDS["neutroRegion"],
     },
     "generic-pwr": {
         "default": (

@@ -3019,7 +3019,7 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
             !hasStoppedCustomCase(run) &&
             (run?.status !== 'succeeded' ||
                 !run.caseDirectory ||
-                !['2d-fftf', 'generic-pwr', 'custom', 'slab-1d-1g'].includes(run.templateId ?? ''))
+                !['2d-fftf', '3d-small-esfr', 'msr', 'htgr', 'generic-pwr', 'custom', 'slab-1d-1g'].includes(run.templateId ?? ''))
         ) {
             throw new Error('Select a saved run with readable case output.');
         }
@@ -3062,7 +3062,8 @@ export class OpenFOAMBackendServiceImpl implements OpenFOAMStudioBackendService 
                 ...(operation === 'sampleRun' || operation === 'profileRun' || operation === 'measureSurfaceHistory'
                     ? { runId: run?.id }
                     : {}),
-                ...(operation === 'summarizeRunModel' && templateId === '2d-fftf'
+                ...(operation === 'summarizeRunModel' &&
+                (templateId === '2d-fftf' || templateId === '3d-small-esfr' || templateId === 'msr' || templateId === 'htgr')
                     ? { wedgeAngle: state?.mesh?.wedgeAngle, fullCorePower: state?.metadata?.templateParameters?.power }
                     : {}),
                 ...selection

@@ -196,12 +196,12 @@ On the empty-project landing page, select **Use template** for a default-named p
 | `generic-pwr`      | Fuel    | OFFBEAT thermo-mechanics + burnup | Buildable |
 | `3d-small-esfr`    | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `msr`              | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
-| `htgr`             | Reactor | GeN-Foam                          | Reference |
+| `htgr`             | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `sfr`              | Reactor | GeN-Foam                          | Reference |
 | `offbeat-fuel-pin` | Fuel    | OFFBEAT                           | Reference |
 | `triso-benchmark`  | Fuel    | OFFBEAT                           | Reference |
 
-Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, `ffn-esfr`, `ffn-msfr`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
+Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, `ffn-esfr`, `ffn-msfr`, `ffn-htgr`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
 
 ### Guided slab
 
@@ -232,6 +232,10 @@ The form is grouped into **Mesh**, **Time**, **Physics**, and **Output**. It acc
 ### Molten salt reactor
 
 `msr` is a fixed reduced MSFR wedge sector with four named radial bands (`main_fd` core, `intermed`, `hx`, `pump`), six-group liquid-fuel diffusion with precursor drift using the tutorial reference cross sections, and Boussinesq molten-salt one-phase thermal hydraulics with a fixed-temperature heat exchanger. The parameter surface is power (default 20 MW), salt inlet and heat-exchanger temperatures (defaults 900 K), mass flow, steady/transient initialization, end time, time step, and MPI processes. It is not the closed tutorial loop: the loop zones become radial bands with through-flow, the pump momentum source is omitted (the pinned `Pump` wrapper cannot be constructed), perturbed cross-section states are omitted, and turbulence is laminar.
+
+### HTGR pebble-bed core
+
+`htgr` is a fixed reduced HTR-10 pebble-bed sector with two named radial bands (`core` pebble bed, `reflector` graphite side reflector), one-group diffusion, the steady-state pebble/TRISO power model using the tutorial radii, material coefficients, and 8335 TRISO particles per pebble, and helium one-phase thermal hydraulics. The parameter surface is power (default 10 MW), helium inlet temperature (default 523.15 K), mass flow (default 4.28 kg/s, a 450 K core rise at 10 MW), steady/transient initialization, end time, time step, and MPI processes. It is not the tutorial Gmsh pebble mesh: the Serpent pebble-wise power mapping, packing-fraction mapping, and defueling-chute upflow are omitted, the tutorial carries no neutronics cross sections so a representative one-group set stands in, helium is a constant-property fluid at the inlet state, and turbulence is laminar instead of porousKEpsilon. Results model metrics add the peak saved pebble-average fuel temperature.
 
 ### Generic PWR fuel rod
 

@@ -664,7 +664,8 @@ export const FFN_MODEL_METRIC_IDS = [
     'wedgeTargetPower',
     'wedgeFuelPinPower',
     'peakFuelTemperature',
-    'peakRodDisplacement'
+    'peakRodDisplacement',
+    'peakPebbleFuelTemperature'
 ] as const;
 
 export type FfnModelMetricId = (typeof FFN_MODEL_METRIC_IDS)[number];

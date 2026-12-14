@@ -242,7 +242,7 @@ def test_request_validation_is_profile_independent() -> None:
 def test_unsupported_template_is_rejected_before_dependencies(tmp_path: Path) -> None:
     """Reference-only templates are rejected before dependency gates."""
     request = _build_request(tmp_path)
-    request["templateId"] = "htgr"
+    request["templateId"] = "sfr"
     result = ffn_service.build_case(request)
     assert result["success"] is False
     assert "openfoam.unsupported-template" in _codes(result)
@@ -426,7 +426,7 @@ def test_solver_catalog() -> None:
 
 
 def test_tutorial_catalog() -> None:
-    """The guided, FFTF, SmallESFR, MSFR, and generic-PWR templates are buildable."""
+    """The guided, FFTF, SmallESFR, MSFR, HTGR, and generic-PWR templates are buildable."""
     result = ffn_service.list_tutorials()
     assert result["success"] is True
     templates = {template["id"]: template for template in result["templates"]}
@@ -454,9 +454,9 @@ def test_tutorial_catalog() -> None:
         templates[template_id]["kind"] for template_id in ("generic-pwr", "triso-benchmark")
     } == {"fuel"}
     buildable = {template["id"] for template in templates.values() if template["buildable"]}
-    assert buildable == {"slab-1d-1g", "2d-fftf", "3d-small-esfr", "msr", "generic-pwr"}
+    assert buildable == {"slab-1d-1g", "2d-fftf", "3d-small-esfr", "msr", "htgr", "generic-pwr"}
     reference_only = [template for template in templates.values() if not template["buildable"]]
-    assert len(reference_only) == 4
+    assert len(reference_only) == 3
     assert all(template["limitations"] for template in reference_only)
     assert all(template["reference"].startswith("foamForNuclear") for template in reference_only)
     assert all(template["solver"] for template in reference_only)
