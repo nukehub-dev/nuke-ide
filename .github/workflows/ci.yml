@@ -152,23 +152,26 @@ jobs:
         # the rendering layer is excluded by design (see .coveragerc).
         # The suite runs in chunks in fresh processes: one long-lived process
         # accumulates OCC/gmsh memory across thousands of tests and gets
-        # OOM-killed on the runner (~80% through, no traceback). Coverage data
+        # killed mid-suite on the runner (no traceback). Coverage data
         # appends across chunks and is reported (and gated) once at the end.
-        # Keep the chunk list in step with pytest.ini testpaths. CAD runs
-        # before FESTIM in one process on purpose: FESTIM's dolfinx
-        # full-profile tests crash a fresh process in this env but pass after
-        # the CAD suites have run in-process (verified against CI history).
+        # Keep the chunk list in step with pytest.ini testpaths. CAD is split
+        # alphabetically (largest/heaviest suite) and the FESTIM chunk follows
+        # CAD's last third in the same process on purpose: FESTIM's dolfinx
+        # full-profile tests abort a fresh process in this env but pass after
+        # CAD suites have run in-process (verified against CI history).
         run: |
           PY="$CONDA/envs/ide/bin/python"
           rm -f .coverage coverage.xml
-          for d in "extensions/nuke-cad/tests/python extensions/festim-studio/tests/python" \
+          for d in "extensions/nuke-cad/tests/python/test_[a-e]*.py" \
+                   "extensions/nuke-cad/tests/python/test_[f-m]*.py" \
+                   "extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python" \
                    "extensions/nuke-visualizer/tests/python" \
                    "extensions/openmc-studio/tests/python" \
                    "extensions/openfoam-studio/tests/python" \
                    "tests/e2e"; do
-            [ -d "${d%% *}" ] || continue
+            [ -e "${d%% *}" ] || continue
             echo "=== pytest chunk: $d ==="
-            # shellcheck disable=SC2086 -- chunk strings intentionally word-split
+            # shellcheck disable=SC2086 -- chunk strings intentionally word-split/globbed
             "$PY" -m pytest --cov --cov-append --cov-fail-under=0 -q $d || exit 1
           done
           "$PY" -m coverage report
