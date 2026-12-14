@@ -102,6 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: slice planes follow temporal playback, gain an Ortho preset, and volume rendering adds an opacity histogram
   and crop box
 - nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
+- nuke-visualizer: rectilinear grids gain isosurface shells, slice planes drag along their axis in 3D, and the volume crop
+  persists in saved views
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
 - openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
 - openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused
@@ -132,6 +134,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   qualified by a real run)
 - openfoam-studio: the SmallESFR starter is now buildable (reduced wedge-sector model ported from the FFN tutorial and qualified
   by a real run)
+- openfoam-studio: the HTGR starter is now buildable (reduced pebble-bed wedge sector ported from the FFN 3D_HTR-10 tutorial and
+  qualified by a real run)
+- openfoam-studio: SmallESFR, MSFR, and HTGR runs report wedge model metrics (sector power and inlet/outlet temperatures; HTGR
+  adds peak pebble fuel temperature)
 - openfoam-studio: imported cases can become editable copies with one reversible `controlDict` end-time edit without changing the source
 - openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
 - openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
