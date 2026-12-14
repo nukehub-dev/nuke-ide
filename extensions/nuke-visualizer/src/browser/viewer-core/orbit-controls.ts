@@ -74,6 +74,17 @@ export const ORBIT_MIN_DISTANCE = 1e-6;
 export const ORBIT_DEFAULT_DIRECTION: BoundsCorner = [1, 1, 1];
 
 /**
+ * Default relative tolerance for {@link orbitPosesEqual}: each component may
+ * differ by at most this fraction of its magnitude (with an absolute floor of
+ * the epsilon itself for near-zero coordinates), so the check scales from
+ * millimetre datasets to kilometre ones.
+ */
+export const ORBIT_POSE_EPSILON = 1e-6;
+
+/** Fallback vertical FOV (degrees) when a camera reports an unusable one; every native viewer camera uses 45. */
+export const ORBIT_DEFAULT_FOV_DEGREES = 45;
+
+/**
  * Standard CAD-style views offered by the viewer nav cluster. Y-up three.js
  * convention (unlike nuke-cad's Z-up viewport, whose directions differ):
  * top looks down +Y, front looks down +Z, right looks down +X.
@@ -106,12 +117,42 @@ export function boundsRadius(min: BoundsCorner, max: BoundsCorner): number {
     return Math.sqrt(dx * dx + dy * dy + dz * dz) / 2;
 }
 
-/** Fit distance for a bounding-sphere radius. Non-finite radii collapse to the floor. Pure. */
-export function fitDistanceForRadius(radius: number): number {
+/**
+ * Fit distance for a bounding-sphere radius. Non-finite radii collapse to the
+ * floor. Pure.
+ *
+ * Aspect-aware: when the viewport is narrower than tall, the horizontal FOV
+ * is the limiting one, so the legacy distance grows to keep the sphere at the
+ * same fraction of the limiting FOV it occupied vertically. At aspect >= 1
+ * (and for unusable aspect/FOV inputs) the distance is exactly the legacy
+ * `radius * ORBIT_FIT_FACTOR`, so wide viewports keep their framing. This is
+ * what makes a resize refit move the camera at all: the legacy formula alone
+ * ignores the canvas aspect and would re-apply the identical distance.
+ */
+export function fitDistanceForRadius(radius: number, aspect = 1, fovDegrees = ORBIT_DEFAULT_FOV_DEGREES): number {
     if (!Number.isFinite(radius)) {
         return ORBIT_MIN_DISTANCE;
     }
-    return Math.max(radius * ORBIT_FIT_FACTOR, ORBIT_MIN_DISTANCE);
+    const base = Math.max(radius * ORBIT_FIT_FACTOR, ORBIT_MIN_DISTANCE);
+    if (radius <= 0 || !Number.isFinite(aspect) || aspect <= 0 || !Number.isFinite(fovDegrees) || fovDegrees <= 0 || fovDegrees >= 180) {
+        return base;
+    }
+    const halfVertical = (fovDegrees * Math.PI) / 360;
+    const halfHorizontal = Math.atan(Math.tan(halfVertical) * aspect);
+    const limiting = Math.min(halfVertical, halfHorizontal);
+    if (limiting >= halfVertical) {
+        return base;
+    }
+    // Preserve the legacy angular-fraction fill of the bounding sphere:
+    // tan(angular radius) scales with tan(limiting half-FOV) / tan(vertical).
+    const sinLegacy = Math.min(1, radius / base);
+    const tanLegacy = sinLegacy / Math.sqrt(Math.max(0, 1 - sinLegacy * sinLegacy));
+    const desiredTan = tanLegacy * (Math.tan(limiting) / Math.tan(halfVertical));
+    const desiredSin = desiredTan / Math.sqrt(1 + desiredTan * desiredTan);
+    if (!(desiredSin > 0) || !Number.isFinite(desiredSin)) {
+        return base;
+    }
+    return Math.max(radius / desiredSin, ORBIT_MIN_DISTANCE);
 }
 
 /** Callbacks for a managed OrbitControls instance. */
@@ -147,6 +188,37 @@ export interface OrbitControlsPose {
     readonly up?: BoundsCorner;
 }
 
+/**
+ * True when two poses agree on camera position and orbit target within a
+ * relative epsilon (see {@link ORBIT_POSE_EPSILON}); the camera up vector is
+ * not compared because orbit gestures never change it and pose restores clear
+ * fitted-state eligibility explicitly. Non-finite components never compare
+ * equal. Pure.
+ */
+export function orbitPosesEqual(a: OrbitControlsPose, b: OrbitControlsPose, epsilon = ORBIT_POSE_EPSILON): boolean {
+    if (!Number.isFinite(epsilon) || epsilon < 0) {
+        return false;
+    }
+    const pairs: readonly (readonly [BoundsCorner, BoundsCorner])[] = [
+        [a.position, b.position],
+        [a.target, b.target]
+    ];
+    for (const [left, right] of pairs) {
+        for (let axis = 0; axis < 3; axis++) {
+            const l = left[axis];
+            const r = right[axis];
+            if (!Number.isFinite(l) || !Number.isFinite(r)) {
+                return false;
+            }
+            const tolerance = epsilon * Math.max(1, Math.abs(l), Math.abs(r));
+            if (Math.abs(l - r) > tolerance) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 export interface OrbitControlsHandle {
     /** Frame `min`/`max` bounds: sets the target and distance, keeping the current view direction. */
     fitBounds: (min: BoundsCorner, max: BoundsCorner) => void;
@@ -158,6 +230,15 @@ export interface OrbitControlsHandle {
     getPose: () => OrbitControlsPose;
     /** Restore a saved camera pose (no animation). */
     setPose: (pose: OrbitControlsPose) => void;
+    /**
+     * Re-frame the bounds of the last `fitBounds` call at the camera's current
+     * aspect/FOV, preserving the current direction. Only fires while the
+     * current pose still equals the pose that fit produced (within
+     * {@link ORBIT_POSE_EPSILON}); any intervening orbit/zoom/pan gesture,
+     * `setViewDirection`/`zoomBy` snap, or `setPose` restore clears that
+     * eligibility until the next explicit fit. Returns whether it refit.
+     */
+    refitFittedBounds: () => boolean;
     /**
      * Enable/disable gesture input (canvas picking gestures such as slice-plane
      * drags disable orbit for their duration so the two never fight).
@@ -289,8 +370,41 @@ export async function createOrbitControls(
         callbacks.onStart?.();
     };
     controls.addEventListener('start', handleStart);
+    // Fitted-pose tracking for resize refits: `fitBounds` records the pose and
+    // bounds it produced; a gesture that ends away from that pose (orbit,
+    // zoom, or pan — a click that never moves the camera keeps eligibility)
+    // clears it permanently until the next explicit fit.
+    let fittedPose: OrbitControlsPose | undefined;
+    let fittedBounds: { readonly min: BoundsCorner; readonly max: BoundsCorner } | undefined;
+    const snapshotPose = (): OrbitControlsPose => ({
+        position: [camera.position.x, camera.position.y, camera.position.z],
+        target: [controls.target.x, controls.target.y, controls.target.z],
+        up: [camera.up.x, camera.up.y, camera.up.z]
+    });
+    const clearFittedBounds = (): void => {
+        fittedPose = undefined;
+        fittedBounds = undefined;
+    };
+    const applyFitBounds = (min: BoundsCorner, max: BoundsCorner): void => {
+        const center = boundsCenter(min, max);
+        const distance = fitDistanceForRadius(boundsRadius(min, max), camera.aspect, camera.fov);
+        const target = new THREE.Vector3(center[0], center[1], center[2]);
+        const direction = camera.position.clone().sub(controls.target);
+        if (direction.lengthSq() < 1e-12) {
+            direction.set(ORBIT_DEFAULT_DIRECTION[0], ORBIT_DEFAULT_DIRECTION[1], ORBIT_DEFAULT_DIRECTION[2]);
+        }
+        direction.normalize();
+        controls.target.copy(target);
+        camera.position.copy(target).addScaledVector(direction, distance);
+        controls.update();
+        fittedBounds = { min: [min[0], min[1], min[2]], max: [max[0], max[1], max[2]] };
+        fittedPose = snapshotPose();
+    };
     const handleEnd = (): void => {
         interacting = false;
+        if (fittedPose && !orbitPosesEqual(snapshotPose(), fittedPose)) {
+            clearFittedBounds();
+        }
     };
     controls.addEventListener('end', handleEnd);
     const suppressMenu = (event: Event): void => event.preventDefault();
@@ -300,17 +414,7 @@ export async function createOrbitControls(
             if (disposed) {
                 return;
             }
-            const center = boundsCenter(min, max);
-            const distance = fitDistanceForRadius(boundsRadius(min, max));
-            const target = new THREE.Vector3(center[0], center[1], center[2]);
-            const direction = camera.position.clone().sub(controls.target);
-            if (direction.lengthSq() < 1e-12) {
-                direction.set(ORBIT_DEFAULT_DIRECTION[0], ORBIT_DEFAULT_DIRECTION[1], ORBIT_DEFAULT_DIRECTION[2]);
-            }
-            direction.normalize();
-            controls.target.copy(target);
-            camera.position.copy(target).addScaledVector(direction, distance);
-            controls.update();
+            applyFitBounds(min, max);
         },
         setViewDirection: (direction) => {
             if (disposed) {
@@ -321,6 +425,7 @@ export async function createOrbitControls(
                 return;
             }
             viewDir.normalize();
+            clearFittedBounds();
             const distance = Math.max(camera.position.distanceTo(controls.target), ORBIT_MIN_DISTANCE);
             camera.position.copy(controls.target).addScaledVector(viewDir, distance);
             controls.update();
@@ -329,19 +434,18 @@ export async function createOrbitControls(
             if (disposed || !Number.isFinite(factor) || factor <= 0) {
                 return;
             }
+            clearFittedBounds();
             const offset = camera.position.clone().sub(controls.target).multiplyScalar(factor);
             camera.position.copy(controls.target).add(offset);
             controls.update();
         },
-        getPose: () => ({
-            position: [camera.position.x, camera.position.y, camera.position.z],
-            target: [controls.target.x, controls.target.y, controls.target.z],
-            up: [camera.up.x, camera.up.y, camera.up.z]
-        }),
+        getPose: () => snapshotPose(),
         setPose: (pose) => {
             if (disposed) {
                 return;
             }
+            // A restore owns the camera now: never refit over a saved view.
+            clearFittedBounds();
             const { position, target, up } = pose;
             if (position.every(Number.isFinite) && target.every(Number.isFinite)) {
                 camera.position.set(position[0], position[1], position[2]);
@@ -352,6 +456,21 @@ export async function createOrbitControls(
             }
             camera.lookAt(controls.target);
             controls.update();
+        },
+        refitFittedBounds: () => {
+            if (disposed || !fittedPose || !fittedBounds) {
+                return false;
+            }
+            if (!orbitPosesEqual(snapshotPose(), fittedPose)) {
+                // The pose moved by a path that did not clear eligibility
+                // (e.g. a direct camera write): drop it for good.
+                clearFittedBounds();
+                return false;
+            }
+            // Current direction equals the fitted direction, so the fit keeps
+            // it and only the aspect-aware distance moves.
+            applyFitBounds(fittedBounds.min, fittedBounds.max);
+            return true;
         },
         setEnabled: (enabled) => {
             if (!disposed) {

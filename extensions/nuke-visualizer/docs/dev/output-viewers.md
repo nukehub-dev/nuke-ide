@@ -297,15 +297,35 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
     accepted cost is tet-diagonal faceting bias, pinned by analytic sphere radius/area tests
     (24³ grid, r=0.75: radius within 0.03, area within 6%). Grid shells extract from the boundary axes,
     so warp (a polydata scene-position concept) does not apply to them, and they coexist with the
-    smooth raycast on the same dataset.
-- **DAGMC tally-volume drape (histogram/crop rows deliberately absent)** — `DagmcViewerWidget`'s
-  `tallyVolume` section (visible/smooth only) does not reuse the native transfer rows: its smooth path
-  builds the legacy `buildVolumeLut` (there is no editable opacity-stop/blend/shade state for histogram
-  or crop rows to drive), stencil-masks the raycast to the DAGMC geometry footprint, and reads tally
-  arrays from the drape's own array set rather than a `NativeVtkModel` grid. Parity would need a second
-  transfer state plus LUT/crop plumbing in that widget, so the exclusion is documented rather than
-  forced; tally meshes opened in `NativeVtkViewerWidget` get the full Volume section (histogram, crop,
-  shells) already.
+    smooth raycast on the same dataset. With the opaque boxes showing (Smooth off, volume visible) the
+    snapshot appends a visibility hint to the shell note ("Shells march inside the opaque volume — turn
+    on Smooth or use Clip to reveal them."); it is computed in `getViewerSettingsSnapshot` from the
+    cached grid field kind plus the live visible/smooth state (no shell rebuild on Smooth toggles, cheap
+    reads), a stored budget-truncation note keeps precedence, and tetrahedral shells never get it.
+- **DAGMC tally-volume drape transfer (second transfer state)** — `DagmcViewerWidget` carries its own
+  `tallyVolumeTransfer: VolumeTransferOptions`, separate from the native grid `volumeTransfer`, plus a
+  pack-time opacity-histogram cache. `ViewerTallyVolumeSettings` mirrors `ViewerVolumeSettings`
+  additively (`smoothAvailable`, `opacityStops`, `blendMode`, `shade`, `crop`/`cropExtent`, `histogram`;
+  legacy `visible`/`smooth` consumers unaffected), and the `tallyVolumeTransfer` partial patch normalizes
+  through `applyVolumeTransferPatch` in `volume-transfer.ts` (stops sorted/clamped, unknown blend keeps
+  the current mode, a full crop stores as undefined). Pure resolution/snapshot assembly lives in
+  `dagmc-tally-transfer.ts` (`resolveTallyVolumeCellArray`, `tallyVolumeHistogramKey`,
+  `buildTallyVolumeSettings`); the histogram is computed once per array/component/mapping identity at
+  pack/recolor time in `syncTallyVolumeMode`, never on snapshot reads. The smooth path builds
+  `buildVolumeTransferLut(mapping, range, tallyVolumeTransfer, opacity)` — editable stops times the
+  global opacity multiplier, the same rule as the native volume LUT — passes blend/shade/crop into
+  `createVolumeRaycastMesh`, and live-updates LUT + `setRenderOptions` on transfer edits and recolors
+  without repacking scalars. Stencil footprint masking is the single `applyTallyVolumeStencilMask`
+  helper applied on every (re)creation (EqualStencilFunc against the silhouette pass, renderOrder 10).
+  Boxes mode is unchanged and the transfer state is stored independently of the handle, so smooth/box
+  switches never lose it. Viewer Settings renders the shared Blend/Shade/Crop/opacity-curve rows under
+  the tally Smooth row, gated on `smoothAvailable` (tally grid + mapped cell array) with native row
+  gating inside (Blend/Crop disabled until Smooth is on). **Saved-view scope:** `DagmcViewerWidget`
+  implements no `getViewerState`/`applyViewerState` (audit: no DAGMC view-state channel exists —
+  comparison syncs camera direction + shared range only, and the DAGMC Outline state is
+  visibility/selection), so drape transfer/crop is viewport-session state of the tab and is deliberately
+  not persisted; tally meshes opened in `NativeVtkViewerWidget` keep persisting through the
+  `viewer-state.ts` `volume.*` schema as before.
 - **Slice** — `viewer-core/slice-view.ts` extracts cell-centered X/Y/Z slices (`extractGridSlice`, nearest
   or linear) and paints RGBA through the active `ScalarMapping`. `ViewerSettingsHost.getSlicePreview` is
   optional; `viewer-settings/slice-preview.tsx` only paints the returned buffer and never moves the camera.
@@ -382,6 +402,16 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   `viewerStateToPatch`/`viewerStateFromSnapshot` bridge to Viewer Settings. The panel stores serialized
   states in `nukeVisualizer.viewerStates` keyed by viewer tab id; Save/Restore sit in View → View state.
   `orbit-controls.ts` exposes `getPose`/`setPose` for the camera half.
+- **Resize refit** — the orbit handle records the pose + bounds of its last `fitBounds` call.
+  `NativeVtkViewerWidget.resizeRenderer` (the `ResizeObserver`/`onResize` funnel) calls
+  `refitFittedBounds()`, which re-frames those bounds at the new camera aspect only while the current
+  pose still equals the fitted pose within `ORBIT_POSE_EPSILON` (relative, `orbitPosesEqual`). A gesture
+  ending away from the fitted pose, `setViewDirection`/`zoomBy` (nav-bar/ViewCube snaps, linked-pane
+  drives), and `setPose` (saved-view restore) all clear eligibility until the next explicit fit, so a
+  resize never fights navigation or restores. The fit distance itself is aspect-aware:
+  `fitDistanceForRadius(radius, aspect, fov)` preserves the legacy `ORBIT_FIT_FACTOR` distance at
+  aspect >= 1 and scales it by the limiting (horizontal) FOV below that — the legacy formula ignored
+  aspect, so a plain re-fit after a panel shrink would have re-applied the identical distance.
 
 ---
 

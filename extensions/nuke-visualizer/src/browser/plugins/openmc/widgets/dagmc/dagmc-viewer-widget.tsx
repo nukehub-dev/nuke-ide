@@ -60,14 +60,23 @@ import {
 import { ViewerExportMenu } from '../viewer-export-menu';
 import type { VoxelInstanceLayout } from '../../../../viewer-core/voxel-blocks';
 import {
-    buildVolumeLut,
     clipVolumeBox,
     createVolumeRaycastMesh,
     packVolumeScalars,
+    VOLUME_LUT_SIZE,
     type TallyVolumeMode,
     type VolumeGrid,
     type VolumeRaycastHandle
 } from '../../../../viewer-core/volume-raycast';
+import {
+    applyVolumeTransferPatch,
+    buildVolumeTransferLut,
+    computeVolumeOpacityHistogram,
+    DEFAULT_VOLUME_TRANSFER,
+    MAX_VOLUME_HISTOGRAM_SAMPLES,
+    type VolumeOpacityHistogram,
+    type VolumeTransferOptions
+} from '../../../../viewer-core/volume-transfer';
 import { COLORMAP_NAMES, ColormapName, getColormap, isColormapName } from '../../../../viewer-core/colormaps';
 import {
     ColorRangeMode,
@@ -170,6 +179,13 @@ import {
     materialForVolume,
     primaryGroupForVolume
 } from './dagmc-color-by';
+import {
+    buildTallyVolumeSettings,
+    resolveTallyVolumeCellArray,
+    tallyVolumeHistogramKey,
+    type ResolvedTallyVolumeArray,
+    type TallyVolumeArrayLike
+} from './dagmc-tally-transfer';
 import {
     DagmcModelInfo,
     DagmcVisibility,
@@ -353,6 +369,23 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
     protected tallyVolumeGrid: VolumeGrid | undefined;
     protected tallyVolumePackedKey: string | undefined;
     protected tallyVolumePackedRange: [number, number] | undefined;
+    /**
+     * The drape's own (second) transfer state for the smooth raycast:
+     * editable opacity stops, blend mode, gradient shade, and crop window,
+     * mirroring the native grid volume state. Session state only — this
+     * widget has no saved-view channel (no `getViewerState`/`applyViewerState`;
+     * comparison syncs camera/range and the outline owns visibility), so the
+     * transfer survives boxes/smooth switches and tally reloads in this tab
+     * but never persists. The global opacity slider stays a separate
+     * multiplier on the stops, exactly like the native volume LUT.
+     */
+    protected tallyVolumeTransfer: VolumeTransferOptions = {
+        opacityStops: DEFAULT_VOLUME_TRANSFER.opacityStops,
+        blendMode: DEFAULT_VOLUME_TRANSFER.blendMode,
+        shade: DEFAULT_VOLUME_TRANSFER.shade
+    };
+    /** Display-intensity histogram cached at pack/recolor time (never computed on snapshot reads). */
+    protected tallyVolumeHistogramCache: { readonly key: string; readonly histogram: VolumeOpacityHistogram } | undefined;
     /**
      * Tally-volume point cloud for `points` shading mode (mesh blocks only
      * carry surface vertices, so the drape interior would otherwise vanish;
@@ -954,6 +987,7 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
         const active = this.activeColorArray();
         const range = this.effectiveArrayRange();
         const dataRange = active ? (this.mergedArrayRange(active.kind, active.name) ?? active.array.range) : undefined;
+        const tallyHistogram = this.tallyVolumeHistogramForSnapshot();
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -977,7 +1011,14 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
             scalarBar: material || volume || group ? undefined : { visible: this.scalarBarVisible },
             tallyVolume:
                 this.tallyVolumeMesh || this.tallyVolumeGrid
-                    ? { visible: this.tallyVolumeVisible, smooth: this.tallyVolumeMode === 'smooth' }
+                    ? buildTallyVolumeSettings({
+                          visible: this.tallyVolumeVisible,
+                          smooth: this.tallyVolumeMode === 'smooth',
+                          smoothAvailable: this.tallyVolumeSmoothAvailable(),
+                          transfer: this.tallyVolumeTransfer,
+                          ...(this.tallyVolumeGrid ? { grid: this.tallyVolumeGrid } : {}),
+                          ...(tallyHistogram ? { histogram: tallyHistogram } : {})
+                      })
                     : undefined,
             solidColor: solid ? { value: this.solidColor } : undefined,
             background: { value: this.background },
@@ -1021,6 +1062,9 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
         }
         if (patch.tallyVolumeSmooth !== undefined) {
             this.setTallyVolumeSmooth(patch.tallyVolumeSmooth);
+        }
+        if (patch.tallyVolumeTransfer !== undefined) {
+            this.setTallyVolumeTransfer(patch.tallyVolumeTransfer);
         }
         if (patch.clipTab !== undefined && patch.clipTab !== this.clipTab) {
             this.clipTab = patch.clipTab;
@@ -1481,6 +1525,9 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
         this.tallyVolumeGrid = undefined;
         this.tallyVolumePackedKey = undefined;
         this.tallyVolumePackedRange = undefined;
+        // The transfer state survives a tally reload (like the smooth mode);
+        // the histogram is per-array data and recomputes for the next pack.
+        this.tallyVolumeHistogramCache = undefined;
         this.clearTallySource();
     }
 
@@ -1590,6 +1637,121 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
         this.update();
     }
 
+    /**
+     * Apply one partial drape transfer edit (Viewer Settings tally rows):
+     * normalize against the tally grid, then live-update the raycast handle
+     * (LUT + blend/shade/crop uniforms) without repacking scalars. Without a
+     * live handle (boxes mode / not yet built) the state is stored and the
+     * next smooth creation picks it up, so boxes switches never lose it.
+     */
+    setTallyVolumeTransfer(patch: Partial<VolumeTransferOptions>): void {
+        const grid = this.tallyVolumeGrid;
+        const next = applyVolumeTransferPatch(this.tallyVolumeTransfer, patch, grid ? { min: grid.min, max: grid.max } : undefined);
+        if (next === this.tallyVolumeTransfer) {
+            return;
+        }
+        this.tallyVolumeTransfer = next;
+        this.refreshTallyVolumeSmoothLutAndOptions();
+        this.renderScene();
+        this.update();
+    }
+
+    /** Mapped cell array the smooth raycast would pack right now (cheap checks only). */
+    protected resolveTallySmoothArray(): ResolvedTallyVolumeArray | undefined {
+        const grid = this.tallyVolumeGrid;
+        return grid ? resolveTallyVolumeCellArray(this.tallyVolumeArrays, this.colorBy, grid.dims) : undefined;
+    }
+
+    /** True when a tally grid plus a mapped cell array resolve for the smooth path. */
+    protected tallyVolumeSmoothAvailable(): boolean {
+        return this.resolveTallySmoothArray() !== undefined && this.scalarMapping() !== undefined;
+    }
+
+    /**
+     * Cached opacity histogram for the snapshot: only the pack-time cache
+     * whose key matches the current array/component/mapping — snapshot reads
+     * never scan the grid to compute one.
+     */
+    protected tallyVolumeHistogramForSnapshot(): VolumeOpacityHistogram | undefined {
+        const resolved = this.resolveTallySmoothArray();
+        const mapping = this.scalarMapping();
+        if (!resolved || !mapping) {
+            return undefined;
+        }
+        const key = tallyVolumeHistogramKey(resolved.array, this.component, mapping);
+        return this.tallyVolumeHistogramCache?.key === key ? this.tallyVolumeHistogramCache.histogram : undefined;
+    }
+
+    /**
+     * (Re)compute the opacity histogram for one array/mapping identity —
+     * called from {@link syncTallyVolumeMode} (pack/recolor time), memoized
+     * by identity so recolor ticks without a mapping change stay free.
+     */
+    protected refreshTallyVolumeHistogram(array: TallyVolumeArrayLike, mapping: ScalarMapping, tupleCount: number): void {
+        const key = tallyVolumeHistogramKey(array, this.component, mapping);
+        if (this.tallyVolumeHistogramCache?.key === key) {
+            return;
+        }
+        const stride = tupleCount > MAX_VOLUME_HISTOGRAM_SAMPLES ? Math.ceil(tupleCount / MAX_VOLUME_HISTOGRAM_SAMPLES) : 1;
+        const sampled = new Float64Array(Math.ceil(tupleCount / stride));
+        for (let t = 0, index = 0; t < tupleCount; t += stride, index++) {
+            sampled[index] = tupleScalar(array.values, array.components, t, this.component);
+        }
+        const histogram: VolumeOpacityHistogram = {
+            ...computeVolumeOpacityHistogram(sampled, mapping),
+            totalCount: tupleCount
+        };
+        this.tallyVolumeHistogramCache = { key, histogram };
+    }
+
+    /**
+     * Live-refresh the smooth handle's LUT (transfer stops × global opacity,
+     * the native volume-LUT rule) and blend/shade/crop uniforms from the
+     * current transfer state — no scalar repack. The crop always reapplies
+     * (full extent when none is stored) so a reset clears previous uniforms.
+     */
+    protected refreshTallyVolumeSmoothLutAndOptions(): void {
+        const smooth = this.tallyVolumeSmooth;
+        const grid = this.tallyVolumeGrid;
+        if (!smooth || !grid) {
+            return;
+        }
+        const mapping = this.scalarMapping();
+        if (mapping) {
+            smooth.updateLut(
+                buildVolumeTransferLut(
+                    mapping,
+                    this.tallyVolumePackedRange ?? [0, 0],
+                    this.tallyVolumeTransfer,
+                    VOLUME_LUT_SIZE,
+                    this.opacity
+                )
+            );
+        }
+        smooth.setRenderOptions({
+            blendMode: this.tallyVolumeTransfer.blendMode,
+            shade: this.tallyVolumeTransfer.shade,
+            crop: this.tallyVolumeTransfer.crop ?? { min: grid.min, max: grid.max }
+        });
+    }
+
+    /**
+     * Stencil-footprint masking for one smooth raycast mesh (see
+     * `renderScene`): keep fragments only where the geometry silhouette pass
+     * marked the model, and draw after the ghosted shells like the boxes.
+     * Applied on every (re)creation so recreated handles stay masked.
+     */
+    protected applyTallyVolumeStencilMask(handle: VolumeRaycastHandle): void {
+        const volumeMaterial = handle.mesh.material as THREE.ShaderMaterial;
+        volumeMaterial.stencilWrite = true;
+        volumeMaterial.stencilRef = 1;
+        volumeMaterial.stencilFunc = THREE.EqualStencilFunc;
+        volumeMaterial.stencilFail = THREE.KeepStencilOp;
+        volumeMaterial.stencilZFail = THREE.KeepStencilOp;
+        volumeMaterial.stencilZPass = THREE.KeepStencilOp;
+        handle.mesh.renderOrder = 10;
+    }
+
     /** Switch the tally-volume representation (Viewer Settings smooth toggle). */
     setTallyVolumeSmooth(smooth: boolean): void {
         const mode: TallyVolumeMode = smooth ? 'smooth' : 'boxes';
@@ -1620,22 +1782,22 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
      */
     protected syncTallyVolumeMode(): void {
         const smooth = this.tallyVolumeSmooth;
-        if (this.tallyVolumeMode !== 'smooth' || !this.tallyVolumeGrid || !this.dataGroup) {
+        const grid = this.tallyVolumeGrid;
+        // Resolve the packable array + mapping first, even in boxes mode: the
+        // opacity histogram cache refreshes here (pack/recolor time, memoized
+        // by identity) so snapshot reads stay cheap and never scan the grid.
+        const resolvedArray = this.resolveTallySmoothArray();
+        const mapping = this.scalarMapping();
+        if (resolvedArray && mapping) {
+            this.refreshTallyVolumeHistogram(resolvedArray.array, mapping, resolvedArray.tupleCount);
+        }
+        if (this.tallyVolumeMode !== 'smooth' || !grid || !this.dataGroup) {
             if (smooth) {
                 smooth.mesh.visible = false;
             }
             return;
         }
-        const grid = this.tallyVolumeGrid;
-        const selection = parseColorBy(this.colorBy);
-        const mapping = this.scalarMapping();
-        const voxelArray =
-            selection.kind !== 'solid' && selection.arrayName !== null
-                ? this.tallyVolumeArrays.find((entry) => entry.name === selection.arrayName)
-                : undefined;
-        const tupleCount = voxelArray ? Math.floor(voxelArray.values.length / Math.max(1, voxelArray.components)) : 0;
-        const nCells = grid.dims[0] * grid.dims[1] * grid.dims[2];
-        if (!voxelArray || !mapping || voxelArray.association !== 'cell' || tupleCount !== nCells) {
+        if (!resolvedArray || !mapping) {
             console.warn('[dagmc-viewer] smooth tally volume needs a mapped cell array — falling back to voxel boxes');
             this.tallyVolumeMode = 'boxes';
             if (smooth) {
@@ -1644,6 +1806,8 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
             this.update();
             return;
         }
+        const voxelArray = resolvedArray.array;
+        const tupleCount = resolvedArray.tupleCount;
         const key = `${voxelArray.name}:${voxelArray.components}:${this.component}:${voxelArray.values.length}`;
         if (!smooth || this.tallyVolumePackedKey !== key) {
             const resolved = new Float64Array(tupleCount);
@@ -1665,7 +1829,9 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
             }
             this.tallyVolumePackedRange = [dataMin, dataMax];
             const scalars = packVolumeScalars(resolved, grid.dims, [dataMin, dataMax]);
-            const lut = buildVolumeLut(mapping, [dataMin, dataMax], this.opacity);
+            // Transfer LUT: editable stops × the global opacity multiplier
+            // (the native volume-LUT rule), never the legacy identity ramp.
+            const lut = buildVolumeTransferLut(mapping, [dataMin, dataMax], this.tallyVolumeTransfer, VOLUME_LUT_SIZE, this.opacity);
             try {
                 if (smooth) {
                     smooth.mesh.parent?.remove(smooth.mesh);
@@ -1679,22 +1845,15 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
                         max: [...grid.max] as [number, number, number]
                     },
                     scalars,
-                    lut
+                    lut,
+                    blendMode: this.tallyVolumeTransfer.blendMode,
+                    shade: this.tallyVolumeTransfer.shade,
+                    ...(this.tallyVolumeTransfer.crop ? { crop: this.tallyVolumeTransfer.crop } : {})
                 });
                 this.tallyVolumePackedKey = key;
-                // Clip the volume to the geometry's screen footprint (see
-                // renderScene): keep every fragment where pass 1 marked the
-                // model, drop the rest. KEEP ops leave the stencil untouched.
-                const volumeMaterial = this.tallyVolumeSmooth.mesh.material as THREE.ShaderMaterial;
-                volumeMaterial.stencilWrite = true;
-                volumeMaterial.stencilRef = 1;
-                volumeMaterial.stencilFunc = THREE.EqualStencilFunc;
-                volumeMaterial.stencilFail = THREE.KeepStencilOp;
-                volumeMaterial.stencilZFail = THREE.KeepStencilOp;
-                volumeMaterial.stencilZPass = THREE.KeepStencilOp;
-                // Drawn after the ghosted shells like the voxel boxes, so the
-                // interior stays readable instead of drowning in transparency.
-                this.tallyVolumeSmooth.mesh.renderOrder = 10;
+                // Clip the volume to the geometry's screen footprint on every
+                // (re)creation, via the one stencil-mask helper.
+                this.applyTallyVolumeStencilMask(this.tallyVolumeSmooth);
                 if (!this.tallyVolumeSmooth.mesh.parent) {
                     this.dataGroup.add(this.tallyVolumeSmooth.mesh);
                 }
@@ -1708,7 +1867,9 @@ export class DagmcViewerWidget extends ReactWidget implements ViewerSettingsHost
                 return;
             }
         } else {
-            smooth.updateLut(buildVolumeLut(mapping, this.tallyVolumePackedRange ?? [0, 0], this.opacity));
+            // Same packed scalars: refresh the transfer LUT and the live
+            // blend/shade/crop uniforms instead of recreating the mesh.
+            this.refreshTallyVolumeSmoothLutAndOptions();
         }
         this.applyVolumeClipBox();
         this.updateTallyVolumeVisibility();

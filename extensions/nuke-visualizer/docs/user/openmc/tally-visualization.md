@@ -126,7 +126,9 @@ loads as voxel blocks inside the same scene (Viewer Settings → Tally
 volume), so clipping reveals the hot interior instead of hollow shells.
 The **Smooth volume** switch renders the same mesh as a trilinear
 raycast volume instead of per-cell boxes (same colors, exact-zero cells
-stay invisible, clip planes cut it identically) — turn Tally volume off
+stay invisible, clip planes cut it identically, with its own
+Blend/Shade/Crop/Opacity-curve rows when available — see below) —
+turn Tally volume off
 entirely to judge the surface drape alone. In Points shading mode the
 volume renders as colored points over non-empty cell centers (void stays
 empty), since surface-only point clouds cannot show the interior. Tally
@@ -156,7 +158,15 @@ drape's **Tally volume** rows: a visibility master switch (hide the
 voxels to inspect the CSG underlay alone) and **Smooth volume**, which
 renders the same mesh as a trilinear raycast volume instead of
 per-cell boxes (same colors, exact-zero cells stay invisible, clip
-planes cut it identically). While smooth draws, the CSG ghosts
+planes cut it identically). When Smooth is available (a mapped cell
+tally array), the same rows gain the drape's own **Blend**, **Shade**,
+**Crop**, and **Opacity curve** controls — MIP/MinIP/Composite
+raycast blending, gradient shading, an axis-aligned crop window, and
+an editable opacity ramp over a display-intensity histogram, matching
+a grid volume's Volume section. They apply to the smooth raycast
+only (boxes are unchanged), survive switching Smooth off and back
+on, and are settings of the open drape tab rather than saved-view
+state. While smooth draws, the CSG ghosts
 auto-dim to faint context so stacked shells cannot veil the
 projection; they return to full strength on boxes. Solid Color mode
 and non-cell arrays fall back to boxes. Slices and source clouds keep

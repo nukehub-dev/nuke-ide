@@ -76,7 +76,6 @@ import {
     NukeAskAiButton,
     NukeAskAiMenu,
     NukeBadge,
-    NukeCheckbox,
     NukeDialog,
     NukeEmptyState,
     NukeFormRow,
@@ -138,7 +137,6 @@ import {
     buildGuidedCaseRequest,
     createDefaultOpenFOAMForm,
     defaultOutputDirectory,
-    describeEnvironment,
     describeRunReadiness,
     environmentLabel,
     environmentTone,
@@ -146,7 +144,6 @@ import {
     formatKeff,
     formatPower,
     formatResidualRows,
-    guidedCaseParameters,
     invalidFormFields,
     OPENFOAM_GUIDED_TEMPLATE_ID,
     partitionTemplates,
@@ -163,7 +160,6 @@ import {
     dashboardTabPanelDomId,
     describeCaseSummary,
     environmentChecklist,
-    environmentMissingSummary,
     fallbackGuidedTemplateCard,
     firstUnreadyEnvironmentRow,
     formatRunDuration,
@@ -194,10 +190,8 @@ import {
     buildTemplateCaseGate,
     buildTemplateCaseRequest,
     createTemplateParameterValues,
-    groupTemplateParameters,
     invalidTemplateParameterFields,
     templateBuildParameters,
-    templateParameterLabel,
     templateParameterValuesFromState,
     validateTemplateParameters,
     validateTemplateProjectFields
@@ -209,6 +203,8 @@ import { OpenFOAMDashboardSummarizeController } from './openfoam-dashboard-summa
 import { OpenFOAMDashboardSweepsController } from './openfoam-dashboard-sweeps-controller';
 import { OpenFOAMDashboardToolchainController } from './openfoam-dashboard-toolchain-controller';
 import { OpenFOAMDashboardRunRenderController } from './openfoam-dashboard-run-render';
+import { OpenFOAMDashboardEnvironmentRenderController } from './openfoam-dashboard-environment-render';
+import { OpenFOAMDashboardCaseRenderController } from './openfoam-dashboard-case-render';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 import { defaultCaseNameForTemplate, fallbackBuildableTemplates, OpenFOAMNewProjectDialog } from './openfoam-new-project-dialog';
 import { customProjectFindings, isCustomProject, newCustomCase } from '../../common/openfoam-custom-state';
@@ -841,6 +837,41 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         getSelectedRunEntry: () => this.selectedRunEntry(),
         solverCompletionMessage: (keff) => this.solverCompletionMessage(keff),
         cancelRun: () => this.cancelRun()
+    });
+
+    /** Environment card of the Case tab and landing page; state stays here and is read through the host. */
+    private readonly environmentRenderController = new OpenFOAMDashboardEnvironmentRenderController({
+        getActiveEnvironment: () => this.activeEnvironment,
+        getActiveSolver: () => this.activeSolver,
+        getEnvironmentBusy: () => this.environmentBusy,
+        getEnvironmentError: () => this.environmentError,
+        getEnvironmentExpanded: () => this.environmentExpanded,
+        getEnvironmentToggleLock: () => this.environmentToggleLock,
+        setEnvironmentExpanded: (expanded) => {
+            this.environmentExpanded = expanded;
+        },
+        getRunBusy: () => this.runBusy,
+        getBuildBusy: () => this.buildBusy,
+        checkEnvironment: () => this.checkEnvironment(),
+        selectEnvironment: () => this.selectEnvironment(),
+        editProjectRuntime: () => this.editProjectRuntime(),
+        renderToolchainSummary: () => this.renderToolchainSummary(),
+        renderFindings: (findings, label) => this.renderFindings(findings, label),
+        environmentRowDomId: (rowId) => this.environmentRowDomId(rowId)
+    });
+
+    /** Parameter-form sections of the Case tab; form state stays here and is read through the host. */
+    private readonly caseRenderController = new OpenFOAMDashboardCaseRenderController({
+        getForm: () => this.form,
+        getTemplateValues: () => this.templateValues,
+        getBuildBusy: () => this.buildBusy,
+        getActiveTemplateId: () => this.activeTemplateId,
+        getLegacyState: () => this.legacyState,
+        isGuidedTemplate: () => this.isGuidedTemplate(),
+        mpiHint: () => this.mpiHint(),
+        processOptions: () => this.processOptions(),
+        updateForm: (key, value) => this.updateForm(key, value),
+        updateTemplateValue: (key, value) => this.updateTemplateValue(key, value)
     });
 
     /** Latest results summary. */
@@ -6469,157 +6500,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
     }
 
     protected renderEnvironmentCard(): React.ReactNode {
-        const status = this.activeEnvironment;
-        const rows = environmentChecklist(status, this.activeSolver);
-        const tone = environmentTone(status);
-        return (
-            <>
-                <NukeSection title="Environment" icon="pulse" className="openfoam-section openfoam-environment-card">
-                    <div className="openfoam-section-head">
-                        <div className="openfoam-environment-status">
-                            <NukeBadge className={`openfoam-tone-${tone}`}>{environmentLabel(status)}</NukeBadge>
-                            <span className="openfoam-hint">
-                                {status === undefined
-                                    ? 'Run a check to detect the selected Python environment and OpenFOAM installation.'
-                                    : environmentMissingSummary(status)}
-                            </span>
-                        </div>
-                        <div className="openfoam-action-row openfoam-environment-actions">
-                            <Tooltip content="Probe the selected Python environment again." position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary openfoam-action-button"
-                                    aria-label="Check again"
-                                    aria-busy={this.environmentBusy}
-                                    onClick={() => void this.checkEnvironment()}
-                                >
-                                    <i
-                                        className={`codicon ${this.environmentBusy ? 'codicon-sync codicon-spin' : 'codicon-refresh'}`}
-                                        aria-hidden="true"
-                                    />
-                                    <span className="openfoam-action-label">Check again</span>
-                                </button>
-                            </Tooltip>
-                            <Tooltip content="Choose the Nuke Utils Python environment used by the probe." position="bottom">
-                                <button
-                                    type="button"
-                                    className="theia-button secondary openfoam-action-button"
-                                    aria-label="Select environment"
-                                    onClick={() => void this.selectEnvironment()}
-                                >
-                                    <i className="codicon codicon-settings-gear" aria-hidden="true" />
-                                    <span className="openfoam-action-label">Select environment</span>
-                                </button>
-                            </Tooltip>
-                            <button
-                                type="button"
-                                className="theia-button secondary openfoam-action-button"
-                                aria-label="Project runtime"
-                                disabled={this.runBusy || this.buildBusy}
-                                onClick={() => void this.editProjectRuntime()}
-                            >
-                                <i className="codicon codicon-settings-gear" aria-hidden="true" />
-                                <span className="openfoam-action-label">Project runtime</span>
-                            </button>
-                        </div>
-                    </div>
-                    <div className="openfoam-runtime-facts" aria-label="Project runtime">
-                        <div className="openfoam-runtime-fact">
-                            <span className="openfoam-runtime-label">Project Python</span>
-                            <code>{status?.pythonCommand ?? 'Not selected'}</code>
-                        </div>
-                        <div className="openfoam-runtime-fact">
-                            <span className="openfoam-runtime-label">OpenFOAM source</span>
-                            <code>{status?.bashrc ?? (status === undefined ? 'Not checked' : 'Inherited backend environment')}</code>
-                        </div>
-                        <div className="openfoam-runtime-fact">
-                            <span className="openfoam-runtime-label">OpenFOAM version</span>
-                            <span className="openfoam-runtime-value">{status?.openfoamVersion ?? 'Not detected'}</span>
-                        </div>
-                    </div>
-                    {this.renderToolchainSummary()}
-                    {this.environmentBusy && (
-                        <p className="openfoam-hint" role="status">
-                            Probing the selected Python environment…
-                        </p>
-                    )}
-                    {this.environmentError !== undefined && (
-                        <p className="openfoam-error" role="alert">
-                            {this.environmentError}
-                        </p>
-                    )}
-                    <details
-                        className="openfoam-details openfoam-environment-checklist"
-                        open={this.environmentExpanded}
-                        onToggle={(event) => {
-                            if (this.environmentToggleLock > 0) {
-                                return;
-                            }
-                            this.environmentExpanded = event.currentTarget.open;
-                        }}
-                    >
-                        <summary>Setup checklist</summary>
-                        <ul className="openfoam-env-checklist" aria-label="foamForNuclear setup checklist">
-                            {rows.map((row) => this.renderEnvironmentRow(row))}
-                        </ul>
-                        <details className="openfoam-details openfoam-environment-details">
-                            <summary>Probe details and raw findings</summary>
-                            {status === undefined ? (
-                                <p className="openfoam-hint">Run the environment check to populate the raw findings.</p>
-                            ) : (
-                                <div className="openfoam-details-body">
-                                    {status.pythonCommand !== undefined && status.pythonCommand.trim().length > 0 && (
-                                        <p className="openfoam-hint openfoam-interpreter">
-                                            Interpreter: <code>{status.pythonCommand}</code>
-                                        </p>
-                                    )}
-                                    <dl className="openfoam-env-grid">
-                                        {describeEnvironment(status).map((row) => (
-                                            <div className="openfoam-env-item" key={row.id}>
-                                                <dt>{row.label}</dt>
-                                                <dd className={`openfoam-tone-${row.tone}`}>{row.value}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                    {this.renderFindings(status.findings, 'Environment findings')}
-                                    {status.error !== undefined && status.error.trim().length > 0 && (
-                                        <p className="openfoam-error" role="alert">
-                                            {status.error}
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-                        </details>
-                    </details>
-                </NukeSection>
-            </>
-        );
+        return this.environmentRenderController.renderEnvironmentCard();
     }
 
     protected renderEnvironmentRow(row: EnvironmentChecklistRow): React.ReactNode {
-        const icon =
-            row.tone === 'ok' ? 'pass-filled' : row.tone === 'warning' ? 'warning' : row.tone === 'error' ? 'error' : 'circle-outline';
-        return (
-            <li
-                key={row.id}
-                id={this.environmentRowDomId(row.id)}
-                className={`openfoam-env-row openfoam-tone-${row.tone}${row.blocking === 'optional' ? ' is-optional' : ' is-blocking'}`}
-                tabIndex={-1}
-                aria-label={`${row.label}: ${row.value}`}
-            >
-                <i className={`codicon codicon-${icon}`} aria-hidden="true" />
-                <div className="openfoam-env-row-body">
-                    <div className="openfoam-env-row-head">
-                        <span className="openfoam-env-row-label">{row.label}</span>
-                        <NukeBadge className={row.blocking === 'optional' ? 'openfoam-tone-muted' : `openfoam-tone-${row.tone}`}>
-                            {row.blocking === 'optional' ? 'Optional' : row.blocking === 'build' ? 'Required to build' : 'Required to run'}
-                        </NukeBadge>
-                    </div>
-                    <span className="openfoam-env-row-value">{row.value}</span>
-                    <span className="openfoam-env-row-fix">{row.fix}</span>
-                </div>
-            </li>
-        );
+        return this.environmentRenderController.renderEnvironmentRow(row);
     }
 
     /** Buildable starters on the empty-project landing page. */
@@ -6798,181 +6683,27 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Legacy Mesh/Time/Physics groups for the guided slab. */
     protected renderGuidedParameterFields(invalid: ReadonlySet<string>): React.ReactNode {
-        return (
-            <>
-                <fieldset className="openfoam-fieldset">
-                    <legend>Mesh</legend>
-                    <div className="openfoam-form-grid">
-                        {this.renderNumberField('slabHeight', 'Slab height (m)', invalid, 'One-group guided physics stays fixed.')}
-                        {this.renderNumberField('axialCells', 'Axial cells', invalid, 'Positive integer block-mesh divisions.')}
-                        {this.renderNumberField('crossSectionWidth', 'Cross-section width (m)', invalid)}
-                        {this.renderNumberField('crossSectionDepth', 'Cross-section depth (m)', invalid)}
-                    </div>
-                </fieldset>
-                <fieldset className="openfoam-fieldset">
-                    <legend>Time</legend>
-                    <div className="openfoam-form-grid">
-                        {this.renderNumberField('endTime', 'End time (s)', invalid)}
-                        {this.renderNumberField('timeStep', 'Time step (s)', invalid, 'The guided default is 1e-9 s.')}
-                        {this.renderNumberField('writeInterval', 'Write interval', invalid)}
-                    </div>
-                </fieldset>
-                <fieldset className="openfoam-fieldset">
-                    <legend>Physics</legend>
-                    <div className="openfoam-form-grid">
-                        {this.renderNumberField('fuelFraction', 'Fuel fraction', invalid, 'Between 0 and 1.')}
-                        <NukeFormRow label="MPI processes" hint={this.mpiHint()}>
-                            <NukeSelect
-                                value={this.form.processes}
-                                onChange={(value) => this.updateForm('processes', value)}
-                                options={this.processOptions()}
-                                ariaLabel="MPI processes"
-                                disabled={this.buildBusy}
-                            />
-                        </NukeFormRow>
-                    </div>
-                </fieldset>
-            </>
-        );
+        return this.caseRenderController.renderGuidedParameterFields(invalid);
     }
 
     /** Descriptor-driven Mesh/Time/Physics/Output groups for a ported template. */
     protected renderDescriptorParameterFields(template: OpenFOAMTemplateCard | undefined, invalid: ReadonlySet<string>): React.ReactNode {
-        if (template === undefined) {
-            return null;
-        }
-        return groupTemplateParameters(template.parameters).map((group) => (
-            <fieldset className="openfoam-fieldset" key={group.group}>
-                <legend>{group.group}</legend>
-                <div className="openfoam-form-grid">
-                    {group.parameters.map((parameter) => this.renderTemplateParameterField(parameter, invalid))}
-                </div>
-            </fieldset>
-        ));
+        return this.caseRenderController.renderDescriptorParameterFields(template, invalid);
     }
 
     /** Render one descriptor-driven control. */
     protected renderTemplateParameterField(parameter: FfnTemplateParameter, invalid: ReadonlySet<string>): React.ReactNode {
-        const value = this.templateValues[parameter.key];
-        const label = templateParameterLabel(parameter);
-        const hint = parameter.description;
-        if (parameter.kind === 'boolean') {
-            return (
-                <NukeFormRow key={parameter.key} label={parameter.label} hint={hint}>
-                    <NukeCheckbox
-                        checked={value === true}
-                        onChange={(checked) => this.updateTemplateValue(parameter.key, checked)}
-                        ariaLabel={parameter.label}
-                        disabled={this.buildBusy}
-                    >
-                        {parameter.label}
-                    </NukeCheckbox>
-                </NukeFormRow>
-            );
-        }
-        if (parameter.kind === 'select') {
-            const options = (parameter.options ?? []).map((option) => ({ value: option.value, label: option.label }));
-            return (
-                <NukeFormRow key={parameter.key} label={parameter.label} hint={hint}>
-                    <NukeSelect
-                        value={typeof value === 'string' ? value : ''}
-                        onChange={(next) => this.updateTemplateValue(parameter.key, next)}
-                        options={options}
-                        ariaLabel={parameter.label}
-                        disabled={this.buildBusy}
-                    />
-                </NukeFormRow>
-            );
-        }
-        return (
-            <NukeFormRow key={parameter.key} label={label} hint={hint}>
-                <input
-                    className="theia-input openfoam-number-input"
-                    type="number"
-                    step={parameter.kind === 'integer' ? 1 : (parameter.step ?? 'any')}
-                    min={parameter.kind === 'integer' ? (parameter.min ?? 1) : parameter.min}
-                    max={parameter.max}
-                    value={typeof value === 'string' ? value : String(value ?? '')}
-                    aria-label={label}
-                    aria-invalid={invalid.has(parameter.key) ? true : undefined}
-                    aria-describedby={invalid.has(parameter.key) ? 'openfoam-form-findings' : undefined}
-                    onChange={(event) => this.updateTemplateValue(parameter.key, event.target.value)}
-                    disabled={this.buildBusy}
-                />
-            </NukeFormRow>
-        );
+        return this.caseRenderController.renderTemplateParameterField(parameter, invalid);
     }
 
     /** Project name and output directory shared by every template. */
     protected renderOutputFields(invalid: ReadonlySet<string>): React.ReactNode {
-        return (
-            <fieldset className="openfoam-fieldset">
-                <legend>Output</legend>
-                <div className="openfoam-form-grid">
-                    <NukeFormRow label="Project name" hint="Writes <name>.nuke-openfoam and <name>/ in the output directory.">
-                        <input
-                            className="theia-input"
-                            type="text"
-                            value={this.form.projectName}
-                            aria-label="Project name"
-                            aria-invalid={invalid.has('projectName') ? true : undefined}
-                            aria-describedby={invalid.has('projectName') ? 'openfoam-form-findings' : undefined}
-                            onChange={(event) => this.updateForm('projectName', event.target.value)}
-                        />
-                    </NukeFormRow>
-                    <NukeFormRow label="Output directory" hint="Defaults to the workspace openfoam-cases folder.">
-                        <input
-                            className="theia-input"
-                            type="text"
-                            value={this.form.outputDirectory}
-                            aria-label="Output directory"
-                            aria-invalid={invalid.has('outputDirectory') ? true : undefined}
-                            aria-describedby={invalid.has('outputDirectory') ? 'openfoam-form-findings' : undefined}
-                            onChange={(event) => this.updateForm('outputDirectory', event.target.value)}
-                        />
-                    </NukeFormRow>
-                </div>
-            </fieldset>
-        );
+        return this.caseRenderController.renderOutputFields(invalid);
     }
 
     /** Read-only solver/template details for the active case. */
     protected renderTemplateAdvanced(template: OpenFOAMTemplateCard | undefined): React.ReactNode {
-        return (
-            <details className="openfoam-details openfoam-advanced">
-                <summary>Advanced</summary>
-                <div className="openfoam-details-body">
-                    <dl className="openfoam-env-grid">
-                        <div className="openfoam-env-item">
-                            <dt>Solver</dt>
-                            <dd>{template?.solver ?? this.legacyState.solver}</dd>
-                        </div>
-                        <div className="openfoam-env-item">
-                            <dt>Template</dt>
-                            <dd>{template?.id ?? this.activeTemplateId}</dd>
-                        </div>
-                        {this.isGuidedTemplate() && (
-                            <div className="openfoam-env-item">
-                                <dt>Cross-section</dt>
-                                <dd>{guidedCaseParameters(this.form).crossSection?.join(' m × ') + ' m'}</dd>
-                            </div>
-                        )}
-                        {template?.reference !== undefined && (
-                            <div className="openfoam-env-item">
-                                <dt>Reference</dt>
-                                <dd>{template.reference}</dd>
-                            </div>
-                        )}
-                    </dl>
-                    <p className="openfoam-hint">
-                        {template?.parameterSummary ??
-                            `Boundary conditions stay template-fixed: ${this.legacyState.boundaryConditions
-                                .map((entry) => `${entry.patch} (${entry.kind})`)
-                                .join(', ')}.`}
-                    </p>
-                </div>
-            </details>
-        );
+        return this.caseRenderController.renderTemplateAdvanced(template);
     }
 
     /** Reference cards stay visible with no fake Build action. */
@@ -9945,21 +9676,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         invalid: ReadonlySet<string>,
         hint?: string
     ): React.ReactNode {
-        return (
-            <NukeFormRow label={label} hint={hint}>
-                <input
-                    className="theia-input openfoam-number-input"
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={this.form[key]}
-                    aria-label={label}
-                    aria-invalid={invalid.has(key) ? true : undefined}
-                    aria-describedby={invalid.has(key) ? 'openfoam-form-findings' : undefined}
-                    onChange={(event) => this.updateForm(key, event.target.value)}
-                />
-            </NukeFormRow>
-        );
+        return this.caseRenderController.renderNumberField(key, label, invalid, hint);
     }
 
     /**

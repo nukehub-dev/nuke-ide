@@ -104,6 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
 - nuke-visualizer: rectilinear grids gain isosurface shells, slice planes drag along their axis in 3D, and the volume crop
   persists in saved views
+- nuke-visualizer: pane resizes (including opening Viewer Settings) re-fit narrow views to the available canvas until you
+  navigate the camera yourself
+- nuke-visualizer: grid isosurface shells hint to enable Smooth or Clip when they are hidden inside the opaque volume
+- nuke-visualizer: DAGMC tally drape gains the full volume transfer controls (opacity curve, blend, shade, crop, histogram)
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
 - openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
 - openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused
@@ -229,6 +233,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
 - nuke-core: Nuke Tools tiles wrap labels at word boundaries instead of breaking them mid-word
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
+- nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
+  screen edges
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
 - nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
 - nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected

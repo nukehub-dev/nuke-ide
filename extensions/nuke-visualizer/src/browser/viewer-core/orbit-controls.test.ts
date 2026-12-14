@@ -39,8 +39,11 @@ import {
     ORBIT_DAMPING_FACTOR,
     ORBIT_FIT_FACTOR,
     ORBIT_MIN_DISTANCE,
+    ORBIT_POSE_EPSILON,
+    orbitPosesEqual,
     STANDARD_VIEW_DIRECTIONS,
-    standardViewDirection
+    standardViewDirection,
+    type OrbitControlsPose
 } from './orbit-controls';
 
 describe('boundsCenter', () => {
@@ -77,6 +80,62 @@ describe('fitDistanceForRadius', () => {
     it('floors non-finite radii at the minimum distance', () => {
         expect(fitDistanceForRadius(NaN)).toBe(ORBIT_MIN_DISTANCE);
         expect(fitDistanceForRadius(Infinity)).toBe(ORBIT_MIN_DISTANCE);
+    });
+
+    it('keeps the legacy distance at aspect >= 1 (vertical FOV stays limiting)', () => {
+        expect(fitDistanceForRadius(10, 1)).toBeCloseTo(22, 12);
+        expect(fitDistanceForRadius(10, 2.5)).toBeCloseTo(22, 12);
+    });
+
+    it('grows the distance when a narrow aspect makes the horizontal FOV limiting', () => {
+        // tan-preserved fill: aspect 0.5 at 45deg vertical -> radius 10 needs ~40.45.
+        expect(fitDistanceForRadius(10, 0.5)).toBeCloseTo(40.44749683231337, 8);
+        expect(fitDistanceForRadius(10, 0.25)).toBeGreaterThan(fitDistanceForRadius(10, 0.5));
+        expect(fitDistanceForRadius(10, 0.5)).toBeGreaterThan(fitDistanceForRadius(10, 1));
+    });
+
+    it('falls back to the legacy distance for unusable aspect/FOV inputs', () => {
+        expect(fitDistanceForRadius(10, 0)).toBeCloseTo(22, 12);
+        expect(fitDistanceForRadius(10, NaN)).toBeCloseTo(22, 12);
+        expect(fitDistanceForRadius(10, 0.5, 0)).toBeCloseTo(22, 12);
+        expect(fitDistanceForRadius(10, 0.5, 180)).toBeCloseTo(22, 12);
+    });
+});
+
+describe('orbitPosesEqual', () => {
+    const fitted: OrbitControlsPose = { position: [10, 10, 10], target: [1, 2, 3], up: [0, 1, 0] };
+
+    it('matches identical poses', () => {
+        expect(orbitPosesEqual(fitted, { position: [10, 10, 10], target: [1, 2, 3] })).toBe(true);
+    });
+
+    it('tolerates drift within the relative epsilon and rejects drift beyond it', () => {
+        const drift = 10 * ORBIT_POSE_EPSILON * 0.5;
+        expect(orbitPosesEqual(fitted, { position: [10 + drift, 10, 10], target: [1, 2, 3] })).toBe(true);
+        expect(orbitPosesEqual(fitted, { position: [10 + drift * 10, 10, 10], target: [1, 2, 3] })).toBe(false);
+    });
+
+    it('scales the tolerance with coordinate magnitude', () => {
+        const large: OrbitControlsPose = { position: [1e6, 0, 0], target: [0, 0, 0] };
+        // 0.5 absolute is within 1e-6 relative of 1e6; the same drift at unit scale is not.
+        expect(orbitPosesEqual(large, { position: [1e6 + 0.5, 0, 0], target: [0, 0, 0] })).toBe(true);
+        expect(orbitPosesEqual(fitted, { position: [10.5, 10, 10], target: [1, 2, 3] })).toBe(false);
+    });
+
+    it('rejects target movement even when the position is unchanged (pan)', () => {
+        expect(orbitPosesEqual(fitted, { position: [10, 10, 10], target: [1, 2, 3.5] })).toBe(false);
+    });
+
+    it('never matches non-finite components or an unusable epsilon', () => {
+        expect(orbitPosesEqual(fitted, { position: [NaN, 10, 10], target: [1, 2, 3] })).toBe(false);
+        expect(orbitPosesEqual(fitted, fitted, NaN)).toBe(false);
+        expect(orbitPosesEqual(fitted, fitted, -1)).toBe(false);
+    });
+
+    it('honours a custom epsilon, including exact comparison at zero', () => {
+        expect(orbitPosesEqual(fitted, { position: [11, 10, 10], target: [1, 2, 3] }, 0.2)).toBe(true);
+        expect(orbitPosesEqual(fitted, { position: [10 + 1e-9, 10, 10], target: [1, 2, 3] }, 0)).toBe(false);
+        expect(orbitPosesEqual(fitted, fitted, 0)).toBe(true);
     });
 });
 

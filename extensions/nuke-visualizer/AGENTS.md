@@ -32,6 +32,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   `-std`/`-rel-err` companion and blends surfaces/voxel blocks toward the mask color; smooth volume/slice stays mean-only.
   DAGMC adds categorical `Material|Volume|Group` (`dagmc-color-by.ts` + shared `material-colors`): no scalar mapping or
   legend, and Viewer Settings hides the colormap/Invert/Log/range/threshold/legend rows (`colormap.disabled`).
+  The tally drape's smooth volume carries its own second transfer state (`tallyVolumeTransfer`, session-only — DAGMC views
+  have no saved-view channel) driving the shared Blend/Shade/Crop/opacity-curve rows in Display.
 - `NativeFieldSeriesWidget` keeps an optional host-scoped derived overlay (`native-field-series-derived.ts`) rendered in
   the same scene as ordinary playback. Hosts own geometry generation and saved definitions; the shared overlay API only
   validates/publishes bounded VTP refs, preserves camera/clip/region state, and excludes overlay/seed objects from probe
@@ -50,7 +52,8 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   axis at per-axis clamped positions. Volume transfer adds an opacity histogram and an axis crop box (raycast uniforms; the crop
   persists in saved views only when non-full, absent = full extent). Isosurface shells extract client-side
   (`viewer-core/isosurface.ts`, flat normals, shared triangle budget): tetrahedra direct, rectilinear grids via cube-to-six-
-  tetrahedra decomposition with cell values averaged to corners. The dockable Slice View pane (`widgets/slice-pane/`) paints
+  tetrahedra decomposition with cell values averaged to corners; grid shells over the opaque (non-Smooth) volume surface a
+  reveal hint in the panel note. The dockable Slice View pane (`widgets/slice-pane/`) paints
   the same extractions as 2D heatmaps, read-only. See `docs/user/base-visualizer.md`.
 - Clip caps use `viewer-core/capped-clip.ts` on closed triangle soups; `clipCaps` defaults on, caps follow solid/block
   colors, and open/point/line data stays hollow. Rebuild caps from `applyClip()`, never a separate event.
@@ -182,6 +185,9 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   limits/decimation server-side); see `docs/dev/output-viewers.md`.
 - 3D navigation is `viewer-core/orbit-controls.ts` OrbitControls only (`ORBIT_DAMPING_FACTOR`,
   `fitBounds`/`setViewDirection`/`zoomBy`; `setEnabled` suspends orbit during slice-plane drags) — never hand-roll orbit math.
+  Fit distance is aspect-aware below aspect 1 (legacy distance preserved at aspect ≥ 1); a container resize re-fits
+  only while the camera still sits at the last fitted pose — navigation, snaps, linked drives, and saved-view
+  restores clear that eligibility until the next explicit fit.
 - Side panels bind one active viewer each: Viewer Settings (`ViewerSettingsHost`), DAGMC Outline (`DagmcOutlineHost`),
   CSG Outline (`CsgOutlineHost`), Dataset Inspector (`ViewerDatasetHost`) under `src/browser/<panel>/`. Settings rows
   reserve a nowrap 82 px label column with plain-integer section badges; DAGMC Outline mirrors Model Outline

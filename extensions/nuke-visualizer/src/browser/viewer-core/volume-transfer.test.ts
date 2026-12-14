@@ -38,6 +38,7 @@ import {
     MAX_OPACITY_STOPS,
     MAX_VOLUME_HISTOGRAM_BINS,
     MAX_VOLUME_HISTOGRAM_SAMPLES,
+    applyVolumeTransferPatch,
     normalizeOpacityStops,
     normalizeVolumeBlendMode,
     normalizeVolumeCropBox,
@@ -47,7 +48,8 @@ import {
     volumeCropIsFull,
     type OpacityStop,
     type VolumeBlendMode,
-    type VolumeCropBox
+    type VolumeCropBox,
+    type VolumeTransferOptions
 } from './volume-transfer';
 
 function testMapping(overrides: Partial<ScalarMapping> = {}): ScalarMapping {
@@ -433,5 +435,65 @@ describe('volume crop box model', () => {
             max: [10, 4, 8]
         });
         expect(intersectVolumeCropBox({ min: [0, 0, 0], max: [1, 1, 1] }, { min: [2, 0, 0], max: [3, 1, 1] })).toBeUndefined();
+    });
+});
+
+describe('applyVolumeTransferPatch', () => {
+    const extent: VolumeCropBox = { min: [0, 0, 0], max: [10, 20, 30] };
+    const current: VolumeTransferOptions = {
+        opacityStops: DEFAULT_OPACITY_STOPS,
+        blendMode: 'mip',
+        shade: false,
+        crop: { min: [1, 1, 1], max: [9, 9, 9] }
+    };
+
+    it('returns the current options unchanged for an empty or absent patch', () => {
+        expect(applyVolumeTransferPatch(current, {})).toBe(current);
+        expect(applyVolumeTransferPatch(current, undefined)).toBe(current);
+        expect(applyVolumeTransferPatch(current, null)).toBe(current);
+    });
+
+    it('normalizes opacity stops and keeps the untouched fields', () => {
+        const next = applyVolumeTransferPatch(current, {
+            opacityStops: [
+                { t: 1.5, alpha: 2 },
+                { t: -1, alpha: Number.NaN },
+                { t: 0.5, alpha: 0.25 }
+            ]
+        });
+        expect(next.opacityStops).toEqual([
+            { t: 0, alpha: 0 },
+            { t: 0.5, alpha: 0.25 },
+            { t: 1, alpha: 1 }
+        ]);
+        expect(next.blendMode).toBe('mip');
+        expect(next.shade).toBe(false);
+        expect(next.crop).toEqual({ min: [1, 1, 1], max: [9, 9, 9] });
+        expect(next).not.toBe(current);
+    });
+
+    it('keeps the current blend mode for unknown values and ignores non-boolean shade', () => {
+        const next = applyVolumeTransferPatch(current, {
+            blendMode: 'bogus' as VolumeBlendMode,
+            shade: 'yes' as unknown as boolean
+        });
+        expect(next.blendMode).toBe('mip');
+        expect(next.shade).toBe(false);
+        expect(applyVolumeTransferPatch(current, { blendMode: 'minip', shade: true }).blendMode).toBe('minip');
+        expect(applyVolumeTransferPatch(current, { blendMode: 'minip', shade: true }).shade).toBe(true);
+    });
+
+    it('clamps a crop patch into the extent and stores a full crop as undefined', () => {
+        const clamped = applyVolumeTransferPatch(current, { crop: { min: [-5, 2, 3], max: [5, 99, 30] } }, extent);
+        expect(clamped.crop).toEqual({ min: [0, 2, 3], max: [5, 20, 30] });
+        const reset = applyVolumeTransferPatch(current, { crop: { min: extent.min, max: extent.max } }, extent);
+        expect(reset.crop).toBeUndefined();
+        const oversized = applyVolumeTransferPatch(current, { crop: { min: [-9, -9, -9], max: [99, 99, 99] } }, extent);
+        expect(oversized.crop).toBeUndefined();
+    });
+
+    it('orders a crop patch against itself when no extent is given', () => {
+        const next = applyVolumeTransferPatch(current, { crop: { min: [8, 5, 3], max: [2, 9, 3] } });
+        expect(next.crop).toEqual({ min: [2, 5, 3], max: [8, 9, 3] });
     });
 });

@@ -222,7 +222,10 @@ by averaging neighbouring cells, so cell-data shells are approximate at
 cell scale. Tetrahedral datasets show the same subsection over their point
 field. All shells share one triangle budget; when it is reached the panel
 reports the count and later shells are cut short. Turning the switch off
-(or emptying the list) hides the shells.
+(or emptying the list) hides the shells. On grids the shells march inside
+the opaque voxel volume, so with **Smooth** off they stay hidden behind the
+boxes: the panel then notes "Shells march inside the opaque volume — turn on
+Smooth or use Clip to reveal them." (Tetrahedral shells need no such note.)
 
 ### Slice
 
@@ -356,7 +359,10 @@ the whole grid — restore with the full extent.
 Drag to orbit, use the wheel to zoom, and right-drag to pan. The labeled **ViewCube** snaps to a standard
 orientation when you click a face or knob, and the bottom bar offers **ISO**, **T**, **F**, **R**, **Fit view**, and
 zoom. Viewer Settings → **View** adds explicit X/Y/Z axis snaps. On narrow editor panels the bottom-bar
-buttons wrap into a second row instead of running off the left edge.
+buttons wrap into a second row instead of running off the left edge. Resizing the canvas (for example,
+opening Viewer Settings) automatically re-fits the dataset — but only while the camera still sits at the
+last fit: once you orbit, zoom, pan, snap, or restore a saved view, resizing leaves your camera exactly
+where you put it until you fit again.
 
 ### Background
 
