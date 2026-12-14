@@ -113,10 +113,14 @@ import {
 import { extractGridSlice, sliceToRgba, type GridSliceSource, type SliceAxis } from '../../../viewer-core/slice-view';
 import { extractSlice, sliceBounds, type SliceGrid, type SliceRequest } from '../../../viewer-core/slice-extraction';
 import {
+    extractGridIsosurface,
     extractTetIsosurface,
+    finiteValueRange,
+    gridIsosurfaceCornerValues,
     MAX_ISOSURFACE_TRIANGLES,
     MAX_ISOVALUES,
     normalizeIsovalues,
+    resolveGridIsosurfaceArray,
     resolveTetIsosurfaceArray,
     seedIsovalueQuartiles,
     tetIsosurfaceValues
@@ -246,6 +250,8 @@ import {
     normalizeSlicePlaneResolution,
     normalizeSlicePlanesPreset,
     orthoSlicePlanePositions,
+    sliceAxisIndex,
+    sliceDragAxisCoordinate,
     slicePlaneExtent,
     slicePlanePositions,
     ViewerSettingsHost,
@@ -673,12 +679,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     /** Data range behind the packed texture (lookup refresh without re-upload). */
     private volumePackedRange: [number, number] | undefined;
     /**
-     * Tetrahedral isosurface shells (Viewer Settings Volume subsection):
-     * marching-tetrahedra surfaces over the active point field, rendered in
-     * a scene-level group outside `dataGroup` (probe/measure picking and
-     * the recolor paint passes never see derived geometry, like slice
-     * planes). Viewport state only — never saved-view state; geometry is
-     * disposed on dataset change and rebuilt coalesced on recolor paths.
+     * Isosurface shells (Viewer Settings Volume subsection): marching
+     * surfaces over the active field — tetrahedra on tetrahedral datasets,
+     * grid corners (point direct, cell averaged) on axis-aligned grids —
+     * rendered in a scene-level group outside `dataGroup` (probe/measure
+     * picking and the recolor paint passes never see derived geometry, like
+     * slice planes). Viewport state only — never saved-view state; geometry
+     * is disposed on dataset change and rebuilt coalesced on recolor paths.
      */
     private volumeIsosurfacesEnabled = false;
     private volumeIsovalues: number[] = [];
@@ -687,8 +694,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     private volumeIsosurfaceTruncated = false;
     private volumeIsosurfaceNote = '';
     /** Pending coalesced isosurface rebuild frame (recolor ticks rebuild at most once per frame). */
-    private tetIsosurfaceFrame: number | undefined;
-    /** Memoized point-field values per model/array/component identity (snapshots read the field often). */
+    private isosurfaceFrame: number | undefined;
+    /** Memoized tet point-field values per model/array/component identity (snapshots read the field often). */
     private tetIsosurfaceCache:
         | {
               readonly model: NativeVtkModel;
@@ -698,6 +705,35 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
               readonly range: [number, number];
           }
         | undefined;
+    /** Memoized grid corner values per model/array/component identity (snapshots read the field often). */
+    private gridIsosurfaceCache:
+        | {
+              readonly model: NativeVtkModel;
+              readonly key: string;
+              readonly array: NativeVtkDataArray;
+              readonly values: Float64Array;
+              readonly range: [number, number];
+          }
+        | undefined;
+    /**
+     * In-3D slice-plane drag (pointer down on a slice-plane mesh/outline):
+     * the plane moves along its own axis through the `slicePlanesPosition`
+     * patch path; `grabOffset` preserves the dragged plane's offset from
+     * the shared position (parallel spacing / ortho axis difference).
+     */
+    private sliceDrag:
+        | {
+              readonly pointerId: number;
+              readonly axis: SliceAxis;
+              readonly center: readonly [number, number, number];
+              readonly grabOffset: number;
+              readonly startPosition: number;
+              lastClient: { readonly x: number; readonly y: number };
+              moved: boolean;
+          }
+        | undefined;
+    /** Click coordinates a finished slice drag consumed (probe/measure must not re-pick them). */
+    private sliceDragClickSuppress: { readonly x: number; readonly y: number } | undefined;
     /** Layered source-bank point cloud ("+ Source" flow); independent color mapping from the dataset. */
     private tallySourcePoints: THREE.Points | undefined;
     /** Per-particle source values (energy, weight fallback) in point order. */
@@ -1363,7 +1399,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const volumeGrid = this.volumeSmoothGrid();
         const volumeCrop = volumeGrid ? normalizeVolumeCropBox(this.volumeTransfer.crop, volumeGrid.min, volumeGrid.max) : undefined;
         const volumeHistogram = volumeGrid ? this.volumeOpacityHistogram(volumeGrid) : undefined;
-        const tetField = this.tetIsosurfaceField();
+        const isoField = this.isosurfaceField();
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -1402,13 +1438,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                       }
                   }
                 : {}),
-            ...((volumeGrid && volumeCrop) || tetField
+            ...((volumeGrid && volumeCrop) || isoField
                 ? {
                       volume: {
                           visible: this.volumeVisible,
                           smooth: volumeGrid ? this.volumeMode === 'smooth' : false,
-                          // Tet-only datasets have no grid to march: the panel
-                          // hides the raycast rows and keeps the shells.
+                          // Grid-less (tet-only) datasets have no grid to march: the panel
+                          // hides the raycast rows and keeps the shells. Grid datasets
+                          // keep smoothAvailable and gain the shells subsection beside
+                          // the raycast rows whenever a point/cell field resolves.
                           smoothAvailable: volumeGrid !== undefined,
                           opacityStops: this.volumeTransfer.opacityStops,
                           blendMode: this.volumeTransfer.blendMode,
@@ -1423,13 +1461,13 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                                 }
                               : {}),
                           ...(volumeHistogram ? { histogram: volumeHistogram } : {}),
-                          ...(tetField
+                          ...(isoField
                               ? {
                                     isosurfaces: {
                                         enabled: this.volumeIsosurfacesEnabled,
                                         values: [...this.volumeIsovalues],
                                         maxValues: MAX_ISOVALUES,
-                                        range: tetField.range,
+                                        range: isoField.range,
                                         triangleCount: this.volumeIsosurfaceTriangles,
                                         truncated: this.volumeIsosurfaceTruncated,
                                         ...(this.volumeIsosurfaceNote ? { note: this.volumeIsosurfaceNote } : {})
@@ -1585,7 +1623,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         if (patch.volumeIsosurfacesEnabled !== undefined) {
             if (patch.volumeIsosurfacesEnabled && this.volumeIsovalues.length === 0) {
-                const field = this.tetIsosurfaceField();
+                const field = this.isosurfaceField();
                 this.volumeIsovalues = field ? seedIsovalueQuartiles(field.range) : [];
             }
             this.volumeIsosurfacesEnabled = patch.volumeIsosurfacesEnabled && this.volumeIsovalues.length > 0;
@@ -1593,9 +1631,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         }
         if (isosurfaceChanged) {
             if (this.volumeIsosurfacesEnabled) {
-                this.scheduleTetIsosurfaceRebuild();
+                this.scheduleIsosurfaceRebuild();
             } else {
-                this.clearTetIsosurfaces();
+                this.clearIsosurfaces();
                 this.renderScene();
             }
             this.update();
@@ -1985,6 +2023,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
 
     /** Cancel any pending rebuild and dispose the live planes (toggle-off/dataset/dispose). */
     private clearSlicePlanes(): void {
+        // A drag cannot outlive its planes (toggle-off/dataset swap): commit
+        // the current position silently instead of stranding orbit input.
+        if (this.sliceDrag) {
+            this.sliceDrag = undefined;
+            this.orbitControls?.setEnabled(true);
+        }
         this.cancelSlicePlaneRebuild();
         this.clearSlicePlaneMeshes();
     }
@@ -2146,6 +2190,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const mesh = new THREE.Mesh(geometry, material);
         mesh.name = 'slice-plane';
         mesh.userData['role'] = 'slice-plane';
+        // Drag handles raycast the live group and read the axis off the hit mesh.
+        mesh.userData['sliceAxis'] = axis;
         // Rectangle outline so the plane stays discoverable where its texture
         // colors happen to match the surface behind it.
         const halfWidth = geometryWidth / 2;
@@ -2176,6 +2222,184 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             mesh.position.set(uCenter, vCenter, position);
         }
         return mesh;
+    }
+
+    // ------------------------------------------------------------------
+    // In-3D slice-plane drag handles: pointer-down on a live plane mesh
+    // (or its outline) drags that plane along its own axis. Orbit input is
+    // disabled for the drag, moves patch the shared slice position through
+    // the existing `slicePlanesPosition` patch path (coalesced rebuild),
+    // release commits (and refreshes the settings panel), and Escape
+    // cancels to the drag-start position. Slice hits win over probe/
+    // measure picking on slice meshes only; placement picking (field
+    // series) keeps priority everywhere.
+    // ------------------------------------------------------------------
+
+    /** Raycast the live slice-plane group (meshes + outlines) for a pointer event. */
+    private slicePlaneHit(event: MouseEvent): { readonly axis: SliceAxis; readonly center: readonly [number, number, number] } | undefined {
+        const canvas = this.renderer?.domElement;
+        const camera = this.camera;
+        const group = this.slicePlaneGroup;
+        if (!canvas || !camera || !group || !group.visible) {
+            return undefined;
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return undefined;
+        }
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.params.Line.threshold = this.measurePickTolerance();
+        raycaster.setFromCamera(ndc, camera);
+        for (const hit of raycaster.intersectObjects(group.children, true)) {
+            let object: THREE.Object3D | null | undefined = hit.object;
+            while (object && object !== group) {
+                const axis = object.userData['sliceAxis'] as SliceAxis | undefined;
+                if (axis === 'X' || axis === 'Y' || axis === 'Z') {
+                    const center = object.getWorldPosition(new THREE.Vector3());
+                    return { axis, center: [center.x, center.y, center.z] };
+                }
+                object = object.parent;
+            }
+        }
+        return undefined;
+    }
+
+    /** Pointer-down on the canvas: start a slice drag when the press lands on a plane. */
+    private onSlicePointerDown = (event: PointerEvent): void => {
+        if (event.button !== 0 || this.isDisposed || this.sliceDrag) {
+            return;
+        }
+        if (!this.slicePlanesEnabled || !this.slicePlanesOffered() || this.placementPointPickingEnabled) {
+            return;
+        }
+        const hit = this.slicePlaneHit(event);
+        const bounds = hit ? this.slicePlaneBounds() : undefined;
+        if (!hit || !bounds) {
+            return;
+        }
+        const startPosition = this.effectiveSlicePlanePosition(bounds);
+        this.sliceDrag = {
+            pointerId: event.pointerId,
+            axis: hit.axis,
+            center: hit.center,
+            // Offset of the dragged plane from the shared position (parallel
+            // spacing, or the ortho axis difference), kept while dragging.
+            grabOffset: hit.center[sliceAxisIndex(hit.axis)] - startPosition,
+            startPosition,
+            lastClient: { x: event.clientX, y: event.clientY },
+            moved: false
+        };
+        this.orbitControls?.setEnabled(false);
+        const canvas = this.renderer?.domElement;
+        if (canvas) {
+            canvas.style.cursor = 'grabbing';
+        }
+    };
+
+    /** Canvas hover cursor: `grab` over a draggable plane (`grabbing` while dragging). */
+    private onSlicePointerHover = (event: PointerEvent): void => {
+        const canvas = this.renderer?.domElement;
+        if (!canvas) {
+            return;
+        }
+        if (this.sliceDrag) {
+            canvas.style.cursor = 'grabbing';
+            return;
+        }
+        if (!this.slicePlanesEnabled || !this.slicePlanesOffered() || this.placementPointPickingEnabled) {
+            if (canvas.style.cursor === 'grab') {
+                canvas.style.cursor = '';
+            }
+            return;
+        }
+        canvas.style.cursor = this.slicePlaneHit(event) ? 'grab' : '';
+    };
+
+    /** Window pointermove during a slice drag: map the ray onto the plane axis and patch live. */
+    private onSlicePointerMove = (event: PointerEvent): void => {
+        const drag = this.sliceDrag;
+        if (!drag || event.pointerId !== drag.pointerId) {
+            return;
+        }
+        drag.lastClient = { x: event.clientX, y: event.clientY };
+        const canvas = this.renderer?.domElement;
+        const camera = this.camera;
+        const bounds = this.slicePlaneBounds();
+        if (!canvas || !camera || !bounds) {
+            return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return;
+        }
+        const ndc = new THREE.Vector2(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(ndc, camera);
+        const coordinate = sliceDragAxisCoordinate({
+            rayOrigin: [raycaster.ray.origin.x, raycaster.ray.origin.y, raycaster.ray.origin.z],
+            rayDirection: [raycaster.ray.direction.x, raycaster.ray.direction.y, raycaster.ray.direction.z],
+            axisPoint: drag.center,
+            axis: drag.axis
+        });
+        if (coordinate === undefined) {
+            return;
+        }
+        const [min, max] = slicePlaneExtent(bounds, this.slicePlanesAxis);
+        const next = clampSlicePlanePosition(coordinate - drag.grabOffset, min, max);
+        if (next === this.effectiveSlicePlanePosition(bounds)) {
+            return;
+        }
+        drag.moved = true;
+        this.applyViewerSettings({ slicePlanesPosition: next });
+    };
+
+    /** Window pointerup/pointercancel: commit the dragged position. */
+    private onSlicePointerUp = (event: PointerEvent): void => {
+        if (!this.sliceDrag || event.pointerId !== this.sliceDrag.pointerId) {
+            return;
+        }
+        this.endSliceDrag(false);
+    };
+
+    /**
+     * End the active slice drag: re-enable orbit, restore the cursor, and
+     * either keep the patched position (commit) or patch the drag-start
+     * position back (Escape). The releasing click is consumed so probe/
+     * measure picking never fires for a press that started on a plane.
+     */
+    private endSliceDrag(restoreStart: boolean): void {
+        const drag = this.sliceDrag;
+        if (!drag) {
+            return;
+        }
+        this.sliceDrag = undefined;
+        this.orbitControls?.setEnabled(true);
+        const canvas = this.renderer?.domElement;
+        if (canvas) {
+            canvas.style.cursor = '';
+        }
+        this.sliceDragClickSuppress = { x: drag.lastClient.x, y: drag.lastClient.y };
+        if (restoreStart) {
+            this.applyViewerSettings({ slicePlanesPosition: drag.startPosition });
+        }
+        this.viewerSettingsChanged.fire();
+    }
+
+    /** True (once) when a canvas click belongs to a finished slice drag. */
+    private consumeSliceDragClick(event: MouseEvent): boolean {
+        const suppressed = this.sliceDragClickSuppress;
+        if (!suppressed) {
+            return false;
+        }
+        this.sliceDragClickSuppress = undefined;
+        return Math.hypot(event.clientX - suppressed.x, event.clientY - suppressed.y) <= 4;
     }
 
     /**
@@ -2621,9 +2845,75 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         return field;
     }
 
+    /**
+     * Active grid field behind the isosurface shells on axis-aligned grids:
+     * the color-by point array (corner tuples direct) or cell array
+     * (adjacent-cell averaging to the corners, see `isosurface.ts`), with
+     * corner values materialized once per model/array/component identity.
+     * The range is the corner-value range, so quartile seeding stays inside
+     * the field the shells actually march (cell averaging shrinks ranges).
+     */
+    private gridIsosurfaceField():
+        | {
+              readonly array: NativeVtkDataArray;
+              readonly values: Float64Array;
+              readonly range: [number, number];
+              readonly dims: [number, number, number];
+              readonly axes: [Float64Array, Float64Array, Float64Array];
+          }
+        | undefined {
+        const model = this.model;
+        if (!model || (model.family !== 'rectilinear' && model.family !== 'image') || !model.gridDimensions || !model.gridAxes) {
+            return undefined;
+        }
+        const resolved = resolveGridIsosurfaceArray(model, this.colorBy, this.component);
+        if (!resolved) {
+            return undefined;
+        }
+        const key = `${resolved.array.association}:${resolved.array.name}:${resolved.array.components}:${resolved.component}:${resolved.array.values.length}`;
+        const cached = this.gridIsosurfaceCache;
+        const hit = cached && cached.model === model && cached.key === key ? cached : undefined;
+        const values = hit?.values ?? gridIsosurfaceCornerValues(resolved.array, resolved.component, model.gridDimensions);
+        if (!values) {
+            return undefined;
+        }
+        const range = hit?.range ?? finiteValueRange(values);
+        if (!hit) {
+            this.gridIsosurfaceCache = { model, key, array: resolved.array, values, range };
+        }
+        const [xAxis, yAxis, zAxis] = model.gridAxes;
+        return {
+            array: resolved.array,
+            values,
+            range,
+            dims: [model.gridDimensions[0], model.gridDimensions[1], model.gridDimensions[2]],
+            axes: [xAxis, yAxis, zAxis]
+        };
+    }
+
+    /** Active shell field: tetrahedral point field when present, else the grid point/cell field. */
+    private isosurfaceField():
+        | { readonly kind: 'tet'; readonly array: NativeVtkDataArray; readonly values: Float64Array; readonly range: [number, number] }
+        | {
+              readonly kind: 'grid';
+              readonly array: NativeVtkDataArray;
+              readonly values: Float64Array;
+              readonly range: [number, number];
+              readonly dims: [number, number, number];
+              readonly axes: [Float64Array, Float64Array, Float64Array];
+          }
+        | undefined {
+        const tet = this.tetIsosurfaceField();
+        if (tet) {
+            return { kind: 'tet', array: tet.array, values: tet.values, range: tet.range };
+        }
+        const grid = this.gridIsosurfaceField();
+        return grid ? { kind: 'grid', ...grid } : undefined;
+    }
+
     /** Drop the live shells and their budget readout (toggle off, dataset change, teardown). */
-    private clearTetIsosurfaces(): void {
-        this.cancelTetIsosurfaceRebuild();
+    private clearIsosurfaces(): void {
+        this.cancelIsosurfaceRebuild();
         this.volumeIsosurfaceTriangles = 0;
         this.volumeIsosurfaceTruncated = false;
         this.volumeIsosurfaceNote = '';
@@ -2640,60 +2930,68 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
      * Schedule the isosurface rebuild on the next animation frame, coalescing
      * recolor ticks into one tet scan (the slice-plane/volume-slice pattern).
      * Falls back to a synchronous rebuild where `requestAnimationFrame` is
-     * unavailable.
+     * unavailable. The settings-changed event fires after the rebuild so the
+     * panel re-reads the fresh triangle count/budget note from the snapshot.
      */
-    private scheduleTetIsosurfaceRebuild(): void {
-        if (this.tetIsosurfaceFrame !== undefined) {
+    private scheduleIsosurfaceRebuild(): void {
+        if (this.isosurfaceFrame !== undefined) {
             return;
         }
         const frame = globalThis.requestAnimationFrame;
         if (typeof frame !== 'function') {
-            this.rebuildTetIsosurfaces();
+            this.rebuildIsosurfaces();
+            this.viewerSettingsChanged.fire();
+            this.update();
             return;
         }
-        this.tetIsosurfaceFrame = frame.call(globalThis, () => {
-            this.tetIsosurfaceFrame = undefined;
+        this.isosurfaceFrame = frame.call(globalThis, () => {
+            this.isosurfaceFrame = undefined;
             if (this.isDisposed || !this.scene) {
                 return;
             }
-            this.rebuildTetIsosurfaces();
+            this.rebuildIsosurfaces();
             this.renderScene();
+            this.viewerSettingsChanged.fire();
+            this.update();
         });
     }
 
     /** Drop a pending coalesced isosurface rebuild (teardown/dataset change). */
-    private cancelTetIsosurfaceRebuild(): void {
-        if (this.tetIsosurfaceFrame !== undefined) {
-            globalThis.cancelAnimationFrame?.(this.tetIsosurfaceFrame);
-            this.tetIsosurfaceFrame = undefined;
+    private cancelIsosurfaceRebuild(): void {
+        if (this.isosurfaceFrame !== undefined) {
+            globalThis.cancelAnimationFrame?.(this.isosurfaceFrame);
+            this.isosurfaceFrame = undefined;
         }
     }
 
     /**
-     * Rebuild the tet isosurface shells from the warped scene positions and
-     * the active point field: one translucent mesh per isovalue, colored
-     * through the active scalar mapping at that value, sharing the viewer
-     * triangle budget (later shells truncate with a panel note). Shell
-     * appearance follows the shading flags at 0.6x the global opacity, so
-     * the Opacity slider (and xray ghosting) stays the master control.
+     * Rebuild the isosurface shells over the active field: tetrahedra from
+     * the warped scene positions on tetrahedral datasets, grid cubes from
+     * the boundary axes on axis-aligned grids (smooth raycast and shells
+     * coexist there). One translucent mesh per isovalue, colored through
+     * the active scalar mapping at that value, sharing the viewer triangle
+     * budget (later shells truncate with a panel note). Shell appearance
+     * follows the shading flags at 0.6x the global opacity, so the Opacity
+     * slider (and xray ghosting) stays the master control.
      */
-    private rebuildTetIsosurfaces(): void {
-        this.clearTetIsosurfaces();
+    private rebuildIsosurfaces(): void {
+        this.clearIsosurfaces();
         const model = this.model;
         const scene = this.scene;
-        if (!this.volumeIsosurfacesEnabled || this.volumeIsovalues.length === 0 || !model?.tetrahedra || !scene) {
+        if (!this.volumeIsosurfacesEnabled || this.volumeIsovalues.length === 0 || !model || !scene) {
             return;
         }
-        const field = this.tetIsosurfaceField();
-        if (!field) {
-            this.volumeIsosurfaceNote = 'Isosurface shells need a point color-by on a tetrahedral field.';
+        const field = this.isosurfaceField();
+        if (!field || (field.kind === 'tet' && !model.tetrahedra)) {
+            this.volumeIsosurfaceNote =
+                'Isosurface shells need a point color-by on a tetrahedral field or a point/cell color-by on a grid.';
             return;
         }
         const mapping = this.scalarMappingFor(field.array);
         const solid = new THREE.Color(this.solidColor);
-        const positions = this.scenePositions();
+        const positions = field.kind === 'tet' ? this.scenePositions() : undefined;
         const group = new THREE.Group();
-        group.name = 'tet-isosurface-shells';
+        group.name = 'isosurface-shells';
         let used = 0;
         let truncated = false;
         for (const value of this.volumeIsovalues) {
@@ -2702,13 +3000,23 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 truncated = true;
                 break;
             }
-            const soup = extractTetIsosurface({
-                positions,
-                tetrahedra: model.tetrahedra,
-                values: field.values,
-                isovalue: value,
-                maxTriangles: remaining
-            });
+            const soup =
+                field.kind === 'tet'
+                    ? extractTetIsosurface({
+                          // Warped scene positions/tetrahedra are guaranteed by the guard above.
+                          positions: positions as Float32Array,
+                          tetrahedra: model.tetrahedra as Uint32Array,
+                          values: field.values,
+                          isovalue: value,
+                          maxTriangles: remaining
+                      })
+                    : extractGridIsosurface({
+                          dims: field.dims,
+                          axes: field.axes,
+                          values: field.values,
+                          isovalue: value,
+                          maxTriangles: remaining
+                      });
             used += soup.triangleCount;
             truncated = truncated || soup.truncated;
             if (soup.triangleCount === 0) {
@@ -2727,10 +3035,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             });
             material.clippingPlanes = this.toThreePlanes();
             const mesh = new THREE.Mesh(geometry, material);
-            mesh.name = `tet-isosurface:${value}`;
+            mesh.name = `isosurface:${value}`;
             mesh.renderOrder = 5;
             mesh.frustumCulled = false;
-            mesh.userData['tetIsosurfaceShell'] = true;
+            mesh.userData['isosurfaceShell'] = true;
             group.add(mesh);
         }
         this.volumeIsosurfaceTriangles = used;
@@ -2741,12 +3049,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (group.children.length > 0) {
             this.volumeIsosurfaceGroup = group;
             scene.add(group);
-            this.syncTetIsosurfaceAppearance();
+            this.syncIsosurfaceAppearance();
         }
     }
 
     /** Shell visibility/opacity/wireframe from the shading flags (0.6x global opacity; hidden in points mode). */
-    private syncTetIsosurfaceAppearance(): void {
+    private syncIsosurfaceAppearance(): void {
         const group = this.volumeIsosurfaceGroup;
         if (!group) {
             return;
@@ -3743,6 +4051,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (event.button !== 0) {
             return;
         }
+        // A slice-plane drag that started on a plane mesh wins over probe/
+        // measure picking for its releasing click (see the drag handlers).
+        if (this.consumeSliceDragClick(event)) {
+            return;
+        }
         if (this.probePicking) {
             this.onProbeClick(event);
             return;
@@ -4050,6 +4363,15 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (event.key !== 'Escape') {
             return;
         }
+        // An active slice-plane drag captures Escape first (even if focus left
+        // the canvas mid-drag): cancel back to the drag-start position instead
+        // of dismissing anything else.
+        if (this.sliceDrag) {
+            this.endSliceDrag(true);
+            event.stopPropagation();
+            event.preventDefault();
+            return;
+        }
         if (!(event.target instanceof Node) || !this.node.contains(event.target)) {
             return;
         }
@@ -4325,6 +4647,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (!this.measureKeysAttached) {
             window.addEventListener('keydown', this.onWindowKeyDown, true);
             window.addEventListener('pointerdown', this.onWindowPointerDown, true);
+            window.addEventListener('pointermove', this.onSlicePointerMove);
+            window.addEventListener('pointerup', this.onSlicePointerUp);
+            window.addEventListener('pointercancel', this.onSlicePointerUp);
             this.measureKeysAttached = true;
         }
     }
@@ -4333,6 +4658,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (this.measureKeysAttached) {
             window.removeEventListener('keydown', this.onWindowKeyDown, true);
             window.removeEventListener('pointerdown', this.onWindowPointerDown, true);
+            window.removeEventListener('pointermove', this.onSlicePointerMove);
+            window.removeEventListener('pointerup', this.onSlicePointerUp);
+            window.removeEventListener('pointercancel', this.onSlicePointerUp);
             this.measureKeysAttached = false;
         }
         this.dropCameraLinkSubscription();
@@ -4352,7 +4680,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.comparisonView = undefined;
         this.comparisonUnion = undefined;
         this.clearVolumeSlice();
-        this.clearTetIsosurfaces();
+        this.clearIsosurfaces();
         this.clearSlicePlanes();
         this.viewerSettingsChanged.dispose();
         this.teardownRenderer();
@@ -4402,6 +4730,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
             }
             this.renderer?.domElement.focus();
         });
+        // Slice-plane drag handles + hover cursor (registered before
+        // OrbitControls attaches, so a plane hit disables orbit input first).
+        this.renderer.domElement.addEventListener('pointerdown', this.onSlicePointerDown);
+        this.renderer.domElement.addEventListener('pointermove', this.onSlicePointerHover);
         this.renderer.localClippingEnabled = true;
         this.host.appendChild(this.renderer.domElement);
         this.scene = new THREE.Scene();
@@ -4429,7 +4761,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
     private teardownRenderer(): void {
         this.cancelVolumeSliceRebuild();
-        this.clearTetIsosurfaces();
+        this.clearIsosurfaces();
         this.clearSlicePlanes();
         this.contextMenuClose?.();
         this.contextMenuClose = undefined;
@@ -4525,8 +4857,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.clearVolumeSlice();
         // Isosurface shells belong to the previous dataset (the values and
         // the enable switch persist as viewport state; geometry does not).
-        this.clearTetIsosurfaces();
+        this.clearIsosurfaces();
         this.tetIsosurfaceCache = undefined;
+        this.gridIsosurfaceCache = undefined;
         // Slice planes belong to the previous dataset (textures included);
         // the rebuild below re-extracts them when still enabled.
         this.clearSlicePlanes();
@@ -4868,7 +5201,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // passes below).
         this.refreshVolumeSmooth();
         // Shells repaint through the same mapping (coalesced; no-op while off).
-        this.scheduleTetIsosurfaceRebuild();
+        this.scheduleIsosurfaceRebuild();
         this.refreshTallySourceColors();
         this.note = '';
         const selection = parseColorBy(this.colorBy);
@@ -5171,7 +5504,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         });
         // Scene-level shells sit outside the data group: their visibility
         // and opacity follow the same shading flags from here.
-        this.syncTetIsosurfaceAppearance();
+        this.syncIsosurfaceAppearance();
     }
 
     /** Apply the viewer-core per-axis clip state to every data material (three.js native clipping). */
@@ -5830,7 +6163,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.rebuildAxesGridLines();
         // Shells are extracted from the warped scene positions, so a warp
         // change re-extracts them on the coalesced frame.
-        this.scheduleTetIsosurfaceRebuild();
+        this.scheduleIsosurfaceRebuild();
         this.applyClip();
         this.renderScene();
     }
@@ -6329,6 +6662,11 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 }
                 this.orbitControls?.dispose();
                 this.orbitControls = handle;
+                // A slice-plane drag that started before the controls loaded
+                // still owns the canvas until it ends.
+                if (this.sliceDrag) {
+                    handle.setEnabled(false);
+                }
                 this.fitView();
             })
             .catch((error) => {

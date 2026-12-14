@@ -209,12 +209,14 @@ export interface ViewerTallyVolumeSettings {
 }
 
 /**
- * Tetrahedral-isosurface subsection of the Volume section (marching
- * tetrahedra over the active point field; see `viewer-core/isosurface.ts`).
- * Present only when the dataset retains tetrahedra and the color-by is a
- * matching point array; absent otherwise so the panel hides the subsection.
- * `values` are raw field units (not display intensities); an empty list
- * means the feature is off. `note` carries the budget truncation message.
+ * Isosurface-shells subsection of the Volume section (marching tetrahedra
+ * over the active point field on tetrahedral datasets; cube decomposition
+ * over point/cell corner values on axis-aligned grids; see
+ * `viewer-core/isosurface.ts`). Present only when the active color-by
+ * resolves a shell field for the dataset kind; absent otherwise so the
+ * panel hides the subsection. `values` are raw field units (not display
+ * intensities); an empty list means the feature is off. `note` carries the
+ * budget truncation message.
  */
 export interface ViewerIsosurfaceSettings {
     readonly enabled: boolean;
@@ -236,7 +238,8 @@ export interface ViewerIsosurfaceSettings {
  * `opacityStops` is the editable transfer curve; `blendMode` chooses MIP,
  * MinIP, or front-to-back compositing; `shade` enables gradient headlight
  * shading. Absent when the dataset has neither a volume grid nor a
- * tetrahedral point field.
+ * resolvable isosurface field (tetrahedral point field, or a grid
+ * point/cell field — grid shells then sit beside the smooth raycast rows).
  */
 export interface ViewerVolumeSettings {
     readonly visible: boolean;
@@ -250,12 +253,12 @@ export interface ViewerVolumeSettings {
     readonly opacityStops: readonly OpacityStop[];
     readonly blendMode: VolumeBlendMode;
     readonly shade: boolean;
-    /** Isosurface shells; present only on tetrahedral point fields. */
+    /** Isosurface shells; present only when a shell field resolves (tet point or grid point/cell). */
     readonly isosurfaces?: ViewerIsosurfaceSettings;
     /**
      * Effective crop window (absolute, already clamped to `cropExtent`);
-     * absent when the host cannot report one. Viewport state for the smooth
-     * raycast only — not part of the saved-view schema.
+     * absent when the host cannot report one. Saved views persist it when
+     * non-full (`viewer-state.ts`); a full crop restores as the full extent.
      */
     readonly crop?: VolumeCropBox;
     /** Grid extent the crop is clamped against; present whenever `crop` is. */
@@ -442,6 +445,59 @@ export function orthoSlicePlanePositions(
         const [min, max] = slicePlaneExtent(bounds, axis);
         return { axis, position: clampSlicePlanePosition(position, min, max) };
     });
+}
+
+/** World-coordinate component index for a slice axis. Pure. */
+export function sliceAxisIndex(axis: SliceAxis): number {
+    return axis === 'X' ? 0 : axis === 'Y' ? 1 : 2;
+}
+
+/**
+ * Axis coordinate of the point on a slice plane's drag line (the world axis
+ * line through `axisPoint` along `axis`) closest to the pointer ray
+ * (`rayOrigin` + `t * rayDirection`): the in-3D slice-drag mapping. The
+ * ray direction is normalized defensively; a ray (near-)parallel to the
+ * axis, or any non-finite input, yields undefined so the caller keeps the
+ * last position. Pure.
+ */
+export function sliceDragAxisCoordinate(input: {
+    readonly rayOrigin: readonly [number, number, number];
+    readonly rayDirection: readonly [number, number, number];
+    readonly axisPoint: readonly [number, number, number];
+    readonly axis: SliceAxis;
+}): number | undefined {
+    const { rayOrigin, rayDirection, axisPoint, axis } = input;
+    const values = [...rayOrigin, ...rayDirection, ...axisPoint];
+    if (!values.every(Number.isFinite)) {
+        return undefined;
+    }
+    const directionLength = Math.hypot(rayDirection[0], rayDirection[1], rayDirection[2]);
+    if (!(directionLength > 0)) {
+        return undefined;
+    }
+    const ux = rayDirection[0] / directionLength;
+    const uy = rayDirection[1] / directionLength;
+    const uz = rayDirection[2] / directionLength;
+    const axisIndex = sliceAxisIndex(axis);
+    const vx = axisIndex === 0 ? 1 : 0;
+    const vy = axisIndex === 1 ? 1 : 0;
+    const vz = axisIndex === 2 ? 1 : 0;
+    const wx = rayOrigin[0] - axisPoint[0];
+    const wy = rayOrigin[1] - axisPoint[1];
+    const wz = rayOrigin[2] - axisPoint[2];
+    // Closest points of the two lines: ray P0 + s*u, axis Q0 + t*v.
+    const a = ux * ux + uy * uy + uz * uz;
+    const b = ux * vx + uy * vy + uz * vz;
+    const c = vx * vx + vy * vy + vz * vz;
+    const d = ux * wx + uy * wy + uz * wz;
+    const e = vx * wx + vy * wy + vz * wz;
+    const denominator = a * c - b * b;
+    if (!(denominator > 1e-12)) {
+        return undefined;
+    }
+    const t = (a * e - b * d) / denominator;
+    const coordinate = axisPoint[axisIndex] + t;
+    return Number.isFinite(coordinate) ? coordinate : undefined;
 }
 
 /**

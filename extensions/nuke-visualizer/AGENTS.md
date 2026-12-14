@@ -44,12 +44,14 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   and `slice-preview.tsx` only paints it. Never move the 3D camera from the preview.
 - Slice planes use `viewer-core/slice-extraction.ts` client-side over the decoded model and render as textured planes
   (with outlines; flat data slices to a thickened ribbon) in a scene-level group outside `dataGroup`; they ignore clipping,
-  follow the active color-by mapping, and are viewport-only state (not saved views). The temporal field-series viewer opts in
-  via `slicePlanesOffered()`; the Ortho preset renders one plane per axis at per-axis clamped positions. Volume transfer adds an
-  opacity histogram and an axis crop box (raycast uniforms, viewport state); tetrahedral isosurface shells extract client-side
-  (`viewer-core/isosurface.ts`, flat normals, shared triangle budget) while rectilinear marching cubes remain deferred. The
-  dockable Slice View pane (`widgets/slice-pane/`) paints the same extractions as 2D heatmaps, read-only.
-  See `docs/user/base-visualizer.md`.
+  follow the active color-by mapping, and persist in saved views (`viewer-state.ts` `slicePlanes`). Planes drag along their
+  own axis in 3D (`sliceDragAxisCoordinate` in `viewer-settings-model` maps the pointer ray; orbit disables during the drag,
+  Escape cancels). The temporal field-series viewer opts in via `slicePlanesOffered()`; the Ortho preset renders one plane per
+  axis at per-axis clamped positions. Volume transfer adds an opacity histogram and an axis crop box (raycast uniforms; the crop
+  persists in saved views only when non-full, absent = full extent). Isosurface shells extract client-side
+  (`viewer-core/isosurface.ts`, flat normals, shared triangle budget): tetrahedra direct, rectilinear grids via cube-to-six-
+  tetrahedra decomposition with cell values averaged to corners. The dockable Slice View pane (`widgets/slice-pane/`) paints
+  the same extractions as 2D heatmaps, read-only. See `docs/user/base-visualizer.md`.
 - Clip caps use `viewer-core/capped-clip.ts` on closed triangle soups; `clipCaps` defaults on, caps follow solid/block
   colors, and open/point/line data stays hollow. Rebuild caps from `applyClip()`, never a separate event.
 - Dataset Inspector (`src/browser/dataset-inspector/`, `ViewerDatasetHost`) binds like Viewer Settings; hosts expose
@@ -179,7 +181,7 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
 - Shared HDF5 readers live in `python/plugins/openmc/lib/output_readers.py` (pure JSON-safe dicts, `OutputReaderError`,
   limits/decimation server-side); see `docs/dev/output-viewers.md`.
 - 3D navigation is `viewer-core/orbit-controls.ts` OrbitControls only (`ORBIT_DAMPING_FACTOR`,
-  `fitBounds`/`setViewDirection`/`zoomBy`) — never hand-roll orbit math.
+  `fitBounds`/`setViewDirection`/`zoomBy`; `setEnabled` suspends orbit during slice-plane drags) — never hand-roll orbit math.
 - Side panels bind one active viewer each: Viewer Settings (`ViewerSettingsHost`), DAGMC Outline (`DagmcOutlineHost`),
   CSG Outline (`CsgOutlineHost`), Dataset Inspector (`ViewerDatasetHost`) under `src/browser/<panel>/`. Settings rows
   reserve a nowrap 82 px label column with plain-integer section badges; DAGMC Outline mirrors Model Outline

@@ -130,6 +130,8 @@ export interface OrbitControlsCallbacks {
 export interface ManagedOrbitControls {
     enableDamping: boolean;
     dampingFactor: number;
+    /** Master input switch (false ignores orbit/zoom/pan gestures). */
+    enabled: boolean;
     target: THREE.Vector3;
     update: () => void;
     addEventListener: (type: string, listener: () => void) => void;
@@ -156,6 +158,11 @@ export interface OrbitControlsHandle {
     getPose: () => OrbitControlsPose;
     /** Restore a saved camera pose (no animation). */
     setPose: (pose: OrbitControlsPose) => void;
+    /**
+     * Enable/disable gesture input (canvas picking gestures such as slice-plane
+     * drags disable orbit for their duration so the two never fight).
+     */
+    setEnabled: (enabled: boolean) => void;
     /** Remove listeners and release the controls. */
     dispose: () => void;
 }
@@ -345,6 +352,11 @@ export async function createOrbitControls(
             }
             camera.lookAt(controls.target);
             controls.update();
+        },
+        setEnabled: (enabled) => {
+            if (!disposed) {
+                controls.enabled = enabled;
+            }
         },
         dispose: () => {
             if (disposed) {

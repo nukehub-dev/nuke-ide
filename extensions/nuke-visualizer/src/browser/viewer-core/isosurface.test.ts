@@ -28,11 +28,16 @@
 import { describe, expect, it } from 'vitest';
 import type { NativeVtkModel } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
 import {
+    extractGridIsosurface,
+    extractModelGridIsosurface,
     extractModelTetIsosurface,
     extractTetIsosurface,
+    finiteValueRange,
+    gridIsosurfaceCornerValues,
     MAX_ISOSURFACE_TRIANGLES,
     MAX_ISOVALUES,
     normalizeIsovalues,
+    resolveGridIsosurfaceArray,
     resolveTetIsosurfaceArray,
     seedIsovalueQuartiles,
     suggestIsovalue,
@@ -568,5 +573,282 @@ describe('model field resolution', () => {
         expect(noTets.triangleCount).toBe(0);
         const cellField = extractModelTetIsosurface(model, 'Cell: temp', undefined, 50);
         expect(cellField.triangleCount).toBe(0);
+    });
+});
+
+function linspace(start: number, end: number, count: number): Float64Array {
+    const out = new Float64Array(count);
+    for (let i = 0; i < count; i++) {
+        out[i] = start + ((end - start) * i) / (count - 1);
+    }
+    return out;
+}
+
+function gridPointIndex(dims: readonly [number, number, number], i: number, j: number, k: number): number {
+    return i + (dims[0] + 1) * (j + (dims[1] + 1) * k);
+}
+
+/** Sphere field f = x²+y²+z² sampled at the grid points of a centered cube grid. */
+function sphereGrid(
+    cells: number,
+    extent: number
+): {
+    dims: [number, number, number];
+    axes: [Float64Array, Float64Array, Float64Array];
+    values: Float64Array;
+} {
+    const dims: [number, number, number] = [cells, cells, cells];
+    const axes: [Float64Array, Float64Array, Float64Array] = [
+        linspace(-extent, extent, cells + 1),
+        linspace(-extent, extent, cells + 1),
+        linspace(-extent, extent, cells + 1)
+    ];
+    const values = new Float64Array((cells + 1) ** 3);
+    for (let k = 0; k <= cells; k++) {
+        for (let j = 0; j <= cells; j++) {
+            for (let i = 0; i <= cells; i++) {
+                values[gridPointIndex(dims, i, j, k)] = axes[0][i] ** 2 + axes[1][j] ** 2 + axes[2][k] ** 2;
+            }
+        }
+    }
+    return { dims, axes, values };
+}
+
+describe('extractGridIsosurface analytic cases', () => {
+    it('extracts a sphere shell at the analytic radius and area', () => {
+        const { dims, axes, values } = sphereGrid(24, 1.2);
+        const radius = 0.75;
+        const soup = extractGridIsosurface({ dims, axes, values, isovalue: radius * radius });
+        expect(soup.truncated).toBe(false);
+        expect(soup.triangleCount).toBeGreaterThan(100);
+        const { area, centroid } = soupAreaAndCentroid(soup);
+        const expectedArea = 4 * Math.PI * radius * radius;
+        expect(Math.abs(area - expectedArea) / expectedArea).toBeLessThan(0.06);
+        expectVecClose(centroid, [0, 0, 0], 1);
+        for (const triangle of soupTriangles(soup)) {
+            for (const point of triangle) {
+                const distance = Math.hypot(point[0], point[1], point[2]);
+                expect(Math.abs(distance - radius)).toBeLessThan(0.03);
+            }
+        }
+        for (let vertex = 0; vertex < soup.normals.length / 3; vertex++) {
+            const normal = normalAt(soup, vertex);
+            expect(Math.hypot(normal[0], normal[1], normal[2])).toBeCloseTo(1, 5);
+        }
+    });
+
+    it('reproduces the clipped-cube plane area and centroid for a linear field', () => {
+        const dims: [number, number, number] = [3, 3, 3];
+        const axes: [Float64Array, Float64Array, Float64Array] = [linspace(0, 1, 4), linspace(0, 1, 4), linspace(0, 1, 4)];
+        const values = new Float64Array(64);
+        for (let k = 0; k <= 3; k++) {
+            for (let j = 0; j <= 3; j++) {
+                for (let i = 0; i <= 3; i++) {
+                    values[gridPointIndex(dims, i, j, k)] = fieldAt([axes[0][i], axes[1][j], axes[2][k]]);
+                }
+            }
+        }
+        const soup = extractGridIsosurface({ dims, axes, values, isovalue: 55.5 });
+        expect(soup.truncated).toBe(false);
+        expect(soup.triangleCount).toBeGreaterThan(0);
+        const analytic = analyticCubeCut(55.5);
+        const measured = soupAreaAndCentroid(soup);
+        expect(measured.area).toBeCloseTo(analytic.area, 4);
+        expectVecClose(measured.centroid, analytic.centroid, 4);
+    });
+
+    it('returns an empty soup outside the field range and for invalid grids', () => {
+        const { dims, axes, values } = sphereGrid(6, 1.2);
+        for (const isovalue of [99, -1, Number.NaN]) {
+            const soup = extractGridIsosurface({ dims, axes, values, isovalue });
+            expect(soup.triangleCount).toBe(0);
+            expect(soup.truncated).toBe(false);
+        }
+        expect(extractGridIsosurface({ dims: [0, 6, 6], axes, values, isovalue: 0.5 }).triangleCount).toBe(0);
+        expect(extractGridIsosurface({ dims, axes: [linspace(0, 1, 3), axes[1], axes[2]], values, isovalue: 0.5 }).triangleCount).toBe(0);
+        expect(extractGridIsosurface({ dims, axes, values: values.subarray(0, 10), isovalue: 0.5 }).triangleCount).toBe(0);
+    });
+
+    it('suppresses NaN-corner cubes without poisoning neighbours', () => {
+        const dims: [number, number, number] = [2, 1, 1];
+        const axes: [Float64Array, Float64Array, Float64Array] = [
+            new Float64Array([0, 1, 2]),
+            new Float64Array([0, 1]),
+            new Float64Array([0, 1])
+        ];
+        const values = new Float64Array(12);
+        for (let k = 0; k <= 1; k++) {
+            for (let j = 0; j <= 1; j++) {
+                for (let i = 0; i <= 2; i++) {
+                    values[gridPointIndex(dims, i, j, k)] = i === 2 ? Number.NaN : axes[0][i];
+                }
+            }
+        }
+        const soup = extractGridIsosurface({ dims, axes, values, isovalue: 0.5 });
+        expect(soup.triangleCount).toBeGreaterThan(0);
+        for (const triangle of soupTriangles(soup)) {
+            for (const point of triangle) {
+                expect(point[0]).toBeLessThan(0.75);
+            }
+        }
+        const allNaN = extractGridIsosurface({ dims, axes, values: values.map(() => Number.NaN), isovalue: 0.5 });
+        expect(allNaN.triangleCount).toBe(0);
+    });
+
+    it('stops at the triangle budget and reports truncation', () => {
+        const { dims, axes, values } = sphereGrid(12, 1.2);
+        const full = extractGridIsosurface({ dims, axes, values, isovalue: 0.5625 });
+        expect(full.triangleCount).toBeGreaterThan(5);
+        expect(full.truncated).toBe(false);
+
+        const capped = extractGridIsosurface({ dims, axes, values, isovalue: 0.5625, maxTriangles: 5 });
+        expect(capped.triangleCount).toBe(5);
+        expect(capped.truncated).toBe(true);
+
+        const zero = extractGridIsosurface({ dims, axes, values, isovalue: 0.5625, maxTriangles: 0 });
+        expect(zero.triangleCount).toBe(0);
+        expect(zero.truncated).toBe(true);
+    });
+});
+
+describe('grid corner values', () => {
+    const DIMS: [number, number, number] = [2, 2, 2];
+
+    it('takes point tuples directly, including magnitude resolution', () => {
+        const points = new Float64Array(27);
+        for (let i = 0; i < 27; i++) {
+            points[i] = i;
+        }
+        const corners = gridIsosurfaceCornerValues(
+            { name: 'temp', association: 'point', components: 1, values: points, range: [0, 26] },
+            0,
+            DIMS
+        );
+        expect(corners).toBeDefined();
+        expect([...(corners as Float64Array)]).toEqual([...points]);
+
+        const vec = gridIsosurfaceCornerValues(
+            {
+                name: 'vec',
+                association: 'point',
+                components: 2,
+                values: new Float64Array([3, 4, ...new Array(26 * 2).fill(0)]),
+                range: [0, 5]
+            },
+            -1,
+            DIMS
+        );
+        expect(vec?.[0]).toBe(5);
+        expect(vec?.[1]).toBe(0);
+    });
+
+    it('averages adjacent cells to the corners (documented smoothing)', () => {
+        const cells = new Float64Array([0, 1, 2, 3, 4, 5, 6, 7]);
+        const corners = gridIsosurfaceCornerValues(
+            { name: 'flux', association: 'cell', components: 1, values: cells, range: [0, 7] },
+            0,
+            DIMS
+        );
+        expect(corners).toBeDefined();
+        const at = (i: number, j: number, k: number): number => (corners as Float64Array)[gridPointIndex(DIMS, i, j, k)];
+        expect(at(0, 0, 0)).toBe(0);
+        expect(at(2, 2, 2)).toBe(7);
+        expect(at(1, 1, 1)).toBe(3.5);
+        expect(at(1, 0, 0)).toBe(0.5);
+        expect(at(2, 1, 0)).toBe(2);
+        expect(finiteValueRange(corners as Float64Array)).toEqual([0, 7]);
+    });
+
+    it('skips non-finite neighbour cells and leaves all-NaN corners NaN', () => {
+        const cells = new Float64Array([Number.NaN, 1, 2, 3, 4, 5, 6, 7]);
+        const corners = gridIsosurfaceCornerValues(
+            { name: 'flux', association: 'cell', components: 1, values: cells, range: [0, 7] },
+            0,
+            DIMS
+        );
+        const at = (i: number, j: number, k: number): number => (corners as Float64Array)[gridPointIndex(DIMS, i, j, k)];
+        expect(Number.isNaN(at(0, 0, 0))).toBe(true);
+        expect(at(1, 1, 1)).toBeCloseTo(28 / 7, 12);
+    });
+
+    it('rejects tuple counts that do not match the grid', () => {
+        expect(
+            gridIsosurfaceCornerValues(
+                { name: 'temp', association: 'point', components: 1, values: new Float64Array(8), range: [0, 1] },
+                0,
+                DIMS
+            )
+        ).toBeUndefined();
+        expect(
+            gridIsosurfaceCornerValues(
+                { name: 'flux', association: 'cell', components: 1, values: new Float64Array(27), range: [0, 1] },
+                0,
+                DIMS
+            )
+        ).toBeUndefined();
+        expect(
+            gridIsosurfaceCornerValues(
+                { name: 'flux', association: 'cell', components: 1, values: new Float64Array(8), range: [0, 1] },
+                0,
+                [0, 2, 2]
+            )
+        ).toBeUndefined();
+    });
+});
+
+function gridModel(): NativeVtkModel {
+    const dims: [number, number, number] = [4, 4, 4];
+    const axes: [Float64Array, Float64Array, Float64Array] = [linspace(-1, 1, 5), linspace(-1, 1, 5), linspace(-1, 1, 5)];
+    const pointValues = new Float64Array(125);
+    for (let k = 0; k <= 4; k++) {
+        for (let j = 0; j <= 4; j++) {
+            for (let i = 0; i <= 4; i++) {
+                pointValues[gridPointIndex(dims, i, j, k)] = axes[0][i] ** 2 + axes[1][j] ** 2 + axes[2][k] ** 2;
+            }
+        }
+    }
+    const cellValues = new Float64Array(64);
+    const center = (axis: Float64Array, index: number): number => (axis[index] + axis[index + 1]) / 2;
+    for (let k = 0; k < 4; k++) {
+        for (let j = 0; j < 4; j++) {
+            for (let i = 0; i < 4; i++) {
+                cellValues[i + 4 * (j + 4 * k)] = center(axes[0], i) ** 2 + center(axes[1], j) ** 2 + center(axes[2], k) ** 2;
+            }
+        }
+    }
+    return {
+        family: 'rectilinear',
+        nPoints: 64,
+        positions: new Float32Array(64 * 3),
+        gridDimensions: dims,
+        gridAxes: axes,
+        pointArrays: [{ name: 'temp', association: 'point', components: 1, values: pointValues, range: [0, 3] }],
+        cellArrays: [{ name: 'flux', association: 'cell', components: 1, values: cellValues, range: [0, 3] }]
+    };
+}
+
+describe('grid model field resolution', () => {
+    it('resolves point and cell color-by strings, bare names, and array objects', () => {
+        const model = gridModel();
+        expect(resolveGridIsosurfaceArray(model, 'Point: temp')?.array.association).toBe('point');
+        expect(resolveGridIsosurfaceArray(model, 'Cell: temp')).toBeUndefined();
+        expect(resolveGridIsosurfaceArray(model, 'Cell: flux')?.array.association).toBe('cell');
+        expect(resolveGridIsosurfaceArray(model, 'Point: flux')).toBeUndefined();
+        expect(resolveGridIsosurfaceArray(model, 'temp')?.array.association).toBe('point');
+        expect(resolveGridIsosurfaceArray(model, 'flux')?.array.association).toBe('cell');
+        expect(resolveGridIsosurfaceArray(model, { association: 'cell', name: 'flux' })?.array.name).toBe('flux');
+        expect(resolveGridIsosurfaceArray(model, { association: 'point', name: 'flux' })).toBeUndefined();
+        expect(resolveGridIsosurfaceArray(model, model.cellArrays[0])?.array.name).toBe('flux');
+        expect(resolveGridIsosurfaceArray(model, 'Solid Color')).toBeUndefined();
+        expect(resolveGridIsosurfaceArray(tetModel(), 'Point: temp')).toBeUndefined();
+    });
+
+    it('extracts shells from point and averaged cell fields, empty outside the range', () => {
+        const model = gridModel();
+        expect(extractModelGridIsosurface(model, 'Point: temp', undefined, 0.36).triangleCount).toBeGreaterThan(0);
+        expect(extractModelGridIsosurface(model, 'Cell: flux', undefined, 0.36).triangleCount).toBeGreaterThan(0);
+        expect(extractModelGridIsosurface(model, 'flux', undefined, 0.36).triangleCount).toBeGreaterThan(0);
+        expect(extractModelGridIsosurface(model, 'Cell: flux', undefined, 99).triangleCount).toBe(0);
+        expect(extractModelGridIsosurface(tetModel(), 'Point: temp', undefined, 50).triangleCount).toBe(0);
     });
 });

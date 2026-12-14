@@ -556,9 +556,9 @@ export class ViewerSettingsWidget extends ReactWidget {
     }
 
     /**
-     * Tetrahedral isosurface shells: one numeric row per isovalue (raw field
-     * units, committed on Enter/blur like the crop inputs), add/remove, and
-     * the live triangle count / budget note. The host owns normalization,
+     * Isosurface shells: one numeric row per isovalue (raw field units,
+     * committed on Enter/blur like the crop inputs), add/remove, and the
+     * live triangle count / budget note. The host owns normalization,
      * seeding, extraction, and the triangle budget; this panel only emits
      * edited lists and toggles.
      */
@@ -582,7 +582,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                     {this.renderRowLabel(
                         'layers',
                         'Isosurfaces',
-                        'Translucent marching-tetrahedra shells at the listed values of the active point field, colored through the active colormap'
+                        'Translucent isosurface shells at the listed values of the active field (tetrahedra, or grid corners from point/cell data), colored through the active colormap'
                     )}
                     <NukeSwitch
                         className="viewer-settings-volume-isosurfaces-enabled"
@@ -598,7 +598,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                                 {this.renderRowLabel(
                                     'layers',
                                     `Shell ${index + 1}`,
-                                    `Isovalue shell at ${value} in the active point field (range ${iso.range[0]} to ${iso.range[1]})`
+                                    `Isovalue shell at ${value} in the active field (range ${iso.range[0]} to ${iso.range[1]})`
                                 )}
                                 <Tooltip content={`Isovalue ${value}`} position="top">
                                     <input
@@ -656,7 +656,7 @@ export class ViewerSettingsWidget extends ReactWidget {
                     </>
                 ) : (
                     <div className="viewer-settings-volume-histogram-note">
-                        Shells march the retained tetrahedra over the active point field; enabling seeds the range quartiles.
+                        Shells march the retained tetrahedra or the grid corners over the active field; enabling seeds the range quartiles.
                     </div>
                 )}
             </div>
