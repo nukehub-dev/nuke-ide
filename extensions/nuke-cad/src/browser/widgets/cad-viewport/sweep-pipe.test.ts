@@ -31,7 +31,11 @@ import type { TopologyRef } from '../../../common/topology-refs';
 import { createEmptyNukeCadDocument } from '../../../common/document-templates';
 import {
     buildFeaturePreviewDocument,
+    classifyFeaturePreviewError,
     collectPreviewClosure,
+    featurePreviewFailureText,
+    publishFeaturePreviewResult,
+    subscribeFeaturePreviewResults,
     helicalSweepDraftFromParams,
     loftDraftFromParams,
     moveLoftSection,
@@ -1021,5 +1025,55 @@ describe('buildFeaturePreviewDocument modifier retarget', () => {
             bodyId: 'nope'
         });
         expect(preview?.features[preview.features.length - 1].body).toBe('preview-body');
+    });
+
+    it('assembles a coilSweep mini-document with its path curve on the preview body', () => {
+        const preview = buildFeaturePreviewDocument(sweepDocument(), {
+            type: 'coilSweep',
+            params: { pathCurveId: 'c1', width: 2, height: 1, tiltDeg: 0, twistDeg: 90, stations: 24 }
+        });
+        expect(preview).toBeDefined();
+        expect(preview?.curves.map((c) => c.id)).toEqual(['c1']);
+        expect(preview?.features).toHaveLength(1);
+        expect(preview?.features[0]).toMatchObject({ type: 'coilSweep', body: 'preview-body' });
+        expect(preview !== undefined && validateNukeCadDocument(preview).valid).toBe(true);
+    });
+
+    it('returns undefined for a coilSweep whose path curve is gone', () => {
+        const preview = buildFeaturePreviewDocument(sweepDocument(), {
+            type: 'coilSweep',
+            params: { pathCurveId: 'missing', width: 2, height: 1, tiltDeg: 0, twistDeg: 0, stations: 24 }
+        });
+        expect(preview).toBeUndefined();
+    });
+});
+
+describe('feature preview failure classification', () => {
+    it('classifies backend timeouts', () => {
+        expect(classifyFeaturePreviewError(new Error('build timed out after 120s')).kind).toBe('timeout');
+        expect(classifyFeaturePreviewError('timeout')).toEqual({ kind: 'timeout', message: 'timeout' });
+    });
+
+    it('classifies missing references', () => {
+        expect(classifyFeaturePreviewError(new Error("Path curve 'c9' does not exist")).kind).toBe('missing-reference');
+    });
+
+    it('classifies other build errors verbatim', () => {
+        expect(classifyFeaturePreviewError(new Error('BRepAlgoAPI failed'))).toEqual({ kind: 'build', message: 'BRepAlgoAPI failed' });
+    });
+
+    it('renders distinct in-dialog failure text per kind', () => {
+        expect(featurePreviewFailureText('timeout', 'too slow')).toContain('timed out');
+        expect(featurePreviewFailureText('missing-reference', 'gone')).toContain('Preview unavailable');
+        expect(featurePreviewFailureText('build', 'boom')).toContain('Preview build failed');
+    });
+
+    it('publishes results to subscribers until unsubscribed', () => {
+        const seen: boolean[] = [];
+        const unsubscribe = subscribeFeaturePreviewResults((result) => seen.push(result.ok));
+        publishFeaturePreviewResult({ ok: false, kind: 'build', message: 'boom' });
+        unsubscribe();
+        publishFeaturePreviewResult({ ok: true });
+        expect(seen).toEqual([false]);
     });
 });

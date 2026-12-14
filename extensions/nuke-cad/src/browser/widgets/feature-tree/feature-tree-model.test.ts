@@ -37,6 +37,21 @@ describe('feature tree row mappings', () => {
         expect(featureTreeCommand('coilSweep')?.label).toBe('Add Coil Sweep Feature');
     });
 
+    it('maps primitive, defeature, and multiTransform to domain icons and add commands', () => {
+        expect(featureTreeIcon('primitive')).toBe('codicon-nuke-cad-primitive');
+        expect(featureTreeCommand('primitive')).toBe(NukeCadCommands.ADD_FEATURE_PRIMITIVE);
+        expect(featureTreeCommand('primitive')?.id).toBe('nuke.cad.addFeature.primitive');
+        expect(featureTreeCommand('primitive')?.label).toBe('Add Primitive Feature');
+        expect(featureTreeIcon('defeature')).toBe('codicon-nuke-cad-defeature');
+        expect(featureTreeCommand('defeature')).toBe(NukeCadCommands.ADD_FEATURE_DEFEATURE);
+        expect(featureTreeCommand('defeature')?.id).toBe('nuke.cad.addFeature.defeature');
+        expect(featureTreeCommand('defeature')?.label).toBe('Add Defeature Feature');
+        expect(featureTreeIcon('multiTransform')).toBe('codicon-nuke-cad-multi-transform');
+        expect(featureTreeCommand('multiTransform')).toBe(NukeCadCommands.ADD_FEATURE_MULTI_TRANSFORM);
+        expect(featureTreeCommand('multiTransform')?.id).toBe('nuke.cad.addFeature.multiTransform');
+        expect(featureTreeCommand('multiTransform')?.label).toBe('Add Multi-Transform Feature');
+    });
+
     it('keeps the existing sweep mappings unchanged', () => {
         expect(featureTreeIcon('sweep')).toBe('codicon-nuke-cad-sweep');
         expect(featureTreeCommand('sweep')).toBe(NukeCadCommands.ADD_FEATURE_SWEEP);

@@ -38,7 +38,14 @@
 
 import * as THREE from 'three';
 import { MessageService } from '@theia/core/lib/common/message-service';
-import { SketchSession, type SketchTool, type ConstraintKind, type SketchStatus, type ConstraintRecord } from './sketch-session';
+import {
+    SketchSession,
+    type SketchTool,
+    type ConstraintKind,
+    type ConstraintToolKind,
+    type SketchStatus,
+    type ConstraintRecord
+} from './sketch-session';
 import { PlanegcsSketchSolver, type SketchPrimitive, type SketchPoint } from '../../common/sketch-solver';
 import { getPlanegcsWasmUrl } from './planegcs-wasm-url';
 import { sharedEllipsePolyline, sharedBSplinePolyline } from '../../common/sketch-curves';
@@ -83,11 +90,11 @@ const LABEL_HIT_RADIUS_PX = 12;
 /** Maximum number of sketch snapshots kept for undo (older entries drop first). */
 const SKETCH_HISTORY_LIMIT = 50;
 
-/** Constraint kinds that require a numeric value from the user. */
-const VALUE_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['distance', 'radius', 'angle']);
+/** Constraint-tool kinds that require a numeric value from the user. */
+const VALUE_CONSTRAINTS: ReadonlySet<ConstraintToolKind> = new Set(['distance', 'distanceX', 'distanceY', 'radius', 'angle']);
 
-/** Arity for each constraint kind. */
-const CONSTRAINT_ARITY: Readonly<Record<ConstraintKind, number>> = {
+/** Arity for each constraint-tool kind (block picks one primitive per gesture). */
+const CONSTRAINT_ARITY: Readonly<Record<ConstraintToolKind, number>> = {
     coincident: 2,
     fix: 1,
     horizontal: 1,
@@ -98,14 +105,17 @@ const CONSTRAINT_ARITY: Readonly<Record<ConstraintKind, number>> = {
     equal: 2,
     concentric: 2,
     distance: 2,
+    distanceX: 2,
+    distanceY: 2,
     angle: 2,
     radius: 1,
     symmetry: 3,
-    pointOnObject: 2
+    pointOnObject: 2,
+    block: 1
 };
 
 interface ConstraintInputState {
-    kind: ConstraintKind;
+    kind: ConstraintToolKind;
     targetIds: string[];
     error?: string;
 }
@@ -642,7 +652,7 @@ export class SketchModeController {
     }
 
     /** Active constraint-input state, exposed to the overlay. */
-    getConstraintInput(): { kind: ConstraintKind; targetIds: string[]; error?: string } | undefined {
+    getConstraintInput(): { kind: ConstraintToolKind; targetIds: string[]; error?: string } | undefined {
         if (this.constraintInput === undefined) {
             return undefined;
         }
@@ -1210,7 +1220,7 @@ export class SketchModeController {
     }
 
     /** Start adding a constraint; the next primitive clicks become targets. */
-    startConstraint(kind: ConstraintKind): void {
+    startConstraint(kind: ConstraintToolKind): void {
         this.constraintInput = { kind, targetIds: [] };
         this.session?.setTool('select');
         this.emitChange();
@@ -1222,8 +1232,24 @@ export class SketchModeController {
      * Relational constraints commit immediately; value constraints seed the
      * existing constraint value box so the user only supplies the number.
      */
-    async applyConstraintToTargets(kind: ConstraintKind, targetIds: readonly string[]): Promise<void> {
+    async applyConstraintToTargets(kind: ConstraintToolKind, targetIds: readonly string[]): Promise<void> {
         if (this.session === undefined) {
+            return;
+        }
+        // Block freezes every named primitive in place (plain fixes), so a
+        // context-menu selection of any size applies in one go; the chip
+        // gesture picks exactly one primitive (CONSTRAINT_ARITY.block).
+        if (kind === 'block') {
+            if (targetIds.length === 0) {
+                this.messageService?.error('Select a primitive for block.');
+                return;
+            }
+            this.checkpoint();
+            const blockResult = await this.session.blockPrimitives([...targetIds]);
+            if (!blockResult.success) {
+                this.messageService?.error(blockResult.error ?? 'Failed to block the selection.');
+            }
+            this.emitChange();
             return;
         }
         if (targetIds.length !== CONSTRAINT_ARITY[kind]) {
@@ -1237,7 +1263,9 @@ export class SketchModeController {
             return;
         }
         this.checkpoint();
-        const result = await this.session.addConstraint(kind, [...targetIds]);
+        // distanceX/distanceY returned above through the value branch, so the
+        // remaining kinds are canonical persisted ConstraintKinds.
+        const result = await this.session.addConstraint(kind as ConstraintKind, [...targetIds]);
         if (!result.success) {
             this.messageService?.error(result.error ?? `Failed to apply the ${kind} constraint.`);
         }
@@ -1257,7 +1285,7 @@ export class SketchModeController {
     }
 
     /** Apply a constraint with a numeric value or parameter name (for distance/radius/angle). */
-    async applyConstraintValue(kind: ConstraintKind, value: number | string, options?: { diameter?: boolean }): Promise<void> {
+    async applyConstraintValue(kind: ConstraintToolKind, value: number | string, options?: { diameter?: boolean }): Promise<void> {
         if (this.session === undefined || this.constraintInput === undefined || this.constraintInput.kind !== kind) {
             return;
         }
@@ -1268,7 +1296,14 @@ export class SketchModeController {
             return;
         }
         this.checkpoint();
-        const result = await this.session.addConstraint(kind, targetIds, value, { diameter: options?.diameter });
+        // Axis-locked distance tools arm the canonical distance constraint
+        // with a signed horizontal/vertical direction (dimension kinds
+        // distanceH/distanceV), matching the solver's signed convention.
+        const canonicalKind: ConstraintKind = kind === 'distanceX' || kind === 'distanceY' ? 'distance' : (kind as ConstraintKind);
+        const result = await this.session.addConstraint(canonicalKind, targetIds, value, {
+            diameter: options?.diameter,
+            direction: kind === 'distanceX' ? 'horizontal' : kind === 'distanceY' ? 'vertical' : undefined
+        });
         if (result.success) {
             this.constraintInput = undefined;
         } else {
@@ -1636,7 +1671,17 @@ export class SketchModeController {
         }
 
         this.checkpoint();
-        const result = await this.session.addConstraint(this.constraintInput.kind, targetIds);
+        if (this.constraintInput.kind === 'block') {
+            const blockResult = await this.session.blockPrimitives(targetIds);
+            if (blockResult.success) {
+                this.constraintInput = undefined;
+            } else {
+                this.constraintInput = { kind: this.constraintInput.kind, targetIds, error: blockResult.error };
+            }
+            this.emitChange();
+            return;
+        }
+        const result = await this.session.addConstraint(this.constraintInput.kind as ConstraintKind, targetIds);
         if (result.success) {
             this.constraintInput = undefined;
         } else {

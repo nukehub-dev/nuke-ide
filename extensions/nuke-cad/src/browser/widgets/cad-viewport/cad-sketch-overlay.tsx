@@ -36,7 +36,7 @@
 
 import * as React from '@theia/core/shared/react';
 import { type MessageService } from '@theia/core/lib/common/message-service';
-import { Tooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
+import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import {
     NukeAskAiMenu,
     NukeCheckbox,
@@ -59,6 +59,7 @@ import {
     type SketchSession,
     type SketchTool,
     type ConstraintKind,
+    type ConstraintToolKind,
     type SketchStatus
 } from '../../sketch/sketch-session';
 import { type DatumKind } from '../../sketch/sketch-math';
@@ -100,6 +101,7 @@ import { type DocumentTemplate } from '../../../common/document-templates';
 import { type ComponentTemplate } from '../../../common/component-templates';
 import { type SampleProject } from '../../../common/sample-projects';
 import { type DressUpPickMode } from './dress-up-pick';
+import { toggleBooleanToolBody } from './boolean-pick';
 import { CadCommandSearchLauncher } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
 import { validRelations, type SketchEntityType } from './constraint-relations';
@@ -114,6 +116,8 @@ import {
     validateExtrudeDraft,
     validateRevolveDraft,
     validatePrimitiveDraft,
+    featurePreviewFailureText,
+    subscribeFeaturePreviewResults,
     type FeaturePreviewRequest,
     type HelixAxis
 } from './sweep-pipe';
@@ -202,6 +206,9 @@ interface CadSketchOverlayProps {
     readonly curvePickMode?: boolean;
     readonly onStartCurvePick: (callback: (curveId: string) => void) => void;
     readonly onCurvePickCancel: () => void;
+    readonly booleanToolPickMode?: boolean;
+    readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
+    readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
     readonly measureActive?: boolean;
     readonly measureCount?: number;
@@ -296,15 +303,23 @@ const PRIMARY_CONSTRAINT_CHIPS: ReadonlyArray<{ kind: ConstraintKind; label: str
     { kind: 'angle', label: 'Angle', glyph: '∠' }
 ];
 
-/** Tail constraints behind the compact More select; every kind stays reachable. */
-const MORE_CONSTRAINT_OPTIONS: ReadonlyArray<{ kind: ConstraintKind; label: string }> = [
+/**
+ * Tail constraints behind the compact More select; every kind stays reachable.
+ * The ten-chip primary row stays at ten (the capped bar wraps); Distance X/Y
+ * (signed horizontal/vertical distance) and Block (freeze in place) join the
+ * tail here.
+ */
+const MORE_CONSTRAINT_OPTIONS: ReadonlyArray<{ kind: ConstraintToolKind; label: string }> = [
     { kind: 'fix', label: 'Fix' },
     { kind: 'concentric', label: 'Concentric' },
     { kind: 'symmetry', label: 'Symmetry' },
-    { kind: 'pointOnObject', label: 'Point on Object' }
+    { kind: 'pointOnObject', label: 'Point on Object' },
+    { kind: 'distanceX', label: 'Distance X' },
+    { kind: 'distanceY', label: 'Distance Y' },
+    { kind: 'block', label: 'Block' }
 ];
 
-const VALUE_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['distance', 'radius', 'angle']);
+const VALUE_CONSTRAINTS: ReadonlySet<ConstraintToolKind> = new Set(['distance', 'distanceX', 'distanceY', 'radius', 'angle']);
 
 export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactElement {
     const {
@@ -358,6 +373,9 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         curvePickMode,
         onStartCurvePick,
         onCurvePickCancel,
+        booleanToolPickMode,
+        onStartBooleanToolPick,
+        onBooleanToolPickCancel,
         onPreviewChange,
         measureActive,
         measureCount,
@@ -680,6 +698,9 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     const hasDiagnostics =
         status.conflicting.length > 0 || status.redundant.length > 0 || refCounts.ambiguous > 0 || refCounts.unmatched > 0;
 
+    const hintsTooltip = useTooltip(hintText, 'top');
+    const diagnosticsTooltip = useTooltip('Open solver diagnostics', 'top');
+
     const removeRedundantConstraints = async (): Promise<void> => {
         const liveSession = controller.getSession();
         if (liveSession === undefined) {
@@ -795,6 +816,9 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     curvePickMode={curvePickMode}
                     onStartCurvePick={onStartCurvePick}
                     onCurvePickCancel={onCurvePickCancel}
+                    booleanToolPickMode={booleanToolPickMode}
+                    onStartBooleanToolPick={onStartBooleanToolPick}
+                    onBooleanToolPickCancel={onBooleanToolPickCancel}
                     onPreviewChange={onPreviewChange}
                 />
             )}
@@ -805,6 +829,16 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     <span>Click a curve in the viewport to use it as the sweep path.</span>
                     <button className="theia-button secondary" onClick={onCurvePickCancel}>
                         Cancel
+                    </button>
+                </div>
+            )}
+
+            {booleanToolPickMode === true && (
+                <div className="cad-sketch-face-pick-banner">
+                    <span className="codicon codicon-target" />
+                    <span>Click tool bodies in the viewport to toggle them (click again to remove).</span>
+                    <button className="theia-button secondary" onClick={onBooleanToolPickCancel}>
+                        Done
                     </button>
                 </div>
             )}
@@ -825,7 +859,11 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
             {active && (
                 <>
                     <div className="cad-sketch-finish-anchor">
-                        {documentStore.dirty && <span className="cad-sketch-finish-dirty" title="Unsaved changes" />}
+                        {documentStore.dirty && (
+                            <Tooltip content="Unsaved changes" position="top">
+                                <span className="cad-sketch-finish-dirty" />
+                            </Tooltip>
+                        )}
                         <Tooltip content="Exit sketch mode and merge the sketch into the document" position="bottom">
                             <button className="theia-button cad-sketch-finish-button" onClick={() => void onExitSketch()}>
                                 <span className="codicon codicon-check" />
@@ -898,7 +936,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                             ]}
                             onChange={(value) => {
                                 if (value !== '') {
-                                    controller.startConstraint(value as ConstraintKind);
+                                    controller.startConstraint(value as ConstraintToolKind);
                                 } else {
                                     controller.cancel();
                                 }
@@ -1066,9 +1104,14 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                 <div
                     className={`cad-sketch-status-line ${hasDiagnostics ? 'has-diagnostics' : ''}`}
                     onClick={() => hasDiagnostics && setDiagnosticsOpen(!diagnosticsOpen)}
-                    title={hasDiagnostics ? 'Open solver diagnostics' : undefined}
+                    onMouseEnter={hasDiagnostics ? diagnosticsTooltip.onMouseEnter : undefined}
+                    onMouseLeave={hasDiagnostics ? diagnosticsTooltip.onMouseLeave : undefined}
                 >
-                    <span className="cad-sketch-status-hints" title={hintText}>
+                    <span
+                        className="cad-sketch-status-hints"
+                        onMouseEnter={hintsTooltip.onMouseEnter}
+                        onMouseLeave={hintsTooltip.onMouseLeave}
+                    >
                         {hintParts.context.length > 0 && hintParts.context.join(' · ')}
                         {hintParts.context.length > 0 && hintParts.transient !== undefined ? ' · ' : ''}
                         {hintParts.transient !== undefined && (
@@ -1077,56 +1120,65 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                     </span>
                     <span className="cad-sketch-status-badges">
                         {status.conflicting.length > 0 && (
-                            <span
-                                className="cad-sketch-status-badge cad-sketch-status-badge-error"
-                                title={`${status.conflicting.length} conflicting constraint${status.conflicting.length === 1 ? '' : 's'}`}
+                            <Tooltip
+                                content={`${status.conflicting.length} conflicting constraint${status.conflicting.length === 1 ? '' : 's'}`}
+                                position="top"
                             >
-                                {status.conflicting.length} conflicting
-                            </span>
+                                <span className="cad-sketch-status-badge cad-sketch-status-badge-error">
+                                    {status.conflicting.length} conflicting
+                                </span>
+                            </Tooltip>
                         )}
                         {status.redundant.length > 0 && (
-                            <span
-                                className="cad-sketch-status-badge cad-sketch-status-badge-warning"
-                                title={`${status.redundant.length} redundant constraint${status.redundant.length === 1 ? '' : 's'}`}
+                            <Tooltip
+                                content={`${status.redundant.length} redundant constraint${status.redundant.length === 1 ? '' : 's'}`}
+                                position="top"
                             >
-                                {status.redundant.length} redundant
-                            </span>
+                                <span className="cad-sketch-status-badge cad-sketch-status-badge-warning">
+                                    {status.redundant.length} redundant
+                                </span>
+                            </Tooltip>
                         )}
                         {selectionCount > 0 && (
-                            <span
-                                className="cad-sketch-status-badge cad-sketch-status-badge-muted"
-                                title={`${selectionCount} selected sketch ${selectionCount === 1 ? 'entity' : 'entities'}`}
+                            <Tooltip
+                                content={`${selectionCount} selected sketch ${selectionCount === 1 ? 'entity' : 'entities'}`}
+                                position="top"
                             >
-                                {selectionCount} selected
-                            </span>
+                                <span className="cad-sketch-status-badge cad-sketch-status-badge-muted">{selectionCount} selected</span>
+                            </Tooltip>
                         )}
                         {construction && (
-                            <span
-                                className="cad-sketch-status-badge cad-sketch-status-badge-muted"
-                                title="New geometry is construction geometry"
-                            >
-                                Construction
-                            </span>
+                            <Tooltip content="New geometry is construction geometry" position="top">
+                                <span className="cad-sketch-status-badge cad-sketch-status-badge-muted">Construction</span>
+                            </Tooltip>
                         )}
-                        <span
-                            className={`cad-sketch-status-badge cad-sketch-status-dof ${
-                                status.fullyConstrained ? 'cad-sketch-status-badge-success' : 'cad-sketch-status-badge-warning'
-                            }`}
-                            title={
+                        <Tooltip
+                            content={
                                 status.fullyConstrained
                                     ? 'All degrees of freedom are constrained'
                                     : `${status.dof} unconstrained degree${status.dof === 1 ? '' : 's'} of freedom`
                             }
+                            position="top"
                         >
-                            {status.fullyConstrained ? 'Fully constrained' : `${status.dof} DOF`}
-                        </span>
-                        <span className="cad-sketch-status-badge cad-sketch-status-badge-muted" title="Snap state">
-                            {snapSummary}
-                        </span>
-                        <span className="cad-sketch-status-badge cad-sketch-status-badge-muted" title="Sketch grid state">
-                            {gridEnabled ? 'Grid' : 'Grid off'}
-                        </span>
+                            <span
+                                className={`cad-sketch-status-badge cad-sketch-status-dof ${
+                                    status.fullyConstrained ? 'cad-sketch-status-badge-success' : 'cad-sketch-status-badge-warning'
+                                }`}
+                            >
+                                {status.fullyConstrained ? 'Fully constrained' : `${status.dof} DOF`}
+                            </span>
+                        </Tooltip>
+                        <Tooltip content="Snap state" position="top">
+                            <span className="cad-sketch-status-badge cad-sketch-status-badge-muted">{snapSummary}</span>
+                        </Tooltip>
+                        <Tooltip content="Sketch grid state" position="top">
+                            <span className="cad-sketch-status-badge cad-sketch-status-badge-muted">
+                                {gridEnabled ? 'Grid' : 'Grid off'}
+                            </span>
+                        </Tooltip>
                     </span>
+                    {hintsTooltip.tooltipElement}
+                    {diagnosticsTooltip.tooltipElement}
                 </div>
             )}
         </div>
@@ -1569,6 +1621,21 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
     const hasBodies = doc !== undefined && doc.bodies.length > 0;
     const hasCurves = doc !== undefined && doc.curves.length > 0;
     const hasSolidProducers = doc !== undefined && doc.features.some((f) => SOLID_PRODUCERS.includes(f.type) && !f.suppressed);
+    const hasMultiTransformSources = ((): boolean => {
+        if (doc === undefined) {
+            return false;
+        }
+        const perBody = new Map<string, number>();
+        for (const feature of doc.features) {
+            if (
+                !feature.suppressed &&
+                (feature.type === 'linearPattern' || feature.type === 'circularPattern' || feature.type === 'mirror')
+            ) {
+                perBody.set(feature.body, (perBody.get(feature.body) ?? 0) + 1);
+            }
+        }
+        return [...perBody.values()].some((count) => count >= 2);
+    })();
 
     const toolbarRef = React.useRef<HTMLDivElement>(null);
     const [ribbonDensity, setRibbonDensity] = React.useState<NukeRibbonDensity>('tiles');
@@ -1633,6 +1700,7 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         hasBodies,
         hasCurves,
         hasSolidProducers,
+        hasMultiTransformSources,
         sketchCount: doc?.sketches.length ?? 0,
         canUndo: props.documentStore.canUndo,
         canRedo: props.documentStore.canRedo,
@@ -1739,7 +1807,11 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                     <span className="codicon codicon-file cad-document-toolbar-icon" />
                     <div className="cad-document-toolbar-title">
                         <span className="cad-document-toolbar-name">{doc?.name ?? 'Untitled'}</span>
-                        {props.documentStore.dirty && <span className="cad-document-toolbar-dirty" title="Unsaved changes" />}
+                        {props.documentStore.dirty && (
+                            <Tooltip content="Unsaved changes" position="top">
+                                <span className="cad-document-toolbar-dirty" />
+                            </Tooltip>
+                        )}
                     </div>
                     <Tooltip content={SET_UNITS_TOOLTIP} position="bottom">
                         <NukeSelect
@@ -2753,6 +2825,9 @@ interface FeatureCreationDialogProps {
     readonly curvePickMode?: boolean;
     readonly onStartCurvePick: (callback: (curveId: string) => void) => void;
     readonly onCurvePickCancel: () => void;
+    readonly booleanToolPickMode?: boolean;
+    readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
+    readonly onBooleanToolPickCancel: () => void;
     readonly onPreviewChange?: (request: FeaturePreviewRequest | undefined) => void;
 }
 
@@ -2792,6 +2867,27 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [bodyId, setBodyId] = React.useState<string>(bodies.length > 0 ? bodies[0].id : NEW_BODY_SENTINEL);
     const [targetBody, setTargetBody] = React.useState<string>(bodies.length > 0 ? bodies[0].id : '');
     const [toolBodies, setToolBodies] = React.useState<string[]>([]);
+    // Live mirrors for the boolean pick callback: the viewport stores the
+    // callback captured at pick start, so each toggle reads current state.
+    const targetBodyRef = React.useRef(targetBody);
+    const toolBodiesRef = React.useRef(toolBodies);
+    React.useEffect(() => {
+        targetBodyRef.current = targetBody;
+    }, [targetBody]);
+    React.useEffect(() => {
+        toolBodiesRef.current = toolBodies;
+    }, [toolBodies]);
+    const addBooleanToolPick = React.useCallback((pickedBodyId: string): void => {
+        const result = toggleBooleanToolBody(toolBodiesRef.current, pickedBodyId, targetBodyRef.current);
+        if (!result.ok) {
+            setError(result.error);
+            return;
+        }
+        setError(undefined);
+        const next = [...result.toolBodies];
+        toolBodiesRef.current = next;
+        setToolBodies(next);
+    }, []);
     const [keepTools, setKeepTools] = React.useState(false);
     const [error, setError] = React.useState<string | undefined>();
 
@@ -2859,7 +2955,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [pipeRadius, setPipeRadius] = React.useState('1');
 
     // Coil-sweep state: rectangular section swept along a document curve
-    // (sketch-free; no ghost preview in this tranche).
+    // (sketch-free; ghost preview builds standalone via the closure path).
     const coilDefaults = defaultCoilSweepDraft();
     const [coilWidth, setCoilWidth] = React.useState(coilDefaults.width);
     const [coilHeight, setCoilHeight] = React.useState(coilDefaults.height);
@@ -2882,6 +2978,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [helixOrientation, setHelixOrientation] = React.useState<'frenet' | 'fixedBinormal'>('fixedBinormal');
     const [helixBinormal, setHelixBinormal] = React.useState<[string, string, string]>(['0', '0', '1']);
     const [previewEnabled, setPreviewEnabled] = React.useState(props.type === 'translate');
+    // In-dialog preview failure reason: invalid draft, unsupported draft shape,
+    // or a failed/timed-out preview build published by the viewport.
+    const [previewFailure, setPreviewFailure] = React.useState<string | undefined>(undefined);
 
     // Extrude end-conditions (pad/pocket take the full set; revolve/groove
     // take blind/throughAll). `upToBody` names another body as the extrusion
@@ -3159,12 +3258,26 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     // Ghosted preview: a valid draft is debounced into a preview request the
     // widget builds through the normal geometry-service path; any invalid or
     // disabled state clears the preview.
+    // Surface the viewport's preview-build outcome in-dialog (timeout vs
+    // build failure vs missing reference); the ghost still clears.
+    React.useEffect(() => {
+        return subscribeFeaturePreviewResults((result) => {
+            setPreviewFailure(
+                result.ok || result.kind === undefined || result.message === undefined
+                    ? undefined
+                    : featurePreviewFailureText(result.kind, result.message)
+            );
+        });
+    }, []);
+
     React.useEffect(() => {
         if (!previewEnabled || props.onPreviewChange === undefined) {
+            setPreviewFailure(undefined);
             props.onPreviewChange?.(undefined);
             return;
         }
         let request: FeaturePreviewRequest | undefined;
+        let invalidReason: string | undefined;
         if (isCurveSweep) {
             const validation = validateSweepPipeDraft(
                 {
@@ -3178,11 +3291,34 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             );
             if (validation.ok) {
                 request = { type: isPipe ? 'pipe' : 'sweep', sketchId: props.sketchId, params: validation.params };
+            } else {
+                invalidReason = validation.error;
             }
         } else if (isLoft) {
             const validation = validateLoftDraft({ sectionSketchIds: loftSections, ruled: loftRuled }, sketches);
             if (validation.ok) {
                 request = { type: 'loft', params: validation.params };
+            } else {
+                invalidReason = validation.error;
+            }
+        } else if (isCoilSweep) {
+            // Coil sweeps preview standalone on the preview body through the
+            // closure mini-document (path curve pulled in directly).
+            const validation = validateCoilSweepDraft(
+                {
+                    pathCurveId,
+                    width: coilWidth,
+                    height: coilHeight,
+                    tiltDeg: coilTiltDeg,
+                    twistDeg: coilTwistDeg,
+                    stations: coilStations
+                },
+                curves
+            );
+            if (validation.ok) {
+                request = { type: 'coilSweep', params: validation.params };
+            } else {
+                invalidReason = validation.error;
             }
         } else if (isHelicalSweep) {
             // Subtractive helix drafts need the live target body: no preview,
@@ -3199,6 +3335,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 });
                 if (validation.ok) {
                     request = { type: 'helicalSweep', sketchId: props.sketchId, params: validation.params };
+                } else {
+                    invalidReason = validation.error;
                 }
             }
         } else if (isExtrude) {
@@ -3239,6 +3377,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                         params: validation.params,
                         ...(previewBodyId !== undefined ? { bodyId: previewBodyId } : {})
                     };
+                } else {
+                    invalidReason = validation.error;
                 }
             }
         } else if (isPrimitive) {
@@ -3251,6 +3391,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 );
                 if (validation.ok) {
                     request = { type: 'primitive', params: validation.params };
+                } else {
+                    invalidReason = validation.error;
                 }
             }
         } else if (isDressUp) {
@@ -3261,21 +3403,29 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     const result = validateFilletDialogInputs(filletRadius, refs);
                     if (result.ok) {
                         request = { type: 'fillet', params: result.params, bodyId: dressUpBodyId };
+                    } else {
+                        invalidReason = result.error;
                     }
                 } else if (type === 'chamfer') {
                     const result = validateChamferDialogInputs(chamferMode, chamferDistance, chamferDistance2, chamferAngle, refs);
                     if (result.ok) {
                         request = { type: 'chamfer', params: result.params, bodyId: dressUpBodyId };
+                    } else {
+                        invalidReason = result.error;
                     }
                 } else if (type === 'draft') {
                     const result = validateDraftDialogInputs(draftAngle, pullDirection, refs, neutralPlaneRef);
                     if (result.ok) {
                         request = { type: 'draft', params: result.params, bodyId: dressUpBodyId };
+                    } else {
+                        invalidReason = result.error;
                     }
                 } else if (type === 'shell') {
                     const result = validateShellDialogInputs(shellThickness, refs, shellAllFaces);
                     if (result.ok) {
                         request = { type: 'shell', params: result.params, bodyId: dressUpBodyId };
+                    } else {
+                        invalidReason = result.error;
                     }
                 }
             }
@@ -3284,6 +3434,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 const result = validateHoleDialogInputs(holeInputs);
                 if (result.ok) {
                     request = { type: 'hole', params: result.params, bodyId: holeBodyId };
+                } else {
+                    invalidReason = result.error;
                 }
             }
         } else if (isBoolean) {
@@ -3300,6 +3452,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 const result = validateTranslateDialogInputs(translateVector, dressUpBodyId, doc?.bodies ?? []);
                 if (result.ok) {
                     request = { type: 'translate', params: result.params, bodyId: dressUpBodyId };
+                } else {
+                    invalidReason = result.error;
                 }
             }
         } else if (isLattice) {
@@ -3337,9 +3491,14 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             }
         }
         if (request === undefined) {
+            // Invalid drafts name their reason in-dialog; intentionally
+            // un-previewable shapes (non-blind ends, subtractive helix/…)
+            // already carry hint text beside their Preview control.
+            setPreviewFailure(invalidReason !== undefined ? `Preview unavailable: ${invalidReason}` : undefined);
             props.onPreviewChange?.(undefined);
             return;
         }
+        setPreviewFailure(undefined);
         const timer = setTimeout(() => {
             props.onPreviewChange?.(request);
         }, 300);
@@ -3361,6 +3520,11 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         helixOrientation,
         helixBinormal,
         helixSubtractive,
+        coilWidth,
+        coilHeight,
+        coilTiltDeg,
+        coilTwistDeg,
+        coilStations,
         length,
         axis,
         symmetric,
@@ -3945,7 +4109,10 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     ariaLabel="Target body"
                     value={targetBody}
                     options={bodies.map((b) => ({ value: b.id, label: b.name }))}
-                    onChange={(value) => setTargetBody(value)}
+                    onChange={(value) => {
+                        setTargetBody(value);
+                        setToolBodies((prev) => prev.filter((id) => id !== value));
+                    }}
                 />
             </div>
             <label className="cad-feature-dialog-row">
@@ -3967,6 +4134,24 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                         ))}
                 </select>
             </label>
+            <div className="cad-feature-dialog-actions">
+                <Tooltip content="Click tool bodies in the viewport to toggle them" position="bottom">
+                    <button
+                        className={`theia-button secondary ${props.booleanToolPickMode === true ? 'active' : ''}`}
+                        disabled={bodies.length < 2}
+                        onClick={() => {
+                            if (props.booleanToolPickMode === true) {
+                                props.onBooleanToolPickCancel();
+                            } else {
+                                props.onStartBooleanToolPick(type, addBooleanToolPick);
+                            }
+                        }}
+                    >
+                        <span className="codicon codicon-target" />{' '}
+                        {props.booleanToolPickMode === true ? 'Done picking' : 'Pick in viewport'}
+                    </button>
+                </Tooltip>
+            </div>
             <label className="cad-feature-dialog-row check">
                 <input type="checkbox" checked={keepTools} onChange={(e) => setKeepTools(e.target.checked)} />
                 Keep tool bodies
@@ -4015,9 +4200,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     );
 
     // A viewport pick (dress-up edges/faces, hole placement face, sweep path
-    // curve) needs clicks and Escape to reach the viewport, so the dialog drops
+    // curve, boolean tool bodies) needs clicks and Escape to reach the viewport, so the dialog drops
     // its modal backdrop while a pick is active.
-    const pickActive = isPicking || props.holePickMode === true || props.curvePickMode === true;
+    const pickActive = isPicking || props.holePickMode === true || props.curvePickMode === true || props.booleanToolPickMode === true;
 
     // Extrude preview hint: the validator's reason when no preview builds
     // (non-blind ends, or blind ends with invalid numerics).
@@ -4076,6 +4261,11 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             rootProps={{ ref: drag.panelRef, ...drag.handleProps }}
             footer={
                 <>
+                    {previewFailure !== undefined && previewEnabled && (
+                        <span className="cad-feature-dialog-label" role="status">
+                            {previewFailure}
+                        </span>
+                    )}
                     <button className="theia-button" onClick={submit}>
                         <span className="codicon codicon-check" /> {props.editFeature !== undefined ? 'Save' : 'Create'}
                     </button>
@@ -4086,7 +4276,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             }
         >
             {error !== undefined && <div className="cad-feature-dialog-error">{error}</div>}
-            {!isBoolean && !isDressUp && !isHole && !isTranslate && bodySelector}
+            {!isBoolean && !isDressUp && !isHole && !isTranslate && !isDefeature && bodySelector}
             {isDressUp && dressUpBodySelector}
             {isDressUp && type === 'fillet' && (
                 <>
@@ -4576,7 +4766,12 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                             onChange={(e) => setCoilStations(e.target.value)}
                         />
                     </div>
-                    <span className="cad-feature-dialog-label">Coil sweeps have no live preview in this release.</span>
+                    {props.onPreviewChange !== undefined && (
+                        <label className="cad-feature-dialog-row check">
+                            <input type="checkbox" checked={previewEnabled} onChange={(e) => setPreviewEnabled(e.target.checked)} />
+                            Preview (ghosted build)
+                        </label>
+                    )}
                 </>
             )}
             {isLoft && (
@@ -5942,8 +6137,8 @@ function DiagnosticRow(props: { id: string; constraint?: { kind: ConstraintKind;
     );
 }
 
-function arityFor(kind: ConstraintKind): number {
-    const map: Record<ConstraintKind, number> = {
+function arityFor(kind: ConstraintToolKind): number {
+    const map: Record<ConstraintToolKind, number> = {
         coincident: 2,
         fix: 1,
         horizontal: 1,
@@ -5954,18 +6149,25 @@ function arityFor(kind: ConstraintKind): number {
         equal: 2,
         concentric: 2,
         distance: 2,
+        distanceX: 2,
+        distanceY: 2,
         angle: 2,
         radius: 1,
         symmetry: 3,
-        pointOnObject: 2
+        pointOnObject: 2,
+        block: 1
     };
     return map[kind];
 }
 
-function labelForValue(kind: ConstraintKind): string {
+function labelForValue(kind: ConstraintToolKind): string {
     switch (kind) {
         case 'distance':
             return 'Distance';
+        case 'distanceX':
+            return 'Distance X';
+        case 'distanceY':
+            return 'Distance Y';
         case 'radius':
             return 'Radius / Diameter';
         case 'angle':
@@ -6304,6 +6506,21 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
     const sketchSelected = selectedSketchId !== undefined;
     const hasBodies = doc !== undefined && doc.bodies.length > 0;
     const hasCurves = doc !== undefined && doc.curves.length > 0;
+    const hasMultiTransformSources = ((): boolean => {
+        if (doc === undefined) {
+            return false;
+        }
+        const perBody = new Map<string, number>();
+        for (const feature of doc.features) {
+            if (
+                !feature.suppressed &&
+                (feature.type === 'linearPattern' || feature.type === 'circularPattern' || feature.type === 'mirror')
+            ) {
+                perBody.set(feature.body, (perBody.get(feature.body) ?? 0) + 1);
+            }
+        }
+        return [...perBody.values()].some((count) => count >= 2);
+    })();
 
     const sketchEntries = (
         <>
@@ -6386,8 +6603,16 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                     <span className="codicon codicon-nuke-cad-helix" />
                 </button>
             </Tooltip>
+            <Tooltip content="Primitive" position="bottom">
+                <button
+                    className="theia-button secondary cad-shortcut-bar-button"
+                    onClick={() => execute(() => onStartFeatureCreation('primitive'))}
+                >
+                    <span className="codicon codicon-nuke-cad-primitive" />
+                </button>
+            </Tooltip>
             <span className="cad-shortcut-bar-divider" />
-            {(['fillet', 'chamfer', 'draft', 'shell'] as FeatureType[]).map((type) => (
+            {(['fillet', 'chamfer', 'draft', 'shell', 'defeature'] as FeatureType[]).map((type) => (
                 <Tooltip key={type} content={capitalize(type)} position="bottom">
                     <button
                         className="theia-button secondary cad-shortcut-bar-button"
@@ -6408,11 +6633,11 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                 </button>
             </Tooltip>
             <span className="cad-shortcut-bar-divider" />
-            {(['linearPattern', 'circularPattern', 'mirror', 'lattice', 'hole'] as FeatureType[]).map((type) => (
+            {(['linearPattern', 'circularPattern', 'mirror', 'multiTransform', 'lattice', 'hole'] as FeatureType[]).map((type) => (
                 <Tooltip key={type} content={capitalize(type)} position="bottom">
                     <button
                         className="theia-button secondary cad-shortcut-bar-button"
-                        disabled={!hasBodies}
+                        disabled={type === 'multiTransform' ? !hasMultiTransformSources : !hasBodies}
                         onClick={() => execute(() => onStartFeatureCreation(type))}
                     >
                         <span

@@ -76,6 +76,12 @@ export function featureTreeIcon(type: string): string {
             return 'codicon-nuke-cad-mirror';
         case 'hole':
             return 'codicon-nuke-cad-hole';
+        case 'primitive':
+            return 'codicon-nuke-cad-primitive';
+        case 'defeature':
+            return 'codicon-nuke-cad-defeature';
+        case 'multiTransform':
+            return 'codicon-nuke-cad-multi-transform';
         case 'translate':
             return 'codicon-nuke-cad-move';
         case 'booleanFuse':
@@ -112,6 +118,12 @@ export function featureTreeCommand(type: FeatureDef['type']): Command | undefine
             return NukeCadCommands.ADD_FEATURE_HELICAL_SWEEP;
         case 'coilSweep':
             return NukeCadCommands.ADD_FEATURE_COIL_SWEEP;
+        case 'primitive':
+            return NukeCadCommands.ADD_FEATURE_PRIMITIVE;
+        case 'defeature':
+            return NukeCadCommands.ADD_FEATURE_DEFEATURE;
+        case 'multiTransform':
+            return NukeCadCommands.ADD_FEATURE_MULTI_TRANSFORM;
         default:
             return undefined;
     }

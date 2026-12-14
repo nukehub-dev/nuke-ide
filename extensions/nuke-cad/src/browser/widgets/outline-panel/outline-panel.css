@@ -175,6 +175,14 @@
     background: var(--theia-list-hoverBackground);
 }
 
+.outline-row:focus-visible,
+.outline-table-tr:focus-visible,
+.cad-outline-panel .category-header:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+    background: var(--theia-list-hoverBackground);
+}
+
 .outline-row.selected {
     background: var(--theia-list-activeSelectionBackground);
     color: var(--theia-list-activeSelectionForeground);

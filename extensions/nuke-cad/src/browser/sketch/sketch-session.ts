@@ -215,6 +215,17 @@ export type ConstraintKind =
     | 'symmetry'
     | 'pointOnObject';
 
+/**
+ * UI constraint-tool kinds: the persisted {@link ConstraintKind}s plus the
+ * axis-locked distance and block tools. `distanceX`/`distanceY` arm a signed
+ * horizontal/vertical `distance` constraint (existing `direction` plumbing);
+ * `block` freezes the picked primitive in place via
+ * {@link SketchSession.blockPrimitives} (recorded as plain `fix` constraints).
+ * Persisted constraint records keep the canonical kinds, so documents written
+ * before these tools existed restore unchanged.
+ */
+export type ConstraintToolKind = ConstraintKind | 'distanceX' | 'distanceY' | 'block';
+
 /** Options for {@link SketchSession.addConstraint}. */
 export interface AddConstraintOptions {
     /** When false the constraint is reference/measurement (default true). */

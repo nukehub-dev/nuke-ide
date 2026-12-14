@@ -179,7 +179,8 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
 
     // Seven sections, one caret menu each. The fixture has bodies, three
     // sketches, and one curve, so every command except the four document
-    // history actions is enabled.
+    // history actions is enabled — plus Multi-Transform, which needs two
+    // pattern/mirror features on one body and the fixture has none.
     await expect(toolbar.locator('.nuke-ribbon-section')).toHaveCount(7);
     const documentRows = await readRibbonMenu(page, toolbar, 'Document');
     expect(documentRows).toEqual([
@@ -208,7 +209,8 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         { label: 'Sweep (sketch along curve)', disabled: false, reason: null },
         { label: 'Pipe (circle along curve)', disabled: false, reason: null },
         { label: 'Helical Sweep (sketch along helix)', disabled: false, reason: null },
-        { label: 'Coil Sweep (rectangular section along curve)', disabled: false, reason: null }
+        { label: 'Coil Sweep (rectangular section along curve)', disabled: false, reason: null },
+        { label: 'Primitive (box, cylinder, sphere, cone, torus)', disabled: false, reason: null }
     ]);
     expect(await readRibbonMenu(page, toolbar, 'Boolean')).toEqual([
         { label: 'Boolean Fuse', disabled: false, reason: null },
@@ -220,12 +222,18 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         { label: 'Chamfer', disabled: false, reason: null },
         { label: 'Shell', disabled: false, reason: null },
         { label: 'Draft', disabled: false, reason: null },
+        { label: 'Defeature', disabled: false, reason: null },
         { label: 'Move (translate body)', disabled: false, reason: null }
     ]);
     expect(await readRibbonMenu(page, toolbar, 'Pattern')).toEqual([
         { label: 'Linear Pattern', disabled: false, reason: null },
         { label: 'Circular Pattern', disabled: false, reason: null },
         { label: 'Mirror', disabled: false, reason: null },
+        {
+            label: 'Multi-Transform',
+            disabled: true,
+            reason: 'Requires two pattern or mirror features on the same body.'
+        },
         { label: 'Lattice', disabled: false, reason: null },
         { label: 'Hole', disabled: false, reason: null }
     ]);
@@ -247,6 +255,7 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         ['Additive', 'Pipe (circle along curve)', 'Pipe'],
         ['Additive', 'Helical Sweep (sketch along helix)', 'HelicalSweep'],
         ['Additive', 'Coil Sweep (rectangular section along curve)', 'Coil Sweep'],
+        ['Additive', 'Primitive (box, cylinder, sphere, cone, torus)', 'Primitive'],
         ['Boolean', 'Boolean Fuse', 'BooleanFuse'],
         ['Boolean', 'Boolean Cut', 'BooleanCut'],
         ['Boolean', 'Boolean Common', 'BooleanCommon'],
@@ -254,6 +263,7 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         ['Dress-up', 'Chamfer', 'Chamfer'],
         ['Dress-up', 'Shell', 'Shell'],
         ['Dress-up', 'Draft', 'Draft'],
+        ['Dress-up', 'Defeature', 'Defeature'],
         ['Dress-up', 'Move (translate body)', 'Translate'],
         ['Pattern', 'Linear Pattern', 'LinearPattern'],
         ['Pattern', 'Circular Pattern', 'CircularPattern'],
@@ -261,6 +271,8 @@ test('ribbon inventory and every action opens its expected surface', async ({ pa
         ['Pattern', 'Lattice', 'Lattice'],
         ['Pattern', 'Hole', 'Hole']
     ];
+    // Multi-Transform is omitted: it is disabled in this fixture (see the
+    // Pattern inventory above), so it cannot open its dialog here.
     for (const [group, command, title] of featureDialogs) {
         await runPromotedOrMenuCommand(page, toolbar, group, command);
         await expectFeatureDialogThenCancel(page, title);

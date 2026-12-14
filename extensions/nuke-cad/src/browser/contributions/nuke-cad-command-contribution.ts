@@ -437,7 +437,19 @@ export class NukeCadCommandContribution implements CommandContribution {
         });
 
         const addFeature = async (
-            type: 'pad' | 'pocket' | 'revolve' | 'groove' | 'sweep' | 'pipe' | 'loft' | 'helicalSweep' | 'coilSweep'
+            type:
+                | 'pad'
+                | 'pocket'
+                | 'revolve'
+                | 'groove'
+                | 'sweep'
+                | 'pipe'
+                | 'loft'
+                | 'helicalSweep'
+                | 'coilSweep'
+                | 'primitive'
+                | 'defeature'
+                | 'multiTransform'
         ): Promise<void> => {
             const widget = await this.widgetManager.getWidget<CadViewportWidget>(CadViewportWidget.ID);
             widget?.startFeatureCreation(type);
@@ -469,6 +481,15 @@ export class NukeCadCommandContribution implements CommandContribution {
         });
         commands.registerCommand(NukeCadCommands.ADD_FEATURE_COIL_SWEEP, {
             execute: () => void addFeature('coilSweep')
+        });
+        commands.registerCommand(NukeCadCommands.ADD_FEATURE_PRIMITIVE, {
+            execute: () => void addFeature('primitive')
+        });
+        commands.registerCommand(NukeCadCommands.ADD_FEATURE_DEFEATURE, {
+            execute: () => void addFeature('defeature')
+        });
+        commands.registerCommand(NukeCadCommands.ADD_FEATURE_MULTI_TRANSFORM, {
+            execute: () => void addFeature('multiTransform')
         });
 
         commands.registerCommand(NukeCadCommands.EDIT_FEATURE, {

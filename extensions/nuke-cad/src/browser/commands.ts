@@ -185,6 +185,21 @@ export namespace NukeCadCommands {
         label: nls.localize('nuke/cad/addFeature/coilSweep', 'Add Coil Sweep Feature')
     };
 
+    export const ADD_FEATURE_PRIMITIVE: Command = {
+        id: 'nuke.cad.addFeature.primitive',
+        label: nls.localize('nuke/cad/addFeature/primitive', 'Add Primitive Feature')
+    };
+
+    export const ADD_FEATURE_DEFEATURE: Command = {
+        id: 'nuke.cad.addFeature.defeature',
+        label: nls.localize('nuke/cad/addFeature/defeature', 'Add Defeature Feature')
+    };
+
+    export const ADD_FEATURE_MULTI_TRANSFORM: Command = {
+        id: 'nuke.cad.addFeature.multiTransform',
+        label: nls.localize('nuke/cad/addFeature/multiTransform', 'Add Multi-Transform Feature')
+    };
+
     export const EDIT_FEATURE: Command = {
         id: 'nuke.cad.editFeature',
         label: nls.localize('nuke/cad/editFeature', 'Edit Feature Parameters')

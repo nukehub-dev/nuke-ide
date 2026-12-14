@@ -66,7 +66,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Sketch UI is three layers (`sketch-session.ts`, `sketch-mode-controller.ts`,
   `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, magnet + S/M/L),
   a controller-owned grid toggle, a top-center constraint chip bar plus a **More**
-  select, a selection-aware right-click menu, and split hints/solver badges plus
+  select (Distance X/Y and Block live there and in the right-click menu, persisted as canonical
+  distance/fix constraints), a selection-aware right-click menu, and split hints/solver badges plus
   `N selected`/`Construction` state on the status line (failed gestures warn;
   selection transforms disable with reasons), session-local undo/redo (50
   snapshots; finish-save prompt on unsaved documents); face/edge picking
@@ -88,6 +89,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   patterns/mirror/lattice (2500-cell cap)/multiTransform over same-body sources with
   union-fuse semantics, and the hole wizard (face ref + `[u, v]`, blind/through,
   counterbore/countersink/counterdrill mutex, ISO `modeled` threads) with `defeature`.
+  Primitive, Defeature, and MultiTransform are creatable from ribbon/Q-bar/palette (Primitive sketch-free);
+  boolean tool bodies toggle-pick in the viewport with dropdown fallback.
   See `docs/dev/features-patterns.md` and `docs/dev/viewport-outline.md`.
 - Sweep/pipe (curve path, `frenet`/`fixedBinormal`, additive-only, closed-spine
   station lofts), loft (ordered `sectionSketchIds`, `ruled`), helicalSweep (analytic

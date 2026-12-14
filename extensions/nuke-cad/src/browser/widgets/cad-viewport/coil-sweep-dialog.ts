@@ -31,8 +31,9 @@
  * The dialog keeps its draft state as strings; {@link validateCoilSweepDraft}
  * turns that draft into validated schema params (mirroring the `coilSweep`
  * rules in `cad-document.ts`) and {@link coilSweepDraftFromParams} prefills
- * the fields when an existing feature is edited. There is no ghost preview for
- * coil sweeps in this tranche, so no preview document is assembled here.
+ * the fields when an existing feature is edited. The ghost preview document
+ * for a coil sweep is assembled by `buildFeaturePreviewDocument` in
+ * `sweep-pipe.ts` (standalone on the preview body, path curve in closure).
  *
  * @module nuke-cad/browser/widgets
  */

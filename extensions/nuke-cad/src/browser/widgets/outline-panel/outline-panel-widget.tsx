@@ -1107,6 +1107,22 @@ function PrecisionInput(props: PrecisionInputProps): React.ReactElement {
 }
 
 /**
+ * BOM-style row/header activation: Enter/Space on a focused row or section
+ * header runs the same action as a click. Keydowns originating in a nested
+ * button or input keep their native behavior.
+ */
+function activateOnOutlineKey(event: React.KeyboardEvent, activate: (event: React.KeyboardEvent) => void): void {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+    }
+    if ((event.target as HTMLElement).closest('button, input, select, textarea')) {
+        return;
+    }
+    event.preventDefault();
+    activate(event);
+}
+
+/**
  * Compact, collapsible document summary above Named Views: declared units
  * (through the same `CadDocumentStore.setUnits` path as the toolbar), display
  * precision preferences, the parameter count, and read-only design properties.
@@ -1123,10 +1139,23 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
     // document facts off screen.
     const materialTags = React.useMemo(() => collectMaterialTags(document.bodies), [document.bodies]);
     const legendTags = materialTags.slice(0, MATERIAL_LEGEND_LIMIT);
+    const headerTooltip = useTooltip('Document settings', 'top');
+    const precisionTooltip = useTooltip('Maximum decimal places for length and angle readouts', 'top');
+    const legendTooltip = useTooltip(materialTags.join(', '), 'top');
+    const nameTooltip = useTooltip(document.name, 'top');
+    const sourceTooltip = useTooltip(source, 'top');
 
     return (
         <div className="outline-section document-settings-section">
-            <div className="category-header" title="Document settings" onClick={() => setCollapsed(!collapsed)}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={() => setCollapsed(!collapsed)}
+                onKeyDown={(event) => activateOnOutlineKey(event, () => setCollapsed(!collapsed))}
+                onMouseEnter={headerTooltip.onMouseEnter}
+                onMouseLeave={headerTooltip.onMouseLeave}
+            >
                 <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                 <i className="codicon codicon-settings-gear" />
                 <span className="category-header-label">Document</span>
@@ -1145,9 +1174,15 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
                     </div>
                     <div className="document-settings-row">
                         <span className="document-settings-label">Precision</span>
-                        <div className="document-settings-precision" title="Maximum decimal places for length and angle readouts">
+                        <div
+                            className="document-settings-precision"
+                            onMouseEnter={precisionTooltip.onMouseEnter}
+                            onMouseLeave={precisionTooltip.onMouseLeave}
+                        >
                             <label className="document-settings-precision-field">
-                                <span title="Length readout decimal places">L</span>
+                                <Tooltip content="Length readout decimal places" position="top">
+                                    <span>L</span>
+                                </Tooltip>
                                 <PrecisionInput
                                     ariaLabel="Length decimal places"
                                     value={props.lengthDecimals}
@@ -1155,7 +1190,9 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
                                 />
                             </label>
                             <label className="document-settings-precision-field">
-                                <span title="Angle readout decimal places">A</span>
+                                <Tooltip content="Angle readout decimal places" position="top">
+                                    <span>A</span>
+                                </Tooltip>
                                 <PrecisionInput
                                     ariaLabel="Angle decimal places"
                                     value={props.angleDecimals}
@@ -1183,7 +1220,11 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
                         </NukeCheckbox>
                     </div>
                     {props.colorByMaterial && (
-                        <div className="document-settings-material-legend" title={materialTags.join(', ') || undefined}>
+                        <div
+                            className="document-settings-material-legend"
+                            onMouseEnter={materialTags.length > 0 ? legendTooltip.onMouseEnter : undefined}
+                            onMouseLeave={materialTags.length > 0 ? legendTooltip.onMouseLeave : undefined}
+                        >
                             {legendTags.length === 0 ? (
                                 <span className="document-settings-material-empty">No material tags yet</span>
                             ) : (
@@ -1202,13 +1243,21 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
                     <div className="document-settings-subhead">Design Properties</div>
                     <div className="document-settings-row">
                         <span className="document-settings-label">Name</span>
-                        <span className="document-settings-value" title={document.name}>
+                        <span
+                            className="document-settings-value"
+                            onMouseEnter={nameTooltip.onMouseEnter}
+                            onMouseLeave={nameTooltip.onMouseLeave}
+                        >
                             {document.name}
                         </span>
                     </div>
                     <div className="document-settings-row">
                         <span className="document-settings-label">Source</span>
-                        <span className="document-settings-value" title={source}>
+                        <span
+                            className="document-settings-value"
+                            onMouseEnter={sourceTooltip.onMouseEnter}
+                            onMouseLeave={sourceTooltip.onMouseLeave}
+                        >
                             {source}
                         </span>
                     </div>
@@ -1222,6 +1271,11 @@ function DocumentSettingsSection(props: DocumentSettingsSectionProps): React.Rea
                     </div>
                 </div>
             )}
+            {headerTooltip.tooltipElement}
+            {precisionTooltip.tooltipElement}
+            {legendTooltip.tooltipElement}
+            {nameTooltip.tooltipElement}
+            {sourceTooltip.tooltipElement}
         </div>
     );
 }
@@ -1256,7 +1310,13 @@ function OriginSection(props: OriginSectionProps): React.ReactElement {
 
     return (
         <div className="outline-section origin-section">
-            <div className="category-header" onClick={() => setCollapsed(!collapsed)}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={() => setCollapsed(!collapsed)}
+                onKeyDown={(event) => activateOnOutlineKey(event, () => setCollapsed(!collapsed))}
+            >
                 <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                 <i className="codicon codicon-nuke-cad-datum" />
                 <span className="category-header-label">Origin</span>
@@ -1321,7 +1381,13 @@ function NamedViewsSection(props: NamedViewsSectionProps): React.ReactElement {
 
     return (
         <div className="outline-section named-views-section">
-            <div className="category-header" onClick={() => setCollapsed(!collapsed)}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={() => setCollapsed(!collapsed)}
+                onKeyDown={(event) => activateOnOutlineKey(event, () => setCollapsed(!collapsed))}
+            >
                 <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                 <i className="codicon codicon-device-camera" />
                 <span className="category-header-label">Named Views</span>
@@ -1476,7 +1542,13 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
 
     return (
         <div className="outline-section">
-            <div className="category-header" onClick={() => setCollapsed(!collapsed)}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={() => setCollapsed(!collapsed)}
+                onKeyDown={(event) => activateOnOutlineKey(event, () => setCollapsed(!collapsed))}
+            >
                 <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                 <i className="codicon codicon-symbol-variable" />
                 <span className="category-header-label">Parameters</span>
@@ -1622,7 +1694,12 @@ function SolidTable(props: SolidTableProps): React.ReactElement {
                 <div
                     key={row.solidId}
                     className={`outline-table-tr${props.selectedSolids.includes(row.solidId) ? ' selected' : ''}`}
+                    role="button"
+                    tabIndex={0}
                     onClick={(e) => props.onSelect(row.solidId, e.ctrlKey || e.metaKey)}
+                    onKeyDown={(event) =>
+                        activateOnOutlineKey(event, (keyEvent) => props.onSelect(row.solidId, keyEvent.ctrlKey || keyEvent.metaKey))
+                    }
                 >
                     <span className="outline-table-cell num">{row.solidId}</span>
                     <span className="outline-table-cell label" title={row.label}>
@@ -1654,7 +1731,13 @@ interface OutlineSectionProps {
 function OutlineSection(props: OutlineSectionProps): React.ReactElement {
     return (
         <div className="outline-section">
-            <div className="category-header" onClick={props.onToggle}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={props.onToggle}
+                onKeyDown={(event) => activateOnOutlineKey(event, props.onToggle)}
+            >
                 <i className={`codicon codicon-chevron-${props.collapsed ? 'right' : 'down'}`} />
                 <span className="category-header-label">{props.title}</span>
                 <span className="count-badge">{props.count}</span>
@@ -1684,7 +1767,13 @@ function AssembliesSection(props: AssembliesSectionProps): React.ReactElement {
     const selected = selectionSolidIds(props.selection);
     return (
         <div className="outline-section">
-            <div className="category-header" onClick={() => setCollapsed(!collapsed)}>
+            <div
+                className="category-header"
+                role="button"
+                tabIndex={0}
+                onClick={() => setCollapsed(!collapsed)}
+                onKeyDown={(event) => activateOnOutlineKey(event, () => setCollapsed(!collapsed))}
+            >
                 <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                 <span className="category-header-label">Assemblies</span>
                 <span className="count-badge">{props.assembly.instances.length}</span>
@@ -1754,7 +1843,17 @@ function OutlineRow(props: OutlineRowProps): React.ReactElement {
             <div
                 ref={ref}
                 className={className}
+                role={mapped ? 'button' : undefined}
+                tabIndex={mapped ? 0 : undefined}
                 onClick={mapped ? (e) => props.onSelect(props.row.solidIndices[0], e.ctrlKey || e.metaKey) : undefined}
+                onKeyDown={
+                    mapped
+                        ? (event) =>
+                              activateOnOutlineKey(event, (keyEvent) =>
+                                  props.onSelect(props.row.solidIndices[0], keyEvent.ctrlKey || keyEvent.metaKey)
+                              )
+                        : undefined
+                }
             >
                 <span className="outline-row-label">
                     <i className={`codicon ${props.icon} outline-row-icon`} />
