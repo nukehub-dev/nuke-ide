@@ -66,9 +66,23 @@ jobs:
       - name: Run extension test suite in image
         # pytest is not part of the image; install it transiently. The suite
         # covers extensions/*/tests/python via the repo-root pytest.ini.
+        # Chunked per test-root in fresh processes (CAD first, FESTIM after
+        # CAD in-process — same ordering as ci.yml): one long-lived process
+        # accumulates OCC/gmsh memory and gets killed mid-suite.
         run: |
           docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
-            pip install -q pytest && python -m pytest -q
+            pip install -q pytest &&
+            for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
+                     'extensions/nuke-cad/tests/python/test_[f-m]*.py' \
+                     'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
+                     'extensions/nuke-visualizer/tests/python' \
+                     'extensions/openmc-studio/tests/python' \
+                     'extensions/openfoam-studio/tests/python' \
+                     'tests/e2e'; do
+              compgen -G \"\${d%% *}\" > /dev/null || continue
+              echo \"=== pytest chunk: \$d ===\"
+              python -m pytest -q \$d || exit 1
+            done
           "
 
       - name: Run FESTIM end-to-end suite in image

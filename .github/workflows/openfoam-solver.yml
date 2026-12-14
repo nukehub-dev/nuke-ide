@@ -125,6 +125,10 @@ jobs:
             extensions/openfoam-studio/tests/python/test_ffn_service.py::test_run_guided_case_full_profile \
             extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_fftf_real_environment \
             extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_generic_pwr_real_environment \
+            extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_small_esfr_real_environment \
+            extensions/openfoam-studio/tests/python/test_ffn_templates.py::test_build_msfr_real_environment \
+            tests/e2e/test_ffn_small_esfr_e2e.py \
+            tests/e2e/test_ffn_msfr_e2e.py \
             2>&1 | tee "$RUNNER_TEMP/openfoam-solver-logs/pytest.log"
 
       - name: Upload logs on failure
