@@ -1713,6 +1713,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         if (slicePlaneChanged) {
             this.scheduleSlicePlaneRebuild();
             this.update();
+            // Host-originated slice changes (in-3D plane drags) must refresh the
+            // settings panel readout/slider live, not only on drag release.
+            this.viewerSettingsChanged.fire();
         } else if (slicePlaneOpacityChanged) {
             // Opacity alone never re-extracts: retint the live planes in place.
             this.applySlicePlaneOpacity();
