@@ -41,7 +41,10 @@ jobs:
 
       - name: Install build toolchain
         run: |
-          sudo apt-get update
+          # The runner image's Microsoft repo currently returns 403 and fails
+          # the whole update; nothing in this job needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update || true
           sudo apt-get install -y --no-install-recommends \
             build-essential flex libfl-dev bison cmake \
             libopenmpi-dev openmpi-bin libfftw3-dev zlib1g-dev libreadline-dev
