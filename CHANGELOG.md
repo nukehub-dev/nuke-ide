@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
 - nuke-visualizer: rectilinear grids gain isosurface shells, slice planes drag along their axis in 3D, and the volume crop
   persists in saved views
+- nuke-visualizer: pane resizes (including opening Viewer Settings) re-fit narrow views to the available canvas until you
+  navigate the camera yourself
+- nuke-visualizer: grid isosurface shells hint to enable Smooth or Clip when they are hidden inside the opaque volume
 - openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
 - openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
 - openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused
