@@ -209,17 +209,49 @@ export interface ViewerTallyVolumeSettings {
 }
 
 /**
- * Volume section for any axis-aligned grid (`vti`/`vtr`/`vts`/tally mesh).
- * `opacityStops` is the editable transfer curve; `blendMode` chooses MIP or
- * front-to-back compositing; `shade` enables gradient headlight shading.
- * Absent when the dataset has no volume grid.
+ * Tetrahedral-isosurface subsection of the Volume section (marching
+ * tetrahedra over the active point field; see `viewer-core/isosurface.ts`).
+ * Present only when the dataset retains tetrahedra and the color-by is a
+ * matching point array; absent otherwise so the panel hides the subsection.
+ * `values` are raw field units (not display intensities); an empty list
+ * means the feature is off. `note` carries the budget truncation message.
+ */
+export interface ViewerIsosurfaceSettings {
+    readonly enabled: boolean;
+    readonly values: readonly number[];
+    /** Hard cap on listed values (hosts normalize against it). */
+    readonly maxValues: number;
+    /** Field range the values live in (seeding / Add reference). */
+    readonly range: readonly [number, number];
+    /** Triangles in the live shells (0 until the first rebuild lands). */
+    readonly triangleCount: number;
+    /** True when the shared triangle budget cut a shell short. */
+    readonly truncated: boolean;
+    readonly note?: string;
+}
+
+/**
+ * Volume section for any axis-aligned grid (`vti`/`vtr`/`vts`/tally mesh)
+ * and for tetrahedral fields (isosurface subsection only).
+ * `opacityStops` is the editable transfer curve; `blendMode` chooses MIP,
+ * MinIP, or front-to-back compositing; `shade` enables gradient headlight
+ * shading. Absent when the dataset has neither a volume grid nor a
+ * tetrahedral point field.
  */
 export interface ViewerVolumeSettings {
     readonly visible: boolean;
     readonly smooth: boolean;
+    /**
+     * False when the smooth raycast rows (Smooth/Blend/Shade/opacity curve)
+     * do not apply — a tetrahedral dataset without a grid. Absent (the
+     * legacy shape) reads as available.
+     */
+    readonly smoothAvailable?: boolean;
     readonly opacityStops: readonly OpacityStop[];
     readonly blendMode: VolumeBlendMode;
     readonly shade: boolean;
+    /** Isosurface shells; present only on tetrahedral point fields. */
+    readonly isosurfaces?: ViewerIsosurfaceSettings;
     /**
      * Effective crop window (absolute, already clamped to `cropExtent`);
      * absent when the host cannot report one. Viewport state for the smooth
@@ -547,6 +579,10 @@ export interface ViewerSettingsPatch {
     readonly volumeShade?: boolean;
     /** Absolute smooth-volume crop window (hosts clamp to the grid extent; full extent resets). */
     readonly volumeCrop?: VolumeCropBox;
+    /** Isosurface master switch (hosts seed quartile values on first enable). */
+    readonly volumeIsosurfacesEnabled?: boolean;
+    /** Complete replacement isosurface value list (hosts normalize/clamp; empty turns the feature off). */
+    readonly volumeIsovalues?: readonly number[];
     readonly sliceAxis?: SliceAxis;
     readonly sliceFraction?: number;
     readonly sliceSmooth?: boolean;

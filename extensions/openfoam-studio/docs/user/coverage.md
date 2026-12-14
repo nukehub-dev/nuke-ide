@@ -39,11 +39,12 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - Blank custom projects save and reopen before choosing a solver. Structured authoring covers laminar `icoFoam`, heated `buoyantPimpleFoam`, and conjugate `chtMultiRegionFoam` on rectangular blocks and first-order Gmsh meshes with named patch assignments, including local MPI (named conjugate meshes decompose per region).
 - Custom builds check the mesh and can open it in the native viewer. Named Gmsh patches can be picked and assigned before Build. The boundary preview also identifies both sides of generated fluid–solid interfaces. The runtime probe reports the chosen mesher, `checkMesh`, and the selected solver. Built meshes expose per-cell quality fields. Custom runs support local MPI and field reconstruction.
 - Existing case folders and `.foam` markers open as read-only references. Supported scalar/vector volume fields, patch history, and logs are available from Results. A compatible serial single-region snapshot can prefill the FESTIM import.
-- Buildable templates: guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, and OFFBEAT `generic-pwr`, each with a fixed descriptor-driven parameter surface and a one-click **Use template** card on the landing page that creates an unsaved default-named project.
-- Reference-only templates: `msr`, `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark`.
+- Buildable templates: guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, reduced `msr`, and OFFBEAT `generic-pwr`, each with a fixed descriptor-driven parameter surface and a one-click **Use template** card on the landing page that creates an unsaved default-named project.
+- Reference-only templates: `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark`.
 - Guided case build through the FFN API: structured block mesh, one nuclear-data zone, flux field with boundary conditions, `diffusionNeutronics`, steady-state ddts, and `GeN-Foam` time controls.
 - 2D FFTF build: fixed five-region wedge mesh, one-group diffusion, sodium one-phase thermal hydraulics, steady or transient initialization.
 - SmallESFR build: fixed reduced sector mesh, one-group diffusion with the tutorial reference cross sections, sodium one-phase thermal hydraulics, steady or transient initialization.
+- MSFR build: fixed reduced wedge sector mesh, six-group liquid-fuel diffusion with precursor drift and the tutorial reference cross sections, Boussinesq molten-salt one-phase thermal hydraulics with a fixed-temperature heat exchanger, steady or transient initialization.
 - Generic PWR build: fixed 2D r-z fuel rod, UO2/MOX and Zircaloy/SiC cards, ramp/constant power history, Lassmann/FBR burnup, and SCIANTIX fission-gas release.
 - Run from `.nuke-openfoam`: rebuild, export, preprocessing, solve, streamed status/log/residuals, cancellation, and artifact collection.
 - Results: GeN-Foam k-eff and power, OFFBEAT fission gas released when reported, residuals, session history, comparison, and artifact opening. The Markdown report `<project>-results.md` records the solver metrics, residuals, and artifacts beside the project file.
@@ -60,6 +61,7 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 
 - `2d-fftf` is a **fixed reduced 2D wedge core**, not the full FFTF LOFWOS loop model. Its representative one-group cross sections can be replaced through the OpenMC handoff.
 - `3d-small-esfr` is a **fixed reduced sector**, not the full 3D Gmsh assembly mesh. Axial zones fold into the radial bands, control rods stay withdrawn, perturbed cross-section states are omitted, and there is no thermo-mechanical mesh expansion. Its one-group cross sections can be replaced through the OpenMC handoff.
+- `msr` is a **fixed reduced wedge sector**, not the closed tutorial salt loop. The loop zones become radial bands (core, intermediate, heat exchanger, pump return) with through-flow driven by the inlet boundary: the tutorial pump momentum source is omitted because the pinned foamForNuclear `Pump` wrapper cannot be constructed or exported, cross sections are frozen at the tutorial reference state (perturbed temperature/density states omitted), turbulence is laminar instead of porousKEpsilon, and the staged thermal-hydraulics/energy/transient sequence folds into one coupled case. Its six-group cross sections can be replaced through the OpenMC handoff.
 - `generic-pwr` is a **fixed 2D r-z rod**. Its default 35,000-hour history is a full fuel-life case; use a short end time for a smoke run.
 - The remaining reactor and fuel cards are catalog references only and cannot be built.
 - Custom geometry is authored as a rectangular block or attached as a Gmsh mesh. Template geometry follows the selected template.
@@ -87,7 +89,7 @@ OpenFOAM Studio is a constrained nuclear case workbench around foamForNuclear. I
 - Mesh convergence needs three comparable spatial refinements with realized sizes, one verified write, compatible settings, and a fixed or justified time step. Strongly anisotropic, regional, or independently refined families report an unavailable reason. Time-step studies keep absolute-tolerance verification.
 - Engineering reports record available evidence and named gaps; they do not invent a missing chart, benchmark, or field.
 - Saved-attempt runtime evidence records the local launch and the observed solver environment. The same record is exercised through a fake SSH/Slurm transport; live remote qualification needs an authorized disposable target and is not yet claimed.
-- The FFN Python API is beta. The bridge validates calls against the guided, FFTF, SmallESFR, and generic PWR builders.
+- The FFN Python API is beta. The bridge validates calls against the guided, FFTF, SmallESFR, MSFR, and generic PWR builders.
 
 ## Readiness rules
 

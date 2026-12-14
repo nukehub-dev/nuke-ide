@@ -43,15 +43,20 @@
  * Timer and clock functions default to the current globals at call time,
  * which keeps the controller testable without a DOM.
  *
+ * Extracted alongside this controller: the results summary
+ * (`openfoam-dashboard-summarize-controller.ts`) and the sweeps cluster
+ * (`openfoam-dashboard-sweeps-controller.ts`, including its refresh timer);
+ * the widget (10250 lines at the time of writing) delegates to each
+ * controller one line per method.
+ *
  * Remaining widget clusters, not yet extracted (line ranges in
- * `openfoam-dashboard-widget.tsx` at the time of writing):
- * - Results summary: `summarizeResults`/`resultsSummary`, lines 2439-2498.
- * - Sweeps: `planSweep` through `openSweepAttempt` (including
- *   `cancelSweepVariant`, which shares the cancel RPC), lines 5494-5739.
+ * `openfoam-dashboard-widget.tsx`, 10250 lines at the time of writing):
  * - Toolchain logic: `loadToolchains` through `removeToolchain`,
- *   lines 6376-6608.
+ *   lines 6198-6429.
  * - Per-tab renders: `render()` and the `render*` methods (including the
- *   toolchain panel/summary and sweep renders), line 5753 to end of file.
+ *   toolchain panel/summary and sweep renders), line 5574 to end of file.
+ * - Sweep attempt navigation: `openSweepAttempt`, line 5556 (a Results tab
+ *   switch only, kept with the widget's navigation).
  *
  * @module openfoam-studio/browser/widgets
  */

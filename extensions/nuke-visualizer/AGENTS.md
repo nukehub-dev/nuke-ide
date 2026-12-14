@@ -46,8 +46,10 @@ All files under `extensions/nuke-visualizer/` except generated artifacts (`lib/`
   (with outlines; flat data slices to a thickened ribbon) in a scene-level group outside `dataGroup`; they ignore clipping,
   follow the active color-by mapping, and are viewport-only state (not saved views). The temporal field-series viewer opts in
   via `slicePlanesOffered()`; the Ortho preset renders one plane per axis at per-axis clamped positions. Volume transfer adds an
-  opacity histogram and an axis crop box (raycast uniforms, viewport state); isosurface shells remain deferred (no client marching
-  path in tree). See `docs/user/base-visualizer.md`.
+  opacity histogram and an axis crop box (raycast uniforms, viewport state); tetrahedral isosurface shells extract client-side
+  (`viewer-core/isosurface.ts`, flat normals, shared triangle budget) while rectilinear marching cubes remain deferred. The
+  dockable Slice View pane (`widgets/slice-pane/`) paints the same extractions as 2D heatmaps, read-only.
+  See `docs/user/base-visualizer.md`.
 - Clip caps use `viewer-core/capped-clip.ts` on closed triangle soups; `clipCaps` defaults on, caps follow solid/block
   colors, and open/point/line data stays hollow. Rebuild caps from `applyClip()`, never a separate event.
 - Dataset Inspector (`src/browser/dataset-inspector/`, `ViewerDatasetHost`) binds like Viewer Settings; hosts expose

@@ -44,6 +44,7 @@ import { isViewerShadingMode, VIEWER_SHADING_MODES } from '../viewer-core/shadin
 import { isWarpScaleMode, WARP_EXAGGERATION_SPEC, WARP_SCALE_MODES } from '../viewer-core/warp-vectors';
 import { DEFAULT_GLYPH_DENSITY, DEFAULT_GLYPH_SCALE, GLYPH_DENSITY_SPEC, GLYPH_SCALE_SPEC } from '../viewer-core/glyph-layout';
 import { SLICE_AXES } from '../viewer-core/slice-view';
+import { suggestIsovalue } from '../viewer-core/isosurface';
 import { DEFAULT_OPACITY_STOPS, MAX_OPACITY_STOPS, type OpacityStop } from '../viewer-core/volume-transfer';
 import { SlicePreview } from './slice-preview';
 import { parseViewerState, serializeViewerState } from '../viewer-core/viewer-state';
@@ -477,10 +478,14 @@ export class ViewerSettingsWidget extends ReactWidget {
     }
 
     protected renderVolumeBody(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
+        // Tetrahedral-only snapshots (no grid) hide the raycast rows: Smooth,
+        // Blend, Shade, crop, and the opacity curve all drive the smooth
+        // raycast, which has no grid to march here.
+        const raycastAvailable = volume.smoothAvailable !== false;
         return (
             <div className="viewer-settings-group">
                 <div className="viewer-settings-row">
-                    {this.renderRowLabel('eye', 'Volume', 'Show the volume representation (boxes or smooth raycast)')}
+                    {this.renderRowLabel('eye', 'Volume', 'Show the volume representation (boxes, smooth raycast, or isosurface shells)')}
                     <NukeSwitch
                         className="viewer-settings-volume-visible"
                         ariaLabel="Volume visible"
@@ -488,52 +493,172 @@ export class ViewerSettingsWidget extends ReactWidget {
                         onChange={() => this.applyPatch(host, { volumeVisible: !volume.visible })}
                     />
                 </div>
+                {raycastAvailable && (
+                    <div className="viewer-settings-row">
+                        {this.renderRowLabel(
+                            'symbol-method',
+                            'Smooth',
+                            'Trilinear raycast volume instead of per-cell voxel boxes (WebGL2 3D texture)'
+                        )}
+                        <NukeSwitch
+                            className="viewer-settings-volume-smooth"
+                            ariaLabel="Smooth volume"
+                            checked={volume.smooth}
+                            onChange={() => this.applyPatch(host, { volumeSmooth: !volume.smooth })}
+                        />
+                    </div>
+                )}
+                {raycastAvailable && (
+                    <div className="viewer-settings-row">
+                        {this.renderRowLabel(
+                            'combine',
+                            'Blend',
+                            'MIP keeps the hottest sample per ray; MinIP keeps the coolest; Composite accumulates front-to-back alpha'
+                        )}
+                        <NukeSelect
+                            className="viewer-settings-volume-blend"
+                            ariaLabel="Volume blend mode"
+                            value={volume.blendMode}
+                            options={[
+                                { value: 'mip', label: 'MIP' },
+                                { value: 'minip', label: 'MinIP' },
+                                { value: 'composite', label: 'Composite' }
+                            ]}
+                            disabled={!volume.smooth}
+                            onChange={(value) => {
+                                if (value === 'mip' || value === 'minip' || value === 'composite') {
+                                    this.applyPatch(host, { volumeBlendMode: value });
+                                }
+                            }}
+                        />
+                    </div>
+                )}
+                {raycastAvailable && (
+                    <div className="viewer-settings-row">
+                        {this.renderRowLabel(
+                            'lightbulb',
+                            'Shade',
+                            'Gradient headlight shading inside the volume (composite, MIP, or MinIP)'
+                        )}
+                        <NukeSwitch
+                            className="viewer-settings-volume-shade"
+                            ariaLabel="Shade volume"
+                            checked={volume.shade}
+                            onChange={() => this.applyPatch(host, { volumeShade: !volume.shade })}
+                        />
+                    </div>
+                )}
+                {raycastAvailable && this.renderVolumeCrop(host, volume)}
+                {raycastAvailable && this.renderVolumeStops(host, volume)}
+                {this.renderVolumeIsosurfaces(host, volume)}
+            </div>
+        );
+    }
+
+    /**
+     * Tetrahedral isosurface shells: one numeric row per isovalue (raw field
+     * units, committed on Enter/blur like the crop inputs), add/remove, and
+     * the live triangle count / budget note. The host owns normalization,
+     * seeding, extraction, and the triangle budget; this panel only emits
+     * edited lists and toggles.
+     */
+    protected renderVolumeIsosurfaces(host: ViewerSettingsHost, volume: NonNullable<ViewerSettingsSnapshot['volume']>): React.ReactNode {
+        const iso = volume.isosurfaces;
+        if (!iso) {
+            return undefined;
+        }
+        const commit = (next: readonly number[]): void => this.applyPatch(host, { volumeIsovalues: next });
+        const replace = (index: number, value: number): void => commit(iso.values.map((entry, i) => (i === index ? value : entry)));
+        const commitInput = (index: number, input: HTMLInputElement): void => {
+            const value = parseFloat(input.value);
+            if (Number.isFinite(value)) {
+                replace(index, value);
+            }
+        };
+        const suggested = suggestIsovalue(iso.values, iso.range);
+        return (
+            <div className="viewer-settings-volume-stops">
                 <div className="viewer-settings-row">
                     {this.renderRowLabel(
-                        'symbol-method',
-                        'Smooth',
-                        'Trilinear raycast volume instead of per-cell voxel boxes (WebGL2 3D texture)'
+                        'layers',
+                        'Isosurfaces',
+                        'Translucent marching-tetrahedra shells at the listed values of the active point field, colored through the active colormap'
                     )}
                     <NukeSwitch
-                        className="viewer-settings-volume-smooth"
-                        ariaLabel="Smooth volume"
-                        checked={volume.smooth}
-                        onChange={() => this.applyPatch(host, { volumeSmooth: !volume.smooth })}
+                        className="viewer-settings-volume-isosurfaces-enabled"
+                        ariaLabel="Isosurface shells enabled"
+                        checked={iso.enabled}
+                        onChange={() => this.applyPatch(host, { volumeIsosurfacesEnabled: !iso.enabled })}
                     />
                 </div>
-                <div className="viewer-settings-row">
-                    {this.renderRowLabel(
-                        'combine',
-                        'Blend',
-                        'MIP keeps the hottest sample per ray; Composite accumulates front-to-back alpha'
-                    )}
-                    <NukeSelect
-                        className="viewer-settings-volume-blend"
-                        ariaLabel="Volume blend mode"
-                        value={volume.blendMode}
-                        options={[
-                            { value: 'mip', label: 'MIP' },
-                            { value: 'composite', label: 'Composite' }
-                        ]}
-                        disabled={!volume.smooth}
-                        onChange={(value) => {
-                            if (value === 'mip' || value === 'composite') {
-                                this.applyPatch(host, { volumeBlendMode: value });
-                            }
-                        }}
-                    />
-                </div>
-                <div className="viewer-settings-row">
-                    {this.renderRowLabel('lightbulb', 'Shade', 'Gradient headlight shading inside the volume (composite or MIP)')}
-                    <NukeSwitch
-                        className="viewer-settings-volume-shade"
-                        ariaLabel="Shade volume"
-                        checked={volume.shade}
-                        onChange={() => this.applyPatch(host, { volumeShade: !volume.shade })}
-                    />
-                </div>
-                {this.renderVolumeCrop(host, volume)}
-                {this.renderVolumeStops(host, volume)}
+                {iso.enabled ? (
+                    <>
+                        {iso.values.map((value, index) => (
+                            <div className="viewer-settings-row" key={`volume-isovalue-row-${index}`}>
+                                {this.renderRowLabel(
+                                    'layers',
+                                    `Shell ${index + 1}`,
+                                    `Isovalue shell at ${value} in the active point field (range ${iso.range[0]} to ${iso.range[1]})`
+                                )}
+                                <Tooltip content={`Isovalue ${value}`} position="top">
+                                    <input
+                                        type="number"
+                                        className="viewer-settings-range-input viewer-settings-volume-crop-input"
+                                        aria-label={`Isosurface shell ${index + 1} value`}
+                                        key={`volume-isovalue-${index}-${value}`}
+                                        defaultValue={value}
+                                        step="any"
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                commitInput(index, e.currentTarget);
+                                            }
+                                        }}
+                                        onBlur={(e) => commitInput(index, e.currentTarget)}
+                                    />
+                                </Tooltip>
+                                <Tooltip content={`Remove isovalue shell ${index + 1}`} position="top">
+                                    <button
+                                        className="theia-button secondary viewer-settings-volume-stop-remove"
+                                        onClick={() => commit(iso.values.filter((_, i) => i !== index))}
+                                    >
+                                        <i className={codicon('trash')}></i>
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        ))}
+                        <div className="viewer-settings-row">
+                            <Tooltip
+                                content={
+                                    iso.values.length >= iso.maxValues || suggested === undefined
+                                        ? `Maximum ${iso.maxValues} isovalue shells`
+                                        : 'Add an isovalue shell'
+                                }
+                                position="top"
+                            >
+                                <button
+                                    className="theia-button secondary viewer-settings-volume-add"
+                                    disabled={iso.values.length >= iso.maxValues || suggested === undefined}
+                                    onClick={() => {
+                                        if (suggested !== undefined) {
+                                            commit([...iso.values, suggested]);
+                                        }
+                                    }}
+                                >
+                                    <i className={codicon('add')}></i> Add shell
+                                </button>
+                            </Tooltip>
+                        </div>
+                        <div className="viewer-settings-volume-histogram-note">
+                            {iso.triangleCount.toLocaleString()} triangles
+                            {iso.truncated ? ' — triangle budget reached; later shells are cut short' : ''}
+                        </div>
+                        {iso.note && <div className="viewer-settings-volume-histogram-note">{iso.note}</div>}
+                    </>
+                ) : (
+                    <div className="viewer-settings-volume-histogram-note">
+                        Shells march the retained tetrahedra over the active point field; enabling seeds the range quartiles.
+                    </div>
+                )}
             </div>
         );
     }

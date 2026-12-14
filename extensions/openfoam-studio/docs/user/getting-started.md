@@ -195,13 +195,13 @@ On the empty-project landing page, select **Use template** for a default-named p
 | `2d-fftf`          | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `generic-pwr`      | Fuel    | OFFBEAT thermo-mechanics + burnup | Buildable |
 | `3d-small-esfr`    | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
-| `msr`              | Reactor | GeN-Foam                          | Reference |
+| `msr`              | Reactor | GeN-Foam diffusion + `onePhase`   | Buildable |
 | `htgr`             | Reactor | GeN-Foam                          | Reference |
 | `sfr`              | Reactor | GeN-Foam                          | Reference |
 | `offbeat-fuel-pin` | Fuel    | OFFBEAT                           | Reference |
 | `triso-benchmark`  | Fuel    | OFFBEAT                           | Reference |
 
-Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, `ffn-esfr`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
+Select a buildable card, enter the case name, and choose **Create Project**. The Case tab opens the new project's parameter form. The landing page's **Use template** creates the same unsaved project with its default name, `ffn-guided-slab`, `ffn-fftf`, `ffn-esfr`, `ffn-msfr`, or `ffn-pwr`. The landing page's **Reference templates** disclosure lists upstream tutorials, with each card explaining its build availability.
 
 ### Guided slab
 
@@ -228,6 +228,10 @@ The form is grouped into **Mesh**, **Time**, **Physics**, and **Output**. It acc
 ### 3D SmallESFR
 
 `3d-small-esfr` is a fixed reduced SmallESFR sector with five named regions (`innerCore`, `outerCore`, `radialReflector`, `follower`, `upperReflector`), one-group diffusion using the tutorial reference cross sections, and sodium one-phase thermal hydraulics. The parameter surface is power (default 800 MW), inlet temperature (default 668 K), mass flow, steady/transient initialization, end time, time step, and MPI processes. It is not the full upstream 3D Gmsh assembly mesh: axial zones fold into the radial bands, control rods stay withdrawn, and there is no thermo-mechanical mesh expansion.
+
+### Molten salt reactor
+
+`msr` is a fixed reduced MSFR wedge sector with four named radial bands (`main_fd` core, `intermed`, `hx`, `pump`), six-group liquid-fuel diffusion with precursor drift using the tutorial reference cross sections, and Boussinesq molten-salt one-phase thermal hydraulics with a fixed-temperature heat exchanger. The parameter surface is power (default 20 MW), salt inlet and heat-exchanger temperatures (defaults 900 K), mass flow, steady/transient initialization, end time, time step, and MPI processes. It is not the closed tutorial loop: the loop zones become radial bands with through-flow, the pump momentum source is omitted (the pinned `Pump` wrapper cannot be constructed), perturbed cross-section states are omitted, and turbulence is laminar.
 
 ### Generic PWR fuel rod
 

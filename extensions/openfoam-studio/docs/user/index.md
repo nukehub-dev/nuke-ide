@@ -13,8 +13,8 @@ OpenFOAM Studio builds and runs nuclear cases through **foamForNuclear (FFN)**. 
 - Register an existing OpenFOAM v2606 installation in **Case → Environment**, validate its source script and foamForNuclear stack, then pin it per project or globally.
 - Check that the selected Python environment has foamForNuclear, ESI OpenFOAM, GeN-Foam, OFFBEAT, and MPI.
 - Open, save, and reopen `.nuke-openfoam` projects with recent paths that are checked against the filesystem and unsaved-change protection.
-- Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, the reduced `3d-small-esfr` sector, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
-- Review the reactor and fuel references under the Case tab disclosure (MSR, HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
+- Build the guided `slab-1d-1g` slab, the reduced 2D `2d-fftf` core, the reduced `3d-small-esfr` sector, the reduced `msr` molten-salt sector, or the OFFBEAT `generic-pwr` fuel rod with fixed parameter forms.
+- Review the reactor and fuel references under the Case tab disclosure (HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark). Those cards stay read-only.
 - Import OpenMC nuclear data from a statepoint, auto-detect domains, preview ranges, then apply to a patched project copy.
 - Stream a solver run with live phase, time, k-eff, power, residuals, and log lines; cancel it and inspect session history.
 - Review a case before launch with grouped setup, runtime, mesh, and solver findings that jump to the owning field, log line, patch, or artifact.

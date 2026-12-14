@@ -41,7 +41,10 @@ jobs:
 
       - name: Install build toolchain
         run: |
-          sudo apt-get update
+          # The runner image's Microsoft repo currently returns 403 and fails
+          # the whole update; nothing in this job needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update || true
           sudo apt-get install -y --no-install-recommends \
             build-essential flex libfl-dev bison cmake \
             libopenmpi-dev openmpi-bin libfftw3-dev zlib1g-dev libreadline-dev
@@ -84,7 +87,11 @@ jobs:
         # pinned OpenFOAM line, with GeN-Foam reachable after sourcing.
         run: |
           set -e
+          # OpenFOAM's bashrc probes return non-zero internally; sourcing it
+          # under `set -e/-u` kills the step shell before anything runs.
+          set +eu
           source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          set -eu
           echo "WM_PROJECT_VERSION=$WM_PROJECT_VERSION WM_PROJECT_DIR=$WM_PROJECT_DIR"
           test "$WM_PROJECT_VERSION" = "$OPENFOAM_VERSION"
           command -v GeN-Foam blockMesh
@@ -109,7 +116,9 @@ jobs:
           NUKE_E2E_FFN: '1'
         run: |
           set -o pipefail
+          set +eu
           source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          set -eu
           NUKE_TEST_PYTHON="$(which python)" python -m pytest -v -rs \
             tests/e2e/test_ffn_guided_e2e.py \
             extensions/openfoam-studio/tests/python/test_ffn_service.py::test_build_guided_case_full_profile \

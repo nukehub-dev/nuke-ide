@@ -112,6 +112,15 @@ import {
 } from '../../../viewer-core/volume-raycast';
 import { extractGridSlice, sliceToRgba, type GridSliceSource, type SliceAxis } from '../../../viewer-core/slice-view';
 import { extractSlice, sliceBounds, type SliceGrid, type SliceRequest } from '../../../viewer-core/slice-extraction';
+import {
+    extractTetIsosurface,
+    MAX_ISOSURFACE_TRIANGLES,
+    MAX_ISOVALUES,
+    normalizeIsovalues,
+    resolveTetIsosurfaceArray,
+    seedIsovalueQuartiles,
+    tetIsosurfaceValues
+} from '../../../viewer-core/isosurface';
 import { buildClipCap, MAX_CAP_TRIANGLES } from '../../../viewer-core/capped-clip';
 import { buildAxesGrid, projectAxisLabels, type AxisGridModel, type ProjectedAxisLabel } from '../../../viewer-core/axes-grid';
 import { AxesGridOverlay } from '../../../viewer-settings/axes-grid-overlay';
@@ -663,6 +672,32 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         { readonly model: NativeVtkModel; readonly key: string; readonly histogram: VolumeOpacityHistogram } | undefined;
     /** Data range behind the packed texture (lookup refresh without re-upload). */
     private volumePackedRange: [number, number] | undefined;
+    /**
+     * Tetrahedral isosurface shells (Viewer Settings Volume subsection):
+     * marching-tetrahedra surfaces over the active point field, rendered in
+     * a scene-level group outside `dataGroup` (probe/measure picking and
+     * the recolor paint passes never see derived geometry, like slice
+     * planes). Viewport state only — never saved-view state; geometry is
+     * disposed on dataset change and rebuilt coalesced on recolor paths.
+     */
+    private volumeIsosurfacesEnabled = false;
+    private volumeIsovalues: number[] = [];
+    private volumeIsosurfaceGroup: THREE.Group | undefined;
+    private volumeIsosurfaceTriangles = 0;
+    private volumeIsosurfaceTruncated = false;
+    private volumeIsosurfaceNote = '';
+    /** Pending coalesced isosurface rebuild frame (recolor ticks rebuild at most once per frame). */
+    private tetIsosurfaceFrame: number | undefined;
+    /** Memoized point-field values per model/array/component identity (snapshots read the field often). */
+    private tetIsosurfaceCache:
+        | {
+              readonly model: NativeVtkModel;
+              readonly key: string;
+              readonly array: NativeVtkDataArray;
+              readonly values: Float64Array;
+              readonly range: [number, number];
+          }
+        | undefined;
     /** Layered source-bank point cloud ("+ Source" flow); independent color mapping from the dataset. */
     private tallySourcePoints: THREE.Points | undefined;
     /** Per-particle source values (energy, weight fallback) in point order. */
@@ -1328,6 +1363,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         const volumeGrid = this.volumeSmoothGrid();
         const volumeCrop = volumeGrid ? normalizeVolumeCropBox(this.volumeTransfer.crop, volumeGrid.min, volumeGrid.max) : undefined;
         const volumeHistogram = volumeGrid ? this.volumeOpacityHistogram(volumeGrid) : undefined;
+        const tetField = this.tetIsosurfaceField();
         return {
             widgetId: this.id,
             title: this.title.label,
@@ -1366,20 +1402,40 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                       }
                   }
                 : {}),
-            ...(volumeGrid && volumeCrop
+            ...((volumeGrid && volumeCrop) || tetField
                 ? {
                       volume: {
                           visible: this.volumeVisible,
-                          smooth: this.volumeMode === 'smooth',
+                          smooth: volumeGrid ? this.volumeMode === 'smooth' : false,
+                          // Tet-only datasets have no grid to march: the panel
+                          // hides the raycast rows and keeps the shells.
+                          smoothAvailable: volumeGrid !== undefined,
                           opacityStops: this.volumeTransfer.opacityStops,
                           blendMode: this.volumeTransfer.blendMode,
                           shade: this.volumeTransfer.shade,
-                          crop: volumeCrop,
-                          cropExtent: {
-                              min: [...volumeGrid.min] as [number, number, number],
-                              max: [...volumeGrid.max] as [number, number, number]
-                          },
-                          ...(volumeHistogram ? { histogram: volumeHistogram } : {})
+                          ...(volumeGrid && volumeCrop
+                              ? {
+                                    crop: volumeCrop,
+                                    cropExtent: {
+                                        min: [...volumeGrid.min] as [number, number, number],
+                                        max: [...volumeGrid.max] as [number, number, number]
+                                    }
+                                }
+                              : {}),
+                          ...(volumeHistogram ? { histogram: volumeHistogram } : {}),
+                          ...(tetField
+                              ? {
+                                    isosurfaces: {
+                                        enabled: this.volumeIsosurfacesEnabled,
+                                        values: [...this.volumeIsovalues],
+                                        maxValues: MAX_ISOVALUES,
+                                        range: tetField.range,
+                                        triangleCount: this.volumeIsosurfaceTriangles,
+                                        truncated: this.volumeIsosurfaceTruncated,
+                                        ...(this.volumeIsosurfaceNote ? { note: this.volumeIsosurfaceNote } : {})
+                                    }
+                                }
+                              : {})
                       }
                   }
                 : {}),
@@ -1517,6 +1573,32 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 : normalizeVolumeCropBox(patch.volumeCrop, patch.volumeCrop.min, patch.volumeCrop.max);
             this.volumeTransfer = { ...this.volumeTransfer, crop: grid && volumeCropIsFull(crop, grid.min, grid.max) ? undefined : crop };
             volumeTransferChanged = true;
+        }
+        let isosurfaceChanged = false;
+        if (patch.volumeIsovalues !== undefined) {
+            this.volumeIsovalues = normalizeIsovalues(patch.volumeIsovalues);
+            if (this.volumeIsovalues.length === 0) {
+                // An empty list is the off state: re-enabling reseeds quartiles.
+                this.volumeIsosurfacesEnabled = false;
+            }
+            isosurfaceChanged = true;
+        }
+        if (patch.volumeIsosurfacesEnabled !== undefined) {
+            if (patch.volumeIsosurfacesEnabled && this.volumeIsovalues.length === 0) {
+                const field = this.tetIsosurfaceField();
+                this.volumeIsovalues = field ? seedIsovalueQuartiles(field.range) : [];
+            }
+            this.volumeIsosurfacesEnabled = patch.volumeIsosurfacesEnabled && this.volumeIsovalues.length > 0;
+            isosurfaceChanged = true;
+        }
+        if (isosurfaceChanged) {
+            if (this.volumeIsosurfacesEnabled) {
+                this.scheduleTetIsosurfaceRebuild();
+            } else {
+                this.clearTetIsosurfaces();
+                this.renderScene();
+            }
+            this.update();
         }
         if (volumeTransferChanged) {
             this.refreshVolumeSmooth();
@@ -2096,6 +2178,18 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         return mesh;
     }
 
+    /**
+     * Slice View pane host hook: extract numeric slice grids over the decoded
+     * model for the pane's parallel/ortho requests (one aligned result each).
+     * Read-only; the pane owns colormap/range painting from the snapshot.
+     */
+    getSlicePlaneGrids(requests: readonly SliceRequest[]): readonly (SliceGrid | undefined)[] {
+        if (!this.model) {
+            return requests.map(() => undefined);
+        }
+        return requests.map((request) => extractSlice(this.model!, this.colorBy, this.component, request));
+    }
+
     /** Dataset Inspector: summary of the loaded model (no-op until a dataset lands). */
     getDatasetSummary(): DatasetSummary | undefined {
         return this.model ? summarizeNativeModel(this.model) : undefined;
@@ -2480,6 +2574,195 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         };
         this.volumeHistogramCache = { model, key, histogram };
         return histogram;
+    }
+
+    /**
+     * Active point field behind the isosurface shells: the color-by array
+     * when it is a point array with one tuple per point on a tetrahedral
+     * model, with per-point values materialized once per
+     * model/array/component identity (snapshot reads stay cheap). Cell
+     * color-by never resolves — a per-cell constant cannot straddle an
+     * isovalue inside its own tetrahedron.
+     */
+    private tetIsosurfaceField():
+        { readonly array: NativeVtkDataArray; readonly values: Float64Array; readonly range: [number, number] } | undefined {
+        const model = this.model;
+        if (!model?.tetrahedra || model.tetrahedra.length < 4) {
+            return undefined;
+        }
+        const resolved = resolveTetIsosurfaceArray(model, this.colorBy, this.component);
+        if (!resolved) {
+            return undefined;
+        }
+        const key = `${resolved.array.name}:${resolved.array.components}:${resolved.component}:${resolved.array.values.length}`;
+        const cached = this.tetIsosurfaceCache;
+        if (cached && cached.model === model && cached.key === key) {
+            return cached;
+        }
+        const pointCount = Math.floor(model.positions.length / 3);
+        const values = tetIsosurfaceValues(resolved.array, resolved.component, pointCount);
+        let [min, max] = resolved.array.range;
+        if (!Number.isFinite(min) || !Number.isFinite(max)) {
+            min = Number.POSITIVE_INFINITY;
+            max = Number.NEGATIVE_INFINITY;
+            for (const value of values) {
+                if (Number.isFinite(value)) {
+                    min = Math.min(min, value);
+                    max = Math.max(max, value);
+                }
+            }
+            if (!Number.isFinite(min) || !Number.isFinite(max)) {
+                min = 0;
+                max = 0;
+            }
+        }
+        const field = { model, key, array: resolved.array, values, range: [min, max] as [number, number] };
+        this.tetIsosurfaceCache = field;
+        return field;
+    }
+
+    /** Drop the live shells and their budget readout (toggle off, dataset change, teardown). */
+    private clearTetIsosurfaces(): void {
+        this.cancelTetIsosurfaceRebuild();
+        this.volumeIsosurfaceTriangles = 0;
+        this.volumeIsosurfaceTruncated = false;
+        this.volumeIsosurfaceNote = '';
+        const group = this.volumeIsosurfaceGroup;
+        if (!group) {
+            return;
+        }
+        group.parent?.remove(group);
+        this.disposeObject(group);
+        this.volumeIsosurfaceGroup = undefined;
+    }
+
+    /**
+     * Schedule the isosurface rebuild on the next animation frame, coalescing
+     * recolor ticks into one tet scan (the slice-plane/volume-slice pattern).
+     * Falls back to a synchronous rebuild where `requestAnimationFrame` is
+     * unavailable.
+     */
+    private scheduleTetIsosurfaceRebuild(): void {
+        if (this.tetIsosurfaceFrame !== undefined) {
+            return;
+        }
+        const frame = globalThis.requestAnimationFrame;
+        if (typeof frame !== 'function') {
+            this.rebuildTetIsosurfaces();
+            return;
+        }
+        this.tetIsosurfaceFrame = frame.call(globalThis, () => {
+            this.tetIsosurfaceFrame = undefined;
+            if (this.isDisposed || !this.scene) {
+                return;
+            }
+            this.rebuildTetIsosurfaces();
+            this.renderScene();
+        });
+    }
+
+    /** Drop a pending coalesced isosurface rebuild (teardown/dataset change). */
+    private cancelTetIsosurfaceRebuild(): void {
+        if (this.tetIsosurfaceFrame !== undefined) {
+            globalThis.cancelAnimationFrame?.(this.tetIsosurfaceFrame);
+            this.tetIsosurfaceFrame = undefined;
+        }
+    }
+
+    /**
+     * Rebuild the tet isosurface shells from the warped scene positions and
+     * the active point field: one translucent mesh per isovalue, colored
+     * through the active scalar mapping at that value, sharing the viewer
+     * triangle budget (later shells truncate with a panel note). Shell
+     * appearance follows the shading flags at 0.6x the global opacity, so
+     * the Opacity slider (and xray ghosting) stays the master control.
+     */
+    private rebuildTetIsosurfaces(): void {
+        this.clearTetIsosurfaces();
+        const model = this.model;
+        const scene = this.scene;
+        if (!this.volumeIsosurfacesEnabled || this.volumeIsovalues.length === 0 || !model?.tetrahedra || !scene) {
+            return;
+        }
+        const field = this.tetIsosurfaceField();
+        if (!field) {
+            this.volumeIsosurfaceNote = 'Isosurface shells need a point color-by on a tetrahedral field.';
+            return;
+        }
+        const mapping = this.scalarMappingFor(field.array);
+        const solid = new THREE.Color(this.solidColor);
+        const positions = this.scenePositions();
+        const group = new THREE.Group();
+        group.name = 'tet-isosurface-shells';
+        let used = 0;
+        let truncated = false;
+        for (const value of this.volumeIsovalues) {
+            const remaining = MAX_ISOSURFACE_TRIANGLES - used;
+            if (remaining <= 0) {
+                truncated = true;
+                break;
+            }
+            const soup = extractTetIsosurface({
+                positions,
+                tetrahedra: model.tetrahedra,
+                values: field.values,
+                isovalue: value,
+                maxTriangles: remaining
+            });
+            used += soup.triangleCount;
+            truncated = truncated || soup.truncated;
+            if (soup.triangleCount === 0) {
+                continue;
+            }
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(soup.positions, 3));
+            geometry.setAttribute('normal', new THREE.BufferAttribute(soup.normals, 3));
+            const mapped = mapping ? mapScalar(value, mapping) : undefined;
+            const material = new THREE.MeshLambertMaterial({
+                color: mapped ? new THREE.Color(mapped[0], mapped[1], mapped[2]) : solid,
+                transparent: true,
+                opacity: 0.6,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+            material.clippingPlanes = this.toThreePlanes();
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.name = `tet-isosurface:${value}`;
+            mesh.renderOrder = 5;
+            mesh.frustumCulled = false;
+            mesh.userData['tetIsosurfaceShell'] = true;
+            group.add(mesh);
+        }
+        this.volumeIsosurfaceTriangles = used;
+        this.volumeIsosurfaceTruncated = truncated;
+        if (truncated) {
+            this.volumeIsosurfaceNote = `Isosurface shells stopped at ${MAX_ISOSURFACE_TRIANGLES.toLocaleString()} triangles (shared viewer budget).`;
+        }
+        if (group.children.length > 0) {
+            this.volumeIsosurfaceGroup = group;
+            scene.add(group);
+            this.syncTetIsosurfaceAppearance();
+        }
+    }
+
+    /** Shell visibility/opacity/wireframe from the shading flags (0.6x global opacity; hidden in points mode). */
+    private syncTetIsosurfaceAppearance(): void {
+        const group = this.volumeIsosurfaceGroup;
+        if (!group) {
+            return;
+        }
+        const flags = resolveViewerShadingFlags(this.shading, this.opacity);
+        group.visible = this.volumeIsosurfacesEnabled && this.volumeIsovalues.length > 0 && this.volumeVisible && !flags.pointsOnly;
+        group.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+                const material = child.material as THREE.MeshLambertMaterial;
+                material.opacity = flags.opacity * 0.6;
+                material.transparent = true;
+                material.depthWrite = false;
+                material.wireframe = flags.wireframe;
+                material.needsUpdate = true;
+            }
+        });
     }
 
     /**
@@ -4069,6 +4352,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.comparisonView = undefined;
         this.comparisonUnion = undefined;
         this.clearVolumeSlice();
+        this.clearTetIsosurfaces();
         this.clearSlicePlanes();
         this.viewerSettingsChanged.dispose();
         this.teardownRenderer();
@@ -4145,6 +4429,7 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
     }
     private teardownRenderer(): void {
         this.cancelVolumeSliceRebuild();
+        this.clearTetIsosurfaces();
         this.clearSlicePlanes();
         this.contextMenuClose?.();
         this.contextMenuClose = undefined;
@@ -4238,6 +4523,10 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // explicitly, DAGMC manifest parity).
         this.clearTallySource();
         this.clearVolumeSlice();
+        // Isosurface shells belong to the previous dataset (the values and
+        // the enable switch persist as viewport state; geometry does not).
+        this.clearTetIsosurfaces();
+        this.tetIsosurfaceCache = undefined;
         // Slice planes belong to the previous dataset (textures included);
         // the rebuild below re-extracts them when still enabled.
         this.clearSlicePlanes();
@@ -4578,6 +4867,8 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // energy domain right after (its colors never enter the paint
         // passes below).
         this.refreshVolumeSmooth();
+        // Shells repaint through the same mapping (coalesced; no-op while off).
+        this.scheduleTetIsosurfaceRebuild();
         this.refreshTallySourceColors();
         this.note = '';
         const selection = parseColorBy(this.colorBy);
@@ -4878,6 +5169,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
                 }
             }
         });
+        // Scene-level shells sit outside the data group: their visibility
+        // and opacity follow the same shading flags from here.
+        this.syncTetIsosurfaceAppearance();
     }
 
     /** Apply the viewer-core per-axis clip state to every data material (three.js native clipping). */
@@ -4892,6 +5186,12 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         // CPU box-section follows through applyVolumeClipBox.
         this.dataGroup.traverse((child) => {
             if (child instanceof THREE.Points || child instanceof THREE.LineSegments || child instanceof THREE.Mesh) {
+                (child.material as THREE.Material).clippingPlanes = planes;
+            }
+        });
+        // Scene-level isosurface shells follow the same clip planes.
+        this.volumeIsosurfaceGroup?.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
                 (child.material as THREE.Material).clippingPlanes = planes;
             }
         });
@@ -5528,6 +5828,9 @@ export class NativeVtkViewerWidget extends ReactWidget implements ViewerSettings
         this.refreshGlyphs();
         this.rebuildSelectionOverlay();
         this.rebuildAxesGridLines();
+        // Shells are extracted from the warped scene positions, so a warp
+        // change re-extracts them on the coalesced frame.
+        this.scheduleTetIsosurfaceRebuild();
         this.applyClip();
         this.renderScene();
     }

@@ -150,8 +150,35 @@ jobs:
       - name: Run Python tests with coverage
         # Logic-layer coverage is ratcheted (fail_under in .coveragerc);
         # the rendering layer is excluded by design (see .coveragerc).
+        # The suite runs in chunks in fresh processes: one long-lived process
+        # accumulates OCC/gmsh memory across thousands of tests and gets
+        # killed mid-suite on the runner (no traceback). Coverage data
+        # appends across chunks and is reported (and gated) once at the end.
+        # Keep the chunk list in step with pytest.ini testpaths. CAD is split
+        # alphabetically (largest/heaviest suite) and the FESTIM chunk follows
+        # CAD's last third in the same process on purpose: FESTIM's dolfinx
+        # full-profile tests abort a fresh process in this env but pass after
+        # CAD suites have run in-process (verified against CI history).
         run: |
-          "$CONDA/envs/ide/bin/python" -m pytest --cov --cov-report=term-missing --cov-report=xml
+          PY="$CONDA/envs/ide/bin/python"
+          rm -f .coverage coverage.xml
+          for d in "extensions/nuke-cad/tests/python/test_[a-e]*.py" \
+                   "extensions/nuke-cad/tests/python/test_[f-m]*.py" \
+                   "extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python" \
+                   "extensions/nuke-visualizer/tests/python" \
+                   "extensions/openmc-studio/tests/python" \
+                   "extensions/openfoam-studio/tests/python"; do
+            compgen -G "${d%% *}" > /dev/null || continue
+            echo "=== pytest chunk: $d ==="
+            # shellcheck disable=SC2086 -- chunk strings intentionally word-split/globbed
+            "$PY" -m pytest --cov --cov-append --cov-fail-under=0 -q $d || exit 1
+          done
+          # tests/e2e is fully gated in this profile (all skipped): run it
+          # without coverage, since a no-data session resets the appended data.
+          echo "=== pytest chunk: tests/e2e (no coverage) ==="
+          "$PY" -m pytest -q tests/e2e || exit 1
+          "$PY" -m coverage report
+          "$PY" -m coverage xml
 
       - name: Coverage summary
         if: always() && hashFiles('coverage.xml') != ''

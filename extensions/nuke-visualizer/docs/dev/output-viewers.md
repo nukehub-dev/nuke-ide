@@ -253,20 +253,36 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
 ### Volume, Slice, Clip Caps
 
 - **Volume** — `viewer-core/volume-transfer.ts` owns the opacity-stop model (`normalizeOpacityStops`,
-  `sampleOpacity`, `buildVolumeTransferLut`), blend/shade options, the pure crop-box model
-  (`normalizeVolumeCropBox`, `intersectVolumeCropBox`, `volumeCropIsFull`), and the display-intensity
-  histogram behind the opacity editor (`computeVolumeOpacityHistogram`: stride-capped sampling, bins over
-  the LUT's `t`, log-unplaceable values skipped). `volume-raycast.ts` consumes the transfer function in the
-  GLSL3 raycast and marches inside the crop ∩ clip window (`cropMin`/`cropMax` uniforms, full extent by
-  default). `NativeVtkViewerWidget.volumeSmoothGrid()` returns a grid for any `rectilinear`/`image`
-  model with axes, so `.vti`, `.vtr`, `.vts`, random-ray, weight-window and tally grids all expose the
-  Viewer Settings **Volume** section. Defaults are the legacy boxes + MIP/unlit look; `opacityStops` is a
+  `sampleOpacity`, `buildVolumeTransferLut`), blend/shade options (`'mip' | 'minip' | 'composite'`:
+  MinIP uniform 2 mirrors MIP with the minimum packed sample per ray, then reads the same LUT, so the
+  opacity curve applies at the minimized sample; unknown persisted modes fall back to MIP), the pure
+  crop-box model (`normalizeVolumeCropBox`, `intersectVolumeCropBox`, `volumeCropIsFull`), and the
+  display-intensity histogram behind the opacity editor (`computeVolumeOpacityHistogram`: stride-capped
+  sampling, bins over the LUT's `t`, log-unplaceable values skipped). `volume-raycast.ts` consumes the
+  transfer function in the GLSL3 raycast and marches inside the crop ∩ clip window
+  (`cropMin`/`cropMax` uniforms, full extent by default). `NativeVtkViewerWidget.volumeSmoothGrid()`
+  returns a grid for any `rectilinear`/`image` model with axes, so `.vti`, `.vtr`, `.vts`, random-ray,
+  weight-window and tally grids all expose the Viewer Settings **Volume** section; a tetrahedral model
+  with a matching point color-by exposes the same section in tet-only form (`smoothAvailable: false`
+  hides the raycast rows). Defaults are the legacy boxes + MIP/unlit look; `opacityStops` is a
   display-intensity ramp (not raw data), and the global opacity slider is a separate multiplier. The crop
   window is smooth-raycast viewport state (clamped per dataset grid, not in the saved-view schema), like
-  slice planes. **Isosurface value shells are deferred**: no client-side marching-cubes/tetrahedra path
-  exists in-tree to reuse — tally contours are server-side (`openmc.tally-contour`, opening a sibling tab),
-  so in-volume shells need a new client extractor over the packed grid (the exact missing piece), not a
-  Python shortcut.
+  slice planes.
+- **Isosurface shells (tetrahedra)** — `viewer-core/isosurface.ts` marches the retained tetrahedra
+  (`NativeVtkModel.tetrahedra` + positions) over the active **point** field (cell fields are constant
+  per tet and never resolve): linearly interpolated edge crossings, 1-triangle and 2-inside-quad cuts,
+  degenerate/zero-volume and NaN-corner tets skipped, zero-area output triangles dropped. Normals are
+  flat per-triangle cross products oriented out of the `>= isovalue` region — smooth gradient normals
+  are deferred (they need per-point field gradients accumulated over incident tets). The Volume section
+  lists up to `MAX_ISOVALUES` (8) raw-field values, seeded at the range quartiles on first enable
+  (empty list = off); each shell is colored through the active scalar mapping at its isovalue and
+  rendered translucent at 0.6x the global opacity (xray ghosting included via the shading flags) in a
+  scene-level group outside `dataGroup`, so probe/measure picking never maps derived triangles to
+  tuples. All shells share `MAX_ISOSURFACE_TRIANGLES` (the 100,000 `MAX_CAP_TRIANGLES` viewer budget);
+  hitting it truncates later shells and the panel shows the count plus a budget note. Shells follow
+  clip planes and warp (extracted from scene positions), ignore the cell threshold (smooth-raycast
+  parity), and are viewport state disposed on dataset change. Rectilinear marching-cubes shells remain
+  deferred; tally contours stay server-side (`openmc.tally-contour`, sibling tab).
 - **Slice** — `viewer-core/slice-view.ts` extracts cell-centered X/Y/Z slices (`extractGridSlice`, nearest
   or linear) and paints RGBA through the active `ScalarMapping`. `ViewerSettingsHost.getSlicePreview` is
   optional; `viewer-settings/slice-preview.tsx` only paints the returned buffer and never moves the camera.
