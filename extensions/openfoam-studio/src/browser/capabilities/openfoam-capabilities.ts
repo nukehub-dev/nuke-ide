@@ -845,7 +845,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                 properties: {
                     templateId: {
                         type: 'string',
-                        description: 'Buildable template id: slab-1d-1g, 2d-fftf, or generic-pwr.'
+                        description: 'Buildable template id: slab-1d-1g, 2d-fftf, generic-pwr, 3d-small-esfr, msr, or htgr.'
                     },
                     name: { type: 'string', description: 'Project name; the project starts unsaved.' },
                     parameters: parametersSchema
@@ -1084,7 +1084,7 @@ export class OpenFOAMCapabilities implements NukeCapabilityContribution {
                         REFERENCE_ONLY_TEMPLATE,
                         `The '${templateId}' template is a read-only reference and cannot be created in this build.`,
                         'templateId',
-                        'Use slab-1d-1g, 2d-fftf, or generic-pwr.'
+                        `Use one of the buildable templates: ${catalogTemplates.map((card) => card.id).join(', ')}.`
                     )
                 };
             }

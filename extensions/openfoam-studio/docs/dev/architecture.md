@@ -175,12 +175,13 @@ Editable copies are an additive `editableCopy` ownership record on an external p
 
 ## Templates
 
-`ffn_service.py` declares five buildable templates and four reference-only cards:
+`ffn_service.py` declares six buildable templates and three reference-only cards:
 
 - `slab-1d-1g` — guided one-group diffusion slab.
 - `2d-fftf` — fixed reduced 2D wedge core with five named radial zones, one-group diffusion, and sodium one-phase thermal hydraulics.
 - `3d-small-esfr` — fixed reduced sector core with five named radial zones, tutorial one-group reference cross sections, and sodium one-phase thermal hydraulics; axial zones, control-rod motion, perturbed states, and thermo-mechanical expansion are omitted.
 - `msr` — fixed reduced wedge sector with four named radial bands, tutorial six-group liquid-fuel reference cross sections with precursor drift, and Boussinesq molten-salt thermal hydraulics; the closed loop, pump momentum source, perturbed states, and porousKEpsilon turbulence are omitted.
+- `htgr` — fixed reduced HTR-10 pebble-bed sector with two named radial bands, representative one-group cross sections, the steady-state pebble/TRISO power model, and constant-property helium thermal hydraulics; the Gmsh pebble mesh, Serpent pebble-wise mappings, defueling chute, perfect-gas helium properties, and porousKEpsilon turbulence are omitted.
 - `generic-pwr` — fixed 2D r-z OFFBEAT fuel rod with UO2/MOX, Zircaloy/SiC, ramp/constant power history, Lassmann/FBR burnup, and SCIANTIX fission-gas release.
 
 Each buildable descriptor carries `parameters` (key, label, kind, defaults, bounds, options, description), which the browser uses to render the fixed parameter form and build the `buildCase` request. Reference-only descriptors carry a `limitations` reason and no Build action. No template accepts raw dictionaries, shell commands, or arbitrary solver input.

@@ -207,6 +207,8 @@ import { createRunStreamSnapshot, streamLogText, streamResiduals } from './openf
 import { OpenFOAMDashboardRunStreamController } from './openfoam-dashboard-run-stream-controller';
 import { OpenFOAMDashboardSummarizeController } from './openfoam-dashboard-summarize-controller';
 import { OpenFOAMDashboardSweepsController } from './openfoam-dashboard-sweeps-controller';
+import { OpenFOAMDashboardToolchainController } from './openfoam-dashboard-toolchain-controller';
+import { OpenFOAMDashboardRunRenderController } from './openfoam-dashboard-run-render';
 import type { OpenFOAMRunStreamSnapshot } from './openfoam-run-stream';
 import { defaultCaseNameForTemplate, fallbackBuildableTemplates, OpenFOAMNewProjectDialog } from './openfoam-new-project-dialog';
 import { customProjectFindings, isCustomProject, newCustomCase } from '../../common/openfoam-custom-state';
@@ -255,7 +257,7 @@ import { OpenFOAMGuide } from './openfoam-guide';
 import { isManagedOpenFOAMToolchain, OPENFOAM_TOOLCHAIN_PROVIDER_ID } from '../../common/openfoam-toolchain';
 import type { OpenFOAMToolchainListResult } from '../../common/openfoam-toolchain';
 import type { NukeToolchainHealthResult, NukeToolchainInstallPlanResult, NukeToolchainRegistry } from 'nuke-core/lib/common';
-import { OPENFOAM_TOOLCHAIN_AUTO, OPENFOAM_TOOLCHAIN_PREFERENCE } from '../openfoam-studio-preferences';
+import { OPENFOAM_TOOLCHAIN_PREFERENCE } from '../openfoam-studio-preferences';
 import { OpenFOAMToolchainService } from '../openfoam-toolchain-service';
 import { normalizeViewerState } from 'nuke-visualizer/lib/browser/viewer-core/viewer-state';
 import { generateUuid } from '@theia/core/lib/common/uuid';
@@ -370,11 +372,6 @@ function joinOwnedPath(base: string, relative: string): string {
 
 function firstFinite(...values: readonly (number | undefined)[]): number | undefined {
     return values.find((value): value is number => typeof value === 'number' && Number.isFinite(value));
-}
-
-/** Bound a startup RPC so a disconnected proxy cannot leave the toolchain card spinning forever. */
-function withToolchainTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T | undefined> {
-    return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), milliseconds))]);
 }
 
 /** Coherent single codicon per buildable template family. */
@@ -755,6 +752,95 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         getEnvironment: () => this.environment,
         errorMessage: (error) => this.errorMessage(error),
         refresh: () => this.refresh()
+    });
+
+    /** Toolchain loading, resolution, selection, registration, validation, pinning, and removal; state stays here. */
+    private readonly toolchainController = new OpenFOAMDashboardToolchainController({
+        listToolchains: () => this.toolchainService.list(),
+        resolveToolchain: (projectFile) => this.toolchainService.resolve(projectFile),
+        registerToolchainRpc: (request) => this.toolchainService.register(request),
+        validateToolchainRpc: (id) => this.toolchainService.validate(id),
+        removeToolchainRpc: (id) => this.toolchainService.remove(id),
+        preferenceToolchainId: () => this.toolchainService.preferenceToolchainId(),
+        setToolchainPreference: (id) => this.preferences.set(OPENFOAM_TOOLCHAIN_PREFERENCE, id, PreferenceScope.User),
+        pickBashrcPath: async () => {
+            const file = await this.fileDialogService.showOpenDialog({
+                title: 'Register an existing OpenFOAM toolchain',
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: {
+                    'OpenFOAM source script': ['bashrc'],
+                    'All files': ['*']
+                }
+            });
+            return file?.path.toString();
+        },
+        confirmRemoveToolchain: async (id, clearsGlobal) =>
+            (await new ConfirmDialog({
+                title: 'Remove OpenFOAM toolchain record?',
+                msg: `Remove the registered toolchain record ${id}? The OpenFOAM installation itself is not deleted.${
+                    clearsGlobal ? ' This IDE also selects it globally, so the global selection returns to Automatic.' : ''
+                }`,
+                ok: 'Remove record',
+                cancel: 'Cancel'
+            }).open()) === true,
+        pinToolchainForProject: (id) => {
+            const state = this.stateManager.getState();
+            if (isCustomProject(state) && state.kind === 'external') {
+                return false;
+            }
+            this.stateManager.setState({ ...state, toolchainId: id });
+            return true;
+        },
+        getProjectToolchainId: () => this.projectToolchainId(),
+        getProjectFile: () => this.projectFile(),
+        isDisposed: () => this.isDisposed,
+        getToolchainList: () => this.toolchainList,
+        setToolchainList: (list) => {
+            this.toolchainList = list;
+        },
+        getToolchainResolution: () => this.toolchainResolution,
+        setToolchainResolution: (resolution) => {
+            this.toolchainResolution = resolution;
+        },
+        getToolchainSelectedId: () => this.toolchainSelectedId,
+        setToolchainSelectedId: (id) => {
+            this.toolchainSelectedId = id;
+        },
+        getToolchainHealth: () => this.toolchainHealth,
+        getToolchainBusy: () => this.toolchainBusy,
+        setToolchainBusy: (busy) => {
+            this.toolchainBusy = busy;
+        },
+        getToolchainError: () => this.toolchainError,
+        setToolchainError: (error) => {
+            this.toolchainError = error;
+        },
+        getToolchainNotice: () => this.toolchainNotice,
+        setToolchainNotice: (notice) => {
+            this.toolchainNotice = notice;
+        },
+        getToolchainLoadRevision: () => this.toolchainLoadRevision,
+        setToolchainLoadRevision: (revision) => {
+            this.toolchainLoadRevision = revision;
+        },
+        errorMessage: (error) => this.errorMessage(error),
+        refresh: () => this.refresh()
+    });
+
+    /** Solver log section of the guided Run tab; state stays here and is read through the host. */
+    private readonly runRenderController = new OpenFOAMDashboardRunRenderController({
+        getActiveSolver: () => this.activeSolver,
+        getRunBusy: () => this.runBusy,
+        getStreamSnapshot: () => this.streamSnapshot,
+        isStreamActive: () => this.streamActive,
+        getStreamPollFailures: () => this.streamPollFailures,
+        isStreamCancelling: () => this.streamCancelling,
+        runElapsed: () => this.runElapsed(),
+        getSelectedRunEntry: () => this.selectedRunEntry(),
+        solverCompletionMessage: (keff) => this.solverCompletionMessage(keff),
+        cancelRun: () => this.cancelRun()
     });
 
     /** Latest results summary. */
@@ -2966,7 +3052,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             hasStoppedCustomCase(run) ||
             (run?.status === 'succeeded' &&
                 run.caseDirectory !== undefined &&
-                ['2d-fftf', 'generic-pwr', 'external'].includes(run.templateId ?? ''))
+                ['2d-fftf', '3d-small-esfr', 'msr', 'htgr', 'generic-pwr', 'external'].includes(run.templateId ?? ''))
         );
     }
 
@@ -5571,6 +5657,11 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
         return seconds < 60 ? `${seconds.toFixed(0)} s` : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
     }
 
+    /** Solver log section of the guided Run tab, rendered by the run render controller. */
+    protected renderSolverLogSection(): React.ReactNode {
+        return this.runRenderController.renderSolverLogSection();
+    }
+
     protected render(): React.ReactNode {
         const environment = this.activeEnvironment;
         const tone = environmentTone(environment);
@@ -6196,236 +6287,42 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
 
     /** Read registered manifests and bounded discovered OpenFOAM trees. */
     protected async loadToolchains(): Promise<void> {
-        if (this.isDisposed) {
-            return;
-        }
-        const revision = ++this.toolchainLoadRevision;
-        this.toolchainBusy = true;
-        this.toolchainError = undefined;
-        // Start resolution in parallel; both calls may wait for the initial RPC
-        // connection after app startup.
-        void this.refreshToolchainResolution();
-        try {
-            const list = await withToolchainTimeout(this.toolchainService.list(), 20000);
-            if (this.isDisposed || revision !== this.toolchainLoadRevision) {
-                return;
-            }
-            if (list === undefined) {
-                this.toolchainError = 'Toolchain discovery is taking longer than expected. Select Refresh to retry.';
-                return;
-            }
-            this.toolchainList = list;
-            if (!list.success) {
-                this.toolchainError =
-                    list.findings.find(({ severity }) => severity === 'error')?.message ?? 'OpenFOAM toolchain discovery failed.';
-            }
-            if (this.toolchainSelectedId === undefined) {
-                this.toolchainSelectedId = this.projectToolchainId() ?? list.currentId ?? list.toolchains[0]?.descriptor.id;
-            }
-            this.refresh();
-            if (this.toolchainResolution === undefined) {
-                void this.refreshToolchainResolution();
-            }
-        } catch (error) {
-            if (revision === this.toolchainLoadRevision) {
-                this.toolchainError = this.errorMessage(error);
-            }
-        } finally {
-            if (revision === this.toolchainLoadRevision) {
-                this.toolchainBusy = false;
-                this.refresh();
-            }
-        }
+        return this.toolchainController.loadToolchains();
     }
 
     /** Resolve the active runtime without probing or writing anything. */
     protected async refreshToolchainResolution(): Promise<void> {
-        if (this.isDisposed) {
-            return;
-        }
-        const revision = this.toolchainLoadRevision;
-        try {
-            const resolution = await withToolchainTimeout(this.toolchainService.resolve(this.projectFile()), 20000);
-            if (this.isDisposed || revision !== this.toolchainLoadRevision) {
-                return;
-            }
-            if (resolution === undefined) {
-                this.toolchainResolution = undefined;
-                this.toolchainError = 'Toolchain resolution is taking longer than expected. Select Refresh to retry.';
-            } else {
-                this.toolchainResolution = resolution;
-                const listError =
-                    this.toolchainList?.success === false
-                        ? this.toolchainList.findings.find(({ severity }) => severity === 'error')?.message
-                        : undefined;
-                this.toolchainError = resolution.blockedReason ?? listError;
-            }
-        } catch (error) {
-            this.toolchainError = this.errorMessage(error);
-        }
-        this.refresh();
+        return this.toolchainController.refreshToolchainResolution();
     }
 
     /** Select a row for inspection without changing the project or global pin. */
     protected selectToolchain(id: string): void {
-        this.toolchainSelectedId = id;
-        this.toolchainNotice = undefined;
-        this.refresh();
+        this.toolchainController.selectToolchain(id);
     }
 
     /** Register the selected detected tree or open the canonical bashrc picker. */
     protected async registerToolchain(): Promise<void> {
-        const selected = this.toolchainSelectedId;
-        const detected = this.toolchainList?.toolchains.find(
-            (entry) => entry.descriptor.id === selected && !entry.registered && entry.descriptor.paths.bashrc !== undefined
-        );
-        const fromDetected = detected !== undefined;
-        let bashrc = detected?.descriptor.paths.bashrc;
-        if (bashrc === undefined) {
-            const file = await this.fileDialogService.showOpenDialog({
-                title: 'Register an existing OpenFOAM toolchain',
-                canSelectFiles: true,
-                canSelectFolders: false,
-                canSelectMany: false,
-                filters: {
-                    'OpenFOAM source script': ['bashrc'],
-                    'All files': ['*']
-                }
-            });
-            bashrc = file?.path.toString();
-        }
-        if (bashrc === undefined || this.isDisposed) {
-            return;
-        }
-        this.toolchainBusy = true;
-        this.toolchainError = undefined;
-        this.toolchainNotice = undefined;
-        try {
-            const result = await this.toolchainService.register({ bashrc });
-            if (!result.success || result.toolchain === undefined) {
-                throw new Error(
-                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain was not registered.'
-                );
-            }
-            const registeredId = result.toolchain.descriptor.id;
-            this.toolchainSelectedId = registeredId;
-            this.toolchainNotice = `${result.created ? 'Registered' : 'Updated'} ${result.toolchain.descriptor.label}.`;
-            await this.loadToolchains();
-            // Detected rows become selectable only after a ready validation.
-            // Validate in the same action so registration does not leave the
-            // user with a registered row whose pin actions are still blocked.
-            if (fromDetected) {
-                await this.validateToolchain(registeredId);
-                this.toolchainNotice = `Registered ${result.toolchain.descriptor.label}.`;
-                this.refresh();
-            }
-        } catch (error) {
-            this.toolchainError = this.errorMessage(error);
-        } finally {
-            this.toolchainBusy = false;
-            this.refresh();
-        }
+        return this.toolchainController.registerToolchain();
     }
 
     /** Explicitly run the provider probe for one registered toolchain. */
     protected async validateToolchain(id = this.toolchainSelectedId): Promise<void> {
-        if (id === undefined) {
-            return;
-        }
-        this.toolchainBusy = true;
-        this.toolchainError = undefined;
-        this.toolchainNotice = undefined;
-        try {
-            const result = await this.toolchainService.validate(id);
-            if (!result.success || result.health === undefined) {
-                throw new Error(
-                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain was not validated.'
-                );
-            }
-            this.toolchainHealth.set(id, result.health);
-            if (result.toolchain && this.toolchainList) {
-                this.toolchainList = {
-                    ...this.toolchainList,
-                    toolchains: this.toolchainList.toolchains.map((entry) =>
-                        entry.descriptor.id === id ? { ...entry, descriptor: result.toolchain!.descriptor } : entry
-                    )
-                };
-            }
-            this.toolchainSelectedId = id;
-            // The row already carries the health badge and findings; do not
-            // restate a normal validation result in the green notice slot.
-            this.toolchainNotice = undefined;
-            await this.refreshToolchainResolution();
-        } catch (error) {
-            this.toolchainError = this.errorMessage(error);
-        } finally {
-            this.toolchainBusy = false;
-            this.refresh();
-        }
+        return this.toolchainController.validateToolchain(id);
     }
 
     /** Pin one logical toolchain id to the active project. */
     protected useToolchainForProject(id: string): void {
-        const state = this.stateManager.getState();
-        if (isCustomProject(state) && state.kind === 'external') {
-            return;
-        }
-        this.stateManager.setState({ ...state, toolchainId: id });
-        this.toolchainSelectedId = id;
-        this.toolchainNotice = `Pinned ${id} for this project.`;
-        this.toolchainError = undefined;
-        void this.refreshToolchainResolution();
-        this.refresh();
+        this.toolchainController.useToolchainForProject(id);
     }
 
     /** Save one logical toolchain id as this IDE's global selection. */
     protected async useToolchainGlobally(id: string): Promise<void> {
-        await this.preferences.set(OPENFOAM_TOOLCHAIN_PREFERENCE, id, PreferenceScope.User);
-        this.toolchainSelectedId = id;
-        this.toolchainNotice = `Using ${id} globally.`;
-        this.toolchainError = undefined;
-        await this.refreshToolchainResolution();
-        this.refresh();
+        return this.toolchainController.useToolchainGlobally(id);
     }
 
     /** Remove one registered record after confirmation; never deletes the source tree. */
     protected async removeToolchain(id: string): Promise<void> {
-        const clearsGlobal = this.toolchainService.preferenceToolchainId() === id;
-        const confirmed = await new ConfirmDialog({
-            title: 'Remove OpenFOAM toolchain record?',
-            msg: `Remove the registered toolchain record ${id}? The OpenFOAM installation itself is not deleted.${
-                clearsGlobal ? ' This IDE also selects it globally, so the global selection returns to Automatic.' : ''
-            }`,
-            ok: 'Remove record',
-            cancel: 'Cancel'
-        }).open();
-        if (confirmed !== true) {
-            return;
-        }
-        this.toolchainBusy = true;
-        this.toolchainError = undefined;
-        try {
-            if (clearsGlobal) {
-                await this.preferences.set(OPENFOAM_TOOLCHAIN_PREFERENCE, OPENFOAM_TOOLCHAIN_AUTO, PreferenceScope.User);
-            }
-            const result = await this.toolchainService.remove(id);
-            if (!result.success) {
-                throw new Error(
-                    result.findings.find(({ severity }) => severity === 'error')?.message ?? 'The toolchain record was not removed.'
-                );
-            }
-            this.toolchainHealth.delete(id);
-            if (this.toolchainSelectedId === id) {
-                this.toolchainSelectedId = undefined;
-            }
-            this.toolchainNotice = `Removed the toolchain record ${id}.`;
-            await this.loadToolchains();
-        } catch (error) {
-            this.toolchainError = this.errorMessage(error);
-        } finally {
-            this.toolchainBusy = false;
-            this.refresh();
-        }
+        return this.toolchainController.removeToolchain(id);
     }
 
     /** Toolchain panel rendered inside the management dialog. */
@@ -7414,7 +7311,6 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
             caseDirectory: this.activeTemplateBuilt() ? this.caseDirectory() : undefined,
             run: this.runResult
         });
-        const selected = this.selectedRunEntry();
         const review = this.guidedRunReview();
         return (
             <div className="openfoam-tab-stack">
@@ -7506,126 +7402,7 @@ export class OpenFOAMDashboardWidget extends ReactWidget {
                     </div>
                 </NukeSection>
 
-                <NukeSection title="Solver log" icon="output" className="openfoam-section">
-                    <div className="openfoam-run-progress" role="group" aria-label="Run progress">
-                        <span className={`openfoam-phase${this.runBusy && this.streamSnapshot.phase !== 'running' ? ' is-active' : ''}`}>
-                            Prepare
-                        </span>
-                        <span className={`openfoam-phase${this.runBusy && this.streamSnapshot.phase === 'running' ? ' is-active' : ''}`}>
-                            Solve
-                        </span>
-                        <span className={`openfoam-phase${this.streamSnapshot.phase === 'done' ? ' is-active' : ''}`}>Collect</span>
-                        <span className="openfoam-run-elapsed">{this.runBusy ? `Elapsed ${this.runElapsed()}` : 'Idle'}</span>
-                    </div>
-                    {this.streamActive ? (
-                        <>
-                            <div className="openfoam-stream-status" role="status">
-                                {this.streamPollFailures === 0 ? (
-                                    <div className="openfoam-stream-metrics">
-                                        <span>
-                                            <span className="openfoam-stream-label">Phase</span>
-                                            {this.streamSnapshot.phase ?? 'starting'}
-                                        </span>
-                                        {this.streamSnapshot.time !== undefined && (
-                                            <span>
-                                                <span className="openfoam-stream-label">Time</span>
-                                                {this.streamSnapshot.time}
-                                            </span>
-                                        )}
-                                        {this.streamSnapshot.dt !== undefined && (
-                                            <span>
-                                                <span className="openfoam-stream-label">dt</span>
-                                                {this.streamSnapshot.dt}
-                                            </span>
-                                        )}
-                                        {this.streamSnapshot.keff !== undefined && (
-                                            <span>
-                                                <span className="openfoam-stream-label">k-eff</span>
-                                                {formatKeff(this.streamSnapshot.keff)}
-                                            </span>
-                                        )}
-                                        {this.streamSnapshot.power !== undefined && (
-                                            <span>
-                                                <span className="openfoam-stream-label">Power</span>
-                                                {formatPower(this.streamSnapshot.power)}
-                                            </span>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <p className="openfoam-hint">
-                                        Live progress paused while reconnecting; the log below is the last captured output.
-                                    </p>
-                                )}
-                                <Tooltip
-                                    content={
-                                        this.streamCancelling
-                                            ? 'Waiting for the solver process to stop.'
-                                            : `Stop the running ${this.activeSolver} process group.`
-                                    }
-                                    position="left"
-                                >
-                                    <button
-                                        type="button"
-                                        className="theia-button secondary openfoam-action-button"
-                                        aria-label="Cancel"
-                                        aria-busy={this.streamCancelling}
-                                        disabled={this.streamCancelling}
-                                        onClick={() => void this.cancelRun()}
-                                    >
-                                        <i className="codicon codicon-stop" aria-hidden="true" />
-                                        <span className="openfoam-action-label">Cancel</span>
-                                    </button>
-                                </Tooltip>
-                            </div>
-                            {this.streamPollFailures > 0 && (
-                                <p className="openfoam-gate-reason" role="status">
-                                    Live progress is temporarily unavailable; retrying.
-                                </p>
-                            )}
-                            <pre className="openfoam-log" tabIndex={0} aria-label="Live solver log" data-openfoam-live-log>
-                                {streamLogText(this.streamSnapshot) || 'Waiting for solver output…'}
-                            </pre>
-                            {streamResiduals(this.streamSnapshot).length > 0 && (
-                                <ul className="openfoam-live-residuals" aria-label="Latest streamed residuals">
-                                    {streamResiduals(this.streamSnapshot)
-                                        .slice(-3)
-                                        .map((residual) => (
-                                            <li key={residual.label}>
-                                                <span>{residual.label}</span>
-                                                <code>{residual.value.toExponential(2)}</code>
-                                            </li>
-                                        ))}
-                                </ul>
-                            )}
-                        </>
-                    ) : this.runBusy ? (
-                        <p className="openfoam-hint" role="status">
-                            <i className="codicon codicon-sync codicon-spin" aria-hidden="true" /> Running {this.activeSolver} with the
-                            blocking bridge; live progress is unavailable.
-                        </p>
-                    ) : selected !== undefined ? (
-                        <>
-                            <p className="openfoam-hint">
-                                {selected.status === 'succeeded'
-                                    ? this.solverCompletionMessage(selected.keff)
-                                    : selected.status === 'failed'
-                                      ? (selected.error ?? 'The run did not complete.')
-                                      : selected.status === 'cancelled'
-                                        ? 'The run was cancelled.'
-                                        : 'Run in progress.'}
-                            </p>
-                            {selected.logTail.trim().length > 0 ? (
-                                <pre className="openfoam-log" tabIndex={0} aria-label="Solver log tail">
-                                    {selected.logTail}
-                                </pre>
-                            ) : (
-                                <p className="openfoam-hint">No solver log output was captured for this run.</p>
-                            )}
-                        </>
-                    ) : (
-                        <p className="openfoam-hint">No solver log in this session yet.</p>
-                    )}
-                </NukeSection>
+                {this.renderSolverLogSection()}
 
                 <NukeSection title="Run history" icon="history" className="openfoam-section">
                     <p className="openfoam-hint">

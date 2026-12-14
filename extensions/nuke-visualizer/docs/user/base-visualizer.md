@@ -192,14 +192,15 @@ color follows the solid or categorical block color and the current opacity.
 Axis-aligned 3D grids (`.vti`, `.vtr`, tally meshes, weight-window grids)
 gain a **Volume** section in Viewer Settings:
 
-| Control           | What It Does                                                                                       |
-| ----------------- | -------------------------------------------------------------------------------------------------- |
-| **Volume**        | Show or hide the volume (boxes or smooth raycast)                                                  |
-| **Smooth**        | Trilinear raycast volume instead of per-cell voxel boxes (WebGL2)                                  |
-| **Blend**         | `MIP` keeps the hottest sample per ray; `Composite` accumulates front-to-back alpha                |
-| **Shade**         | Gradient headlight shading inside the volume                                                       |
-| **Crop**          | Absolute min/max window per axis for the smooth raycast (defaults are the full grid extent)        |
-| **Opacity curve** | Piecewise-linear alpha over display intensity; add/remove points, Reset returns to the linear ramp |
+| Control           | What It Does                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| **Volume**        | Show or hide the volume (boxes or smooth raycast)                                                      |
+| **Smooth**        | Trilinear raycast volume instead of per-cell voxel boxes (WebGL2)                                      |
+| **Blend**         | `MIP` keeps the hottest sample per ray; `Composite` accumulates front-to-back alpha                    |
+| **Shade**         | Gradient headlight shading inside the volume                                                           |
+| **Crop**          | Absolute min/max window per axis for the smooth raycast (defaults are the full grid extent)            |
+| **Opacity curve** | Piecewise-linear alpha over display intensity; add/remove points, Reset returns to the linear ramp     |
+| **Isosurfaces**   | Translucent shells at up to eight field values (Add/Remove shells; enabling seeds the range quartiles) |
 
 The opacity curve is the volume transfer function: the x position is display
 intensity after the active colormap range/log mapping, and the alpha is the
@@ -211,6 +212,17 @@ samples outside it never render, and the window intersects the Clip
 section's planes. Crop values clamp to each dataset's grid extent, and the
 controls are disabled while the voxel-box representation is showing. MIP
 remains the default so existing tally views look unchanged.
+
+The **Isosurfaces** subsection draws translucent shells where the active
+field crosses each listed value, colored through the active colormap. On
+grids it appears beside the smooth raycast rows (the two can show together)
+whenever Color by is a point or cell array: point fields march between grid
+points directly, while cell fields are first smoothed to the grid corners
+by averaging neighbouring cells, so cell-data shells are approximate at
+cell scale. Tetrahedral datasets show the same subsection over their point
+field. All shells share one triangle budget; when it is reached the panel
+reports the count and later shells are cut short. Turning the switch off
+(or emptying the list) hides the shells.
 
 ### Slice
 
@@ -243,6 +255,15 @@ intersection. In temporal field-series playback (Run fields), slice planes
 follow the displayed step: changing step, field, or regions rebuilds the
 planes from that frame, so a plane never shows a previous frame's data.
 
+You can also drag a plane directly in the 3D view: press on a plane (or its
+outline) and slide — the cursor shows a grab hand over planes and grabbing
+while dragging — and the plane follows along its own axis (each Ortho plane
+drags along its own axis; parallel planes keep their spacing). Releasing
+commits the new position in Viewer Settings and the Slice View pane;
+pressing **Escape** mid-drag cancels back to the position where the drag
+started. Dragging never zooms or orbits the camera, and a press that starts
+on a plane does not probe or measure the data behind it.
+
 **Slice View pane.** Open **Slice View** from the View menu or the command
 palette (`Visualizer: Open Slice View`) to see the current slice planes as
 2D heatmaps in a dockable sidebar panel. In Parallel mode the pane shows
@@ -251,7 +272,8 @@ the single current plane; in Ortho mode it stacks the three planes
 extent, with the in-plane axis ranges under each heatmap. The pane follows
 the active viewer tab and updates live with the Slice planes controls;
 it is read-only — it never moves the 3D camera or changes settings, so
-use Viewer Settings → Slice planes to move the planes. With no viewer
+drag the planes in the 3D view or use Viewer Settings → Slice planes to
+move them. With no viewer
 open, no sliceable data, or slice planes disabled, the pane shows a muted
 hint instead of a heatmap.
 
@@ -324,7 +346,10 @@ volume, slice, slice planes, legend, and grid settings for that viewer tab;
 Restore applies them again after a reload. Entries live in the
 `nukeVisualizer.viewerStates` preference, keyed by the viewer tab. Saved
 views written before slice planes were captured restore with slice planes
-off and the Parallel preset.
+off and the Parallel preset. A non-full volume **Crop** window is saved
+with the view and reapplies on restore (clamped to the dataset's grid
+extent); views saved before crop persistence — and views whose crop covers
+the whole grid — restore with the full extent.
 
 ### Camera
 

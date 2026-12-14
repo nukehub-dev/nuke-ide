@@ -45,6 +45,50 @@ const OFFBEAT_METRICS = [
     { id: 'peakRodDisplacement', label: 'Peak rod displacement magnitude', unit: 'mm' }
 ] as const;
 
+const WEDGE_METRICS = FFTF_METRICS.filter(({ id }) => id !== 'wedgeFuelPinPower');
+
+const HTGR_METRICS = [...WEDGE_METRICS, { id: 'peakPebbleFuelTemperature', label: 'Peak pebble fuel temperature', unit: 'K' }] as const;
+
+function metricsForTemplate(templateId: string): {
+    title: string;
+    hint: string;
+    definitions: readonly { id: FfnModelMetricId; label: string; unit: string }[];
+} {
+    if (templateId === '3d-small-esfr') {
+        return {
+            title: 'SmallESFR coolant and power',
+            hint: 'Coolant temperatures are inlet and outlet face-area averages. Fuel-pin power is reported by the solver for the modeled wedge.',
+            definitions: FFTF_METRICS
+        };
+    }
+    if (templateId === 'msr') {
+        return {
+            title: 'MSFR salt and power',
+            hint: 'Salt temperatures are inlet and outlet face-area averages. The liquid-fuel templates carry no fuel-pin power summary.',
+            definitions: WEDGE_METRICS
+        };
+    }
+    if (templateId === 'htgr') {
+        return {
+            title: 'HTGR helium and pebble power',
+            hint: 'Helium temperatures are inlet and outlet face-area averages. Peak pebble fuel temperature is the largest saved pebble-average fuel temperature.',
+            definitions: HTGR_METRICS
+        };
+    }
+    if (templateId === '2d-fftf') {
+        return {
+            title: 'FFTF coolant and power',
+            hint: 'Coolant temperatures are inlet and outlet face-area averages. Fuel-pin power is reported by the solver for the modeled wedge.',
+            definitions: FFTF_METRICS
+        };
+    }
+    return {
+        title: 'OFFBEAT rod metrics',
+        hint: 'Peak temperature uses fuel cells. Peak displacement is the largest vector magnitude across fuel and cladding cells.',
+        definitions: OFFBEAT_METRICS
+    };
+}
+
 const DISPLAY_VALUE = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 8 });
 const DISPLAY_DIFFERENCE = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5, signDisplay: 'exceptZero' });
 
@@ -112,8 +156,7 @@ export function OpenFOAMModelMetricsSection({
     renderFindings,
     referenceId: pinnedReferenceId
 }: Props): React.ReactElement {
-    const fftf = run.templateId === '2d-fftf';
-    const definitions = fftf ? FFTF_METRICS : OFFBEAT_METRICS;
+    const { title, hint, definitions } = metricsForTemplate(run.templateId ?? '');
     const [referenceId, setReferenceId] = React.useState(() =>
         pinnedReferenceId !== undefined && pinnedReferenceId !== run.id ? pinnedReferenceId : ''
     );
@@ -127,12 +170,8 @@ export function OpenFOAMModelMetricsSection({
     const differentTimes = selected?.time && compared?.time && Number(selected.time.id) !== Number(compared.time.id);
     const loading = selected === undefined || (reference !== undefined && compared === undefined);
     return (
-        <NukeSection title={fftf ? 'FFTF coolant and power' : 'OFFBEAT rod metrics'} icon="graph" className="openfoam-section">
-            <p className="openfoam-hint">
-                {fftf
-                    ? 'Coolant temperatures are inlet and outlet face-area averages. Fuel-pin power is reported by the solver for the modeled wedge.'
-                    : 'Peak temperature uses fuel cells. Peak displacement is the largest vector magnitude across fuel and cladding cells.'}
-            </p>
+        <NukeSection title={title} icon="graph" className="openfoam-section">
+            <p className="openfoam-hint">{hint}</p>
             {reference && (
                 <p className="openfoam-hint">
                     Selected · {savedRunLabel(run)} · Reference · {savedRunLabel(reference)}

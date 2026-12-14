@@ -52,12 +52,18 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
 - Frontend (`src/browser/`): `OpenFOAMFrontendService` is a pass-through proxy with no physics; it
   resolves project runtime settings and workspace defaults for spawn requests. Pure models own form
   defaults, descriptor parameters, validation, requests, run-stream reduction, gates, and display
-  formatting; the widget is a renderer.
+  formatting; the widget is a renderer. Dashboard controllers own the run-stream, summarize, sweeps,
+  and toolchain-action clusters plus the Run-tab Solver-log render (cluster map in the run-stream
+  controller header); the widget delegates one line per method.
 - Templates: `slab-1d-1g` (guided), `2d-fftf` (fixed reduced wedge core with sodium one-phase TH),
   `generic-pwr` (fixed 2D r-z OFFBEAT rod), `3d-small-esfr` (reduced 2° wedge sector ported from the FFN
-  `3D_SmallESFR` tutorial), and `msr` (reduced radial-band wedge port of FFN `2D_MSFR`; pump momentum omitted
-  because FFN v2512 `Pump` is broken upstream) are buildable through the FFN API and qualified by gated real
-  build+runs. `htgr`, `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
+  `3D_SmallESFR` tutorial), `msr` (reduced radial-band wedge port of FFN `2D_MSFR`; pump momentum omitted
+  because FFN v2512 `Pump` is broken upstream), and `htgr` (reduced 2° pebble-bed wedge port of FFN `3D_HTR-10`;
+  constant-property helium at inlet state — the pinned API has no helium class — plus a uniform
+  `powerDensityStructure` seed field because v2512 pebble C++ reads `powerDensity` while Python exports
+  `powerDensityNeutronics`) are buildable through the FFN API and qualified by gated real build+runs. Wedge model
+  metrics (sector power, inlet/outlet temperatures) cover FFTF, SmallESFR, MSFR, and HTGR; HTGR adds peak pebble
+  fuel temperature. `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
   `<project>.nuke-openfoam` and `<project>/` and never start the solver.
 - Custom readiness scopes the probe to mesh build, local run, remote preparation, or saved-field reading. Remote connection checks
   are explicit and read-only. Guided templates keep their own environment checks. See `docs/dev/python-backends.md`.

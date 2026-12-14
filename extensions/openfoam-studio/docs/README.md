@@ -13,8 +13,8 @@ The extension ships:
 - an environment checklist for foamForNuclear `v2512`, ESI OpenFOAM `v2606`, GeN-Foam, OFFBEAT, `foamlib`, MPI, and optional OpenMC;
 - a toolchain manager dialog that registers an existing OpenFOAM tree, validates it, and pins a logical id per project or globally; when no suitable tree exists, its **Install in terminal** / **Repair in terminal** actions run the managed installer, which downloads, clones, and builds OpenFOAM and foamForNuclear under the NukeIDE toolchain root;
 - attempt-owned runtime evidence for saved runs, recording the solver, launcher, process count, applied toolchain, and observed OpenFOAM/Python versions, plus a Continue comparison;
-- buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, reduced `msr`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
-- read-only reference cards for HTGR, SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
+- buildable guided `slab-1d-1g`, reduced 2D `2d-fftf`, reduced `3d-small-esfr`, reduced `msr`, reduced `htgr`, and OFFBEAT `generic-pwr` templates with fixed parameter forms;
+- read-only reference cards for SFR, the OFFBEAT fuel pin, and the TRISO benchmark;
 - an OpenMC statepoint → FFN nuclear-data handoff with domain auto-detection, preview, and a patched project copy;
 - streamed run status/log/residuals with cancellation and session run history;
 - a pre-launch Run Review with grouped, navigable setup, runtime, mesh, and solver findings and saved-run completion, convergence, conservation, and field-availability checks;
@@ -27,7 +27,7 @@ The extension ships:
 - a **Sweeps** planner with saved guided-slab and FFTF runs, retries, and comparison export;
 - a header **Ask AI about this case** menu with read-only case, environment, run, and sweep inspection, readiness-fix previews, plus confirmed template-parameter and project-creation writes, scoped session undo, and a hard no-raw-authoring boundary;
 - contextual NukeAI explanations for a selected mesh finding or thermal term/gap with a revalidated link back to the exact retained evidence;
-- a saved-field picker for FFTF and OFFBEAT with region and time selection;
+- a saved-field picker for the wedge templates (FFTF, SmallESFR, MSFR, HTGR) and OFFBEAT with region and time selection;
 - laminar and heated flow cases with checked block and named Gmsh meshes and local MPI;
 - OpenMC spatial heating, mass and sensible heat histories, and continuation from saved custom run times;
 - conjugate heat transfer across a shared fluid–solid interface with regional fields and heat balance;
@@ -41,8 +41,8 @@ The durable artifact is `<project>.nuke-openfoam`. It stores template parameters
 ## Current limitations
 
 - The OpenMC handoff reads an existing statepoint with foamForNuclear-compatible multi-group tallies; it does not run OpenMC transport.
-- `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `3d-small-esfr` is a fixed reduced sector, not the full 3D Gmsh assembly mesh. `msr` is a fixed reduced wedge sector, not the closed tutorial salt loop. `generic-pwr` is a fixed 2D r-z rod.
-- HTGR, SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
+- `2d-fftf` is a fixed reduced wedge core, not the full FFTF LOFWOS loop. `3d-small-esfr` is a fixed reduced sector, not the full 3D Gmsh assembly mesh. `msr` is a fixed reduced wedge sector, not the closed tutorial salt loop. `htgr` is a fixed reduced pebble-bed sector, not the Gmsh pebble mesh with Serpent-mapped power. `generic-pwr` is a fixed 2D r-z rod.
+- SFR, OFFBEAT fuel-pin, and TRISO templates are read-only references and cannot be built.
 - No Docker bundle for FFN or OpenFOAM yet; the supported paths are a registered existing tree and the managed local source installer.
 - Toolchain registration only records an existing OpenFOAM v2606 tree and does not modify it; the managed installer (Install/Repair in terminal) downloads, clones, and builds ESI OpenFOAM v2606 and foamForNuclear v2512 under the NukeIDE toolchain root. Windows source scripts require WSL or a container.
 - Authored custom cases use `icoFoam`, `buoyantPimpleFoam`, or `chtMultiRegionFoam` on a rectangular fluid–solid channel or a named conformal Gmsh mesh, with local MPI. Spatial OpenMC heating uses rectangular blocks or checked first-order tetrahedral Gmsh meshes in the single-region heated profile.

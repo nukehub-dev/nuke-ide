@@ -39,7 +39,13 @@ import { DEFAULT_GLYPH_DENSITY, DEFAULT_GLYPH_SCALE, GLYPH_DENSITY_SPEC, GLYPH_S
 import { MAGNITUDE_COMPONENT } from './scalar-mapping';
 import { DEFAULT_VIEWER_SHADING_MODE } from './shading-mode';
 import { DEFAULT_VIEWER_TOOLBAR_STATE, LINE_WIDTH_SPEC, OPACITY_SPEC, POINT_SIZE_SPEC, SOLID_COLOR } from './viewer-toolbar-model';
-import { DEFAULT_OPACITY_STOPS, DEFAULT_VOLUME_TRANSFER, MAX_OPACITY_STOPS } from './volume-transfer';
+import {
+    DEFAULT_OPACITY_STOPS,
+    DEFAULT_VOLUME_TRANSFER,
+    MAX_OPACITY_STOPS,
+    normalizeVolumeCropBox,
+    volumeCropIsFull
+} from './volume-transfer';
 import { DEFAULT_WARP_SCALE_MODE, WARP_EXAGGERATION_SPEC } from './warp-vectors';
 import {
     DEFAULT_VIEWER_SLICE_PLANES_STATE,
@@ -99,7 +105,8 @@ function fullState(): ViewerState {
                 { t: 0.8, alpha: 0.9 }
             ],
             blendMode: 'composite',
-            shade: true
+            shade: true,
+            crop: { min: [0, 1, -2], max: [8, 10, 5] }
         },
         slice: { axis: 'Y', fraction: 0.4, smooth: true },
         slicePlanes: {
@@ -150,7 +157,9 @@ function fullSnapshot(): ViewerSettingsSnapshot {
                 { t: 0.8, alpha: 0.9 }
             ],
             blendMode: 'composite',
-            shade: true
+            shade: true,
+            crop: { min: [0, 1, -2], max: [8, 10, 5] },
+            cropExtent: { min: [0, 0, -5], max: [10, 10, 5] }
         },
         slice: { axis: 'Y', fraction: 0.4, smooth: true },
         slicePlanes: {
@@ -600,6 +609,69 @@ describe('glyph, volume, slice, legend, axes grid', () => {
     });
 });
 
+describe('volume crop saved state', () => {
+    it('round-trips a non-full crop through serialize/parse', () => {
+        const state = parseViewerState(rawState({ version: 1, volume: fullState().volume }));
+        expect(state?.volume.crop).toEqual(fullState().volume.crop);
+        const text = serializeViewerState(fullState());
+        expect(JSON.parse(text).volume.crop).toEqual({ min: [0, 1, -2], max: [8, 10, 5] });
+        expect(parseViewerState(text)).toEqual(fullState());
+    });
+
+    it('defaults legacy payloads without the crop to the full extent', () => {
+        const { crop: _crop, ...volumeWithoutCrop } = fullState().volume;
+        const state = parseViewerState(rawState({ version: 1, volume: volumeWithoutCrop }));
+        expect(state?.volume.crop).toBeUndefined();
+        expect(JSON.parse(serializeViewerState(DEFAULT_VIEWER_STATE)).volume).not.toHaveProperty('crop');
+        expect(parseViewerState(rawState({ version: 1 }))?.volume.crop).toBeUndefined();
+    });
+
+    it('orders swapped crop endpoints per axis', () => {
+        const state = parseViewerState(rawState({ version: 1, volume: { crop: { min: [8, 10, 5], max: [0, 1, -2] } } }));
+        expect(state?.volume.crop).toEqual({ min: [0, 1, -2], max: [8, 10, 5] });
+    });
+
+    it('rejects malformed crop boxes', () => {
+        for (const crop of [
+            { min: [0, 1], max: [8, 10, 5] },
+            { min: [0, 1, -2] },
+            { min: [0, 1, -2], max: [8, 10, 5], pad: 1 },
+            { min: 'origin', max: [8, 10, 5] },
+            'full'
+        ]) {
+            expect(parseViewerState(rawState({ version: 1, volume: { crop } }))).toBeUndefined();
+        }
+        expect(parseViewerState('{"version":1,"volume":{"crop":{"min":[0,1e999,0],"max":[8,10,5]}}}')).toBeUndefined();
+    });
+
+    it('captures only non-full crops from a snapshot and restores them through the patch', () => {
+        expect(viewerStateFromSnapshot(fullSnapshot(), CAMERA)?.volume.crop).toEqual(fullState().volume.crop);
+        expect(viewerStateToPatch(fullState()).volumeCrop).toEqual(fullState().volume.crop);
+
+        const extent = { min: [0, 0, -5] as [number, number, number], max: [10, 10, 5] as [number, number, number] };
+        const fullCropSnapshot: ViewerSettingsSnapshot = {
+            ...minimalSnapshot(),
+            volume: {
+                visible: true,
+                smooth: true,
+                opacityStops: DEFAULT_OPACITY_STOPS,
+                blendMode: 'mip',
+                shade: false,
+                crop: extent,
+                cropExtent: extent
+            }
+        };
+        expect(viewerStateFromSnapshot(fullCropSnapshot, CAMERA)?.volume.crop).toBeUndefined();
+    });
+
+    it('restores a full crop for states captured without one', () => {
+        const patch = viewerStateToPatch(DEFAULT_VIEWER_STATE);
+        expect(patch.volumeCrop).toBeDefined();
+        const crop = normalizeVolumeCropBox(patch.volumeCrop, [0, 0, 0], [4, 5, 6]);
+        expect(volumeCropIsFull(crop, [0, 0, 0], [4, 5, 6])).toBe(true);
+    });
+});
+
 describe('slice planes saved state', () => {
     it('round-trips the full slice-plane section', () => {
         expect(parseViewerState(rawState({ version: 1, slicePlanes: fullState().slicePlanes }))?.slicePlanes).toEqual(
@@ -773,6 +845,7 @@ describe('adapters', () => {
         expect(patch.volumeOpacityStops).toEqual(state.volume.opacityStops);
         expect(patch.volumeBlendMode).toBe('composite');
         expect(patch.volumeShade).toBe(true);
+        expect(patch.volumeCrop).toEqual(state.volume.crop);
         expect(patch.sliceAxis).toBe('Y');
         expect(patch.sliceFraction).toBe(0.4);
         expect(patch.sliceSmooth).toBe(true);

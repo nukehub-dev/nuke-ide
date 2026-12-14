@@ -74,8 +74,11 @@ import {
     DEFAULT_VOLUME_TRANSFER,
     MAX_OPACITY_STOPS,
     normalizeOpacityStops,
+    normalizeVolumeCropBox,
+    volumeCropIsFull,
     type OpacityStop,
-    type VolumeBlendMode
+    type VolumeBlendMode,
+    type VolumeCropBox
 } from './volume-transfer';
 import { DEFAULT_WARP_SCALE_MODE, WARP_EXAGGERATION_SPEC, WARP_SCALE_MODES, type WarpScaleMode } from './warp-vectors';
 
@@ -143,13 +146,22 @@ export interface ViewerGlyphState {
     readonly scale: number;
 }
 
-/** Volume transfer state for axis-aligned grids. */
+/**
+ * Volume transfer state for axis-aligned grids. `crop` is the absolute
+ * smooth-raycast crop window (`volume-transfer.ts` representation); it is
+ * present only when the crop is non-full for the captured dataset, and
+ * absent means the full grid extent — so payloads written before the crop
+ * was persisted restore to a full crop (hosts clamp the absolute box to
+ * their own grid extent, like slice-plane positions).
+ */
 export interface ViewerVolumeState {
     readonly visible: boolean;
     readonly smooth: boolean;
     readonly opacityStops: readonly OpacityStop[];
     readonly blendMode: VolumeBlendMode;
     readonly shade: boolean;
+    /** Non-full crop window in world coordinates; absent = full extent. */
+    readonly crop?: VolumeCropBox;
 }
 
 /** Orthoslice state for axis-aligned grids. */
@@ -377,8 +389,9 @@ const AXIS_CLIP_KEYS = ['enabled', 'fraction', 'invert'] as const;
 const THRESHOLD_KEYS = ['enabled', 'range'] as const;
 const WARP_KEYS = ['enabled', 'array', 'scaleMode', 'scale'] as const;
 const GLYPH_KEYS = ['enabled', 'density', 'scale'] as const;
-const VOLUME_KEYS = ['visible', 'smooth', 'opacityStops', 'blendMode', 'shade'] as const;
+const VOLUME_KEYS = ['visible', 'smooth', 'opacityStops', 'blendMode', 'shade', 'crop'] as const;
 const OPACITY_STOP_KEYS = ['t', 'alpha'] as const;
+const CROP_BOX_KEYS = ['min', 'max'] as const;
 const SLICE_KEYS = ['axis', 'fraction', 'smooth'] as const;
 const SLICE_PLANES_KEYS = ['enabled', 'preset', 'axis', 'position', 'resolution', 'interpolation', 'planeCount', 'opacity'] as const;
 const LEGEND_KEYS = ['visible', 'title', 'verticalLabels'] as const;
@@ -578,13 +591,21 @@ function copyWarp(warp: ViewerWarpState): ViewerWarpState {
     return { enabled: warp.enabled, array: warp.array, scaleMode: warp.scaleMode, scale: warp.scale };
 }
 
+function copyCropBox(crop: VolumeCropBox): VolumeCropBox {
+    return {
+        min: [crop.min[0], crop.min[1], crop.min[2]],
+        max: [crop.max[0], crop.max[1], crop.max[2]]
+    };
+}
+
 function copyVolume(volume: ViewerVolumeState): ViewerVolumeState {
     return {
         visible: volume.visible,
         smooth: volume.smooth,
         opacityStops: copyOpacityStops(volume.opacityStops),
         blendMode: volume.blendMode,
-        shade: volume.shade
+        shade: volume.shade,
+        ...(volume.crop ? { crop: copyCropBox(volume.crop) } : {})
     };
 }
 
@@ -792,6 +813,23 @@ function readOpacityStops(value: unknown): readonly OpacityStop[] | undefined {
     return normalizeOpacityStops(stops);
 }
 
+/** Read a crop box: finite min/max vectors, endpoints ordered per axis (range parity). */
+function readCropBox(value: unknown): VolumeCropBox | undefined {
+    const record = readSection(value, CROP_BOX_KEYS);
+    if (!record) {
+        return undefined;
+    }
+    const min = readVector(record['min']);
+    const max = readVector(record['max']);
+    if (!min || !max) {
+        return undefined;
+    }
+    return {
+        min: [Math.min(min[0], max[0]), Math.min(min[1], max[1]), Math.min(min[2], max[2])],
+        max: [Math.max(min[0], max[0]), Math.max(min[1], max[1]), Math.max(min[2], max[2])]
+    };
+}
+
 function normalizeVolume(value: unknown): ViewerVolumeState | undefined {
     if (value === undefined) {
         return copyVolume(DEFAULT_VIEWER_VOLUME_STATE);
@@ -807,10 +845,11 @@ function normalizeVolume(value: unknown): ViewerVolumeState | undefined {
         record['opacityStops'] === undefined ? copyOpacityStops(DEFAULT_OPACITY_STOPS) : readOpacityStops(record['opacityStops']);
     const blendMode = fields.enumValue(record, 'blendMode', DEFAULT_VIEWER_VOLUME_STATE.blendMode, VOLUME_BLEND_MODES);
     const shade = fields.boolean(record, 'shade', DEFAULT_VIEWER_VOLUME_STATE.shade);
-    if (!opacityStops || !fields.valid) {
+    const crop = record['crop'] === undefined ? undefined : readCropBox(record['crop']);
+    if (!opacityStops || !fields.valid || (record['crop'] !== undefined && !crop)) {
         return undefined;
     }
-    return { visible, smooth, opacityStops, blendMode, shade };
+    return { visible, smooth, opacityStops, blendMode, shade, ...(crop ? { crop } : {}) };
 }
 
 function normalizeSlice(value: unknown): ViewerSliceState | undefined {
@@ -1054,7 +1093,8 @@ function toSerializableState(state: ViewerState): Record<string, unknown> {
             smooth: state.volume.smooth,
             opacityStops: state.volume.opacityStops.map((stop) => ({ t: stop.t, alpha: stop.alpha })),
             blendMode: state.volume.blendMode,
-            shade: state.volume.shade
+            shade: state.volume.shade,
+            ...(state.volume.crop ? { crop: { min: [...state.volume.crop.min], max: [...state.volume.crop.max] } } : {})
         },
         slice: {
             axis: state.slice.axis,
@@ -1147,6 +1187,14 @@ export function viewerStateToPatch(state: ViewerState): ViewerSettingsPatch {
         volumeOpacityStops: state.volume.opacityStops,
         volumeBlendMode: state.volume.blendMode,
         volumeShade: state.volume.shade,
+        // Absent crop = full extent. The patch surface has no dataset-free
+        // "full" box, so restore the reset with non-finite endpoints:
+        // hosts clamp them to their grid edges (`normalizeVolumeCropBox`),
+        // which is exactly the full-extent window.
+        volumeCrop: state.volume.crop ?? {
+            min: [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY],
+            max: [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+        },
         sliceAxis: state.slice.axis,
         sliceFraction: state.slice.fraction,
         sliceSmooth: state.slice.smooth,
@@ -1187,6 +1235,16 @@ export function viewerStateFromSnapshot(snapshot: ViewerSettingsSnapshot, camera
         Number.isFinite(threshold.max) &&
         (threshold.min !== threshold.dataMin || threshold.max !== threshold.dataMax)
             ? [threshold.min, threshold.max]
+            : undefined;
+    const snapshotCrop = snapshot.volume?.crop;
+    const snapshotCropExtent = snapshot.volume?.cropExtent;
+    const volumeCropState: VolumeCropBox | undefined =
+        snapshotCrop && [...snapshotCrop.min, ...snapshotCrop.max].every(Number.isFinite)
+            ? snapshotCropExtent
+                ? volumeCropIsFull(snapshotCrop, snapshotCropExtent.min, snapshotCropExtent.max)
+                    ? undefined
+                    : normalizeVolumeCropBox(snapshotCrop, snapshotCropExtent.min, snapshotCropExtent.max)
+                : copyCropBox(snapshotCrop)
             : undefined;
     const candidate: ViewerState = {
         version: VIEWER_STATE_VERSION,
@@ -1230,7 +1288,10 @@ export function viewerStateFromSnapshot(snapshot: ViewerSettingsSnapshot, camera
                   smooth: snapshot.volume.smooth,
                   opacityStops: snapshot.volume.opacityStops,
                   blendMode: snapshot.volume.blendMode,
-                  shade: snapshot.volume.shade
+                  shade: snapshot.volume.shade,
+                  // Persist the crop only when it cuts the captured grid;
+                  // a full crop stores nothing (legacy/default parity).
+                  ...(volumeCropState ? { crop: volumeCropState } : {})
               }
             : copyVolume(DEFAULT_VIEWER_VOLUME_STATE),
         slice: snapshot.slice

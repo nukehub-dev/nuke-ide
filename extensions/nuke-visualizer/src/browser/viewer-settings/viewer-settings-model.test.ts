@@ -35,6 +35,8 @@ import {
     normalizeSlicePlanesPreset,
     orthoSlicePlanePositions,
     RANGE_SLIDER_STEPS,
+    sliceAxisIndex,
+    sliceDragAxisCoordinate,
     slicePlaneExtent,
     slicePlanePositions,
     VIEWER_SETTINGS_WIDGET_IDS,
@@ -497,6 +499,44 @@ describe('viewer-settings-model slice-plane contract', () => {
         expect(slicePlaneExtent(bounds, 'X')).toEqual([-1, 10]);
         expect(slicePlaneExtent(bounds, 'Y')).toEqual([-2, 20]);
         expect(slicePlaneExtent(bounds, 'Z')).toEqual([-3, 30]);
+    });
+
+    it('maps a pointer ray onto each slice axis through the plane centre', () => {
+        expect(sliceAxisIndex('X')).toBe(0);
+        expect(sliceAxisIndex('Y')).toBe(1);
+        expect(sliceAxisIndex('Z')).toBe(2);
+        // Ray along -X at z=3: closest point on the Z axis line is z=3.
+        expect(sliceDragAxisCoordinate({ rayOrigin: [5, 0, 3], rayDirection: [-1, 0, 0], axisPoint: [0, 0, 0], axis: 'Z' })).toBe(3);
+        // Ray along -X at y=-2: closest point on the Y axis line is y=-2.
+        expect(sliceDragAxisCoordinate({ rayOrigin: [5, -2, 7], rayDirection: [-2, 0, 0], axisPoint: [1, 0, 1], axis: 'Y' })).toBe(-2);
+        // Diagonal ray: origin (4,4,4) toward (-1,-1,-1), X line through (0,1,1).
+        // With P = O + λ(-1,-1,-1) and Q = (t,1,1), the distance minimises at
+        // λ=3 (P=(1,1,1)) and t=1, so the axis coordinate is 1.
+        const diagonal = sliceDragAxisCoordinate({
+            rayOrigin: [4, 4, 4],
+            rayDirection: [-1, -1, -1],
+            axisPoint: [0, 1, 1],
+            axis: 'X'
+        });
+        expect(diagonal).toBeCloseTo(1, 12);
+    });
+
+    it('declines parallel rays and non-finite drag inputs', () => {
+        expect(
+            sliceDragAxisCoordinate({ rayOrigin: [2, 3, 5], rayDirection: [0, 0, -1], axisPoint: [0, 0, 0], axis: 'Z' })
+        ).toBeUndefined();
+        expect(
+            sliceDragAxisCoordinate({ rayOrigin: [Number.NaN, 0, 0], rayDirection: [0, 0, -1], axisPoint: [0, 0, 0], axis: 'X' })
+        ).toBeUndefined();
+        expect(sliceDragAxisCoordinate({ rayOrigin: [1, 2, 3], rayDirection: [0, 0, 0], axisPoint: [0, 0, 0], axis: 'X' })).toBeUndefined();
+        expect(
+            sliceDragAxisCoordinate({
+                rayOrigin: [1, 2, 3],
+                rayDirection: [0, Number.POSITIVE_INFINITY, 0],
+                axisPoint: [0, 0, 0],
+                axis: 'X'
+            })
+        ).toBeUndefined();
     });
 
     it('carries the slice-plane section and patch fields', () => {

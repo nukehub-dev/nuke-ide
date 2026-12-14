@@ -151,8 +151,10 @@ def test_catalog_marks_buildable_templates_and_parameter_schemas() -> None:
     assert templates["3d-small-esfr"]["parameters"]
     assert templates["msr"]["buildable"] is True
     assert templates["msr"]["parameters"]
-    assert templates["htgr"]["buildable"] is False
-    assert templates["htgr"]["limitations"]
+    assert templates["htgr"]["buildable"] is True
+    assert templates["htgr"]["parameters"]
+    assert templates["sfr"]["buildable"] is False
+    assert templates["sfr"]["limitations"]
 
     fftf_keys = {parameter["key"] for parameter in templates["2d-fftf"]["parameters"]}
     assert fftf_keys == {
@@ -209,6 +211,21 @@ def test_catalog_marks_buildable_templates_and_parameter_schemas() -> None:
     assert msr_defaults["hxTemperature"] == pytest.approx(900.0)
     assert msr_defaults["massFlowRate"] == pytest.approx(1250.0)
     assert templates["msr"]["parameterSummary"]
+    htgr_keys = {parameter["key"] for parameter in templates["htgr"]["parameters"]}
+    assert htgr_keys == {
+        "power",
+        "inletTemperature",
+        "massFlowRate",
+        "transient",
+        "endTime",
+        "deltaT",
+        "processes",
+    }
+    htgr_defaults = {p["key"]: p["defaultValue"] for p in templates["htgr"]["parameters"]}
+    assert htgr_defaults["power"] == pytest.approx(1.0e7)
+    assert htgr_defaults["inletTemperature"] == pytest.approx(523.15)
+    assert htgr_defaults["massFlowRate"] == pytest.approx(4.28)
+    assert templates["htgr"]["parameterSummary"]
 
 
 def test_unknown_and_out_of_range_parameters_fail_before_dependencies(tmp_path: Path) -> None:
@@ -263,10 +280,25 @@ def test_unknown_and_out_of_range_parameters_fail_before_dependencies(tmp_path: 
     assert result["success"] is False
     assert "openfoam.unknown-parameter" in _codes(result)
 
+    request = _build_request(tmp_path, "htgr", {"power": 1.0})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.invalid-parameters" in _codes(result)
+
+    request = _build_request(tmp_path, "htgr", {"massFlowRate": 0})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.invalid-parameters" in _codes(result)
+
+    request = _build_request(tmp_path, "htgr", {"geometry": "full-pebble"})
+    result = ffn_service.build_case(request)
+    assert result["success"] is False
+    assert "openfoam.unknown-parameter" in _codes(result)
+
 
 def test_template_process_cap_fails_before_dependencies(tmp_path: Path) -> None:
-    """FFTF, SmallESFR, MSFR, and generic-PWR builds reject more than 64 processes up front."""
-    for template_id in ("2d-fftf", "3d-small-esfr", "msr", "generic-pwr"):
+    """FFTF, SmallESFR, MSFR, HTGR, and generic-PWR builds reject more than 64 processes up front."""
+    for template_id in ("2d-fftf", "3d-small-esfr", "msr", "htgr", "generic-pwr"):
         request = _build_request(tmp_path, template_id, {"processes": 65})
         result = ffn_service.build_case(request)
         assert result["success"] is False
@@ -275,7 +307,7 @@ def test_template_process_cap_fails_before_dependencies(tmp_path: Path) -> None:
 
 def test_reference_only_template_is_rejected(tmp_path: Path) -> None:
     """Reference cards stay unbuildable."""
-    request = _build_request(tmp_path, "htgr")
+    request = _build_request(tmp_path, "sfr")
     result = ffn_service.build_case(request)
     assert result["success"] is False
     assert "openfoam.unsupported-template" in _codes(result)
@@ -409,6 +441,44 @@ def test_msfr_state_maps_parameters_and_bands() -> None:
     assert defaults["run"]["endTime"] == pytest.approx(1.0)
 
 
+def test_htgr_state_maps_parameters_and_bands() -> None:
+    """The HTGR state carries the reduced pebble-bed sector map and representative XS values."""
+    state = ffn_service.htgr_state(
+        {
+            "power": 2.0e7,
+            "inletTemperature": 600,
+            "massFlowRate": 8.0,
+            "transient": True,
+            "endTime": 50,
+            "deltaT": 0.5,
+            "processes": 4,
+        }
+    )
+    assert state["templateId"] == "htgr"
+    assert state["solver"] == "GeN-Foam"
+    params = state["metadata"]["templateParameters"]
+    assert params["power"] == pytest.approx(2.0e7)
+    assert params["inletTemperature"] == pytest.approx(600)
+    assert params["massFlowRate"] == pytest.approx(8.0)
+    assert state["mesh"]["geometry"] == "3d-htr10-sector"
+    assert state["mesh"]["length"] == pytest.approx(2.9)
+    assert [zone["name"] for zone in state["mesh"]["radialZones"]] == ["core", "reflector"]
+    zones = {zone["name"]: zone for zone in state["nuclearData"]["zones"]}
+    assert zones["core"]["removalXS"] == pytest.approx([0.5])
+    assert zones["core"]["nuFissionXS"] == pytest.approx([0.5])
+    assert zones["reflector"]["nuFissionXS"] == pytest.approx([0.0])
+    assert state["run"]["transient"] is True
+    assert state["run"]["processes"] == 4
+    assert ffn_service._validate_state(state) == []
+
+    defaults = ffn_service.htgr_state()
+    default_params = defaults["metadata"]["templateParameters"]
+    assert default_params["power"] == pytest.approx(1.0e7)
+    assert default_params["inletTemperature"] == pytest.approx(523.15)
+    assert default_params["transient"] is False
+    assert defaults["run"]["endTime"] == pytest.approx(1.0)
+
+
 def test_generic_pwr_state_maps_materials_and_axial_slices() -> None:
     """The fuel state carries material cards, power history, and axial slices."""
     state = ffn_service.generic_pwr_state(
@@ -496,6 +566,29 @@ def test_fake_ffn_builds_msfr_without_ffn(tmp_path: Path, monkeypatch: pytest.Mo
     assert result["state"]["metadata"]["templateParameters"]["power"] == pytest.approx(2.0e7)
     assert result["state"]["metadata"]["templateParameters"]["hxTemperature"] == pytest.approx(
         900.0
+    )
+
+
+def test_fake_ffn_builds_htgr_without_ffn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake API build writes the HTGR project and case without foamForNuclear."""
+    fake = _fake_ffn()
+    monkeypatch.setattr(ffn_service, "HAS_FFN", True)
+    monkeypatch.setattr(ffn_service, "_import_ffn", lambda: fake)
+    request = _build_request(
+        tmp_path,
+        "htgr",
+        {"power": 1.0e7, "inletTemperature": 523.15, "processes": 1},
+    )
+    result = ffn_service.build_case(request)
+    assert result["success"] is True, result.get("error")
+    case_directory = Path(result["caseDirectory"])
+    assert (case_directory / "system" / "controlDict").is_file()
+    assert (case_directory / "0").is_dir()
+    assert Path(result["projectFile"]).is_file()
+    assert result["state"]["templateId"] == "htgr"
+    assert result["state"]["metadata"]["templateParameters"]["power"] == pytest.approx(1.0e7)
+    assert result["state"]["metadata"]["templateParameters"]["inletTemperature"] == pytest.approx(
+        523.15
     )
 
 
@@ -614,6 +707,27 @@ def test_build_msfr_real_environment(tmp_path: Path) -> None:
     assert (case_directory / "system" / "controlDict").is_file()
     assert (case_directory / "system" / "neutroRegion" / "blockMeshDict").is_file()
     assert (case_directory / "system" / "fluidRegion" / "blockMeshDict").is_file()
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not FFN_GATE, reason="Set NUKE_E2E_FFN=1 to build real templates.")
+def test_build_htgr_real_environment(tmp_path: Path) -> None:
+    """Build the HTGR template with the real foamForNuclear API."""
+    pytest.importorskip("foamForNuclear")
+    status = ffn_service.check_environment({})
+    if not status.get("ffnAvailable"):
+        pytest.skip("foamForNuclear is not available in this environment.")
+    result = ffn_service.build_case(_build_request(tmp_path, "htgr"))
+    assert result["success"] is True, result.get("error")
+    case_directory = Path(result["caseDirectory"])
+    assert (case_directory / "system" / "controlDict").is_file()
+    assert (case_directory / "system" / "neutroRegion" / "blockMeshDict").is_file()
+    assert (case_directory / "system" / "fluidRegion" / "blockMeshDict").is_file()
+    phase = (case_directory / "constant" / "fluidRegion" / "phaseProperties").read_text(
+        encoding="utf-8"
+    )
+    assert "nuclearSteadyStatePebble" in phase
+    assert (case_directory / "0" / "fluidRegion" / "powerDensityStructure").is_file()
 
 
 @pytest.mark.e2e

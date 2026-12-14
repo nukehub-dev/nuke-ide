@@ -26,8 +26,9 @@
 // *****************************************************************************
 
 /**
- * Marching-tetrahedra isosurface extraction over a decoded native VTK model
- * (tetrahedral volumes only — rectilinear marching cubes stay deferred).
+ * Isosurface extraction over a decoded native VTK model: marching tetrahedra
+ * for tetrahedral volumes, and grid-corner extraction for axis-aligned
+ * rectilinear/image grids (see the grid section below).
  *
  * For every tetrahedron whose corner values straddle the isovalue, the cut
  * polygon is emitted as one triangle (1 or 3 corners inside) or a quad split
@@ -52,10 +53,21 @@
  * dropping the rest.
  *
  * Pure functions + types only; no three.js, no DOM, no Theia imports beyond
- * the model type. Array resolution mirrors `slice-extraction.ts` (color-by
- * strings, component/magnitude rules) restricted to point arrays: a cell
- * field is constant per tetrahedron, so it can never straddle an isovalue
- * inside one and is rejected here instead of producing empty shells.
+ * the model type. Tet array resolution mirrors `slice-extraction.ts`
+ * (color-by strings, component/magnitude rules) restricted to point arrays:
+ * a cell field is constant per tetrahedron, so it can never straddle an
+ * isovalue inside one and is rejected there instead of producing empty
+ * shells. Grid resolution (below) accepts point fields directly and cell
+ * fields through adjacent-cell averaging to the grid corners.
+ *
+ * Grid extraction choice: cubes are decomposed into six tetrahedra around
+ * the body diagonal and marched with the same tet core, instead of shipping
+ * the 256-case marching-cubes edge/triangle tables. The decomposition is
+ * conforming across neighbours (every cube uses the same diagonal, so face
+ * diagonals agree), reuses the budget/NaN/degenerate semantics above, and
+ * needs no new table data to audit; the cost is the usual tet-diagonal
+ * faceting bias along each cube's main diagonal, hidden by the flat-shaded
+ * soup look. Sphere-field tests pin the radius/area tolerances this yields.
  */
 
 import type { NativeVtkDataArray, NativeVtkModel } from '../plugins/openmc/widgets/native-vtk/native-vtk-data';
@@ -277,6 +289,261 @@ export function extractTetIsosurface(input: {
 }
 
 // ============================================================================
+// Grid (rectilinear / image) extraction: cube -> six-tetrahedra decomposition
+// ============================================================================
+
+/** Local cube corners in order 000, 100, 010, 110, 001, 101, 011, 111. */
+const GRID_CUBE_CORNERS: readonly (readonly [number, number, number])[] = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [0, 1, 1],
+    [1, 1, 1]
+];
+
+/**
+ * Six tetrahedra around the 000-111 body diagonal (local corner indices).
+ * Every cube uses the same diagonal, so the face diagonals agree between
+ * neighbours and the decomposition is conforming across the whole grid.
+ */
+const GRID_CUBE_TETS: readonly (readonly number[])[] = [
+    [0, 1, 3, 7],
+    [0, 1, 5, 7],
+    [0, 2, 3, 7],
+    [0, 2, 6, 7],
+    [0, 4, 5, 7],
+    [0, 4, 6, 7]
+];
+
+/** Grid-point count for cell `dims` ([nx, ny, nz] cells -> (nx+1)(ny+1)(nz+1) corners). Pure. */
+export function gridCornerCount(dims: readonly [number, number, number]): number {
+    return (dims[0] + 1) * (dims[1] + 1) * (dims[2] + 1);
+}
+
+function gridPointIndex(dims: readonly [number, number, number], i: number, j: number, k: number): number {
+    return i + (dims[0] + 1) * (j + (dims[1] + 1) * k);
+}
+
+function gridCellIndex(dims: readonly [number, number, number], i: number, j: number, k: number): number {
+    return i + dims[0] * (j + dims[1] * k);
+}
+
+function isValidGridDims(dims: readonly number[]): dims is [number, number, number] {
+    return dims.length === 3 && dims.every((value) => Number.isInteger(value) && value > 0);
+}
+
+/**
+ * Corner values for one grid cell cube from its eight corner values
+ * (x-fastest grid-point order): the finite range straddling `isovalue`, or
+ * undefined when no corner is finite. Pure helper for the cube scan.
+ */
+function gridCubeFiniteRange(values: ArrayLike<number>, cornerIds: readonly number[]): readonly [number, number] | undefined {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (const id of cornerIds) {
+        const value = values[id];
+        if (Number.isFinite(value)) {
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+    }
+    return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
+}
+
+/**
+ * Extract one isovalue shell over an axis-aligned grid: `dims` is the cell
+ * count `[nx, ny, nz]`, `axes` the cell-boundary coordinates (length
+ * `dims[axis] + 1` each), and `values` one corner value per grid point in
+ * x-fastest order. Each cell cube is decomposed into the six tetrahedra of
+ * {@link GRID_CUBE_TETS} and marched with {@link extractTetIsosurface}, so
+ * budget, NaN-corner, and degenerate semantics match the tet path: cubes
+ * whose finite corners all sit on one side emit nothing, non-finite corners
+ * only suppress the tetrahedra touching them, and emission stops at
+ * `maxTriangles` with `truncated` set. Grid positions come from `axes`
+ * (warp is a polydata scene-position concept and does not apply here).
+ * Pure; inputs are read-only.
+ */
+export function extractGridIsosurface(input: {
+    readonly dims: readonly [number, number, number];
+    readonly axes: readonly [ArrayLike<number>, ArrayLike<number>, ArrayLike<number>];
+    readonly values: ArrayLike<number>;
+    readonly isovalue: number;
+    readonly maxTriangles?: number;
+}): IsosurfaceSoup {
+    const { dims, axes, values, isovalue } = input;
+    if (!dims || !axes || !values || !isValidGridDims(dims) || !Number.isFinite(isovalue)) {
+        return emptySoup();
+    }
+    if (axes.length !== 3 || axes.some((axis, index) => !axis || axis.length !== dims[index] + 1)) {
+        return emptySoup();
+    }
+    const cornerCount = gridCornerCount(dims);
+    if (values.length < cornerCount) {
+        return emptySoup();
+    }
+    const budget = normalizeTriangleBudget(input.maxTriangles);
+
+    // Grid-point positions from the boundary axes (x-fastest order).
+    const positions = new Float32Array(cornerCount * 3);
+    for (let k = 0; k <= dims[2]; k++) {
+        for (let j = 0; j <= dims[1]; j++) {
+            for (let i = 0; i <= dims[0]; i++) {
+                const at = gridPointIndex(dims, i, j, k) * 3;
+                positions[at] = axes[0][i];
+                positions[at + 1] = axes[1][j];
+                positions[at + 2] = axes[2][k];
+            }
+        }
+    }
+
+    const outPositions: number[] = [];
+    const outNormals: number[] = [];
+    let triangleCount = 0;
+    let truncated = false;
+    const tetrahedra = new Uint32Array(GRID_CUBE_TETS.length * 4);
+
+    for (let k = 0; k < dims[2] && !truncated; k++) {
+        for (let j = 0; j < dims[1] && !truncated; j++) {
+            for (let i = 0; i < dims[0]; i++) {
+                const cornerIds = GRID_CUBE_CORNERS.map(([di, dj, dk]) => gridPointIndex(dims, i + di, j + dj, k + dk));
+                const range = gridCubeFiniteRange(values, cornerIds);
+                if (!range || range[0] >= isovalue || range[1] < isovalue) {
+                    continue;
+                }
+                if (triangleCount >= budget) {
+                    truncated = true;
+                    break;
+                }
+                for (let tet = 0; tet < GRID_CUBE_TETS.length; tet++) {
+                    for (let corner = 0; corner < 4; corner++) {
+                        tetrahedra[tet * 4 + corner] = cornerIds[GRID_CUBE_TETS[tet][corner]];
+                    }
+                }
+                const soup = extractTetIsosurface({
+                    positions,
+                    tetrahedra,
+                    values,
+                    isovalue,
+                    maxTriangles: budget - triangleCount
+                });
+                for (const value of soup.positions) {
+                    outPositions.push(value);
+                }
+                for (const value of soup.normals) {
+                    outNormals.push(value);
+                }
+                triangleCount += soup.triangleCount;
+                if (soup.truncated) {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    return {
+        positions: Float32Array.from(outPositions),
+        normals: Float32Array.from(outNormals),
+        triangleCount,
+        truncated
+    };
+}
+
+/** Finite `[min, max]` over a value series; `[0, 0]` when nothing is finite. Pure. */
+export function finiteValueRange(values: ArrayLike<number>): [number, number] {
+    let min = Number.POSITIVE_INFINITY;
+    let max = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index];
+        if (Number.isFinite(value)) {
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+    }
+    return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : [0, 0];
+}
+
+/**
+ * Materialize per-corner grid values from a resolved array (component
+ * already resolved): a point array contributes its tuples directly (one per
+ * grid point); a cell array is smoothed to the corners by averaging the
+ * adjacent cells touching each corner (up to eight, fewer on the boundary;
+ * non-finite cells are skipped, and a corner with no finite neighbour stays
+ * NaN so its cubes are suppressed like NaN tet corners). Returns undefined
+ * when the tuple count does not match the grid for the array's association.
+ * Pure; inputs are read-only.
+ */
+export function gridIsosurfaceCornerValues(
+    array: NativeVtkDataArray,
+    component: number,
+    dims: readonly [number, number, number]
+): Float64Array | undefined {
+    if (!array || !isValidGridDims(dims) || !Number.isInteger(array.components) || array.components < 1 || !array.values) {
+        return undefined;
+    }
+    const tupleCount = Math.floor(array.values.length / array.components);
+    const components = array.components;
+    if (array.association === 'point') {
+        if (tupleCount !== gridCornerCount(dims)) {
+            return undefined;
+        }
+        const values = new Float64Array(tupleCount);
+        for (let tuple = 0; tuple < tupleCount; tuple++) {
+            values[tuple] = tupleScalar(array.values, components, tuple, component);
+        }
+        return values;
+    }
+    if (array.association === 'cell') {
+        const cellCount = dims[0] * dims[1] * dims[2];
+        if (tupleCount !== cellCount) {
+            return undefined;
+        }
+        const cellValues = new Float64Array(cellCount);
+        for (let tuple = 0; tuple < cellCount; tuple++) {
+            cellValues[tuple] = tupleScalar(array.values, components, tuple, component);
+        }
+        const values = new Float64Array(gridCornerCount(dims));
+        for (let k = 0; k <= dims[2]; k++) {
+            for (let j = 0; j <= dims[1]; j++) {
+                for (let i = 0; i <= dims[0]; i++) {
+                    let sum = 0;
+                    let count = 0;
+                    for (let dk = -1; dk <= 0; dk++) {
+                        const ck = k + dk;
+                        if (ck < 0 || ck >= dims[2]) {
+                            continue;
+                        }
+                        for (let dj = -1; dj <= 0; dj++) {
+                            const cj = j + dj;
+                            if (cj < 0 || cj >= dims[1]) {
+                                continue;
+                            }
+                            for (let di = -1; di <= 0; di++) {
+                                const ci = i + di;
+                                if (ci < 0 || ci >= dims[0]) {
+                                    continue;
+                                }
+                                const value = cellValues[gridCellIndex(dims, ci, cj, ck)];
+                                if (Number.isFinite(value)) {
+                                    sum += value;
+                                    count++;
+                                }
+                            }
+                        }
+                    }
+                    values[gridPointIndex(dims, i, j, k)] = count > 0 ? sum / count : Number.NaN;
+                }
+            }
+        }
+        return values;
+    }
+    return undefined;
+}
+
+// ============================================================================
 // Isovalue list model (settings seeding / add-remove normalization)
 // ============================================================================
 
@@ -484,6 +751,122 @@ export function extractModelTetIsosurface(
     return extractTetIsosurface({
         positions,
         tetrahedra: data.tetrahedra,
+        values,
+        isovalue,
+        maxTriangles: options.maxTriangles
+    });
+}
+
+// ============================================================================
+// Grid model field resolution (point arrays direct, cell arrays averaged)
+// ============================================================================
+
+/** A resolved grid field: the array plus its component resolution (magnitude is -1). */
+export interface ResolvedGridIsosurfaceArray {
+    readonly array: NativeVtkDataArray;
+    readonly component: number;
+}
+
+function isUsableGridArray(array: NativeVtkDataArray, dims: readonly [number, number, number]): boolean {
+    if (typeof array.name !== 'string' || !Number.isInteger(array.components) || array.components < 1 || !array.values) {
+        return false;
+    }
+    const tupleCount = Math.floor(array.values.length / array.components);
+    return array.association === 'point'
+        ? tupleCount === gridCornerCount(dims)
+        : array.association === 'cell'
+          ? tupleCount === dims[0] * dims[1] * dims[2]
+          : false;
+}
+
+/**
+ * Resolve the field a grid isosurface should be extracted from: a color-by
+ * string (`Point: <name>` / `Cell: <name>`; a bare name prefers the point
+ * array, then the cell array), an `{ association, name }` id, or the array
+ * object itself. The model must be an axis-aligned grid (`gridDimensions`
+ * plus boundary `gridAxes` of matching lengths); the array must carry one
+ * tuple per grid point (point) or per cell (cell). Undefined otherwise.
+ * Read-only.
+ */
+export function resolveGridIsosurfaceArray(
+    data: NativeVtkModel,
+    selector: IsosurfaceArraySelector,
+    component?: number
+): ResolvedGridIsosurfaceArray | undefined {
+    if (!data || typeof data !== 'object' || !data.gridDimensions || !data.gridAxes) {
+        return undefined;
+    }
+    const dims = data.gridDimensions;
+    if (
+        !isValidGridDims(dims) ||
+        data.gridAxes.length !== 3 ||
+        data.gridAxes.some((axis, index) => !axis || axis.length !== dims[index] + 1)
+    ) {
+        return undefined;
+    }
+    let array: NativeVtkDataArray | undefined;
+    if (typeof selector === 'string') {
+        const trimmed = selector.trim();
+        if (!trimmed) {
+            return undefined;
+        }
+        const match = COLOR_BY_RE.exec(trimmed);
+        if (match) {
+            const name = match[2].trim();
+            array =
+                match[1] === 'Point'
+                    ? data.pointArrays?.find((entry) => entry && entry.name === name)
+                    : data.cellArrays?.find((entry) => entry && entry.name === name);
+        } else {
+            array =
+                data.pointArrays?.find((entry) => entry && entry.name === trimmed) ??
+                data.cellArrays?.find((entry) => entry && entry.name === trimmed);
+        }
+    } else if (selector && typeof selector === 'object') {
+        if ('values' in selector) {
+            array = selector as NativeVtkDataArray;
+        } else if (typeof selector.name === 'string') {
+            array =
+                selector.association === 'point'
+                    ? data.pointArrays?.find((entry) => entry && entry.name === selector.name)
+                    : selector.association === 'cell'
+                      ? data.cellArrays?.find((entry) => entry && entry.name === selector.name)
+                      : undefined;
+        }
+    }
+    if (!array || !isUsableGridArray(array, dims)) {
+        return undefined;
+    }
+    return { array, component: resolveComponent(array.components, component) };
+}
+
+/**
+ * Extract one isovalue shell directly from a decoded grid model: resolves
+ * the point/cell field, materializes corner values (cell fields averaged to
+ * the corners), then marches the grid cubes. An unresolved field or a
+ * non-grid model yields an empty soup. Read-only.
+ */
+export function extractModelGridIsosurface(
+    data: NativeVtkModel,
+    selector: IsosurfaceArraySelector,
+    component: number | undefined,
+    isovalue: number,
+    options: { readonly maxTriangles?: number } = {}
+): IsosurfaceSoup {
+    if (!data || typeof data !== 'object' || !data.gridDimensions || !data.gridAxes) {
+        return emptySoup();
+    }
+    const resolved = resolveGridIsosurfaceArray(data, selector, component);
+    if (!resolved) {
+        return emptySoup();
+    }
+    const values = gridIsosurfaceCornerValues(resolved.array, resolved.component, data.gridDimensions);
+    if (!values) {
+        return emptySoup();
+    }
+    return extractGridIsosurface({
+        dims: data.gridDimensions,
+        axes: data.gridAxes,
         values,
         isovalue,
         maxTriangles: options.maxTriangles

@@ -44,18 +44,23 @@
  * which keeps the controller testable without a DOM.
  *
  * Extracted alongside this controller: the results summary
- * (`openfoam-dashboard-summarize-controller.ts`) and the sweeps cluster
- * (`openfoam-dashboard-sweeps-controller.ts`, including its refresh timer);
- * the widget (10250 lines at the time of writing) delegates to each
+ * (`openfoam-dashboard-summarize-controller.ts`), the sweeps cluster
+ * (`openfoam-dashboard-sweeps-controller.ts`, including its refresh timer),
+ * the toolchain actions (`openfoam-dashboard-toolchain-controller.ts`:
+ * load, resolve, select, register, validate, pin, remove), and the Run
+ * tab Solver log render pilot (`openfoam-dashboard-run-render.tsx`); the
+ * widget (10027 lines at the time of writing) delegates to each
  * controller one line per method.
  *
  * Remaining widget clusters, not yet extracted (line ranges in
- * `openfoam-dashboard-widget.tsx`, 10250 lines at the time of writing):
- * - Toolchain logic: `loadToolchains` through `removeToolchain`,
- *   lines 6198-6429.
- * - Per-tab renders: `render()` and the `render*` methods (including the
- *   toolchain panel/summary and sweep renders), line 5574 to end of file.
- * - Sweep attempt navigation: `openSweepAttempt`, line 5556 (a Results tab
+ * `openfoam-dashboard-widget.tsx`, 10027 lines at the time of writing):
+ * - Per-tab renders: `render()` at line 5665 to end of file, including
+ *   the custom renders (lines 4622, 5095, 5233), the toolchain
+ *   panel/summary renders (lines 6329, 6425), the Environment and Case
+ *   tabs (lines 6471, 6721), Materials (line 7083), the remaining Run
+ *   tab sections (line 7295; only the Solver log section moved), Results
+ *   (line 8192), and Sweeps (line 9733).
+ * - Sweep attempt navigation: `openSweepAttempt`, line 5642 (a Results tab
  *   switch only, kept with the widget's navigation).
  *
  * @module openfoam-studio/browser/widgets

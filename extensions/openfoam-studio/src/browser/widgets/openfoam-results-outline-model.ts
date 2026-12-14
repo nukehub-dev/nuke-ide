@@ -126,7 +126,7 @@ export function attemptHasLocalFields(run: SavedFfnRun | undefined): run is Save
     return (
         run.status === 'succeeded' &&
         run.caseDirectory !== undefined &&
-        ['2d-fftf', 'generic-pwr', 'external'].includes(run.templateId ?? '')
+        ['2d-fftf', '3d-small-esfr', 'msr', 'htgr', 'generic-pwr', 'external'].includes(run.templateId ?? '')
     );
 }
 

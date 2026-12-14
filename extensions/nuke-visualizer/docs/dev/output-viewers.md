@@ -264,25 +264,48 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   returns a grid for any `rectilinear`/`image` model with axes, so `.vti`, `.vtr`, `.vts`, random-ray,
   weight-window and tally grids all expose the Viewer Settings **Volume** section; a tetrahedral model
   with a matching point color-by exposes the same section in tet-only form (`smoothAvailable: false`
-  hides the raycast rows). Defaults are the legacy boxes + MIP/unlit look; `opacityStops` is a
+  hides the raycast rows), and grid models with a resolvable point/cell field add the isosurface
+  subsection beside the raycast rows. Defaults are the legacy boxes + MIP/unlit look; `opacityStops` is a
   display-intensity ramp (not raw data), and the global opacity slider is a separate multiplier. The crop
-  window is smooth-raycast viewport state (clamped per dataset grid, not in the saved-view schema), like
-  slice planes.
-- **Isosurface shells (tetrahedra)** — `viewer-core/isosurface.ts` marches the retained tetrahedra
-  (`NativeVtkModel.tetrahedra` + positions) over the active **point** field (cell fields are constant
-  per tet and never resolve): linearly interpolated edge crossings, 1-triangle and 2-inside-quad cuts,
-  degenerate/zero-volume and NaN-corner tets skipped, zero-area output triangles dropped. Normals are
-  flat per-triangle cross products oriented out of the `>= isovalue` region — smooth gradient normals
-  are deferred (they need per-point field gradients accumulated over incident tets). The Volume section
-  lists up to `MAX_ISOVALUES` (8) raw-field values, seeded at the range quartiles on first enable
-  (empty list = off); each shell is colored through the active scalar mapping at its isovalue and
-  rendered translucent at 0.6x the global opacity (xray ghosting included via the shading flags) in a
-  scene-level group outside `dataGroup`, so probe/measure picking never maps derived triangles to
-  tuples. All shells share `MAX_ISOSURFACE_TRIANGLES` (the 100,000 `MAX_CAP_TRIANGLES` viewer budget);
-  hitting it truncates later shells and the panel shows the count plus a budget note. Shells follow
-  clip planes and warp (extracted from scene positions), ignore the cell threshold (smooth-raycast
-  parity), and are viewport state disposed on dataset change. Rectilinear marching-cubes shells remain
-  deferred; tally contours stay server-side (`openmc.tally-contour`, sibling tab).
+  window persists in saved views when non-full (`viewer-state.ts` additive `volume.crop`, absolute box
+  clamped to the grid on restore; absent/full restores the full extent, so legacy payloads default full).
+  The snapshot always reports the effective (full) crop + extent; capture omits full crops.
+- **Isosurface shells (tetrahedra and grids)** — `viewer-core/isosurface.ts` marches the retained
+  tetrahedra (`NativeVtkModel.tetrahedra` + positions) over the active **point** field (cell fields are
+  constant per tet and never resolve there): linearly interpolated edge crossings, 1-triangle and
+  2-inside-quad cuts, degenerate/zero-volume and NaN-corner tets skipped, zero-area output triangles
+  dropped. Normals are flat per-triangle cross products oriented out of the `>= isovalue` region —
+  smooth gradient normals are deferred (they need per-point field gradients accumulated over incident
+  tets). The Volume section lists up to `MAX_ISOVALUES` (8) raw-field values, seeded at the range
+  quartiles on first enable (empty list = off); each shell is colored through the active scalar mapping
+  at its isovalue and rendered translucent at 0.6x the global opacity (xray ghosting included via the
+  shading flags) in a scene-level group outside `dataGroup`, so probe/measure picking never maps derived
+  triangles to tuples. All shells share `MAX_ISOSURFACE_TRIANGLES` (the 100,000 `MAX_CAP_TRIANGLES`
+  viewer budget); hitting it truncates later shells and the panel shows the count plus a budget note.
+  Shells follow clip planes and warp (extracted from scene positions), ignore the cell threshold
+  (smooth-raycast parity), and are viewport state disposed on dataset change. Tally contours stay
+  server-side (`openmc.tally-contour`, sibling tab).
+  - **Grids (cube → tet decomposition, chosen over marching-cubes tables)** — rectilinear/image models
+    with boundary `gridAxes` expose shells beside the smooth rows (`smoothAvailable` still gates only
+    Smooth/Blend/Shade/Crop/opacity-curve rows; the subsection appears when a point/cell field resolves).
+    Point corner values are direct; cell values are smoothed to corners by averaging adjacent cells
+    (boundary corners average fewer; non-finite neighbours skipped, all-NaN corners stay NaN) — the
+    seeding range is the corner-value range. Each cube decomposes into the six tetrahedra around the
+    000–111 body diagonal (same diagonal everywhere, so face diagonals agree and the decomposition is
+    conforming across neighbours) and reuses the tet marcher, inheriting its budget/NaN/degenerate
+    semantics and flat normals. This avoids shipping/auditing the 256-case edge/triangle tables; the
+    accepted cost is tet-diagonal faceting bias, pinned by analytic sphere radius/area tests
+    (24³ grid, r=0.75: radius within 0.03, area within 6%). Grid shells extract from the boundary axes,
+    so warp (a polydata scene-position concept) does not apply to them, and they coexist with the
+    smooth raycast on the same dataset.
+- **DAGMC tally-volume drape (histogram/crop rows deliberately absent)** — `DagmcViewerWidget`'s
+  `tallyVolume` section (visible/smooth only) does not reuse the native transfer rows: its smooth path
+  builds the legacy `buildVolumeLut` (there is no editable opacity-stop/blend/shade state for histogram
+  or crop rows to drive), stencil-masks the raycast to the DAGMC geometry footprint, and reads tally
+  arrays from the drape's own array set rather than a `NativeVtkModel` grid. Parity would need a second
+  transfer state plus LUT/crop plumbing in that widget, so the exclusion is documented rather than
+  forced; tally meshes opened in `NativeVtkViewerWidget` get the full Volume section (histogram, crop,
+  shells) already.
 - **Slice** — `viewer-core/slice-view.ts` extracts cell-centered X/Y/Z slices (`extractGridSlice`, nearest
   or linear) and paints RGBA through the active `ScalarMapping`. `ViewerSettingsHost.getSlicePreview` is
   optional; `viewer-settings/slice-preview.tsx` only paints the returned buffer and never moves the camera.
@@ -298,7 +321,15 @@ IFP kinetics results live in ordinary `statepoint*.h5` files, so they have no re
   into each axis extent. `NativeFieldSeriesWidget` overrides `slicePlanesOffered()` to opt temporal
   playback in: extraction runs on the displayed frame's decimated model only, rebuilt once per step
   change via `installVtkModel` → `buildScene` (clears the previous frame's planes) → `recolor` → the
-  coalesced rAF rebuild. Slice state is viewport-only (not persisted in saved views), like measure.
+  coalesced rAF rebuild. In-3D drag handles raycast the slice group (meshes + outlines, axis from mesh
+  `userData['sliceAxis']`): pointer-down disables orbit (`OrbitControlsHandle.setEnabled`), moves map
+  the pointer ray to the closest point on the plane's axis line (`sliceDragAxisCoordinate` in
+  `viewer-settings-model.ts`) and patch `slicePlanesPosition` live through the coalesced rebuild
+  (grab offset preserves parallel spacing); release commits and fires `viewerSettingsChanged`, Escape
+  patches the drag-start position back. The releasing click is consumed so probe/measure never pick
+  through a plane press; placement picking keeps priority. Hover/drag set the canvas cursor
+  (`grab`/`grabbing`). Slice-plane position/preset ride the saved-view schema (`slicePlanes`); drags
+  therefore stay in sync with the Slice View pane and saved views.
 - **Clip caps** — `viewer-core/capped-clip.ts::buildClipCap` intersects a closed triangle soup with the
   clip plane, chains segments into loops, and ear-clips the cap. Both `NativeVtkViewerWidget` and
   `DagmcViewerWidget` rebuild caps from `applyClip()` (never a separate event), mark them
