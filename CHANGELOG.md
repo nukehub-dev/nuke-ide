@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: feature dialogs explain preview failures and CoilSweep previews live; Distance X/Y and Block sketch tools join the
   More menu
 - nuke-cad: Feature Tree and Model Outline rows are keyboard-navigable (Enter/Space selects)
+- nuke-cad: drawings export PDF and support portrait A4/A3 sheets
+- nuke-cad: pad/pocket draft angle, revolve/groove up-to ends, subtractive sweep/pipe/loft, and multi-hole patterns
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
 - nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
@@ -272,6 +274,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - openfoam-studio: dashboard action outcomes now appear as IDE notifications instead of inline status boxes
 - openfoam-studio: Results summary accepts the case directory recorded by the active project, not only saved-run cases
 - openfoam-studio: AI project creation lists all six buildable starters (SmallESFR, MSFR, and HTGR included)
+- openfoam-studio: wedge templates run on a 10-degree sector so near-axis cells stay well conditioned for coupled solver
+  mapping
 - openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
 - openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
 - openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that
