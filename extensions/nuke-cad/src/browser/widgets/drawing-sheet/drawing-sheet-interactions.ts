@@ -152,7 +152,7 @@ export type DrawingSheetMenuAction =
     | { readonly kind: 'toggleFrame' }
     | { readonly kind: 'toggleSnap' }
     | { readonly kind: 'refresh' }
-    | { readonly kind: 'export'; readonly format: 'svg' | 'dxf' }
+    | { readonly kind: 'export'; readonly format: 'svg' | 'dxf' | 'pdf' }
     | { readonly kind: 'deleteSheet' };
 
 export interface DrawingSheetMenuInput {
@@ -209,6 +209,7 @@ export function buildDrawingSheetMenu(input: DrawingSheetMenuInput = {}): readon
         },
         { label: 'Export SVG', icon: 'codicon-download', action: { kind: 'export', format: 'svg' } },
         { label: 'Export DXF', icon: 'codicon-download', action: { kind: 'export', format: 'dxf' } },
+        { label: 'Export PDF', icon: 'codicon-download', action: { kind: 'export', format: 'pdf' } },
         { label: 'Delete sheet', icon: 'codicon-trash', separatorAbove: true, action: { kind: 'deleteSheet' } }
     ];
 }

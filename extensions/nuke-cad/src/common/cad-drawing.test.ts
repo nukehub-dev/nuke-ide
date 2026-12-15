@@ -28,7 +28,9 @@
 import { describe, it, expect } from 'vitest';
 import {
     DRAWING_GRID_SNAP_MM,
+    DRAWING_SHEET_SIZES,
     clampSheetPosition,
+    formatDrawingSheetSize,
     isPointOnSheet,
     layoutDrawingLabels,
     lockProjectedViewPosition,
@@ -36,8 +38,10 @@ import {
     sectionLineEndpoints,
     sheetDimensions,
     sheetMmToSvg,
+    sheetOrientationForSize,
     snapDrawingPosition,
     validateDrawingSheet,
+    type DrawingBuildResult,
     type DrawingDimensionOutput,
     type DrawingSheet,
     type DrawingValidationSink
@@ -93,6 +97,21 @@ describe('drawing sheet sizes', () => {
         expect(sheetDimensions('A3')).toEqual({ width: 420, height: 297 });
     });
 
+    it('defines A4/A3 portrait dimensions as the swapped landscape pair', () => {
+        expect(sheetDimensions('A4-portrait')).toEqual({ width: 210, height: 297 });
+        expect(sheetDimensions('A3-portrait')).toEqual({ width: 297, height: 420 });
+        expect(DRAWING_SHEET_SIZES).toEqual(['A4', 'A4-portrait', 'A3', 'A3-portrait']);
+    });
+
+    it('derives orientation and labels from the size code', () => {
+        expect(sheetOrientationForSize('A4')).toBe('landscape');
+        expect(sheetOrientationForSize('A3')).toBe('landscape');
+        expect(sheetOrientationForSize('A4-portrait')).toBe('portrait');
+        expect(sheetOrientationForSize('A3-portrait')).toBe('portrait');
+        expect(formatDrawingSheetSize('A4')).toBe('A4 landscape');
+        expect(formatDrawingSheetSize('A3-portrait')).toBe('A3 portrait');
+    });
+
     it('rejects unknown sheet sizes', () => {
         expect(() => sheetDimensions('A0' as 'A4')).toThrow();
     });
@@ -132,10 +151,30 @@ describe('validateDrawingSheet', () => {
     });
 
     it('rejects unknown sizes, orientations, kinds, and orientations', () => {
-        const sheet = { ...validSheet(), size: 'A0', orientation: 'portrait' };
+        const sheet = { ...validSheet(), size: 'A0', orientation: 'square' };
         const issues = collectIssues(sheet);
         expect(issues.some((i) => i.path === 'drawings[0].size')).toBe(true);
         expect(issues.some((i) => i.path === 'drawings[0].orientation')).toBe(true);
+    });
+
+    it('accepts portrait sheets whose orientation matches the size code', () => {
+        const sheet = { ...validSheet(), size: 'A4-portrait', orientation: 'portrait' };
+        expect(collectIssues(sheet)).toEqual([]);
+        const a3 = { ...validSheet(), size: 'A3-portrait', orientation: 'portrait' };
+        expect(collectIssues(a3)).toEqual([]);
+    });
+
+    it('rejects an orientation that contradicts the size code', () => {
+        const sheet = { ...validSheet(), size: 'A4-portrait', orientation: 'landscape' };
+        const issues = collectIssues(sheet);
+        expect(issues.some((i) => i.path === 'drawings[0].orientation')).toBe(true);
+        const bare = { ...validSheet(), size: 'A4', orientation: 'portrait' };
+        expect(collectIssues(bare).some((i) => i.path === 'drawings[0].orientation')).toBe(true);
+    });
+
+    it('carries the base64 pdf payload on the build result shape', () => {
+        const result: DrawingBuildResult = { success: true, pdf: 'JVBERi0xLjQ=', pdfError: undefined };
+        expect(result.pdf).toBe('JVBERi0xLjQ=');
     });
 
     it('rejects non-base views without a parent and base views with one', () => {

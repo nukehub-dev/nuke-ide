@@ -153,6 +153,7 @@ describe('drawing sheet (paper) context menu', () => {
             'Refresh linework',
             'Export SVG',
             'Export DXF',
+            'Export PDF',
             'Delete sheet'
         ]);
         expect(items[0].icon).toBe('codicon-screen-full');
@@ -160,10 +161,11 @@ describe('drawing sheet (paper) context menu', () => {
         expect(items[1].action).toEqual({ kind: 'addBaseView' });
         expect(items[2].separatorAbove).toBe(true);
         expect(items[5].separatorAbove).toBe(true);
-        expect(items[8].separatorAbove).toBe(true);
-        expect(items[8].action).toEqual({ kind: 'deleteSheet' });
+        expect(items[9].separatorAbove).toBe(true);
+        expect(items[9].action).toEqual({ kind: 'deleteSheet' });
         expect(items[6].action).toEqual({ kind: 'export', format: 'svg' });
         expect(items[7].action).toEqual({ kind: 'export', format: 'dxf' });
+        expect(items[8].action).toEqual({ kind: 'export', format: 'pdf' });
     });
 
     it('flips toggle labels and disables refresh while a build is running', () => {

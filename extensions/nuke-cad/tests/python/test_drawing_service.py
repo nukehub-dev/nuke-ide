@@ -12,10 +12,13 @@ refs. Full-profile tests skip cleanly when the heavy deps are absent.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
+import re
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -130,6 +133,8 @@ def test_module_imports_without_heavy_deps() -> None:
     assert isinstance(drawing_service.HAS_REFERENCE_RESOLVER, bool)
     assert drawing_service.SHEET_SIZES_MM["A4"] == (297.0, 210.0)
     assert drawing_service.SHEET_SIZES_MM["A3"] == (420.0, 297.0)
+    assert drawing_service.SHEET_SIZES_MM["A4-portrait"] == (210.0, 297.0)
+    assert drawing_service.SHEET_SIZES_MM["A3-portrait"] == (297.0, 420.0)
 
 
 def test_build_drawing_without_ocp_is_structured_error(monkeypatch) -> None:
@@ -262,6 +267,152 @@ def test_emit_dxf_skips_hidden_dimensions() -> None:
     dxf = drawing_service.emit_dxf((297.0, 210.0), [], dims)
     assert "10.00" in dxf
     assert "HIDDEN-DIM" not in dxf
+
+
+# ---------------------------------------------------------------------------
+# PDF emission (zero-dependency subset writer)
+# ---------------------------------------------------------------------------
+
+
+def _pdf_streams(pdf: bytes) -> list[str]:
+    """Decompressed content-stream texts (the writer always Flate-encodes)."""
+    return [
+        zlib.decompress(match).decode("ascii")
+        for match in re.findall(rb"stream\n(.*?)\nendstream", pdf, flags=re.S)
+    ]
+
+
+def _pdf_mediaboxes(pdf: bytes) -> list[tuple[float, float]]:
+    return [
+        (float(width), float(height))
+        for width, height in re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)
+    ]
+
+
+def _pdf_fixture_views() -> list[dict]:
+    return [
+        {
+            "id": "base",
+            "visible": [
+                {
+                    "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]],
+                    "closed": True,
+                },
+                {
+                    "points": [[5.0, 5.0], [6.0, 6.0]],
+                    "closed": True,
+                    "circle": {"center": [5.0, 5.0], "radius": 2.5},
+                },
+                {
+                    "points": [[0.0, 0.0], [10.0, 0.0]],
+                    "closed": False,
+                    "arc": {
+                        "kind": "arc",
+                        "center": [5.0, 5.0],
+                        "radius": 5.0,
+                        "startAngle": 0.0,
+                        "endAngle": 90.0,
+                    },
+                },
+            ],
+            "hidden": [{"points": [[0.0, 0.0], [0.0, 10.0]], "closed": False}],
+            "hatchLoops": [
+                {
+                    "loop": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]],
+                    "area": 100.0,
+                }
+            ],
+            "center": [5.0, 5.0],
+        }
+    ]
+
+
+def test_emit_pdf_header_mediabox_and_xref() -> None:
+    """PDF magic, per-size MediaBox (landscape/portrait), and a valid xref table."""
+    for size, expected in [
+        ((297.0, 210.0), (841.89, 595.28)),
+        ((210.0, 297.0), (595.28, 841.89)),
+        ((420.0, 297.0), (1190.55, 841.89)),
+        ((297.0, 420.0), (841.89, 1190.55)),
+    ]:
+        pdf = drawing_service.emit_pdf(size, [], [])
+        assert pdf.startswith(b"%PDF-1.4\n")
+        assert pdf.rstrip().endswith(b"%%EOF")
+        boxes = _pdf_mediaboxes(pdf)
+        assert len(boxes) == 1
+        assert boxes[0][0] == pytest.approx(expected[0], abs=0.01)
+        assert boxes[0][1] == pytest.approx(expected[1], abs=0.01)
+        xref_at = int(re.search(rb"startxref\n(\d+)", pdf).group(1))
+        assert pdf[xref_at : xref_at + 4] == b"xref"
+        lines = pdf[xref_at:].split(b"\n")
+        count = int(lines[1].split()[1])
+        for number in range(1, count):
+            offset = int(lines[2 + number].split()[0])
+            assert pdf[offset : offset + len(f"{number} 0 obj")] == f"{number} 0 obj".encode()
+
+
+def test_emit_pdf_content_operators() -> None:
+    """Fixture drawing: frame rect, paths, dash, Beziers, hatch clip, text."""
+    dims = [
+        {"id": "d1", "text": "10.00", "anchors": [[0.0, 0.0], [10.0, 0.0]]},
+        {"id": "hidden", "text": "HIDDEN-DIM", "anchors": [[5.0, 5.0]], "hidden": True},
+    ]
+    pdf = drawing_service.emit_pdf((297.0, 210.0), _pdf_fixture_views(), dims)
+    (content,) = _pdf_streams(pdf)
+    assert "0 0 841.89 595.276 re S" in content  # sheet frame rect
+    assert " m" in content and " l" in content and "\nh\n" in content
+    assert re.search(r"\d+(?:\.\d+)? \d+(?:\.\d+)?\] 0 d", content)  # hidden dash pattern
+    assert content.count(" c") >= 5  # analytic circle (4 segments) + arc (1)
+    assert "W n" in content  # hatch clip path
+    assert "(10.00) Tj" in content
+    assert "BT /F1" in content
+    assert "HIDDEN-DIM" not in content
+
+
+def test_emit_pdf_text_escaping_and_centering_widths() -> None:
+    """Literal-string escaping (parens/backslash/WinAnsi) and Helvetica widths."""
+    assert drawing_service._pdf_escape_text("R(1)\\2") == "R\\(1\\)\\\\2"
+    assert drawing_service._pdf_escape_text("Ø5") == "\\3305"
+    # Digits are tabular 556/1000 em; the dot is 278.
+    assert drawing_service._pdf_text_width_pt("10.00", 1000.0) == 4 * 556 + 278
+
+
+def test_emit_pdf_multiple_pages() -> None:
+    """The builder-assembled document carries one page per sheet-size entry."""
+    pdf = drawing_service._build_pdf(
+        [
+            ((297.0, 210.0), _pdf_fixture_views(), []),
+            ((210.0, 297.0), _pdf_fixture_views(), []),
+        ]
+    )
+    assert b"/Count 2" in pdf
+    boxes = _pdf_mediaboxes(pdf)
+    assert len(boxes) == 2
+    assert boxes[0][0] > boxes[0][1] > 0  # landscape first
+    assert boxes[1][1] > boxes[1][0] > 0  # portrait second
+    assert len(_pdf_streams(pdf)) == 2
+
+
+def test_emit_pdf_tolerates_malformed_entities() -> None:
+    """Bad polylines/circles/hatch loops are skipped, never fatal (DXF parity)."""
+    views = [
+        {
+            "id": "bad",
+            "visible": [
+                {"points": [[0.0, 0.0]], "closed": False},
+                {
+                    "points": [[0.0, 0.0], [1.0, 1.0]],
+                    "closed": False,
+                    "circle": {"center": [None, 0.0], "radius": 1.0},
+                },
+            ],
+            "hidden": [],
+            "hatchLoops": [{"loop": [["bad", 0.0], [1.0, 1.0], [2.0, 2.0]], "area": 1.0}],
+            "center": [5.0, 5.0],
+        }
+    ]
+    pdf = drawing_service.emit_pdf((210.0, 297.0), views, [])
+    assert pdf.startswith(b"%PDF-")
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +597,9 @@ def test_build_drawing_document_flow(tmp_path: Path) -> None:
     assert sec["sectionArea"] == pytest.approx(100.0, rel=1e-6)
     assert len(sec["hatchLoops"]) >= 1
     assert isinstance(result["svg"], str) and "<svg" in result["svg"]
+    assert isinstance(result["pdf"], str)
+    assert base64.b64decode(result["pdf"]).startswith(b"%PDF-")
+    assert result["pdfError"] is None
     if drawing_service.HAS_EZDXF:
         assert isinstance(result["dxf"], str) and "VISIBLE" in result["dxf"]
         assert result["dxfError"] is None
@@ -453,6 +607,24 @@ def test_build_drawing_document_flow(tmp_path: Path) -> None:
         assert result["dxf"] is None
         assert result["dxfError"] is not None and "ezdxf" in result["dxfError"]
     assert isinstance(result["warnings"], list)
+
+
+def test_build_drawing_portrait_sheet(tmp_path: Path) -> None:
+    """A portrait size code swaps sheet dims and the PDF MediaBox, views untouched."""
+    _require_build123d()
+    sheet = _base_sheet(size="A4-portrait", orientation="portrait")
+    doc_path = _write_box_doc(tmp_path / "portrait.nuke-cad", sheet=sheet)
+    result = drawing_service.build_drawing(str(doc_path), "sheet-1")
+    assert result["success"] is True, result.get("error", "")
+    assert result["size"] == "A4-portrait"
+    assert result["orientation"] == "portrait"
+    assert result["sheetSizeMm"] == [210.0, 297.0]
+    assert 'viewBox="0 0 210 297"' in result["svg"]
+    pdf = base64.b64decode(result["pdf"])
+    boxes = _pdf_mediaboxes(pdf)
+    assert len(boxes) == 1
+    assert boxes[0][0] == pytest.approx(595.28, abs=0.01)
+    assert boxes[0][1] == pytest.approx(841.89, abs=0.01)
 
 
 def test_build_drawing_grounded_assembly_uses_placed_shape(tmp_path: Path, monkeypatch) -> None:
