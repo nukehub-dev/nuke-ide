@@ -63,7 +63,12 @@ describe('validateHoleDialogInputs additional centers', () => {
         face: {
             featureId: 'base',
             kind: 'face' as const,
-            fingerprint: { surfaceType: 'plane', area: 100, center: [0, 0, 5], normal: [0, 0, 1] }
+            fingerprint: {
+                surfaceType: 'plane' as const,
+                area: 100,
+                center: [0, 0, 5] as [number, number, number],
+                normal: [0, 0, 1] as [number, number, number]
+            }
         },
         center: [0, 0] as [number, number],
         additionalCenterTexts: [] as Array<readonly [string, string]>,
