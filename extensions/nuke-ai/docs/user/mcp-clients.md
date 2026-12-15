@@ -39,38 +39,52 @@ frontend has opened and the relevant capabilities are active.
 
 The endpoint exposes this read-only tool catalog:
 
-| Tool                                  | What it reads                                                                   |
-| ------------------------------------- | ------------------------------------------------------------------------------- |
-| `nuke_cad_summarize_document`         | CAD build counts, selection, and manifest coverage                              |
-| `nuke_cad_inspect_selection`          | Selected and hidden solids in the active CAD document                           |
-| `nuke_cad_diagnose_model`             | CAD build, manifest, selection, and geometry findings                           |
-| `nuke_openmc_summarize_project`       | Project name, description, author, entity counts, and run settings              |
-| `nuke_openmc_summarize_materials`     | Material ids, density, nuclide counts, and CAD provenance                       |
-| `nuke_openmc_summarize_tallies`       | Tally ids, scores, filters, and estimator settings                              |
-| `nuke_openmc_summarize_geometry`      | CSG entity ids, DAGMC volumes, and geometry findings                            |
-| `nuke_openmc_validate_project`        | Geometry, materials, settings, and tally validation                             |
-| `nuke_openmc_get_run_status`          | Active run state and log tail                                                   |
-| `nuke_openmc_diagnose_project`        | Project, environment, cross-section, and DAGMC triage                           |
-| `nuke_openmc_diagnose_run`            | Run log tail and classified lost-particle findings                              |
-| `nuke_viz_summarize_statepoint`       | Batches, k-effective, and tally metadata                                        |
-| `nuke_viz_diagnose_statepoint`        | Statepoint uncertainty and tally coverage findings                              |
-| `nuke_viz_capture_view`               | Active DAGMC viewport capture; MCP omits the inline image bytes                 |
-| `nuke_openmc_summarize_settings`      | Run mode and every supported OpenMC settings value                              |
-| `nuke_openmc_summarize_sources`       | Fixed-source rows, source types, and editability                                |
-| `nuke_festim_summarize_case`          | FESTIM case path, input counts, mesh, materials, species, and solver settings   |
-| `nuke_festim_validate_case`           | FESTIM schema and semantic validation findings                                  |
-| `nuke_festim_get_run_status`          | FESTIM run state and a bounded log tail                                         |
-| `nuke_festim_diagnose_run`            | FESTIM run-log triage with evidence                                             |
-| `nuke_festim_preview_open_mc_handoff` | OpenMC tally/checkpoint handoff descriptors and `model.py` patch; no writes     |
-| `nuke_festim_suggest_finding_fix`     | Scoped FESTIM finding-fix diff and validation provenance; no writes             |
-| `nuke_festim_explain_finding`         | FESTIM finding cause, suggestion, and state slice                               |
-| `nuke_festim_summarize_run`           | FESTIM recorded run history, export summary, and log triage                     |
-| `nuke_festim_compare_runs`            | FESTIM per-export run deltas, missing rows, and the 5% flag                     |
-| `nuke_openmc_explain_finding`         | OpenMC finding cause, scope, and suggested fix                                  |
-| `nuke_openmc_suggest_finding_fix`     | Scoped OpenMC finding-fix diff and validation provenance; no writes             |
-| `nuke_openmc_preview_setup_plan`      | Grouped settings/source/material/tally setup plan and full-candidate validation |
-| `nuke_docs_search`                    | Ranked in-IDE docs pages with title, path, snippet, and score                   |
-| `nuke_docs_read`                      | One Markdown docs page with headings and bounded content                        |
+| Tool                                   | What it reads                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------- |
+| `nuke_cad_summarize_document`          | CAD build counts, selection, and manifest coverage                              |
+| `nuke_cad_inspect_selection`           | Selected and hidden solids in the active CAD document                           |
+| `nuke_cad_diagnose_model`              | CAD build, manifest, selection, and geometry findings                           |
+| `nuke_openmc_summarize_project`        | Project name, description, author, entity counts, and run settings              |
+| `nuke_openmc_summarize_materials`      | Material ids, density, nuclide counts, and CAD provenance                       |
+| `nuke_openmc_summarize_tallies`        | Tally ids, scores, filters, and estimator settings                              |
+| `nuke_openmc_summarize_geometry`       | CSG entity ids, DAGMC volumes, and geometry findings                            |
+| `nuke_openmc_validate_project`         | Geometry, materials, settings, and tally validation                             |
+| `nuke_openmc_get_run_status`           | Active run state and log tail                                                   |
+| `nuke_openmc_diagnose_project`         | Project, environment, cross-section, and DAGMC triage                           |
+| `nuke_openmc_diagnose_run`             | Run log tail and classified lost-particle findings                              |
+| `nuke_viz_summarize_statepoint`        | Batches, k-effective, and tally metadata                                        |
+| `nuke_viz_diagnose_statepoint`         | Statepoint uncertainty and tally coverage findings                              |
+| `nuke_viz_capture_view`                | Active DAGMC viewport capture; MCP omits the inline image bytes                 |
+| `nuke_openmc_summarize_settings`       | Run mode and every supported OpenMC settings value                              |
+| `nuke_openmc_summarize_sources`        | Fixed-source rows, source types, and editability                                |
+| `nuke_festim_summarize_case`           | FESTIM case path, input counts, mesh, materials, species, and solver settings   |
+| `nuke_festim_validate_case`            | FESTIM schema and semantic validation findings                                  |
+| `nuke_festim_get_run_status`           | FESTIM run state and a bounded log tail                                         |
+| `nuke_festim_diagnose_run`             | FESTIM run-log triage with evidence                                             |
+| `nuke_festim_preview_open_mc_handoff`  | OpenMC tally/checkpoint handoff descriptors and `model.py` patch; no writes     |
+| `nuke_festim_suggest_finding_fix`      | Scoped FESTIM finding-fix diff and validation provenance; no writes             |
+| `nuke_festim_explain_finding`          | FESTIM finding cause, suggestion, and state slice                               |
+| `nuke_festim_summarize_run`            | FESTIM recorded run history, export summary, and log triage                     |
+| `nuke_festim_compare_runs`             | FESTIM per-export run deltas, missing rows, and the 5% flag                     |
+| `nuke_openmc_explain_finding`          | OpenMC finding cause, scope, and suggested fix                                  |
+| `nuke_openmc_suggest_finding_fix`      | Scoped OpenMC finding-fix diff and validation provenance; no writes             |
+| `nuke_openmc_preview_setup_plan`       | Grouped settings/source/material/tally setup plan and full-candidate validation |
+| `nuke_docs_search`                     | Ranked in-IDE docs pages with title, path, snippet, and score                   |
+| `nuke_docs_read`                       | One Markdown docs page with headings and bounded content                        |
+| `nuke_cad_list_sketch_dimensions`      | Document parameters and per-sketch driving/reference dimensions                 |
+| `nuke_cad_summarize_assembly`          | Grounded instances, placements, connectors, mates, and BOM quantities           |
+| `nuke_cad_summarize_drawing`           | Drawing sheets, views, and dimension visibility/staleness                       |
+| `nuke_cad_list_document_templates`     | Shipped document templates and their typed parameters                           |
+| `nuke_openmc_explain_run`              | Latest statepoint evidence: k-effective, entropy, tally results, warnings       |
+| `nuke_festim_explain_cfd_import`       | Bounded CFD handoff evidence: field ranges, derivation, patch mapping           |
+| `nuke_festim_explain_cad_import`       | Last CAD mesh import evidence: tags, materials, mesh quality, scaffold          |
+| `nuke_openfoam_summarize_case`         | OpenFOAM template, solver, mesh, run settings, and readiness                    |
+| `nuke_openfoam_validate_case`          | OpenFOAM validation findings with severity and counts                           |
+| `nuke_openfoam_get_environment_status` | Last foamForNuclear probe readiness and missing labels                          |
+| `nuke_openfoam_get_run_status`         | OpenFOAM run state, phase, k-eff, power, and bounded log tail                   |
+| `nuke_openfoam_explain_run`            | Structured interpretation of the current or latest OpenFOAM run                 |
+| `nuke_openfoam_diagnose_run`           | OpenFOAM environment, validation, run, and log findings                         |
+| `nuke_openfoam_read_sweep`             | Bounded saved-sweep plan, per-variant outcomes, and key metrics                 |
 
 Every tool advertises MCP annotations that mark it read-only, idempotent, and closed-world. The catalog is dynamic:
 write, execute, and destructive capabilities are never exposed, and each tool uses the live input schema and, when
@@ -103,7 +117,7 @@ apply capabilities stay in the IDE. The prompts perform no action.
 - A session idle for 30 minutes is closed automatically.
 - At most 60 tool or resource calls per session in any 60-second window. Additional calls return an error instead of
   running.
-- At most 30 tools are advertised in one session.
+- At most 50 tools are advertised in one session.
 - The audit ring keeps the last 200 tool-call summaries in memory. It stores a redacted input hash/summary, never file
   or resource contents, and it is lost when the IDE backend restarts.
 

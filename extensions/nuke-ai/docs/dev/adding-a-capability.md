@@ -87,8 +87,8 @@ tool list and prompt lines, the Nuke Diagnostics tool list, and the external MCP
    - `diagnostics: true` only when the read-only Diagnostics agent may call it.
    - `mcpReadOnly: true` plus `mcpOrder` only when the entry is `risk: 'read'` and safe for external clients.
 2. Keep `summary` concise. The prompt renders one generated line per chat entry and must stay within its 251-line
-   budget with at least four lines of headroom; never add a second hand-written tool line. The external MCP cap is 30
-   tools and must not be below the read-only allowlist length.
+   budget with at least four lines of headroom; never add a second hand-written tool line. The external MCP cap is 50
+   tools (44 allowlisted + 6 headroom) and must not be below the read-only allowlist length.
 3. A diagnostics-only tool also needs its triage line in `nuke-diagnostics-system-prompt.ts`. The catalog test
    checks that every `diagnostics: true` entry appears there by name, `~{toolName}`, and dotted id.
 4. The owning domain skill under `extensions/nuke-ai/skills/` when the workflow needs guidance, and the dev/user docs

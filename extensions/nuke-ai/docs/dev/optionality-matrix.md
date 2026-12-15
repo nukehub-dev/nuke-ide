@@ -42,12 +42,12 @@ render nothing in a build without NukeAI.
 
 ## Current guarantees
 
-- **Prompt budget:** `NUKE_SYSTEM_PROMPT` renders 245 lines, is capped at 251 lines, and the eval
-  requires at least four lines of headroom (six remain). New catalog entries or guidance must trim
+- **Prompt budget:** `NUKE_SYSTEM_PROMPT` renders 247 lines, is capped at 251 lines, and the eval
+  requires at least four lines of headroom (four remain). New catalog entries or guidance must trim
   equivalent prompt text in the same change.
-- **MCP tool cap:** the catalog allowlists exactly 30 read-only ids and `MCP_MAX_TOOLS` is 30, so the
-  per-session catalog serves every allowlisted entry by `mcpOrder`. The eval and the MCP catalog test
-  both assert that the allowlist never exceeds the cap.
+- **MCP tool cap:** the catalog allowlists exactly 44 read-only ids and `MCP_MAX_TOOLS` is 50 (44 + 6
+  headroom), so the per-session catalog serves every allowlisted entry by `mcpOrder`. The eval and the
+  MCP catalog test both assert that the allowlist never exceeds the cap.
 - **Static import scan:** clean for all seven scanned extensions. No domain or required extension
   imports `nuke-ai` or `@theia/ai-*`.
 - **Shared components:** `nuke-ask-ai.tsx`, `nuke-ask-ai-model.ts`, `nuke-plan-review.tsx`, and

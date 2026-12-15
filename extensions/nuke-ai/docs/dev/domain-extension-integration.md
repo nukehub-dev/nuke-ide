@@ -121,7 +121,7 @@ Rules:
 
 - `chat: true` — NukeAI may advertise and call it.
 - `diagnostics: true` — only for a strictly read-only tool the diagnostics agent may call.
-- `mcpReadOnly: true` + `mcpOrder` — only for `risk: 'read'` tools. Never expose writes, executes, destructive tools, or authoring previews through MCP. A read-only preview that writes nothing may be allowlisted only when it inspects workspace inputs and has a separate apply capability (the FESTIM OpenMC handoff, the FESTIM/OpenMC finding-fix previews, and the OpenMC setup-plan preview are the current examples). The 30-tool cap must stay at or above the allowlist length.
+- `mcpReadOnly: true` + `mcpOrder` — only for `risk: 'read'` tools. Never expose writes, executes, destructive tools, or authoring previews through MCP. A read-only preview that writes nothing may be allowlisted only when it inspects workspace inputs and has a separate apply capability (the FESTIM OpenMC handoff, the FESTIM/OpenMC finding-fix previews, and the OpenMC setup-plan preview are the current examples). The 50-tool cap (44 allowlisted + 6 headroom) must stay at or above the allowlist length.
 - Keep `summary` to one concise line; the prompt has a 251-line budget with at least four lines of headroom.
 - Never add a second hand-written prompt line or a private tool list.
 

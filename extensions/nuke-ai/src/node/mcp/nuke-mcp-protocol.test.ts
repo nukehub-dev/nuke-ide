@@ -118,7 +118,21 @@ describe('read-only capability filtering', () => {
             'nuke.openmc.suggestFindingFix',
             'nuke.openmc.previewSetupPlan',
             'nuke.docs.search',
-            'nuke.docs.read'
+            'nuke.docs.read',
+            'nuke.cad.listSketchDimensions',
+            'nuke.cad.summarizeAssembly',
+            'nuke.cad.summarizeDrawing',
+            'nuke.cad.listDocumentTemplates',
+            'nuke.openmc.explainRun',
+            'nuke.festim.explainCfdImport',
+            'nuke.festim.explainCadImport',
+            'nuke.openfoam.summarizeCase',
+            'nuke.openfoam.validateCase',
+            'nuke.openfoam.getEnvironmentStatus',
+            'nuke.openfoam.getRunStatus',
+            'nuke.openfoam.explainRun',
+            'nuke.openfoam.diagnoseRun',
+            'nuke.openfoam.readSweep'
         ]);
         expect(MCP_READ_ONLY_CAPABILITY_IDS.length).toBeLessThanOrEqual(MCP_MAX_TOOLS);
         expect(isAllowedMcpCapability('nuke.cad.summarizeDocument')).toBe(true);
