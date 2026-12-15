@@ -189,6 +189,46 @@ def test_modeled_thread_cuts_helix_and_warns() -> None:
     assert any("modeled thread" in w for w in threaded["warnings"])
 
 
+def test_hole_centers_pure() -> None:
+    """Center lists validate with the offending index named; absence is one hole."""
+    assert fb._hole_centers({"center": [1, 2]}, "h") == [((1.0, 2.0), "center")]
+    assert fb._hole_centers({"center": [0, 0], "additionalCenters": []}, "h") == [
+        ((0.0, 0.0), "center")
+    ]
+    centers = fb._hole_centers({"center": [0, 0], "additionalCenters": [[1, 0], [-1, 2]]}, "h")
+    assert centers == [
+        ((0.0, 0.0), "center"),
+        ((1.0, 0.0), "additionalCenters[0]"),
+        ((-1.0, 2.0), "additionalCenters[1]"),
+    ]
+    with pytest.raises(fb.FeatureBuilderError, match=r"hole center 2 \(additionalCenters\[1\]\)"):
+        fb._hole_centers({"center": [0, 0], "additionalCenters": [[1, 0], [1]]}, "h")
+    with pytest.raises(fb.FeatureBuilderError, match=r"hole center 0 \(center\)"):
+        fb._hole_centers({"center": [0, "x"]}, "h")
+    with pytest.raises(fb.FeatureBuilderError, match="additionalCenters must be an array"):
+        fb._hole_centers({"center": [0, 0], "additionalCenters": 3}, "h")
+
+
+def test_hole_additional_centers_cut_each() -> None:
+    """Every additional center cuts the same hole profile on the same face."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    result = fb.build_document_shape(_hole_doc({"additionalCenters": [[2.5, 0.0], [-2.5, 0.0]]}))
+    assert _by_id(result)["h"]["status"] == "built", _by_id(result)["h"].get("error")
+    assert result["shape"] is not None
+    # Three blind holes (diameter 2, depth 4) out of the 10x10x6 pad.
+    assert math.isclose(result["shape"].volume, 600.0 - 3.0 * math.pi * 4.0, rel_tol=1e-6)
+
+
+def test_hole_additional_center_off_body_names_index() -> None:
+    """A center that misses the body fails the feature naming its index."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    result = fb.build_document_shape(_hole_doc({"additionalCenters": [[100.0, 0.0]]}))
+    assert _by_id(result)["h"]["status"] == "failed"
+    error = _by_id(result)["h"]["error"]
+    assert "hole center 1 (additionalCenters[0]" in error
+    assert "does not intersect" in error.lower()
+
+
 def test_modeled_thread_rejects_combos() -> None:
     """Modeled threads on counterbore/taper/through holes fail clearly."""
     pytest.importorskip("build123d", reason="build123d not installed")

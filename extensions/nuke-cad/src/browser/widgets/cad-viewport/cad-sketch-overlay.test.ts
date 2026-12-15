@@ -52,6 +52,75 @@ async function loadHelper(): Promise<typeof import('./cad-sketch-overlay.js')> {
     return import('./cad-sketch-overlay.js');
 }
 
+describe('validateHoleDialogInputs additional centers', () => {
+    let validateHoleDialogInputs: typeof import('./cad-sketch-overlay.js').validateHoleDialogInputs;
+
+    beforeAll(async () => {
+        ({ validateHoleDialogInputs } = await loadHelper());
+    });
+
+    const baseInputs = {
+        face: {
+            featureId: 'base',
+            kind: 'face' as const,
+            fingerprint: { surfaceType: 'plane', area: 100, center: [0, 0, 5], normal: [0, 0, 1] }
+        },
+        center: [0, 0] as [number, number],
+        additionalCenterTexts: [] as Array<readonly [string, string]>,
+        diameterText: '2',
+        depthText: '',
+        holeType: 'simple' as const,
+        counterboreDiameterText: '',
+        counterboreDepthText: '',
+        countersinkDiameterText: '',
+        countersinkAngleText: '',
+        counterdrillDiameterText: '',
+        counterdrillDepthText: '',
+        taperAngleText: '',
+        drillPointAngleText: '',
+        thread: 'none' as const
+    };
+
+    it('omits additionalCenters when none are listed', () => {
+        const result = validateHoleDialogInputs(baseInputs);
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+            expect(result.params.additionalCenters).toBeUndefined();
+        }
+    });
+
+    it('parses additional centers into numeric pairs', () => {
+        const result = validateHoleDialogInputs({
+            ...baseInputs,
+            additionalCenterTexts: [
+                ['1.5', '2'],
+                ['-3', '0.25']
+            ]
+        });
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+            expect(result.params.additionalCenters).toEqual([
+                [1.5, 2],
+                [-3, 0.25]
+            ]);
+        }
+    });
+
+    it('names the offending additional center index on bad input', () => {
+        const result = validateHoleDialogInputs({
+            ...baseInputs,
+            additionalCenterTexts: [
+                ['1', '2'],
+                ['x', '']
+            ]
+        });
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+            expect(result.error).toContain('Additional center 3 (index 2)');
+        }
+    });
+});
+
 describe('formatDimensionWithUnits', () => {
     let formatDimensionWithUnits: (text: string, units: 'mm' | 'cm' | 'm' | undefined) => string;
 

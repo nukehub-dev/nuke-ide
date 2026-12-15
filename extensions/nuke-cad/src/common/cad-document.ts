@@ -324,12 +324,21 @@ export type SolidFeatureType =
 /** Extrusion end condition for pad/pocket. */
 export type ExtrudeEnd = 'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll';
 
-/** Revolve end condition for revolve/groove (the full UpTo set stays pad/pocket-only). */
-export type RevolveEnd = 'blind' | 'throughAll';
+/**
+ * Revolve end condition for revolve/groove. Mirrors the pad/pocket set: the
+ * UpTo ends measure the profile slab along the sketch-plane normal against
+ * the target body/face (see `RevolveParams.upToFace`/`upToBody`).
+ */
+export type RevolveEnd = 'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll';
 
 /** Parameters common to extrude-like features. */
 export interface ExtrudeParams {
     length?: number;
+    /**
+     * Draft (taper) angle in degrees, build123d `extrude(taper=...)` semantics:
+     * positive shrinks the profile along the extrusion direction, negative
+     * expands it. Must lie in (-90, 90); omitted/0 = straight walls.
+     */
     angle?: number;
     axis?: 'x' | 'y' | 'z';
     symmetric?: boolean;
@@ -348,6 +357,10 @@ export interface RevolveParams {
     angle: number;
     /** Revolve end condition; default `blind` (throughAll spans the body). */
     end?: RevolveEnd;
+    /** Limit face for an `upToFace` end; mutually exclusive with upToBody. */
+    upToFace?: TopologyRef;
+    /** Target body id for an up-to-body termination; mutually exclusive with upToFace. */
+    upToBody?: string;
 }
 
 /** Sweep path orientation modes. */
@@ -361,6 +374,8 @@ export interface SweepParams {
     orientation: SweepOrientation;
     /** Locked binormal direction; required iff orientation is 'fixedBinormal'. */
     binormal?: readonly [number, number, number];
+    /** When true the swept tool cuts from the body instead of merging (default false). */
+    subtractive?: boolean;
 }
 
 /** Parameters for a pipe: a circular section swept along a curve path. */
@@ -373,6 +388,8 @@ export interface PipeParams {
     orientation: SweepOrientation;
     /** Locked binormal direction; required iff orientation is 'fixedBinormal'. */
     binormal?: readonly [number, number, number];
+    /** When true the swept tool cuts from the body instead of merging (default false). */
+    subtractive?: boolean;
 }
 
 /** Parameters for a loft: ordered sketch sections joined into a single solid. */
@@ -381,6 +398,8 @@ export interface LoftParams {
     readonly sectionSketchIds: readonly string[];
     /** Ruled (straight) skin between sections; default false = smooth. */
     readonly ruled: boolean;
+    /** When true the lofted tool cuts from the body instead of merging (default false). */
+    readonly subtractive?: boolean;
 }
 
 /** Parameters for a helical sweep: a sketch section swept along an analytic helix. */
@@ -502,6 +521,11 @@ export interface HoleParams {
     face: TopologyRef;
     /** Hole center in the placement face workplane coordinates. */
     center: [number, number];
+    /**
+     * Additional hole centers on the same placement face, each cut with the
+     * same diameter/depth/expansions as `center`. Omitted = single hole.
+     */
+    additionalCenters?: [number, number][];
     diameter: number;
     /** Omitted = through-hole. */
     depth?: number;
@@ -1395,8 +1419,8 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
             if (p.twoSided !== undefined && typeof p.twoSided !== 'boolean') {
                 issue(ctx, `${path}.twoSided`, 'twoSided must be a boolean when present');
             }
-            if (p.angle !== undefined && (!isFiniteNumber(p.angle) || (p.angle as number) < -360 || (p.angle as number) > 360)) {
-                issue(ctx, `${path}.angle`, 'draft angle must be between -360 and 360 degrees');
+            if (p.angle !== undefined && (!isFiniteNumber(p.angle) || (p.angle as number) <= -90 || (p.angle as number) >= 90)) {
+                issue(ctx, `${path}.angle`, 'draft angle must be in (-90, 90) degrees');
             }
             if (p.upToFace !== undefined) {
                 validateEmbeddedTopologyRef(ctx, `${path}.upToFace`, p.upToFace);
@@ -1421,9 +1445,22 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
             if (!isFiniteNumber(p.angle) || p.angle <= 0 || p.angle > 360) {
                 issue(ctx, `${path}.angle`, 'revolve angle is required and must be in (0, 360] degrees');
             }
-            const revolveEnds = ['blind', 'throughAll'];
+            const revolveEnds = ['blind', 'upToFirst', 'upToLast', 'upToFace', 'throughAll'];
             if (p.end !== undefined && !revolveEnds.includes(p.end as string)) {
                 issue(ctx, `${path}.end`, `unknown revolve end '${p.end}'`);
+            }
+            const revolveEnd = p.end === undefined || !revolveEnds.includes(p.end as string) ? 'blind' : (p.end as string);
+            if (p.upToFace !== undefined) {
+                validateEmbeddedTopologyRef(ctx, `${path}.upToFace`, p.upToFace);
+            }
+            if (revolveEnd === 'upToFace' && p.upToFace === undefined) {
+                issue(ctx, `${path}.upToFace`, 'upToFace end requires an upToFace reference');
+            }
+            if (p.upToBody !== undefined && (!isString(p.upToBody) || p.upToBody.length === 0)) {
+                issue(ctx, `${path}.upToBody`, 'upToBody must be a non-empty body id when present');
+            }
+            if (p.upToBody !== undefined && p.upToFace !== undefined) {
+                issue(ctx, `${path}.upToBody`, 'upToBody and upToFace are mutually exclusive');
             }
             break;
         }
@@ -1432,6 +1469,9 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
                 issue(ctx, `${path}.pathCurveId`, 'pathCurveId is required and must be a non-empty string');
             }
             validateSweepOrientation(ctx, path, p);
+            if (p.subtractive !== undefined && typeof p.subtractive !== 'boolean') {
+                issue(ctx, `${path}.subtractive`, 'subtractive must be a boolean when present');
+            }
             break;
         case 'coilSweep': {
             if (!isString(p.pathCurveId) || p.pathCurveId.length === 0) {
@@ -1461,6 +1501,9 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
                 issue(ctx, `${path}.radius`, 'pipe requires a positive finite radius');
             }
             validateSweepOrientation(ctx, path, p);
+            if (p.subtractive !== undefined && typeof p.subtractive !== 'boolean') {
+                issue(ctx, `${path}.subtractive`, 'subtractive must be a boolean when present');
+            }
             break;
         case 'loft': {
             const sectionSketchIds = p.sectionSketchIds;
@@ -1480,6 +1523,9 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
             }
             if (typeof p.ruled !== 'boolean') {
                 issue(ctx, `${path}.ruled`, 'ruled must be a boolean');
+            }
+            if (p.subtractive !== undefined && typeof p.subtractive !== 'boolean') {
+                issue(ctx, `${path}.subtractive`, 'subtractive must be a boolean when present');
             }
             break;
         }
@@ -1775,6 +1821,17 @@ function validateFeatureParams(ctx: MutableValidationContext, path: string, type
             const center = p.center;
             if (!Array.isArray(center) || center.length !== 2 || !center.every((v: unknown) => isFiniteNumber(v))) {
                 issue(ctx, `${path}.center`, 'center is required and must be a [u, v] tuple of finite numbers');
+            }
+            if (p.additionalCenters !== undefined) {
+                if (!Array.isArray(p.additionalCenters)) {
+                    issue(ctx, `${path}.additionalCenters`, 'additionalCenters must be an array of [u, v] tuples when present');
+                } else {
+                    for (const [i, extra] of (p.additionalCenters as unknown[]).entries()) {
+                        if (!Array.isArray(extra) || extra.length !== 2 || !extra.every((v: unknown) => isFiniteNumber(v))) {
+                            issue(ctx, `${path}.additionalCenters[${i}]`, 'additional center must be a [u, v] tuple of finite numbers');
+                        }
+                    }
+                }
             }
             if (!isFiniteNumber(p.diameter) || p.diameter <= 0) {
                 issue(ctx, `${path}.diameter`, 'diameter is required and must be a positive finite number');

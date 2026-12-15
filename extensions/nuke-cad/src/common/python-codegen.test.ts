@@ -575,6 +575,27 @@ describe('generatePythonScript sweep/pipe emission', () => {
         expect(script).toContain('# TODO(manual): sweep feature "Rail sweep"');
     });
 
+    it('cuts subtractive sweep/pipe tools in the exported script', () => {
+        const doc = sweepDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        (doc.features[1].params as Record<string, unknown>).subtractive = true;
+        const script = generatePythonScript(doc);
+        expect(script).not.toContain('# TODO(manual): "Rail sweep" is subtractive in the GUI model');
+        expect(script).not.toContain('# TODO(manual): "Conduit" is subtractive in the GUI model');
+        expect(script).toMatch(/body_\w+ = body_\w+ - bd\.sweep\(/);
+        // Additive sweeps keep the plain merged export.
+        const additive = generatePythonScript(sweepDocument());
+        expect(additive).not.toContain('is subtractive in the GUI model');
+        expect(additive).toMatch(/body_\w+ = body_\w+ \+ bd\.sweep\(/);
+    });
+
+    it('hatches a subtractive sweep pattern source above the instance lines', () => {
+        const doc = sweepDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        const script = generatePythonScript(doc);
+        expect(script).toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model (its instances cut)');
+    });
+
     it('matches the snapshot for the sweep/pipe document', () => {
         expect(generatePythonScript(sweepDocument())).toMatchSnapshot();
     });
@@ -661,6 +682,14 @@ describe('generatePythonScript loft/helicalSweep emission', () => {
             'body_Transition = body_Transition + bd.loft([sketch_Loft_A_sk_lo_a(), sketch_Loft_B_sk_lo_b()], ruled=True) ' +
                 'if body_Transition is not None else bd.loft([sketch_Loft_A_sk_lo_a(), sketch_Loft_B_sk_lo_b()], ruled=True)  # Transition loft'
         );
+    });
+
+    it('cuts with a subtractive loft in the exported script', () => {
+        const doc = loftHelixDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        const script = generatePythonScript(doc);
+        expect(script).not.toContain('# TODO(manual): "Transition loft" is subtractive in the GUI model');
+        expect(script).toContain('body_Transition = body_Transition - bd.loft([');
     });
 
     it('emits a helical sweep as bd.Helix plus the sweep plane and bd.sweep', () => {
@@ -1475,6 +1504,18 @@ describe('generatePythonScript emission', () => {
         });
         const script = generatePythonScript(doc);
         expect(script).toContain('body_B1 = body_B1 - _tool_lin1.moved(bd.Location((4 * _k, 0 * _k, 0 * _k)))');
+    });
+
+    it('emits a pad draft angle as taper on the exported extrude', () => {
+        const doc = extendedDocument();
+        (doc.features[0].params as Record<string, unknown>).angle = 5;
+        const script = generatePythonScript(doc);
+        expect(script).not.toContain('# TODO(manual): draft angle');
+        expect(script).toContain('bd.extrude(');
+        expect(script).toContain('taper=5');
+        const straight = generatePythonScript(extendedDocument());
+        expect(straight).not.toContain('draft angle');
+        expect(straight).not.toContain('taper=');
     });
 
     it('emits a static direction for linear patterns on a line2Point datum', () => {

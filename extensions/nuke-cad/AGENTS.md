@@ -82,20 +82,21 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   zoom + Space/middle/Alt pan, grid/snap/frame toggles, inspector
   (views/dimensions/scale/Fit/delete), label/body view dragging with a minimum grab
   area, view + paper context menus, double-click Fit, selected-view status segment, tiny-1:1
-  auto-fit, and Save/Refresh/SVG/DXF; grounded assemblies project placed
+  auto-fit, and Save/Refresh/SVG/DXF/PDF (portrait A4/A3 sizes encode orientation in the size code); grounded assemblies project placed
   instances; pending edits auto-save before HLR. See `docs/dev/drawings-assemblies.md`.
 - Dress-ups (fillet/chamfer/draft/shell on the accumulated B-rep via pick modes;
   fillet/chamfer edge picks optionally expand to a same-solid tangent chain, 15° / 256-edge cap),
   patterns/mirror/lattice (2500-cell cap)/multiTransform over same-body sources with
-  union-fuse semantics, and the hole wizard (face ref + `[u, v]`, blind/through,
+  union-fuse semantics, and the hole wizard (face ref + primary `[u, v]` plus additional centers, blind/through,
   counterbore/countersink/counterdrill mutex, ISO `modeled` threads) with `defeature`.
   Primitive, Defeature, and MultiTransform are creatable from ribbon/Q-bar/palette (Primitive sketch-free);
   boolean tool bodies toggle-pick in the viewport with dropdown fallback.
   See `docs/dev/features-patterns.md` and `docs/dev/viewport-outline.md`.
-- Sweep/pipe (curve path, `frenet`/`fixedBinormal`, additive-only, closed-spine
-  station lofts), loft (ordered `sectionSketchIds`, `ruled`), helicalSweep (analytic
-  helix, optional `subtractive`); every dialog offers debounced ghost preview
-  (producers standalone, modifiers pull full chains). See `docs/dev/features-patterns.md`.
+- Sweep/pipe (curve path, `frenet`/`fixedBinormal`, optional `subtractive`, closed-spine
+  station lofts), loft (ordered `sectionSketchIds`, `ruled`, optional `subtractive`), helicalSweep (analytic
+  helix, optional `subtractive`); pad/pocket take a draft (`angle`) taper and revolve/groove accept up-to ends
+  like pad; every dialog offers debounced ghost preview (producers standalone, modifiers pull full chains).
+  See `docs/dev/features-patterns.md`.
 - Overlap policy: same-body additive checks plus disjoint-skip → parallel-fuse →
   sequential-fallback for pattern instances (touching = intersecting; the W7X wall is
   accuracy-tuned, not an optimization surface); cross-body overlap is a warning with

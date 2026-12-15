@@ -2251,21 +2251,109 @@ describe('additive params (revolve ends, upToBody, subtractive, linear datum axi
         });
     }
 
-    it('accepts blind (default) and throughAll revolve ends, rejecting anything else', () => {
+    it('accepts the full revolve end set (blind/UpTo/throughAll), rejecting anything else', () => {
         for (const params of [
             { axis: 'z', angle: 180 },
             { axis: 'z', angle: 180, end: 'blind' },
-            { axis: 'z', angle: 180, end: 'throughAll' }
+            { axis: 'z', angle: 180, end: 'throughAll' },
+            { axis: 'z', angle: 180, end: 'upToFirst' },
+            { axis: 'z', angle: 180, end: 'upToLast', upToBody: 'body-2' },
+            { axis: 'z', angle: 180, end: 'upToFace', upToFace: goodFaceRef }
         ]) {
             const doc = makeBaseDocument();
-            pushFeature(doc, 'revolve', params);
+            pushFeature(doc, 'groove', params);
             expect(validateNukeCadDocument(doc).issues).toEqual([]);
         }
         const bad = makeBaseDocument();
-        pushFeature(bad, 'groove', { axis: 'z', angle: 180, end: 'upToLast' });
+        pushFeature(bad, 'groove', { axis: 'z', angle: 180, end: 'sideways' });
         const result = validateNukeCadDocument(bad);
         expect(result.valid).toBe(false);
         expect(result.issues.some((i) => i.path === 'features[1].params.end')).toBe(true);
+
+        const faceless = makeBaseDocument();
+        pushFeature(faceless, 'revolve', { axis: 'z', angle: 180, end: 'upToFace' });
+        const facelessResult = validateNukeCadDocument(faceless);
+        expect(facelessResult.issues.some((i) => i.path === 'features[1].params.upToFace')).toBe(true);
+
+        const clash = makeBaseDocument();
+        pushFeature(clash, 'revolve', {
+            axis: 'z',
+            angle: 180,
+            end: 'upToFace',
+            upToFace: goodFaceRef,
+            upToBody: 'body-2'
+        });
+        const clashResult = validateNukeCadDocument(clash);
+        expect(clashResult.issues.some((i) => i.path === 'features[1].params.upToBody')).toBe(true);
+    });
+
+    it('accepts pad/pocket draft angles in (-90, 90), rejecting the endpoints and beyond', () => {
+        for (const angle of [5, -5, 0]) {
+            const doc = makeBaseDocument();
+            pushFeature(doc, 'pad', { length: 5, angle });
+            expect(validateNukeCadDocument(doc).issues).toEqual([]);
+        }
+        for (const angle of [90, -90, 200, '5']) {
+            const doc = makeBaseDocument();
+            pushFeature(doc, 'pocket', { length: 5, angle });
+            const result = validateNukeCadDocument(doc);
+            expect(result.valid).toBe(false);
+            expect(result.issues.some((i) => i.path === 'features[1].params.angle')).toBe(true);
+        }
+    });
+
+    it('accepts subtractive sweep/pipe/loft flags, rejecting non-booleans', () => {
+        const cases: Array<[NukeCadDocument['features'][number]['type'], Record<string, unknown>]> = [
+            ['sweep', { pathCurveId: 'curve1', orientation: 'frenet', subtractive: true }],
+            ['pipe', { pathCurveId: 'curve1', radius: 2, orientation: 'frenet', subtractive: true }],
+            ['loft', { sectionSketchIds: ['sketch1', 'sketch1'], ruled: false, subtractive: true }]
+        ];
+        for (const [type, params] of cases) {
+            const doc = makeBaseDocument();
+            pushFeature(doc, type, params);
+            const result = validateNukeCadDocument(doc);
+            expect(result.issues.some((i) => i.path === 'features[1].params.subtractive')).toBe(false);
+
+            const bad = makeBaseDocument();
+            pushFeature(bad, type, { ...params, subtractive: 'yes' });
+            const badResult = validateNukeCadDocument(bad);
+            expect(badResult.issues.some((i) => i.path === 'features[1].params.subtractive')).toBe(true);
+        }
+    });
+
+    it('accepts hole additionalCenters, rejecting malformed entries by index', () => {
+        const ok = makeBaseDocument();
+        pushFeature(ok, 'hole', {
+            face: goodFaceRef,
+            center: [0, 0],
+            diameter: 2,
+            additionalCenters: [
+                [1, 0],
+                [-1, 2]
+            ]
+        });
+        expect(validateNukeCadDocument(ok).issues).toEqual([]);
+
+        const badEntry = makeBaseDocument();
+        pushFeature(badEntry, 'hole', {
+            face: goodFaceRef,
+            center: [0, 0],
+            diameter: 2,
+            additionalCenters: [[1, 0], [1]]
+        });
+        const badResult = validateNukeCadDocument(badEntry);
+        expect(badResult.valid).toBe(false);
+        expect(badResult.issues.some((i) => i.path === 'features[1].params.additionalCenters[1]')).toBe(true);
+
+        const notArray = makeBaseDocument();
+        pushFeature(notArray, 'hole', {
+            face: goodFaceRef,
+            center: [0, 0],
+            diameter: 2,
+            additionalCenters: 3
+        });
+        const notArrayResult = validateNukeCadDocument(notArray);
+        expect(notArrayResult.issues.some((i) => i.path === 'features[1].params.additionalCenters')).toBe(true);
     });
 
     it('accepts a non-empty upToBody on pad/pocket, rejecting empties and upToFace clashes', () => {

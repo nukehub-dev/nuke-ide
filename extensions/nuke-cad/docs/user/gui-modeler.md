@@ -695,22 +695,29 @@ commands in the Feature Tree:
 - **Pad** — extrude a sketch additively into a body. Besides a blind
   length, the end can terminate at the first/last face hit, at a picked
   face, at another body, or through the whole body, optionally two-sided.
+  An optional **Draft angle** tapers the extrusion: positive angles shrink
+  the profile along the extrusion direction, negative angles expand it
+  (blank or `0` = straight walls).
 - **Pocket** — extrude a sketch as a cut (requires an existing solid body),
-  with the same end conditions as pad.
-- **Revolve** — revolve a sketch around `X`, `Y`, or `Z` by an angle in `(0, 360]`,
-  blind or through-all.
-- **Groove** — revolve-cut (requires an existing solid body), blind or
-  through-all.
+  with the same end conditions and draft angle as pad.
+- **Revolve** — revolve a sketch around `X`, `Y`, or `Z` by an angle in `(0, 360]`.
+  Besides blind and through-all, the end can terminate at the first/last face
+  hit, at a picked face, or at another body: the profile slab then extends
+  along the sketch-plane normal to that measured extent.
+- **Groove** — revolve-cut (requires an existing solid body), with the same
+  end conditions as revolve.
 - **Primitive** — place a box, cylinder, sphere, cone, or torus on a datum,
   no sketch required; optionally subtractive (cuts into an existing body).
   Find it in the **Additive** group, the `Q` shortcut bar, command search or
   the Command Palette (**Add Primitive Feature**), or the Feature Tree **Add**
   menu. An additive primitive can start a **New body**; a subtractive one
   needs an existing target body.
-- **Sweep** — sweep a sketch section along a 3D curve.
+- **Sweep** — sweep a sketch section along a 3D curve; optionally
+  subtractive (cuts the swept tool out of an existing body).
 - **Pipe** — sweep a circular section of a given radius along a 3D curve (no
-  sketch required).
-- **Loft** — join two or more ordered sketch sections into a single solid.
+  sketch required); optionally subtractive.
+- **Loft** — join two or more ordered sketch sections into a single solid;
+  optionally subtractive.
 - **Helical Sweep** — sweep a sketch section along an analytic helix (spring,
   coil, or twisted path); optionally subtractive.
 - **Boolean Fuse** — union one or more tool bodies into a target body.
@@ -746,8 +753,9 @@ commands in the Feature Tree:
   **Add** menu. It enables once two pattern/mirror features share a body; the
   dialog checks that both sources are on the target body, in document order.
 - **Hole** — place a simple, counterbore, countersink, or counterdrill hole
-  on a planar face, with optional taper, drill-point angle, and a cosmetic
-  thread flag.
+  on a planar face, with optional taper, drill-point angle, a cosmetic
+  thread flag, and additional centers on the same face cut with the same
+  profile.
 
 Each solid feature dialog asks for the target body, extrude direction/revolve
 axis, length or angle, and an optional **Label**. Every dialog also offers a
@@ -756,8 +764,8 @@ you edit (blind ends and valid inputs only; cuts and dress-ups preview
 against the body's current geometry). When a preview cannot build, its ghost
 clears and the dialog says why: an invalid draft names its problem on the
 dialog's preview-failure line, and shapes that need the live body (non-blind
-ends, subtractive helix/primitives, imported bodies) say so beside the
-Preview control instead of offering a dead toggle. A preview build that
+ends, subtractive sweep/pipe/loft/helix/primitives, imported bodies) say so
+beside the Preview control instead of offering a dead toggle. A preview build that
 fails or times out in the backend likewise clears its ghost. Boolean dialogs ask for a
 target body, one or more tool bodies, and whether to keep the tool bodies after
 the operation. Tool bodies can also be picked in the viewport: click **Pick in
@@ -915,7 +923,12 @@ counterdrill hole on a planar face of an existing body.
 8. A **Thread** preset: **None**, **Cosmetic** (stored for downstream use
    without modeling threads), or **Modeled** (cuts a real ISO thread into a
    simple blind hole; counterbore/taper combinations are rejected).
-9. Click **Create**.
+9. Optionally add **Additional centers** on the same face: **Add center**
+   appends an editable `[u, v]` row, or **Pick additional point** clicks the
+   next center directly on the placement face. Every listed center is cut
+   with the same diameter, depth, and expansions; a center that misses the
+   body fails the feature naming its index.
+10. Click **Create**.
 
 The placement face is stored as a `TopologyRef`, so the hole survives parametric
 edits that reshape the body as long as the resolver can still identify the face.
@@ -923,9 +936,11 @@ edits that reshape the body as long as the resolver can still identify the face.
 ## Sweep and pipe
 
 Sweep and pipe solidify a section swept along a 3D curve (see
-[3D curves](#3d-curves)). Both are additive-only: they can start a new body or
-fuse into an existing one, and patterns and mirror can replicate them like any
-other solid feature.
+[3D curves](#3d-curves)). By default they are additive: they can start a new
+body or fuse into an existing one. With **Subtractive** checked, the swept
+tool instead cuts an existing body (a disjoint tool fails like a pocket),
+and patterns and mirror replicate them like any other solid feature —
+subtractive instances cut.
 
 ### Sweep
 
@@ -938,10 +953,12 @@ other solid feature.
    - **Fixed binormal** — locks the section's binormal to a fixed `[x, y, z]`
      vector you provide; useful when the Frenet frame would twist on planar or
      gently curving paths.
-4. Optionally enable **Preview** to ghost the swept solid in the viewport while
+4. Optionally check **Subtractive** to cut the swept tool out of the target
+   body instead of adding it (needs an existing body; no ghost preview).
+5. Optionally enable **Preview** to ghost the swept solid in the viewport while
    you edit. The preview builds the tentative feature through the normal
    geometry pipeline, so it shows exactly the shape the feature adds.
-5. Click **Create**.
+6. Click **Create**.
 
 The section is automatically repositioned to the path start, oriented by the
 path tangent; the sketch plane itself only defines the section shape.
@@ -953,7 +970,8 @@ Pipe is a sweep with a circular section — no sketch needed.
 1. Choose the **Path curve** (dropdown or viewport pick).
 2. Enter the **Radius**.
 3. Choose the **Orientation** as for sweep.
-4. Click **Create**.
+4. Optionally check **Subtractive** to cut instead of add.
+5. Click **Create**.
 
 ### Coil sweep
 
@@ -975,9 +993,10 @@ section use **Sweep**.
 
 Loft and helical sweep build solids without a document curve: a loft joins
 ordered sketch sections, and a helical sweep derives its path from parameters.
-Both are additive-only (they can start a new body or fuse into an existing
-one) and can be replicated by patterns and mirror like any other solid
-feature.
+Both are additive by default (they can start a new body or fuse into an
+existing one) and can be replicated by patterns and mirror like any other
+solid feature. Both also accept a **Subtractive** option that cuts the tool
+out of an existing body instead.
 
 ### Loft
 
@@ -994,7 +1013,9 @@ offset datum to place that section in space.
    - **Ruled** — a straight skin runs between the sections; it requires
      compatible profiles (matching vertex counts) and fails with a clear
      error otherwise — try the smooth skin.
-4. Choose the target body (**New body** or an existing one) and click
+4. Optionally check **Subtractive** to cut the lofted tool out of the target
+   body instead of adding it (needs an existing body; no ghost preview).
+5. Choose the target body (**New body** or an existing one) and click
    **Create**.
 
 Each section must be a single closed profile without inner loops (a sketch
@@ -1443,11 +1464,12 @@ through the sidecar link.
 **Open Drawing Sheet** (**Tools → CAD → Panels → Drawing Sheet**) opens the drawing workspace
 for the current document:
 
-1. Choose a sheet size (A4/A3) and a front/top/right base view on the empty
-   workspace. The first sheet can also be created from the toolbar.
+1. Choose a sheet size (A4/A3, landscape or portrait) and a front/top/right
+   base view on the empty workspace. The first sheet can also be created from
+   the toolbar.
 2. The toolbar groups sheet, view, dimension, and output actions: add base,
    projected, section, or detail views, **Pick in viewport** for dimensions,
-   **Save**, **Refresh**, and **SVG**/**DXF** export.
+   **Save**, **Refresh**, and **SVG**/**DXF**/**PDF** export.
 3. The sheet is rendered as a framed drawing with a title block. Use the
    zoom controls, mouse wheel (zooms toward the pointer), or middle/Alt/Space
    left-drag to pan; **Fit sheet** resets the view. Grid and 5 mm snapping have
@@ -1455,8 +1477,8 @@ for the current document:
 4. The right inspector lists the sheet, the selected view, its scale,
    hidden-line toggle, delete actions, all views, and all dimensions. Each
    dimension row has a show/hide eye: hiding keeps the dimension in the list and
-   in the document but omits its annotation from SVG and DXF output, so it is
-   never a delete. The title block is a fixed template and is read-only. **Fit**
+   in the document but omits its annotation from SVG, DXF, and PDF output, so it
+   is never a delete. The title block is a fixed template and is read-only. **Fit**
    chooses a standard scale for the selected view from its linework; a new
    base view that would sit as a dot at 1:1 auto-fits once. The status bar
    shows the selected view's kind, scale, and linework extent.
@@ -1465,7 +1487,7 @@ for the current document:
    for **Fit view**, hidden-line toggle, standard scales, **Scale…**, and
    **Delete view**; right-click blank paper for **Fit sheet**,
    **Add base view**, grid/frame/snap toggles, **Refresh linework**,
-   **Export SVG/DXF**, and **Delete sheet**. Double-click a view to fit it.
+   **Export SVG/DXF/PDF**, and **Delete sheet**. Double-click a view to fit it.
    Dimensions stay associative — they recompute from the 3D model on every
    build and flag `stale` when their reference breaks.
 
@@ -1474,11 +1496,15 @@ always reads the current sheet. A grounded assembly is drawn in its placed
 configuration, not as the unplaced source bodies. If an imported source file
 changed, the build reports the import hash error; use **Refresh imports** in the
 error notice (or run **Refresh Import Sources**) before rebuilding the sheet.
-Export SVG (native) or DXF (visible/hidden/section/dimension layers) from the
-sheet. PDF export is not in this release.
+Export SVG (native), DXF (visible/hidden/section/dimension layers), or PDF
+from the sheet. The PDF is a single page at the sheet's true paper size —
+landscape or portrait — with the same linework, hatching, center marks, and
+dimension labels as the SVG. Switching a sheet between landscape and portrait
+(or A4 and A3) is available in the inspector's **Size** control; a switch that
+would strand a view outside the new sheet is refused until the view moves.
 
 NukeAI can adjust an existing sheet when **Nuke CAD: AI Authoring** is on:
-switch the sheet between A4 and A3, change a view's scale or hidden-line
+switch the sheet size (A4/A3 in either orientation), change a view's scale or hidden-line
 display, or hide/show a dimension. It never adds or deletes a sheet, view, or
 dimension, never moves a view, never edits the title block, and never changes
 geometry. Shrinking A3 to A4 is refused when a view would fall outside A4. The
