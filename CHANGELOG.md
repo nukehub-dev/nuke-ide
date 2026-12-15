@@ -238,6 +238,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
 - nuke-core: Nuke Tools tiles wrap labels at word boundaries instead of breaking them mid-word
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
+- nuke-cad: boolean preview failures show their reason, shortcut-bar disabled tools explain why, and the last native title
+  attributes use shared tooltips
 - nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
   screen edges
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
