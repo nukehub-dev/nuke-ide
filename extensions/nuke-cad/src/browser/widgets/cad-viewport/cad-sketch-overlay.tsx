@@ -84,6 +84,7 @@ import { type TopologyRef } from '../../../common/topology-refs';
 import { CadDocumentStore } from '../../document/cad-document-store';
 import {
     buildCadCommands,
+    CAD_COMMAND_REASONS,
     CAD_RIBBON_GROUPS,
     cadCommandGroupLabel,
     type CadCommandContext,
@@ -3443,6 +3444,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             if (result.ok) {
                 const booleanType = type === 'booleanCut' ? 'booleanCut' : type === 'booleanCommon' ? 'booleanCommon' : 'booleanFuse';
                 request = { type: booleanType, params: { ...result.params, keepTools } };
+            } else {
+                invalidReason = result.error;
             }
         } else if (isTranslate) {
             // The ghost path reuses the target body's full feature chain via
@@ -6548,7 +6551,10 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
 
     const documentEntries = (
         <>
-            <Tooltip content="New Document" position="bottom">
+            <Tooltip
+                content={documentStore.hasDocument ? `New Document: ${CAD_COMMAND_REASONS.documentOpen}` : 'New Document'}
+                position="bottom"
+            >
                 <button
                     className="theia-button secondary cad-shortcut-bar-button"
                     disabled={onNewDocument === undefined || documentStore.hasDocument}
@@ -6563,29 +6569,43 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                 </button>
             </Tooltip>
             <span className="cad-shortcut-bar-divider" />
-            {(['pad', 'pocket', 'revolve', 'groove'] as FeatureType[]).map((type) => (
-                <Tooltip key={type} content={capitalize(type)} position="bottom">
-                    <button
-                        className="theia-button secondary cad-shortcut-bar-button"
-                        disabled={!sketchSelected || ((type === 'pocket' || type === 'groove') && !hasBodies)}
-                        onClick={() => execute(() => onStartFeatureCreation(type))}
-                    >
-                        <span className={`codicon codicon-nuke-cad-${type}`} />
-                    </button>
-                </Tooltip>
-            ))}
-            {(['sweep', 'pipe'] as FeatureType[]).map((type) => (
-                <Tooltip key={type} content={capitalize(type)} position="bottom">
-                    <button
-                        className="theia-button secondary cad-shortcut-bar-button"
-                        disabled={!hasCurves || (type === 'sweep' && !sketchSelected)}
-                        onClick={() => execute(() => onStartFeatureCreation(type))}
-                    >
-                        <span className={`codicon codicon-nuke-cad-${type}`} />
-                    </button>
-                </Tooltip>
-            ))}
-            <Tooltip content="Loft" position="bottom">
+            {(['pad', 'pocket', 'revolve', 'groove'] as FeatureType[]).map((type) => {
+                const reason =
+                    type === 'pocket' || type === 'groove'
+                        ? sketchSelected && hasBodies
+                            ? undefined
+                            : CAD_COMMAND_REASONS.selectSketchAndBody
+                        : sketchSelected
+                          ? undefined
+                          : CAD_COMMAND_REASONS.selectSketch;
+                return (
+                    <Tooltip key={type} content={reason ? `${capitalize(type)}: ${reason}` : capitalize(type)} position="bottom">
+                        <button
+                            className="theia-button secondary cad-shortcut-bar-button"
+                            disabled={!sketchSelected || ((type === 'pocket' || type === 'groove') && !hasBodies)}
+                            onClick={() => execute(() => onStartFeatureCreation(type))}
+                        >
+                            <span className={`codicon codicon-nuke-cad-${type}`} />
+                        </button>
+                    </Tooltip>
+                );
+            })}
+            {(['sweep', 'pipe'] as FeatureType[]).map((type) => {
+                const disabled = !hasCurves || (type === 'sweep' && !sketchSelected);
+                const reason = disabled ? CAD_COMMAND_REASONS.sketchCurves : undefined;
+                return (
+                    <Tooltip key={type} content={reason ? `${capitalize(type)}: ${reason}` : capitalize(type)} position="bottom">
+                        <button
+                            className="theia-button secondary cad-shortcut-bar-button"
+                            disabled={disabled}
+                            onClick={() => execute(() => onStartFeatureCreation(type))}
+                        >
+                            <span className={`codicon codicon-nuke-cad-${type}`} />
+                        </button>
+                    </Tooltip>
+                );
+            })}
+            <Tooltip content={(doc?.sketches.length ?? 0) < 2 ? `Loft: ${CAD_COMMAND_REASONS.twoSketches}` : 'Loft'} position="bottom">
                 <button
                     className="theia-button secondary cad-shortcut-bar-button"
                     disabled={(doc?.sketches.length ?? 0) < 2}
@@ -6594,7 +6614,7 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                     <span className="codicon codicon-nuke-cad-loft" />
                 </button>
             </Tooltip>
-            <Tooltip content="Helical Sweep" position="bottom">
+            <Tooltip content={!sketchSelected ? `Helical Sweep: ${CAD_COMMAND_REASONS.selectSketch}` : 'Helical Sweep'} position="bottom">
                 <button
                     className="theia-button secondary cad-shortcut-bar-button"
                     disabled={!sketchSelected}
@@ -6613,7 +6633,11 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
             </Tooltip>
             <span className="cad-shortcut-bar-divider" />
             {(['fillet', 'chamfer', 'draft', 'shell', 'defeature'] as FeatureType[]).map((type) => (
-                <Tooltip key={type} content={capitalize(type)} position="bottom">
+                <Tooltip
+                    key={type}
+                    content={!hasBodies ? `${capitalize(type)}: ${CAD_COMMAND_REASONS.bodyFirst}` : capitalize(type)}
+                    position="bottom"
+                >
                     <button
                         className="theia-button secondary cad-shortcut-bar-button"
                         disabled={!hasBodies}
@@ -6623,7 +6647,7 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
                     </button>
                 </Tooltip>
             ))}
-            <Tooltip content="Translate" position="bottom">
+            <Tooltip content={!hasBodies ? `Translate: ${CAD_COMMAND_REASONS.bodyFirst}` : 'Translate'} position="bottom">
                 <button
                     className="theia-button secondary cad-shortcut-bar-button"
                     disabled={!hasBodies}
@@ -6634,7 +6658,19 @@ function ContextShortcutBar(props: ContextShortcutBarProps): React.ReactElement 
             </Tooltip>
             <span className="cad-shortcut-bar-divider" />
             {(['linearPattern', 'circularPattern', 'mirror', 'multiTransform', 'lattice', 'hole'] as FeatureType[]).map((type) => (
-                <Tooltip key={type} content={capitalize(type)} position="bottom">
+                <Tooltip
+                    key={type}
+                    content={
+                        type === 'multiTransform'
+                            ? hasMultiTransformSources
+                                ? capitalize(type)
+                                : `${capitalize(type)}: ${CAD_COMMAND_REASONS.twoTransformSources}`
+                            : !hasBodies
+                              ? `${capitalize(type)}: ${CAD_COMMAND_REASONS.bodyFirst}`
+                              : capitalize(type)
+                    }
+                    position="bottom"
+                >
                     <button
                         className="theia-button secondary cad-shortcut-bar-button"
                         disabled={type === 'multiTransform' ? !hasMultiTransformSources : !hasBodies}

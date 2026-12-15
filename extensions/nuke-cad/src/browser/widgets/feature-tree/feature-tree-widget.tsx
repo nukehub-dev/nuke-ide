@@ -1329,16 +1329,17 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                                     onCancel={() => setRenamingId(undefined)}
                                 />
                             ) : (
-                                <span
-                                    className="feature-tree-label"
-                                    title={`${instance.part}${grounded ? ' (grounded)' : ''} — double-click to rename`}
-                                    onDoubleClick={() => {
-                                        setRenamingId(instance.id);
-                                        setRenameValue(instance.id);
-                                    }}
-                                >
-                                    {instance.id}
-                                </span>
+                                <Tooltip content={`${instance.part}${grounded ? ' (grounded)' : ''} — double-click to rename`}>
+                                    <span
+                                        className="feature-tree-label"
+                                        onDoubleClick={() => {
+                                            setRenamingId(instance.id);
+                                            setRenameValue(instance.id);
+                                        }}
+                                    >
+                                        {instance.id}
+                                    </span>
+                                </Tooltip>
                             )}
                             <Tooltip content={instance.part} position="top">
                                 <span className="feature-tree-body-chip">{instance.part}</span>
@@ -1376,12 +1377,9 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                 {props.assembly.mates.map((mate, index) => (
                     <div key={mate.id} className="feature-tree-row feature">
                         <span className="codicon codicon-nuke-cad-mate feature-tree-icon" />
-                        <span
-                            className="feature-tree-label"
-                            title={`${mate.instanceA}:${mate.connectorA} ↔ ${mate.instanceB}:${mate.connectorB}`}
-                        >
-                            {mate.id}
-                        </span>
+                        <Tooltip content={`${mate.instanceA}:${mate.connectorA} ↔ ${mate.instanceB}:${mate.connectorB}`}>
+                            <span className="feature-tree-label">{mate.id}</span>
+                        </Tooltip>
                         <span className="feature-tree-kind-chip">{mate.type}</span>
                         {brokenMateIndexes.has(index) && <span className="feature-tree-ref-badge unmatched">broken ref</span>}
                         <Tooltip content="Delete mate" position="left">

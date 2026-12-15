@@ -1022,9 +1022,9 @@ function PropertiesSection(props: PropertiesSectionProps): React.ReactElement {
             </div>
             <div className="properties-grid">
                 <span className="prop-label">Body</span>
-                <span className="prop-value" title={props.entry.label}>
-                    {props.entry.label}
-                </span>
+                <Tooltip content={props.entry.label} stretch>
+                    <span className="prop-value">{props.entry.label}</span>
+                </Tooltip>
                 <span className="prop-label">Solid</span>
                 <span className="prop-value">{summary.solidId}</span>
                 <span className="prop-label">Volume</span>
@@ -1411,14 +1411,12 @@ function NamedViewsSection(props: NamedViewsSectionProps): React.ReactElement {
                     <div className="named-view-rows">
                         {props.views.map((view) => (
                             <div key={view.id} className="named-view-row">
-                                <button
-                                    className="named-view-restore"
-                                    title={`Restore '${view.name}'`}
-                                    onClick={() => props.onRestore(view.id)}
-                                >
-                                    <i className="codicon codicon-device-camera named-view-icon" />
-                                    <span className="named-view-name">{view.name}</span>
-                                </button>
+                                <Tooltip content={`Restore '${view.name}'`}>
+                                    <button className="named-view-restore" onClick={() => props.onRestore(view.id)}>
+                                        <i className="codicon codicon-device-camera named-view-icon" />
+                                        <span className="named-view-name">{view.name}</span>
+                                    </button>
+                                </Tooltip>
                                 <Tooltip content="Delete named view" position="left">
                                     <button
                                         className="theia-button secondary named-view-delete"
@@ -1568,9 +1566,9 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                     </div>
                     {rows.map((row) => (
                         <div key={row.name} className="param-table-tr">
-                            <span className="param-table-cell name" title={row.name}>
-                                {row.name}
-                            </span>
+                            <Tooltip content={row.name} stretch>
+                                <span className="param-table-cell name">{row.name}</span>
+                            </Tooltip>
                             {editingName === row.name ? (
                                 <span className="param-table-cell value editing">
                                     <input
@@ -1589,17 +1587,17 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                                     />
                                 </span>
                             ) : (
-                                <span
-                                    className="param-table-cell value editable"
-                                    title="Click to edit (numbers or expressions over the other parameters)"
-                                    onClick={() => beginEdit(row)}
-                                >
-                                    {String(row.value)}
-                                </span>
+                                <Tooltip content="Click to edit (numbers or expressions over the other parameters)" stretch>
+                                    <span className="param-table-cell value editable" onClick={() => beginEdit(row)}>
+                                        {String(row.value)}
+                                    </span>
+                                </Tooltip>
                             )}
-                            <span className="param-table-cell used-by" title={describeParamUsage(row)}>
-                                {row.usedBy.length === 0 ? '—' : `${row.usedBy.length} use${row.usedBy.length === 1 ? '' : 's'}`}
-                            </span>
+                            <Tooltip content={describeParamUsage(row)} stretch>
+                                <span className="param-table-cell used-by">
+                                    {row.usedBy.length === 0 ? '—' : `${row.usedBy.length} use${row.usedBy.length === 1 ? '' : 's'}`}
+                                </span>
+                            </Tooltip>
                             <span className="param-table-cell unit">{unit}</span>
                             <span className="param-table-cell actions">
                                 <Tooltip content={`Delete parameter '${row.name}'`} position="left">
@@ -1702,9 +1700,9 @@ function SolidTable(props: SolidTableProps): React.ReactElement {
                     }
                 >
                     <span className="outline-table-cell num">{row.solidId}</span>
-                    <span className="outline-table-cell label" title={row.label}>
-                        {row.label}
-                    </span>
+                    <Tooltip content={row.label} stretch>
+                        <span className="outline-table-cell label">{row.label}</span>
+                    </Tooltip>
                     <span className="outline-table-cell num">
                         {formatQuantity(row.summary?.properties?.volume, 'u³', props.lengthDecimals)}
                     </span>
@@ -1868,9 +1866,9 @@ function OutlineRow(props: OutlineRowProps): React.ReactElement {
                 ))}
                 {props.row.detail && <span className="outline-row-detail">{props.row.detail}</span>}
                 {props.row.docMaterial !== undefined && props.row.docMaterial !== props.row.detail && (
-                    <span className="outline-tag" title="In-CAD material tag — exported on the next DAGMC build">
-                        {props.row.docMaterial}
-                    </span>
+                    <Tooltip content="In-CAD material tag — exported on the next DAGMC build">
+                        <span className="outline-tag">{props.row.docMaterial}</span>
+                    </Tooltip>
                 )}
                 {props.hidden && <span className="codicon codicon-eye-closed outline-row-hidden-indicator" />}
                 {mapped && (
