@@ -143,6 +143,7 @@ export type SketchEditErrorCode =
     | 'dimension-not-driving'
     | 'dimension-constraint-missing'
     | 'parameter-not-found'
+    | 'configuration-not-found'
     | 'parameter-not-referenced'
     | 'parameter-conflict'
     | 'value-not-finite'

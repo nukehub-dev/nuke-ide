@@ -36,7 +36,7 @@ import {
     type NukeCadDocument,
     type SketchDef
 } from '../../common/cad-document';
-import { CadDocumentStore } from '../document/cad-document-store';
+import { CadDocumentStore, computeResultCacheKeys } from '../document/cad-document-store';
 import { SketchSession } from './sketch-session';
 import { NukeCadSketchEditService, sketchDefinitionsEqual } from './sketch-edit-service';
 import type { PreparedSketchEdit, SketchEditPrepareResult, SketchEditRequest, SketchSolveStatus } from './sketch-edit-types';
@@ -478,5 +478,196 @@ describe('NukeCadSketchEditService', () => {
 
         clone.name = 'Circle B';
         expect(sketchDefinitionsEqual(definition, clone)).toBe(false);
+    });
+});
+
+describe('parameter transactions (spreadsheet and configuration path)', () => {
+    const cacheVersions = { builderVersion: 1, ocpVersion: 'unknown' };
+
+    async function parameterDocument(): Promise<{ document: NukeCadDocument; dimensionId: string }> {
+        const sketch = await buildCircleSketch({ id: 's1', name: 'Circle A', radius: 5, parameterName: 'radius' });
+        const document = makeDocument({
+            parameters: { radius: 5, amp: 2 },
+            bodies: [{ id: 'body-1', name: 'Body 1' }],
+            sketches: [sketch],
+            curves: [parametricCurve()],
+            features: [
+                {
+                    id: 'pad-1',
+                    name: 'Pad',
+                    type: 'pad',
+                    body: 'body-1',
+                    sketchId: 's1',
+                    params: { length: 2 },
+                    suppressed: false,
+                    dependsOn: []
+                }
+            ]
+        });
+        return { document, dimensionId: sketch.dimensions![0].id };
+    }
+
+    function loadStore(document: NukeCadDocument): CadDocumentStore {
+        const store = new CadDocumentStore();
+        expect(store.loadDocument(JSON.parse(JSON.stringify(document)) as NukeCadDocument).success).toBe(true);
+        return store;
+    }
+
+    it('applyParameterValues re-solves the bound sketch and resamples the curve in one undoable commit', async () => {
+        const service = newService();
+        const { document, dimensionId } = await parameterDocument();
+        const store = loadStore(document);
+        const revision = store.revision;
+        let events = 0;
+        store.onChange(() => events++);
+        const keysBefore = computeResultCacheKeys(store.document!, cacheVersions).keys;
+
+        const result = await service.applyParameterValues(store, { radius: 8, amp: 4 });
+
+        expect(result.success).toBe(true);
+        expect(store.revision).toBe(revision + 1);
+        expect(events).toBe(1);
+        expect(store.document?.parameters).toEqual({ radius: 8, amp: 4 });
+        expect(dimensionValue(store.document!.sketches[0], dimensionId)).toBeCloseTo(8, 10);
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(8, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(4, 8);
+        expect(store.document!.curves[0].samples[0][1]).toBeCloseTo(0, 8);
+
+        // Cache keys move through the changed primitives/samples alone: the
+        // recipes never read the parameter table, yet every dependent node
+        // (sketch, curve, consuming feature) now keys differently.
+        const keysAfter = computeResultCacheKeys(store.document!, cacheVersions).keys;
+        expect(keysAfter['sketch:s1']).not.toBe(keysBefore['sketch:s1']);
+        expect(keysAfter['curve:curve-1']).not.toBe(keysBefore['curve:curve-1']);
+        expect(keysAfter['feature:pad-1']).not.toBe(keysBefore['feature:pad-1']);
+
+        // One undo restores values, primitives, and samples together.
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.parameters).toEqual({ radius: 5, amp: 2 });
+        expect(dimensionValue(store.document!.sketches[0], dimensionId)).toBeCloseTo(5, 10);
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(5, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(2, 8);
+        expect(store.canUndo).toBe(false);
+
+        expect(store.redo().success).toBe(true);
+        expect(store.document?.parameters).toEqual({ radius: 8, amp: 4 });
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(8, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(4, 8);
+    });
+
+    it('prepareParameterValues is pure and reports the affected sketches, curves, and features', async () => {
+        const { document } = await parameterDocument();
+        const snapshot = JSON.parse(JSON.stringify(document)) as NukeCadDocument;
+
+        const prepared = await newService().prepareParameterValues(document, { radius: 8, amp: 4 });
+
+        expect(prepared.ok).toBe(true);
+        if (!prepared.ok) {
+            return;
+        }
+        expect(prepared.result.noop).toBe(false);
+        expect(prepared.result.afterParameters).toEqual({ radius: 8, amp: 4 });
+        expect(prepared.result.affectedSketchIds).toEqual(['s1']);
+        expect(prepared.result.affectedCurveIds).toEqual(['curve-1']);
+        expect(prepared.result.affectedFeatureIds).toEqual(['pad-1']);
+        expect(prepared.result.afterDocument.parameters).toEqual({ radius: 8, amp: 4 });
+        expect(JSON.stringify(document)).toBe(JSON.stringify(snapshot));
+    });
+
+    it('rejects unknown, non-finite, and unresamplable values without mutating the store', async () => {
+        const service = newService();
+        const { document } = await parameterDocument();
+        document.curves = [
+            {
+                id: 'curve-1',
+                name: 'Curve 1',
+                source: { kind: 'parametric', x: 'sqrt(amp - 100)', y: '0', z: '0', tStart: 0, tEnd: 1, sampleCount: 16 },
+                samples: [
+                    [2, 0, 0],
+                    [2, 0, 0],
+                    [2, 0, 0],
+                    [2, 0, 0]
+                ]
+            }
+        ];
+        const store = loadStore(document);
+        const revision = store.revision;
+
+        const unknown = await service.applyParameterValues(store, { missing: 1 });
+        expect(unknown.success).toBe(false);
+        expect(unknown.error).toContain('not found');
+
+        const nonFinite = await service.applyParameterValues(store, { amp: Number.NaN });
+        expect(nonFinite.success).toBe(false);
+        expect(nonFinite.error).toContain('finite');
+
+        const unresamplable = await service.applyParameterValues(store, { amp: 0 });
+        expect(unresamplable.success).toBe(false);
+        expect(unresamplable.error).toContain('resampled');
+
+        expect(store.document?.parameters).toEqual({ radius: 5, amp: 2 });
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(5, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBe(2);
+        expect(store.dirty).toBe(false);
+        expect(store.revision).toBe(revision);
+        expect(store.canUndo).toBe(false);
+    });
+
+    it('treats unchanged values as a no-op success with no revision or undo entry', async () => {
+        const { document } = await parameterDocument();
+        const store = loadStore(document);
+        const revision = store.revision;
+
+        const result = await newService().applyParameterValues(store, { radius: 5, amp: 2 });
+
+        expect(result.success).toBe(true);
+        expect(store.revision).toBe(revision);
+        expect(store.canUndo).toBe(false);
+        expect(store.dirty).toBe(false);
+    });
+
+    it('applyConfigurationSwitch merges values, re-solves, resamples, and moves the pointer in one commit', async () => {
+        const service = newService();
+        const { document, dimensionId } = await parameterDocument();
+        document.configurations = [
+            { name: 'Small', parameters: { radius: 5, amp: 2 } },
+            { name: 'Big', parameters: { radius: 9, amp: 5 } }
+        ];
+        document.activeConfiguration = 'Small';
+        const store = loadStore(document);
+        const revision = store.revision;
+
+        const missing = await service.applyConfigurationSwitch(store, 'Missing');
+        expect(missing.success).toBe(false);
+        expect(missing.error).toContain('not found');
+        expect(store.revision).toBe(revision);
+
+        const switched = await service.applyConfigurationSwitch(store, 'big');
+        expect(switched.success).toBe(true);
+        expect(store.revision).toBe(revision + 1);
+        expect(store.document?.parameters).toEqual({ radius: 9, amp: 5 });
+        expect(store.document?.activeConfiguration).toBe('Big');
+        expect(dimensionValue(store.document!.sketches[0], dimensionId)).toBeCloseTo(9, 10);
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(9, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(5, 8);
+        // The previously active set keeps its own values untouched.
+        expect(store.document?.configurations?.find((entry) => entry.name === 'Small')?.parameters).toEqual({ radius: 5, amp: 2 });
+
+        // Edits while Big is active dual-write into Big only.
+        expect((await service.applyParameterValues(store, { radius: 11 })).success).toBe(true);
+        expect(store.document?.parameters.radius).toBe(11);
+        expect(store.document?.configurations?.find((entry) => entry.name === 'Big')?.parameters.radius).toBe(11);
+        expect(store.document?.configurations?.find((entry) => entry.name === 'Small')?.parameters.radius).toBe(5);
+
+        // Two undos walk back: dual-written edit, then the switch itself.
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.parameters.radius).toBe(9);
+        expect(store.document?.activeConfiguration).toBe('Big');
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.parameters).toEqual({ radius: 5, amp: 2 });
+        expect(store.document?.activeConfiguration).toBe('Small');
+        expect(circleRadius(store.document!.sketches[0])).toBeCloseTo(5, 8);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(2, 8);
+        expect(store.canUndo).toBe(false);
     });
 });

@@ -29,7 +29,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   `addImportBodies` commits N bodies + N features once. See `docs/dev/document-schema.md`.
 - The document store (`cad-document-store.ts`) holds validated immutable state,
   dirty/selection/feature results, sketch-param merging, dependent-guarded deletes,
-  and depth-100 snapshot undo/redo; Export Python (`python-codegen.ts`) is a lossy
+  and depth-100 snapshot undo/redo. Parameter edits re-solve dependent sketches and resample curves in one
+  undoable commit (cache keys move via solved primitives/samples); named configurations (additive blocks,
+  switch/save-as via the same path, dual-write while active) are documented in `docs/dev/document-schema.md`.
+  Export Python (`python-codegen.ts`) is a lossy
   one-way starter that now emits runnable imports, assembly placement helpers, and a
   final `model`. See `docs/dev/document-schema.md`.
 - Example projects (`src/common/sample-projects.ts` + generated JSON) clone complete
@@ -82,7 +85,7 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   zoom + Space/middle/Alt pan, grid/snap/frame toggles, inspector
   (views/dimensions/scale/Fit/delete), label/body view dragging with a minimum grab
   area, view + paper context menus, double-click Fit, selected-view status segment, tiny-1:1
-  auto-fit, and Save/Refresh/SVG/DXF/PDF (portrait A4/A3 sizes encode orientation in the size code); grounded assemblies project placed
+  auto-fit, and Save/Refresh/SVG/DXF/PDF (A5–A2 sizes encode orientation in the size code); grounded assemblies project placed
   instances; pending edits auto-save before HLR. See `docs/dev/drawings-assemblies.md`.
 - Dress-ups (fillet/chamfer/draft/shell on the accumulated B-rep via pick modes;
   fillet/chamfer edge picks optionally expand to a same-solid tangent chain, 15° / 256-edge cap),

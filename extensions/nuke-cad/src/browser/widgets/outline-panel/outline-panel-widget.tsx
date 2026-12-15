@@ -56,6 +56,7 @@ import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog';
 import { URI } from '@theia/core/lib/common/uri';
+import { QuickInputService } from '@theia/core/lib/browser/quick-input';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { PreferenceScope } from '@theia/core';
 
@@ -72,6 +73,7 @@ import {
     type AssemblySection,
     type ParameterUsage
 } from '../../document/cad-document-store';
+import { NukeCadSketchEditService } from '../../sketch/sketch-edit-service';
 import { instanceSolidIds } from '../cad-viewport/assembly-view';
 import { NukeCadCommands } from '../../commands';
 import {
@@ -85,7 +87,14 @@ import {
     SolidTableRow
 } from './solid-summaries';
 import { buildFuseFeature, groupDiagnostics, selectionSolidIds, toggleSolidSelection } from './outline-interactions';
-import { buildBomCsvRows, compareParamRows, describeParamUsage, formatBomCsv, type ParamSortKey } from './param-table';
+import {
+    buildBomCsvRows,
+    buildConfigurationRows,
+    compareParamRows,
+    describeParamUsage,
+    formatBomCsv,
+    type ParamSortKey
+} from './param-table';
 import { NukeCheckbox, NukeEmptyState, NukeSelect, NukeSwitch } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { materialColor } from 'nuke-essentials/lib/theme/browser/material-colors';
@@ -128,6 +137,12 @@ export class CadOutlinePanelWidget extends ReactWidget {
 
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
+
+    @inject(QuickInputService)
+    protected readonly quickInputService: QuickInputService;
+
+    @inject(NukeCadSketchEditService)
+    protected readonly sketchEditService: NukeCadSketchEditService;
 
     private selection: CadSelection = {};
     private summaries: readonly SolidSummary[] = [];
@@ -303,6 +318,9 @@ export class CadOutlinePanelWidget extends ReactWidget {
                 onAddParameter={(name, text) => this.handleAddParameter(name, text)}
                 onSetParameter={(name, text) => this.handleSetParameter(name, text)}
                 onRemoveParameter={(name) => this.handleRemoveParameter(name)}
+                onSaveConfigurationAs={() => this.handleSaveConfigurationAs()}
+                onSwitchConfiguration={(name) => this.handleSwitchConfiguration(name)}
+                onDeleteConfiguration={(name) => this.handleDeleteConfiguration(name)}
                 onSetUnits={(units) => this.handleSetUnits(units)}
                 lengthDecimals={this.readDisplayDecimals('nukeCad.lengthDecimals', 2)}
                 angleDecimals={this.readDisplayDecimals('nukeCad.angleDecimals', 1)}
@@ -351,17 +369,64 @@ export class CadOutlinePanelWidget extends ReactWidget {
         return result.success ? { success: true } : { success: false, error: result.error };
     }
 
-    protected handleSetParameter(name: string, text: string): { success: boolean; error?: string } {
+    /**
+     * Spreadsheet value edits ride the sketch-edit transaction: dependent
+     * sketches re-solve and referencing parametric curves re-sample in the
+     * same undoable commit as the new value, so geometry never lags the
+     * spreadsheet. A failed solve/resample rejects the whole edit and the
+     * reason surfaces inline in the section.
+     */
+    protected async handleSetParameter(name: string, text: string): Promise<{ success: boolean; error?: string }> {
         const evaluated = this.evaluateParamInput(name, text);
         if (evaluated.error !== undefined || evaluated.value === undefined) {
             return { success: false, error: evaluated.error ?? 'Invalid value.' };
         }
-        const result = this.documentStore.setParameter(name, evaluated.value);
+        const result = await this.sketchEditService.applyParameterValues(this.documentStore, { [name]: evaluated.value });
         return result.success ? { success: true } : { success: false, error: result.error };
     }
 
     protected handleRemoveParameter(name: string): { success: boolean; error?: string } {
         const result = this.documentStore.removeParameter(name);
+        return result.success ? { success: true } : { success: false, error: result.error };
+    }
+
+    /**
+     * Save the current effective values as a named configuration. The name
+     * prompt follows the `nuke.cad.saveNamedView` quick-input pattern
+     * (suggested unused `Configuration N`); cancelling is a silent no-op.
+     */
+    protected async handleSaveConfigurationAs(): Promise<{ success: boolean; error?: string }> {
+        const doc = this.documentStore.document;
+        if (doc === undefined) {
+            return { success: false, error: 'No CAD document is open.' };
+        }
+        const existing = doc.configurations ?? [];
+        const used = new Set(existing.map((configuration) => configuration.name.trim().toLowerCase()));
+        let suffix = existing.length + 1;
+        while (used.has(`configuration ${suffix}`)) {
+            suffix += 1;
+        }
+        const name = await this.quickInputService.input({
+            title: 'Save Configuration',
+            prompt: 'Name this parameter configuration',
+            placeHolder: 'Configuration name',
+            value: `Configuration ${suffix}`
+        });
+        if (name === undefined || name.trim().length === 0) {
+            return { success: true };
+        }
+        const result = this.documentStore.saveConfigurationAs(name.trim());
+        return result.success ? { success: true } : { success: false, error: result.error };
+    }
+
+    /** Switch the active configuration (async re-solve/resample, one commit). */
+    protected async handleSwitchConfiguration(name: string): Promise<{ success: boolean; error?: string }> {
+        const result = await this.sketchEditService.applyConfigurationSwitch(this.documentStore, name);
+        return result.success ? { success: true } : { success: false, error: result.error };
+    }
+
+    protected handleDeleteConfiguration(name: string): { success: boolean; error?: string } {
+        const result = this.documentStore.deleteConfiguration(name);
         return result.success ? { success: true } : { success: false, error: result.error };
     }
 
@@ -579,8 +644,13 @@ interface CadOutlinePanelComponentProps {
     readonly onOpenManifest: () => void;
     /** Spreadsheet mutations; each returns the inline reason on failure (never commits invalid input). */
     readonly onAddParameter: (name: string, text: string) => { success: boolean; error?: string };
-    readonly onSetParameter: (name: string, text: string) => { success: boolean; error?: string };
+    /** Value edits re-solve/resample asynchronously before the one commit lands. */
+    readonly onSetParameter: (name: string, text: string) => Promise<{ success: boolean; error?: string }>;
     readonly onRemoveParameter: (name: string) => { success: boolean; error?: string };
+    /** Named-configuration actions from the Parameters section's Configurations block. */
+    readonly onSaveConfigurationAs: () => Promise<{ success: boolean; error?: string }>;
+    readonly onSwitchConfiguration: (name: string) => Promise<{ success: boolean; error?: string }>;
+    readonly onDeleteConfiguration: (name: string) => { success: boolean; error?: string };
     /** Declared document units from the Document section (`undefined` clears to unitless). */
     readonly onSetUnits: (units: DocumentUnits | undefined) => void;
     /** Display precision for property readouts (maximum decimal places). */
@@ -904,6 +974,9 @@ function CadOutlinePanelComponent(props: CadOutlinePanelComponentProps): React.R
                             onAddParameter={props.onAddParameter}
                             onSetParameter={props.onSetParameter}
                             onRemoveParameter={props.onRemoveParameter}
+                            onSaveConfigurationAs={props.onSaveConfigurationAs}
+                            onSwitchConfiguration={props.onSwitchConfiguration}
+                            onDeleteConfiguration={props.onDeleteConfiguration}
                         />
                     )}
 
@@ -1437,8 +1510,11 @@ function NamedViewsSection(props: NamedViewsSectionProps): React.ReactElement {
 interface ParametersSectionProps {
     readonly document: NukeCadDocument;
     readonly onAddParameter: (name: string, text: string) => { success: boolean; error?: string };
-    readonly onSetParameter: (name: string, text: string) => { success: boolean; error?: string };
+    readonly onSetParameter: (name: string, text: string) => Promise<{ success: boolean; error?: string }>;
     readonly onRemoveParameter: (name: string) => { success: boolean; error?: string };
+    readonly onSaveConfigurationAs: () => Promise<{ success: boolean; error?: string }>;
+    readonly onSwitchConfiguration: (name: string) => Promise<{ success: boolean; error?: string }>;
+    readonly onDeleteConfiguration: (name: string) => { success: boolean; error?: string };
 }
 
 const PARAM_COLUMNS: ReadonlyArray<{ readonly key: ParamSortKey; readonly label: string }> = [
@@ -1452,7 +1528,15 @@ const PARAM_COLUMNS: ReadonlyArray<{ readonly key: ParamSortKey; readonly label:
  * rows over the open document, with edit-in-place through the store mutation
  * path and an add row. Values accept plain numbers or `expression.ts`
  * expressions over the other parameters; the validator reason renders inline
- * and invalid input never commits.
+ * and invalid input never commits. Value edits are async (dependent sketches
+ * re-solve, referencing curves re-sample, one commit) and surface their
+ * reason in the same inline slot while the section shows a busy state.
+ *
+ * Below the table, the Configurations block lists the document's named
+ * parameter sets: the active one is marked (edits dual-write into it),
+ * Switch applies another set in one undo step, Save current as… snapshots
+ * the effective values under a prompted name, and the active row's delete
+ * stays disabled with its reason.
  */
 function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     const [collapsed, setCollapsed] = React.useState(false);
@@ -1463,8 +1547,13 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     const [newName, setNewName] = React.useState('');
     const [newText, setNewText] = React.useState('');
     const [formError, setFormError] = React.useState<string | undefined>(undefined);
+    const [busy, setBusy] = React.useState(false);
 
     const usages: readonly ParameterUsage[] = React.useMemo(() => collectParameterUsages(props.document), [props.document]);
+    const configurationRows = React.useMemo(
+        () => buildConfigurationRows(props.document.configurations, props.document.activeConfiguration),
+        [props.document]
+    );
     const unit = props.document.units ?? '—';
     const rows = React.useMemo(() => [...usages].sort((a, b) => compareParamRows(a, b, sort.key, sort.descending)), [usages, sort]);
 
@@ -1473,6 +1562,9 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     };
 
     const beginEdit = (usage: ParameterUsage): void => {
+        if (busy) {
+            return;
+        }
         setEditingName(usage.name);
         setEditText(String(usage.value));
         setEditError(undefined);
@@ -1506,13 +1598,47 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
     }, [editingName]);
 
     const commitEdit = (name: string): void => {
-        const result = props.onSetParameter(name, editText);
+        setBusy(true);
+        void (async () => {
+            try {
+                const result = await props.onSetParameter(name, editText);
+                if (!result.success) {
+                    setEditError(result.error ?? 'Invalid value.');
+                    return;
+                }
+                setEditingName(undefined);
+                setEditError(undefined);
+            } finally {
+                setBusy(false);
+            }
+        })();
+    };
+
+    const runConfigurationAction = async (action: () => Promise<{ success: boolean; error?: string }>): Promise<void> => {
+        setBusy(true);
+        try {
+            const result = await action();
+            if (!result.success) {
+                setFormError(result.error ?? 'Configuration action failed.');
+                return;
+            }
+            setFormError(undefined);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleSaveConfigurationAs = (): Promise<void> => runConfigurationAction(props.onSaveConfigurationAs);
+
+    const handleSwitchConfiguration = (name: string): Promise<void> => runConfigurationAction(() => props.onSwitchConfiguration(name));
+
+    const handleDeleteConfiguration = (name: string): void => {
+        const result = props.onDeleteConfiguration(name);
         if (!result.success) {
-            setEditError(result.error ?? 'Invalid value.');
+            setFormError(result.error ?? `Could not delete configuration '${name}'.`);
             return;
         }
-        setEditingName(undefined);
-        setEditError(undefined);
+        setFormError(undefined);
     };
 
     const handleAdd = (): void => {
@@ -1575,6 +1701,7 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                                         className="param-input"
                                         // eslint-disable-next-line jsx-a11y/no-autofocus
                                         autoFocus
+                                        disabled={busy}
                                         value={editText}
                                         onChange={(e) => setEditText(e.target.value)}
                                         onKeyDown={(e) => {
@@ -1603,6 +1730,7 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                                 <Tooltip content={`Delete parameter '${row.name}'`} position="left">
                                     <button
                                         className="theia-button secondary outline-row-action"
+                                        disabled={busy}
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             handleRemove(row.name);
@@ -1640,7 +1768,7 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                                 }
                             }}
                         />
-                        <button className="theia-button secondary param-add-button" onClick={handleAdd}>
+                        <button className="theia-button secondary param-add-button" disabled={busy} onClick={handleAdd}>
                             Add
                         </button>
                     </div>
@@ -1649,7 +1777,80 @@ function ParametersSection(props: ParametersSectionProps): React.ReactElement {
                             {formError}
                         </div>
                     )}
-                    <p className="param-hint">Values rebuild per nukeCad.rebuildOnEdit; every edit is undo-covered.</p>
+                    <div className="param-configurations">
+                        <div className="param-configurations-head">
+                            <span className="param-configurations-title">Configurations</span>
+                            <Tooltip content="Save the current parameter values as a configuration" position="left">
+                                <button
+                                    className="theia-button secondary param-add-button"
+                                    disabled={busy}
+                                    onClick={() => void handleSaveConfigurationAs()}
+                                >
+                                    Save current as…
+                                </button>
+                            </Tooltip>
+                        </div>
+                        {configurationRows.length === 0 ? (
+                            <div className="param-table-empty">No configurations yet — save the current values to store a named set.</div>
+                        ) : (
+                            configurationRows.map((row) => (
+                                <div key={row.name} className="param-configuration-row">
+                                    {row.active ? (
+                                        <Tooltip content="Active configuration — spreadsheet edits update this set">
+                                            <i className="codicon codicon-check param-configuration-check" />
+                                        </Tooltip>
+                                    ) : (
+                                        <span className="param-configuration-mark" />
+                                    )}
+                                    <Tooltip content={row.name} stretch>
+                                        <span className="param-table-cell name">{row.name}</span>
+                                    </Tooltip>
+                                    <span className="param-configuration-count">
+                                        {row.parameterCount} value{row.parameterCount === 1 ? '' : 's'}
+                                    </span>
+                                    {row.active ? (
+                                        <span className="param-configuration-active">Active</span>
+                                    ) : (
+                                        <Tooltip
+                                            content={`Switch to '${row.name}' — re-solves sketches and re-samples curves in one undo step`}
+                                        >
+                                            <button
+                                                className="theia-button secondary param-add-button"
+                                                disabled={busy}
+                                                onClick={() => void handleSwitchConfiguration(row.name)}
+                                            >
+                                                Switch
+                                            </button>
+                                        </Tooltip>
+                                    )}
+                                    <Tooltip
+                                        content={
+                                            row.active
+                                                ? 'Active configuration — switch to another configuration before deleting'
+                                                : `Delete configuration '${row.name}'`
+                                        }
+                                        position="left"
+                                    >
+                                        <button
+                                            className="theia-button secondary outline-row-action"
+                                            disabled={busy || row.active}
+                                            aria-label={`Delete configuration '${row.name}'`}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDeleteConfiguration(row.name);
+                                            }}
+                                        >
+                                            <i className="codicon codicon-trash" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                    <p className="param-hint">
+                        Values rebuild per nukeCad.rebuildOnEdit; edits re-solve referencing sketches and re-sample curves in the same undo
+                        step.
+                    </p>
                 </div>
             )}
         </div>

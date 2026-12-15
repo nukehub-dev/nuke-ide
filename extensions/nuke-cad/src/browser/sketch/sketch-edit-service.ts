@@ -39,6 +39,7 @@
 
 import { PlanegcsSketchSolver } from '../../common/sketch-solver';
 import {
+    resolveNamedConfiguration,
     validateNukeCadDocument,
     type DimensionKind,
     type NukeCadDocument,
@@ -202,6 +203,30 @@ export function sketchDefinitionsEqual(a: SketchDef | undefined, b: SketchDef | 
 }
 
 /**
+ * One prepared parameter transaction: the async re-solve/resample outcome for
+ * a spreadsheet value edit or a configuration switch, ready for the store's
+ * single atomic commit. `afterParameters` holds only entries whose value
+ * actually changes; `activeConfiguration` is the canonical target name when
+ * the transaction switches configurations. `noop` transactions (nothing
+ * changes, pointer already on the target) commit nothing and record no undo.
+ */
+export interface PreparedParameterTransaction {
+    readonly afterDocument: NukeCadDocument;
+    readonly afterSketches: Readonly<Record<string, SketchDef>>;
+    readonly afterParameters: Readonly<Record<string, number>>;
+    readonly activeConfiguration?: string;
+    readonly affectedSketchIds: readonly string[];
+    readonly affectedCurveIds: readonly string[];
+    readonly affectedFeatureIds: readonly string[];
+    readonly noop: boolean;
+}
+
+/** Result of {@link NukeCadSketchEditService.prepareParameterValues}. */
+export type ParameterTransactionPrepareResult =
+    | { readonly ok: true; readonly result: PreparedParameterTransaction }
+    | { readonly ok: false; readonly code: SketchEditErrorCode; readonly message: string };
+
+/**
  * Prepare and commit sketch-dimension authoring edits.
  *
  * `prepare` never mutates its input document and disposes every solver it
@@ -241,6 +266,269 @@ export class NukeCadSketchEditService {
             sketches: Object.values(prepared.afterSketches),
             parameters: prepared.afterParameters
         });
+    }
+
+    /**
+     * Prepare a parameter-value transaction without touching the store.
+     *
+     * This is the spreadsheet/configuration counterpart of {@link prepare}:
+     * there is no target sketch — every sketch referencing a changed
+     * parameter (dimension bindings and parameter-valued constraints, via
+     * `collectParameterUsages`) is re-solved from its stored definition
+     * against the candidate parameter table, and every parametric curve
+     * referencing one is re-sampled. Unchanged entries drop out; a value
+     * that fails to solve or resample rejects the whole transaction, so the
+     * committed document never holds a new value beside stale primitives
+     * or samples. `activeConfiguration` additionally moves the pointer in
+     * the same transaction (configuration switch).
+     */
+    async prepareParameterValues(
+        document: NukeCadDocument,
+        updates: Readonly<Record<string, number>>,
+        options?: { readonly activeConfiguration?: string }
+    ): Promise<ParameterTransactionPrepareResult> {
+        const sessions: SketchSession[] = [];
+        try {
+            return await this.prepareParameterValuesInternal(document, updates, options, sessions);
+        } catch (error) {
+            if (error instanceof SketchEditRejected) {
+                return { ok: false, code: error.code, message: error.message };
+            }
+            const message = error instanceof Error ? error.message : String(error);
+            return { ok: false, code: 'solver-failed', message: `Sketch solve failed: ${message}` };
+        } finally {
+            for (const session of sessions) {
+                try {
+                    session.destroy();
+                } catch {
+                    // Solver teardown must never mask the transaction result.
+                }
+            }
+        }
+    }
+
+    /** Prepare switching to a named configuration (merge over the base values). */
+    async prepareConfigurationSwitch(document: NukeCadDocument, name: string): Promise<ParameterTransactionPrepareResult> {
+        const target = resolveNamedConfiguration(document, name);
+        if (target === undefined) {
+            return { ok: false, code: 'configuration-not-found', message: `Configuration '${name}' not found` };
+        }
+        return this.prepareParameterValues(document, { ...target.parameters }, { activeConfiguration: target.name });
+    }
+
+    /** Commit a prepared parameter transaction as one store revision (no-op when `noop`). */
+    commitParameterTransaction(store: CadDocumentStore, prepared: PreparedParameterTransaction): DocumentMutationResult {
+        if (prepared.noop) {
+            return { success: true };
+        }
+        return store.applySketchAuthoringEdit({
+            sketches: Object.values(prepared.afterSketches),
+            parameters: prepared.afterParameters,
+            ...(prepared.activeConfiguration !== undefined ? { activeConfiguration: prepared.activeConfiguration } : {})
+        });
+    }
+
+    /**
+     * Apply parameter values to the store's active document in one undoable
+     * commit: values, re-solved sketch primitives, and resampled curve
+     * samples land together (or not at all when the solve/resample fails).
+     */
+    async applyParameterValues(store: CadDocumentStore, updates: Readonly<Record<string, number>>): Promise<DocumentMutationResult> {
+        const document = store.document;
+        if (document === undefined) {
+            return { success: false, error: 'No active document' };
+        }
+        const prepared = await this.prepareParameterValues(document, updates);
+        if (!prepared.ok) {
+            return { success: false, error: prepared.message };
+        }
+        return this.commitParameterTransaction(store, prepared.result);
+    }
+
+    /**
+     * Switch the store's active configuration in one undoable commit: the
+     * configuration's values merge over the base parameters, affected
+     * sketches re-solve, referencing curves re-sample, and the active
+     * pointer moves — all together, or not at all.
+     */
+    async applyConfigurationSwitch(store: CadDocumentStore, name: string): Promise<DocumentMutationResult> {
+        const document = store.document;
+        if (document === undefined) {
+            return { success: false, error: 'No active document' };
+        }
+        const prepared = await this.prepareConfigurationSwitch(document, name);
+        if (!prepared.ok) {
+            return { success: false, error: prepared.message };
+        }
+        return this.commitParameterTransaction(store, prepared.result);
+    }
+
+    private async prepareParameterValuesInternal(
+        document: NukeCadDocument,
+        updates: Readonly<Record<string, number>>,
+        options: { readonly activeConfiguration?: string } | undefined,
+        sessions: SketchSession[]
+    ): Promise<ParameterTransactionPrepareResult> {
+        if (updates === null || typeof updates !== 'object' || Array.isArray(updates)) {
+            reject('invalid-input', 'Parameter updates must be an object');
+        }
+        const changed = new Map<string, number>();
+        for (const [name, value] of Object.entries(updates)) {
+            if (typeof value !== 'number' || !Number.isFinite(value)) {
+                reject('value-not-finite', `Parameter '${name}' value must be finite, got ${value}`);
+            }
+            if (!hasOwn(document.parameters, name)) {
+                reject('parameter-not-found', `Parameter '${name}' not found`);
+            }
+            if (document.parameters[name] !== value) {
+                changed.set(name, value);
+            }
+        }
+
+        let targetConfiguration: string | undefined;
+        if (options?.activeConfiguration !== undefined) {
+            const target = resolveNamedConfiguration(document, options.activeConfiguration);
+            if (target === undefined) {
+                reject('configuration-not-found', `Configuration '${options.activeConfiguration}' not found`);
+            }
+            targetConfiguration = target.name;
+        }
+        const currentConfiguration =
+            document.activeConfiguration !== undefined
+                ? resolveNamedConfiguration(document, document.activeConfiguration)?.name
+                : undefined;
+        const pointerChanges = targetConfiguration !== undefined && targetConfiguration !== currentConfiguration;
+
+        if (changed.size === 0 && !pointerChanges) {
+            return {
+                ok: true,
+                result: {
+                    afterDocument: cloneJson(document),
+                    afterSketches: {},
+                    afterParameters: {},
+                    ...(targetConfiguration !== undefined ? { activeConfiguration: targetConfiguration } : {}),
+                    affectedSketchIds: [],
+                    affectedCurveIds: [],
+                    affectedFeatureIds: [],
+                    noop: true
+                }
+            };
+        }
+
+        const usages = collectParameterUsages(document);
+        const usageByName = new Map(usages.map((usage) => [usage.name, usage]));
+        const affectedSketchIds = new Set<string>();
+        const affectedCurveIds = new Set<string>();
+        for (const name of changed.keys()) {
+            const usage = usageByName.get(name);
+            if (usage === undefined) {
+                continue;
+            }
+            for (const referrer of usage.usedBy) {
+                if (referrer.kind === 'sketch') {
+                    affectedSketchIds.add(referrer.id);
+                } else if (referrer.kind === 'curve') {
+                    affectedCurveIds.add(referrer.id);
+                }
+            }
+        }
+        const affectedSketches = document.sketches.filter((sketch) => affectedSketchIds.has(sketch.id));
+
+        const affectedFeatureIdSet = new Set<string>();
+        for (const sketch of affectedSketches) {
+            for (const featureId of featuresConsumingSketch(document, sketch.id)) {
+                affectedFeatureIdSet.add(featureId);
+            }
+        }
+        for (const curveId of affectedCurveIds) {
+            for (const featureId of featuresConsumingCurve(document, curveId)) {
+                affectedFeatureIdSet.add(featureId);
+            }
+        }
+        const affectedFeatureIds = document.features.filter((feature) => affectedFeatureIdSet.has(feature.id)).map((feature) => feature.id);
+
+        const candidateParameters: Record<string, number> = { ...document.parameters };
+        for (const [name, value] of changed) {
+            candidateParameters[name] = value;
+        }
+
+        const afterSketches: Record<string, SketchDef> = {};
+        for (const sketch of affectedSketches) {
+            const solver = await this.createSolver();
+            let session: SketchSession;
+            try {
+                session = await SketchSession.fromSketchDef(cloneJson(sketch), solver, {
+                    inheritedParameters: candidateParameters
+                });
+            } catch (error) {
+                solver.destroy();
+                throw error;
+            }
+            sessions.push(session);
+            assertSolveSucceeded(session.getStatus(), sketch.name);
+            afterSketches[sketch.id] = cloneJson(session.toSketchDef());
+        }
+
+        const afterDocument = cloneJson(document);
+        for (const [name, value] of changed) {
+            afterDocument.parameters[name] = value;
+        }
+        afterDocument.sketches = afterDocument.sketches.map((sketch) => {
+            const replacement = afterSketches[sketch.id];
+            if (replacement === undefined) {
+                return sketch;
+            }
+            for (const [name, value] of Object.entries(replacement.parameters ?? {})) {
+                afterDocument.parameters[name] = value;
+            }
+            return { ...replacement, parameters: undefined };
+        });
+        if (targetConfiguration !== undefined) {
+            afterDocument.activeConfiguration = targetConfiguration;
+        }
+
+        for (const curveId of affectedCurveIds) {
+            const index = afterDocument.curves.findIndex((curve) => curve.id === curveId);
+            if (index < 0) {
+                continue;
+            }
+            const curve = afterDocument.curves[index];
+            if (curve.source.kind === 'points') {
+                continue;
+            }
+            const result = buildCurveSamples(curve.source, afterDocument.parameters, afterDocument.units);
+            if (result.error !== undefined) {
+                reject('curve-resample-failed', `Curve '${curve.name}' could not be resampled: ${result.error}`);
+            }
+            if (result.samples.length < 4) {
+                reject('curve-resample-failed', `Curve '${curve.name}' resampled to fewer than 4 points`);
+            }
+            afterDocument.curves[index] = { ...curve, samples: result.samples };
+        }
+
+        const validation = validateNukeCadDocument(afterDocument);
+        if (!validation.valid) {
+            const details = validation.issues
+                .slice(0, 3)
+                .map((issue) => `${issue.path || 'document'}: ${issue.message}`)
+                .join('; ');
+            const remaining = validation.issues.length > 3 ? ` (+${validation.issues.length - 3} more)` : '';
+            reject('document-validation-failed', `Edited document is invalid: ${details}${remaining}`);
+        }
+
+        return {
+            ok: true,
+            result: {
+                afterDocument,
+                afterSketches,
+                afterParameters: Object.fromEntries(changed),
+                ...(targetConfiguration !== undefined ? { activeConfiguration: targetConfiguration } : {}),
+                affectedSketchIds: affectedSketches.map((sketch) => sketch.id),
+                affectedCurveIds: [...affectedCurveIds].sort(),
+                affectedFeatureIds,
+                noop: false
+            }
+        };
     }
 
     private async prepareInternal(

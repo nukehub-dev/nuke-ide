@@ -26,7 +26,13 @@
 // *****************************************************************************
 
 import { describe, it, expect } from 'vitest';
-import { CadDocumentStore, collectParameterUsages, evaluateParameterInput, validateParameterName } from './cad-document-store';
+import {
+    CadDocumentStore,
+    collectParameterUsages,
+    computeResultCacheKeys,
+    evaluateParameterInput,
+    validateParameterName
+} from './cad-document-store';
 import { NUKE_CAD_SCHEMA_VERSION, type FeatureDef, type NukeCadDocument, type SketchDef } from '../../common/cad-document';
 
 function minimalDoc(overrides?: Partial<NukeCadDocument>): NukeCadDocument {
@@ -356,5 +362,208 @@ describe('evaluateParameterInput', () => {
         // Other parameters read in the declared unit, FreeCAD-style.
         expect(evaluateParameterInput('width + 5mm', { width: 10 }, 'mm')).toEqual({ ok: true, value: 15 });
         expect(evaluateParameterInput('width * 2', { width: 10 }, 'mm')).toEqual({ ok: true, value: 20 });
+    });
+});
+
+describe('named configurations', () => {
+    function configuredDoc(): NukeCadDocument {
+        return minimalDoc({
+            parameters: { width: 10, height: 5 },
+            configurations: [
+                { name: 'Big', parameters: { width: 20, height: 8 } },
+                { name: 'Small', parameters: { width: 4, height: 2 } }
+            ],
+            activeConfiguration: 'Small'
+        });
+    }
+
+    function configuration(store: CadDocumentStore, name: string): { name: string; parameters: Record<string, number> } | undefined {
+        return store.document?.configurations?.find((entry) => entry.name === name);
+    }
+
+    it('saveConfigurationAs snapshots the effective values and activates the new set in one undoable commit', () => {
+        const store = storeWithDoc(minimalDoc({ parameters: { width: 10, height: 5 } }));
+        const result = store.saveConfigurationAs('  Big  ');
+        expect(result.success).toBe(true);
+        expect(store.document?.configurations).toEqual([{ name: 'Big', parameters: { width: 10, height: 5 } }]);
+        expect(store.document?.activeConfiguration).toBe('Big');
+        expect(store.dirty).toBe(true);
+
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.configurations).toBeUndefined();
+        expect(store.document?.activeConfiguration).toBeUndefined();
+    });
+
+    it('rejects duplicate (case-insensitive), blank, and over-cap configuration names', () => {
+        const store = storeWithDoc(configuredDoc());
+        expect(store.saveConfigurationAs('big').success).toBe(false);
+        expect(store.saveConfigurationAs(' BIG ').error).toContain('already exists');
+        expect(store.saveConfigurationAs('').success).toBe(false);
+        expect(store.saveConfigurationAs('   ').success).toBe(false);
+        expect(store.document?.configurations).toHaveLength(2);
+        expect(store.dirty).toBe(false);
+
+        const capped = storeWithDoc(minimalDoc({ parameters: { width: 1 } }));
+        for (let i = 1; i <= 32; i++) {
+            expect(capped.saveConfigurationAs(`Cfg ${i}`).success).toBe(true);
+        }
+        expect(capped.saveConfigurationAs('Cfg 33').success).toBe(false);
+        expect(capped.document?.configurations).toHaveLength(32);
+    });
+
+    it('dual-writes set/add parameter changes into the active set only', () => {
+        const store = storeWithDoc(configuredDoc());
+        expect(store.setParameter('width', 6).success).toBe(true);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(6);
+        expect(configuration(store, 'Big')?.parameters.width).toBe(20);
+
+        expect(store.addParameter('depth', 3).success).toBe(true);
+        expect(configuration(store, 'Small')?.parameters.depth).toBe(3);
+        expect(configuration(store, 'Big')?.parameters.depth).toBeUndefined();
+
+        // One undo restores the base value and the active snapshot together.
+        expect(store.undo().success).toBe(true);
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.parameters.width).toBe(10);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(4);
+    });
+
+    it('writes base parameters only when no configuration is active', () => {
+        const doc = configuredDoc();
+        delete doc.activeConfiguration;
+        const store = storeWithDoc(doc);
+        expect(store.setParameter('width', 7).success).toBe(true);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(4);
+        expect(configuration(store, 'Big')?.parameters.width).toBe(20);
+    });
+
+    it('deep-copies configuration maps so undo history cannot be corrupted by dual-write', () => {
+        const store = storeWithDoc(configuredDoc());
+        expect(store.setParameter('width', 30).success).toBe(true);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(30);
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.parameters.width).toBe(10);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(4);
+        expect(store.redo().success).toBe(true);
+        expect(configuration(store, 'Small')?.parameters.width).toBe(30);
+    });
+
+    it('blocks removing a parameter any configuration still snapshots', () => {
+        const store = storeWithDoc(configuredDoc());
+        const blocked = store.removeParameter('width');
+        expect(blocked.success).toBe(false);
+        expect(blocked.error).toContain("configuration 'Big'");
+        expect(blocked.error).toContain("configuration 'Small'");
+        expect(store.document?.parameters.width).toBe(10);
+
+        // A parameter only non-active configurations name is guarded too, and
+        // the guard lifts once every snapshotting configuration is gone.
+        const doc = configuredDoc();
+        doc.configurations!.push({ name: 'Tall', parameters: { height: 9 } }, { name: 'Base', parameters: { width: 1 } });
+        const tallStore = storeWithDoc(doc);
+        expect(tallStore.removeParameter('height').success).toBe(false);
+        expect(tallStore.deleteConfiguration('Tall').success).toBe(true);
+        expect(tallStore.deleteConfiguration('Big').success).toBe(true);
+        // Small is still active and still snapshots height: still guarded,
+        // and the active configuration itself cannot be deleted.
+        expect(tallStore.removeParameter('height').success).toBe(false);
+        expect(tallStore.deleteConfiguration('Small').success).toBe(false);
+        // Switch the pointer to Base (which does not snapshot height), delete
+        // Small, and the guard lifts.
+        expect(tallStore.applySketchAuthoringEdit({ sketches: [], parameters: { width: 1 }, activeConfiguration: 'Base' }).success).toBe(
+            true
+        );
+        expect(tallStore.deleteConfiguration('Small').success).toBe(true);
+        expect(tallStore.removeParameter('height').success).toBe(true);
+        expect(tallStore.document?.parameters.height).toBeUndefined();
+    });
+
+    it('refuses deleting the active configuration and unknown names', () => {
+        const store = storeWithDoc(configuredDoc());
+        const active = store.deleteConfiguration('small');
+        expect(active.success).toBe(false);
+        expect(active.error).toContain('active configuration');
+        expect(store.deleteConfiguration('Missing').success).toBe(false);
+        expect(store.document?.configurations).toHaveLength(2);
+        expect(store.dirty).toBe(false);
+    });
+
+    it('drops both fields when the last configuration is deleted', () => {
+        const doc = minimalDoc({
+            parameters: { width: 10 },
+            configurations: [{ name: 'Only', parameters: { width: 12 } }]
+        });
+        const store = storeWithDoc(doc);
+        expect(store.deleteConfiguration('Only').success).toBe(true);
+        expect(store.document?.configurations).toBeUndefined();
+        expect(store.document?.activeConfiguration).toBeUndefined();
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.configurations).toEqual([{ name: 'Only', parameters: { width: 12 } }]);
+    });
+
+    it('applies a configuration switch through the authoring commit without touching the old active set', () => {
+        const store = storeWithDoc(configuredDoc());
+        const result = store.applySketchAuthoringEdit({
+            sketches: [],
+            parameters: { width: 20, height: 8 },
+            activeConfiguration: 'big'
+        });
+        expect(result.success).toBe(true);
+        expect(store.document?.parameters).toEqual({ width: 20, height: 8 });
+        expect(store.document?.activeConfiguration).toBe('Big');
+        expect(configuration(store, 'Small')?.parameters).toEqual({ width: 4, height: 2 });
+        expect(configuration(store, 'Big')?.parameters).toEqual({ width: 20, height: 8 });
+
+        expect(store.undo().success).toBe(true);
+        expect(store.document?.activeConfiguration).toBe('Small');
+        expect(store.document?.parameters).toEqual({ width: 10, height: 5 });
+    });
+
+    it('rejects an authoring switch to an unknown configuration without mutating', () => {
+        const store = storeWithDoc(configuredDoc());
+        const result = store.applySketchAuthoringEdit({ sketches: [], parameters: { width: 1 }, activeConfiguration: 'Missing' });
+        expect(result.success).toBe(false);
+        expect(store.document?.activeConfiguration).toBe('Small');
+        expect(store.document?.parameters.width).toBe(10);
+        expect(store.dirty).toBe(false);
+    });
+
+    it('keeps result-cache keys on primitives/samples: value-only edits hit, resampled edits miss', () => {
+        const doc = minimalDoc({ parameters: { amp: 1 } });
+        doc.curves = [
+            {
+                id: 'curve-1',
+                name: 'loop',
+                source: { kind: 'parametric', x: 'amp*cos(t)', y: 'amp*sin(t)', z: '0', tStart: 0, tEnd: Math.PI * 2, sampleCount: 16 },
+                samples: [
+                    [1, 0, 0],
+                    [0, 1, 0],
+                    [-1, 0, 0],
+                    [0, -1, 0]
+                ]
+            }
+        ];
+        const consuming = feature('sweep1');
+        consuming.type = 'pipe';
+        consuming.params = { pathCurveId: 'curve-1', radius: 1, orientation: 'frenet' };
+        doc.features = [consuming];
+        const store = storeWithDoc(doc);
+        const versions = { builderVersion: 1, ocpVersion: 'unknown' };
+        const before = computeResultCacheKeys(store.document!, versions).keys;
+
+        // A value-only change (parameters + configurations, same samples) is
+        // not a cache input, so keys are unchanged by design.
+        const valueOnly = JSON.parse(JSON.stringify(store.document)) as NukeCadDocument;
+        valueOnly.parameters.amp = 99;
+        valueOnly.configurations = [{ name: 'Big', parameters: { amp: 99 } }];
+        valueOnly.activeConfiguration = 'Big';
+        expect(computeResultCacheKeys(valueOnly, versions).keys).toEqual(before);
+
+        // The curve-only authoring transaction resamples, and the keys move.
+        expect(store.applySketchAuthoringEdit({ sketches: [], parameters: { amp: 2 } }).success).toBe(true);
+        expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(2, 8);
+        const after = computeResultCacheKeys(store.document!, versions).keys;
+        expect(after['curve:curve-1']).not.toBe(before['curve:curve-1']);
+        expect(after['feature:sweep1']).not.toBe(before['feature:sweep1']);
     });
 });

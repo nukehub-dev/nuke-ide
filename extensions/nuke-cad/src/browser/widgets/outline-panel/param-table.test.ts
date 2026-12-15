@@ -26,7 +26,16 @@
 // *****************************************************************************
 
 import { describe, it, expect } from 'vitest';
-import { BOM_CSV_HEADER, buildBomCsvRows, compareParamRows, describeParamUsage, formatBomCsv, type BomSourceModel } from './param-table';
+import {
+    BOM_CSV_HEADER,
+    buildBomCsvRows,
+    buildConfigurationRows,
+    compareParamRows,
+    describeParamUsage,
+    formatBomCsv,
+    type BomSourceModel
+} from './param-table';
+import type { NamedConfiguration } from '../../../common/cad-document';
 import type { ParameterUsage } from '../../document/cad-document-store';
 import type { SolidSummary } from '../../state/nuke-cad-state-manager';
 
@@ -134,5 +143,31 @@ describe('formatBomCsv', () => {
 
     it('emits a header-only file for no rows', () => {
         expect(formatBomCsv([])).toBe(`${BOM_CSV_HEADER}\n`);
+    });
+});
+
+describe('buildConfigurationRows', () => {
+    const configurations: NamedConfiguration[] = [
+        { name: 'Big', parameters: { width: 20, height: 8 } },
+        { name: 'Small', parameters: { width: 4 } }
+    ];
+
+    it('marks the active row, resolving the pointer trimmed and case-insensitively', () => {
+        expect(buildConfigurationRows(configurations, ' small ')).toEqual([
+            { name: 'Big', active: false, parameterCount: 2 },
+            { name: 'Small', active: true, parameterCount: 1 }
+        ]);
+        expect(buildConfigurationRows(configurations, 'BIG')[0].active).toBe(true);
+    });
+
+    it('marks nothing active when the pointer is absent or unresolved', () => {
+        expect(buildConfigurationRows(configurations, undefined).every((row) => !row.active)).toBe(true);
+        expect(buildConfigurationRows(configurations, 'Missing').every((row) => !row.active)).toBe(true);
+        expect(buildConfigurationRows(configurations, '').every((row) => !row.active)).toBe(true);
+    });
+
+    it('returns no rows for an absent block (the implicit parameter set)', () => {
+        expect(buildConfigurationRows(undefined, undefined)).toEqual([]);
+        expect(buildConfigurationRows([], 'Big')).toEqual([]);
     });
 });
