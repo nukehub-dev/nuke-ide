@@ -40,7 +40,7 @@
 import * as React from '@theia/core/shared/react';
 import type { DocumentUnits, ImportSourceUnit } from '../../../common/cad-document';
 import type { ImportSolidInfo, InspectImportSourceResult } from '../../../common/nuke-cad-protocol';
-import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSelect, Tooltip } from 'nuke-essentials/lib/theme/browser/components';
 import { normalizeImportSourceUnit, type ImportBodyChoice, type ImportBodyStrategy } from './import-body';
 
 /** No-override sentinel for the source-unit select (NukeSelect needs a string). */
@@ -237,8 +237,14 @@ export function ImportBodyDialog(props: ImportBodyDialogProps): React.ReactEleme
                                         />
                                     </td>
                                     <td className="cad-import-body-index-cell">{solid.index}</td>
-                                    <td className="cad-import-body-name-cell" title={solid.name}>
-                                        {solidLabel(solid)}
+                                    <td className="cad-import-body-name-cell">
+                                        {solid.name !== undefined ? (
+                                            <Tooltip content={solid.name} position="top">
+                                                <span>{solidLabel(solid)}</span>
+                                            </Tooltip>
+                                        ) : (
+                                            solidLabel(solid)
+                                        )}
                                     </td>
                                     <td className="cad-import-body-number-cell">{formatNumber(solid.faceCount)}</td>
                                     <td className="cad-import-body-number-cell">{formatNumber(solid.volume)}</td>

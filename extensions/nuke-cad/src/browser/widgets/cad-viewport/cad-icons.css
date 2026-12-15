@@ -34,6 +34,9 @@
 .codicon-nuke-cad-mirror,
 .codicon-nuke-cad-lattice,
 .codicon-nuke-cad-hole,
+.codicon-nuke-cad-primitive,
+.codicon-nuke-cad-defeature,
+.codicon-nuke-cad-multi-transform,
 .codicon-nuke-cad-boolean-fuse,
 .codicon-nuke-cad-boolean-cut,
 .codicon-nuke-cad-boolean-common,
@@ -218,6 +221,24 @@
 .codicon-nuke-cad-hole {
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cellipse cx='8' cy='4.5' rx='4' ry='1.8'/%3E%3Cpath d='M4 4.5v7M12 4.5v7'/%3E%3Cpath d='M4 11.5a4 1.8 0 0 0 8 0' stroke-dasharray='2 1.5'/%3E%3C/svg%3E");
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cellipse cx='8' cy='4.5' rx='4' ry='1.8'/%3E%3Cpath d='M4 4.5v7M12 4.5v7'/%3E%3Cpath d='M4 11.5a4 1.8 0 0 0 8 0' stroke-dasharray='2 1.5'/%3E%3C/svg%3E");
+}
+
+/* Solid cylinder — Primitive (box/cylinder/sphere/cone/torus solids). */
+.codicon-nuke-cad-primitive {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='8' cy='4' rx='4.5' ry='1.8'/%3E%3Cpath d='M3.5 4v7.5a4.5 1.8 0 0 0 9 0V4'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='8' cy='4' rx='4.5' ry='1.8'/%3E%3Cpath d='M3.5 4v7.5a4.5 1.8 0 0 0 9 0V4'/%3E%3C/svg%3E");
+}
+
+/* Block with its corner face removed (dashed remnant) — Defeature. */
+.codicon-nuke-cad-defeature {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Cpath d='M3 13V3h6l4 4v6Z'/%3E%3Cpath d='M9 3h4v4' stroke-dasharray='2 1.5'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Cpath d='M3 13V3h6l4 4v6Z'/%3E%3Cpath d='M9 3h4v4' stroke-dasharray='2 1.5'/%3E%3C/svg%3E");
+}
+
+/* Three-cell product block — Multi-Transform (two transforms chained). */
+.codicon-nuke-cad-multi-transform {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Cpath d='M2.5 2.5h6v6h5v5h-11Z'/%3E%3Cpath d='M2.5 8.5h11M8.5 8.5v5'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2' stroke-linejoin='round'%3E%3Cpath d='M2.5 2.5h6v6h5v5h-11Z'/%3E%3Cpath d='M2.5 8.5h11M8.5 8.5v5'/%3E%3C/svg%3E");
 }
 
 /* Merged circles — Boolean Fuse. */

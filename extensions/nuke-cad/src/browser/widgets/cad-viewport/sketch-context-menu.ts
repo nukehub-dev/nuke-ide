@@ -38,7 +38,7 @@
  * @module nuke-cad/browser/widgets/cad-viewport
  */
 
-import type { ConstraintKind } from '../../sketch/sketch-session';
+import type { ConstraintKind, ConstraintToolKind } from '../../sketch/sketch-session';
 
 export type SketchPrimitiveType = 'point' | 'line' | 'circle' | 'arc' | 'ellipse' | 'bspline';
 
@@ -53,10 +53,10 @@ export interface SketchContextTarget {
 
 /** Actions the viewport widget dispatches for a sketch menu item. */
 export type SketchContextMenuAction =
-    | { readonly kind: 'constraint'; readonly constraint: ConstraintKind; readonly targetIds: readonly string[] }
+    | { readonly kind: 'constraint'; readonly constraint: ConstraintKind | 'block'; readonly targetIds: readonly string[] }
     | {
           readonly kind: 'valueConstraint';
-          readonly constraint: 'distance' | 'radius' | 'angle';
+          readonly constraint: 'distance' | 'distanceX' | 'distanceY' | 'radius' | 'angle';
           readonly targetIds: readonly string[];
       }
     | { readonly kind: 'setConstruction'; readonly ids: readonly string[]; readonly construction: boolean }
@@ -85,7 +85,7 @@ export interface SketchContextMenuInput {
     readonly canvas: boolean;
 }
 
-const CONSTRAINT_LABELS: Readonly<Record<ConstraintKind, string>> = {
+const CONSTRAINT_LABELS: Readonly<Record<ConstraintToolKind, string>> = {
     coincident: 'Coincident',
     fix: 'Fix',
     horizontal: 'Horizontal',
@@ -96,13 +96,16 @@ const CONSTRAINT_LABELS: Readonly<Record<ConstraintKind, string>> = {
     equal: 'Equal',
     concentric: 'Concentric',
     distance: 'Distance',
+    distanceX: 'Distance X',
+    distanceY: 'Distance Y',
     angle: 'Angle',
     radius: 'Radius',
     symmetry: 'Symmetry',
-    pointOnObject: 'Point on Object'
+    pointOnObject: 'Point on Object',
+    block: 'Block'
 };
 
-const CONSTRAINT_ICONS: Readonly<Record<ConstraintKind, string>> = {
+const CONSTRAINT_ICONS: Readonly<Record<ConstraintToolKind, string>> = {
     coincident: 'codicon-merge',
     fix: 'codicon-lock',
     horizontal: 'codicon-arrow-right',
@@ -113,10 +116,13 @@ const CONSTRAINT_ICONS: Readonly<Record<ConstraintKind, string>> = {
     equal: 'codicon-symbol-operator',
     concentric: 'codicon-target',
     distance: 'codicon-symbol-ruler',
+    distanceX: 'codicon-symbol-ruler',
+    distanceY: 'codicon-symbol-ruler',
     angle: 'codicon-triangle-right',
     radius: 'codicon-circle-large-outline',
     symmetry: 'codicon-mirror',
-    pointOnObject: 'codicon-pin'
+    pointOnObject: 'codicon-pin',
+    block: 'codicon-square'
 };
 
 /** Build the right-click menu for the current selection or empty canvas. */
@@ -127,12 +133,16 @@ export function buildSketchContextMenu(input: SketchContextMenuInput): readonly 
     }
     const items: SketchContextMenuItem[] = [];
 
-    const constraint = (kind: ConstraintKind, targetIds: readonly string[]): SketchContextMenuItem => ({
+    const constraint = (kind: ConstraintKind | 'block', targetIds: readonly string[]): SketchContextMenuItem => ({
         label: CONSTRAINT_LABELS[kind],
         icon: CONSTRAINT_ICONS[kind],
         action: { kind: 'constraint', constraint: kind, targetIds }
     });
-    const dimension = (label: string, kind: 'distance' | 'radius' | 'angle', targetIds: readonly string[]): SketchContextMenuItem => ({
+    const dimension = (
+        label: string,
+        kind: 'distance' | 'distanceX' | 'distanceY' | 'radius' | 'angle',
+        targetIds: readonly string[]
+    ): SketchContextMenuItem => ({
         label,
         icon: CONSTRAINT_ICONS[kind],
         separatorAbove: items.length > 0,
@@ -151,11 +161,18 @@ export function buildSketchContextMenu(input: SketchContextMenuInput): readonly 
         } else if (isCurve(target.type)) {
             items.push(dimension('Add Radius Dimension…', 'radius', [target.id]));
         }
+        // Block freezes any single primitive in place (plain fixes), so it is
+        // offered for every single-target selection.
+        if (selection.length === 1) {
+            items.push(constraint('block', [target.id]));
+        }
     } else if (selection.length === 2) {
         const [a, b] = selection;
         if (a.type === 'point' && b.type === 'point') {
             items.push(constraint('coincident', [a.id, b.id]));
             items.push(dimension('Add Distance Dimension…', 'distance', [a.id, b.id]));
+            items.push(dimension('Add Distance X Dimension…', 'distanceX', [a.id, b.id]));
+            items.push(dimension('Add Distance Y Dimension…', 'distanceY', [a.id, b.id]));
         } else if (a.type === 'point' && isCurveOrLine(b.type)) {
             items.push(constraint('pointOnObject', [a.id, b.id]));
         } else if (b.type === 'point' && isCurveOrLine(a.type)) {

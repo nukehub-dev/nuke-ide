@@ -47,6 +47,7 @@
 import {
     type BodyDef,
     type BooleanParams,
+    type CoilSweepParams,
     type CurveDef,
     type DatumPlane,
     type DraftParams,
@@ -87,6 +88,7 @@ export type PreviewableFeatureType =
     | CurveSweepFeatureType
     | 'loft'
     | 'helicalSweep'
+    | 'coilSweep'
     | 'lattice'
     | SketchSolidPreviewFeatureType
     | 'primitive'
@@ -176,6 +178,7 @@ export interface FeaturePreviewRequest {
         | PipeParams
         | LoftParams
         | HelicalSweepParams
+        | CoilSweepParams
         | LatticeParams
         | ExtrudeParams
         | RevolveParams
@@ -186,6 +189,66 @@ export interface FeaturePreviewRequest {
         | HoleParams
         | BooleanParams
         | TranslateParams;
+}
+
+/** Why a ghosted preview build failed, as shown in the feature dialog. */
+export type FeaturePreviewFailureKind = 'timeout' | 'build' | 'missing-reference';
+
+/** Outcome of the most recent ghosted preview build, published by the viewport. */
+export interface FeaturePreviewResult {
+    readonly ok: boolean;
+    readonly kind?: FeaturePreviewFailureKind;
+    readonly message?: string;
+}
+
+/**
+ * Classify a preview-build error for the in-dialog failure line. Backend
+ * timeouts (the geometry-service budget) read as `timeout`; a mini-document
+ * that cannot be assembled (a referenced sketch/datum/curve is gone) reads
+ * as `missing-reference`; everything else is a plain `build` failure whose
+ * message is shown verbatim.
+ */
+export function classifyFeaturePreviewError(error: unknown): { readonly kind: FeaturePreviewFailureKind; readonly message: string } {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed?\s*out|timeout/i.test(message)) {
+        return { kind: 'timeout', message };
+    }
+    if (/does not exist|not found|missing|unknown (sketch|datum|curve|body|feature)/i.test(message)) {
+        return { kind: 'missing-reference', message };
+    }
+    return { kind: 'build', message };
+}
+
+/** In-dialog text for a failed preview build (the ghost still clears). */
+export function featurePreviewFailureText(kind: FeaturePreviewFailureKind, message: string): string {
+    switch (kind) {
+        case 'timeout':
+            return `Preview timed out and was cleared. ${message}`;
+        case 'missing-reference':
+            return `Preview unavailable: ${message}`;
+        case 'build':
+            return `Preview build failed and was cleared. ${message}`;
+    }
+}
+
+const featurePreviewResultListeners = new Set<(result: FeaturePreviewResult) => void>();
+
+/**
+ * Subscribe to ghosted-preview build outcomes (the feature dialog renders
+ * the failure reason in-dialog). Returns the unsubscribe function.
+ */
+export function subscribeFeaturePreviewResults(listener: (result: FeaturePreviewResult) => void): () => void {
+    featurePreviewResultListeners.add(listener);
+    return () => {
+        featurePreviewResultListeners.delete(listener);
+    };
+}
+
+/** Publish a ghosted-preview build outcome to subscribed dialogs. */
+export function publishFeaturePreviewResult(result: FeaturePreviewResult): void {
+    for (const listener of [...featurePreviewResultListeners]) {
+        listener(result);
+    }
 }
 
 /** A history entry for the preview build: a feature id resolved against the document, or a feature record used verbatim. */
@@ -507,10 +570,10 @@ function draftPreviewSketchIds(request: FeaturePreviewRequest): string[] {
     return [];
 }
 
-/** Curve ids a draft feature consumes directly: the sweep/pipe path curve. */
+/** Curve ids a draft feature consumes directly: the sweep/pipe/coilSweep path curve. */
 function draftPreviewCurveIds(request: FeaturePreviewRequest): string[] {
     const params = request.params as unknown as Record<string, unknown>;
-    if (request.type === 'sweep' || request.type === 'pipe') {
+    if (request.type === 'sweep' || request.type === 'pipe' || request.type === 'coilSweep') {
         return isNonEmptyString(params.pathCurveId) ? [params.pathCurveId] : [];
     }
     return [];

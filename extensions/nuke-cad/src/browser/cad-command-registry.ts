@@ -76,6 +76,8 @@ export interface CadCommandContext {
     readonly hasBodies: boolean;
     readonly hasCurves: boolean;
     readonly hasSolidProducers: boolean;
+    /** At least two non-suppressed pattern/mirror features share one body. */
+    readonly hasMultiTransformSources?: boolean;
     readonly sketchCount: number;
     readonly canUndo: boolean;
     readonly canRedo: boolean;
@@ -135,6 +137,7 @@ export const CAD_COMMAND_REASONS = {
     sketchCurves: 'Requires sketch curves.',
     bodyFirst: 'Create a body first.',
     solidProducer: 'Requires a solid-producing feature.',
+    twoTransformSources: 'Requires two pattern or mirror features on the same body.',
     unavailable: 'Not available in this view.'
 } as const;
 
@@ -399,6 +402,15 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         run: bodyFeature('coilSweep')
     },
     {
+        id: 'primitive',
+        label: 'Primitive (box, cylinder, sphere, cone, torus)',
+        shortLabel: 'Primitive',
+        icon: 'codicon-nuke-cad-primitive',
+        group: 'additive',
+        isEnabled: alwaysEnabled,
+        run: bodyFeature('primitive')
+    },
+    {
         id: 'booleanFuse',
         label: 'Boolean Fuse',
         shortLabel: 'Fuse',
@@ -465,6 +477,15 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         run: bodyFeature('draft')
     },
     {
+        id: 'defeature',
+        label: 'Defeature',
+        icon: 'codicon-nuke-cad-defeature',
+        group: 'dressUp',
+        isEnabled: (context) => context.hasBodies,
+        disabledReason: (context) => (context.hasBodies ? undefined : CAD_COMMAND_REASONS.bodyFirst),
+        run: bodyFeature('defeature')
+    },
+    {
         id: 'translate',
         label: 'Move (translate body)',
         icon: 'codicon-nuke-cad-move',
@@ -504,6 +525,21 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         disabledReason: (context) =>
             !context.hasBodies ? CAD_COMMAND_REASONS.bodyFirst : context.hasSolidProducers ? undefined : CAD_COMMAND_REASONS.solidProducer,
         run: bodyFeature('mirror')
+    },
+    {
+        id: 'multiTransform',
+        label: 'Multi-Transform',
+        shortLabel: 'Multi',
+        icon: 'codicon-nuke-cad-multi-transform',
+        group: 'pattern',
+        isEnabled: (context) => context.hasBodies && context.hasMultiTransformSources === true,
+        disabledReason: (context) =>
+            !context.hasBodies
+                ? CAD_COMMAND_REASONS.bodyFirst
+                : context.hasMultiTransformSources === true
+                  ? undefined
+                  : CAD_COMMAND_REASONS.twoTransformSources,
+        run: bodyFeature('multiTransform')
     },
     {
         id: 'lattice',
@@ -563,6 +599,40 @@ const CAD_COMMAND_DEFINITIONS: readonly CadCommandDefinition[] = [
         run: (handlers) => handlers.onOpenModelOutline?.()
     }
 ];
+
+/**
+ * Whether creating this feature type consumes the selected sketch.
+ *
+ * Sketch-free types sit on a datum (primitive), a document curve
+ * (pipe/coilSweep), their own in-dialog sections (loft), or an existing
+ * body/feature chain (booleans, dress-ups including defeature, patterns,
+ * mirror, multiTransform, hole, translate). Everything else extrudes or
+ * revolves the selected sketch profile.
+ */
+const SKETCH_FREE_FEATURE_TYPES: ReadonlySet<FeatureType> = new Set([
+    'booleanFuse',
+    'booleanCut',
+    'booleanCommon',
+    'fillet',
+    'chamfer',
+    'draft',
+    'shell',
+    'defeature',
+    'linearPattern',
+    'circularPattern',
+    'mirror',
+    'multiTransform',
+    'hole',
+    'pipe',
+    'loft',
+    'translate',
+    'coilSweep',
+    'primitive'
+]);
+
+export function featureCreationRequiresSketch(type: FeatureType): boolean {
+    return !SKETCH_FREE_FEATURE_TYPES.has(type);
+}
 
 /** Section caption for a command group. */
 export function cadCommandGroupLabel(group: CadCommandGroup): string {

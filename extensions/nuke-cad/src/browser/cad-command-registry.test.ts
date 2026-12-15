@@ -30,6 +30,7 @@ import {
     CAD_RIBBON_GROUPS,
     buildCadCommands,
     cadCommandGroupLabel,
+    featureCreationRequiresSketch,
     type CadCommandContext,
     type CadCommandHandlers,
     type CadCommandSpec
@@ -40,6 +41,7 @@ const context = (overrides: Partial<CadCommandContext> = {}): CadCommandContext 
     hasBodies: false,
     hasCurves: false,
     hasSolidProducers: false,
+    hasMultiTransformSources: false,
     sketchCount: 0,
     canUndo: false,
     canRedo: false,
@@ -125,6 +127,7 @@ describe('buildCadCommands', () => {
             'pipe',
             'helicalSweep',
             'coilSweep',
+            'primitive',
             'booleanFuse',
             'booleanCut',
             'booleanCommon',
@@ -132,10 +135,12 @@ describe('buildCadCommands', () => {
             'chamfer',
             'shell',
             'draft',
+            'defeature',
             'translate',
             'linearPattern',
             'circularPattern',
             'mirror',
+            'multiTransform',
             'lattice',
             'hole',
             'measure',
@@ -169,7 +174,10 @@ describe('buildCadCommands', () => {
             'pipe',
             'helicalSweep',
             'coilSweep',
+            'primitive',
             'draft',
+            'defeature',
+            'multiTransform',
             'translate',
             'lattice',
             'hole'
@@ -245,10 +253,12 @@ describe('buildCadCommands', () => {
             'chamfer',
             'shell',
             'draft',
+            'defeature',
             'translate',
             'linearPattern',
             'circularPattern',
             'mirror',
+            'multiTransform',
             'lattice',
             'hole'
         ]) {
@@ -259,6 +269,10 @@ describe('buildCadCommands', () => {
         for (const id of ['linearPattern', 'circularPattern', 'mirror', 'lattice']) {
             expect(disabledReason(commands, id, bodiesWithoutProducers), id).toBe('Requires a solid-producing feature.');
         }
+        expect(disabledReason(commands, 'multiTransform', bodiesWithoutProducers)).toBe(
+            'Requires two pattern or mirror features on the same body.'
+        );
+        expect(command(commands, 'defeature').isEnabled(bodiesWithoutProducers)).toBe(true);
         for (const id of ['booleanFuse', 'fillet', 'hole']) {
             expect(command(commands, id).isEnabled(bodiesWithoutProducers), id).toBe(true);
         }
@@ -408,6 +422,54 @@ describe('buildCadCommands', () => {
         expect(command(enabledCommands, 'coilSweep').isEnabled(enabledContext)).toBe(true);
         command(enabledCommands, 'coilSweep').run();
         expect(onStartFeatureCreation).toHaveBeenCalledWith('coilSweep');
+    });
+
+    it('enables Primitive without a sketch or body and wires it to feature creation', () => {
+        const onStartFeatureCreation = vi.fn();
+        const ctx = context();
+        const commands = buildCadCommands(ctx, handlers({ onStartFeatureCreation }));
+        const spec = command(commands, 'primitive');
+        expect(spec.group).toBe('additive');
+        expect(spec.icon).toBe('codicon-nuke-cad-primitive');
+        expect(spec.isEnabled(ctx)).toBe(true);
+        expect(spec.isEnabled(context({ selectedSketchId: 'sketch-1', hasBodies: true }))).toBe(true);
+        spec.run();
+        expect(onStartFeatureCreation).toHaveBeenCalledWith('primitive');
+    });
+
+    it('gates Multi-Transform on two same-body pattern or mirror sources', () => {
+        const onStartFeatureCreation = vi.fn();
+        const commands = buildCadCommands(context(), handlers({ onStartFeatureCreation }));
+        const spec = command(commands, 'multiTransform');
+        expect(spec.group).toBe('pattern');
+        expect(spec.icon).toBe('codicon-nuke-cad-multi-transform');
+        expect(spec.isEnabled(context({ hasBodies: true, hasSolidProducers: true }))).toBe(false);
+        const ready = context({ hasBodies: true, hasMultiTransformSources: true });
+        expect(spec.isEnabled(ready)).toBe(true);
+        expect(spec.disabledReason?.(ready)).toBeUndefined();
+        spec.run();
+        expect(onStartFeatureCreation).toHaveBeenCalledWith('multiTransform');
+    });
+
+    it('classifies sketch-free creation types for the viewport guard', () => {
+        for (const type of ['pad', 'pocket', 'revolve', 'groove', 'sweep', 'helicalSweep', 'lattice', 'import'] as const) {
+            expect(featureCreationRequiresSketch(type), type).toBe(true);
+        }
+        for (const type of [
+            'primitive',
+            'defeature',
+            'multiTransform',
+            'pipe',
+            'loft',
+            'coilSweep',
+            'fillet',
+            'booleanFuse',
+            'linearPattern',
+            'hole',
+            'translate'
+        ] as const) {
+            expect(featureCreationRequiresSketch(type), type).toBe(false);
+        }
     });
 
     it('resolves the Measurements label with the live count', () => {

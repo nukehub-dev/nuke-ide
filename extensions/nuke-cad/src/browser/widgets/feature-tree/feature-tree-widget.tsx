@@ -624,12 +624,34 @@ interface TreeSectionProps {
     readonly action?: React.ReactNode;
 }
 
+/**
+ * BOM-style row activation: Enter/Space on a focused row runs the same action
+ * as a click. Keydowns originating in a nested button or rename input keep
+ * their native behavior (the button activates itself; the input edits).
+ */
+function activateOnRowKey(event: React.KeyboardEvent, activate: () => void): void {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+    }
+    if ((event.target as HTMLElement).closest('button, input, select, textarea')) {
+        return;
+    }
+    event.preventDefault();
+    activate();
+}
+
 function TreeSection(props: TreeSectionProps): React.ReactElement {
     const [collapsed, setCollapsed] = React.useState(false);
     return (
         <div className="feature-tree-section">
             <div className="category-header">
-                <span className="category-header-main" onClick={() => setCollapsed(!collapsed)}>
+                <span
+                    className="category-header-main"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setCollapsed(!collapsed)}
+                    onKeyDown={(event) => activateOnRowKey(event, () => setCollapsed(!collapsed))}
+                >
                     <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                     <span>{props.title}</span>
                     <span className="count-badge">{props.count}</span>
@@ -697,7 +719,13 @@ function SketchRow(props: SketchRowProps): React.ReactElement {
     const tooltip = useTooltip('Click to select, edit to enter sketch mode', 'top');
     return (
         <>
-            <div className={`feature-tree-row sketch${props.selected ? ' selected' : ''}`} onClick={props.onSelect}>
+            <div
+                className={`feature-tree-row sketch${props.selected ? ' selected' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={props.onSelect}
+                onKeyDown={(event) => activateOnRowKey(event, props.onSelect)}
+            >
                 <span className="codicon codicon-nuke-cad-sketch feature-tree-icon" />
                 <span className="feature-tree-label" onMouseEnter={tooltip.onMouseEnter} onMouseLeave={tooltip.onMouseLeave}>
                     {props.sketch.name}
@@ -762,7 +790,13 @@ function BodyRow(props: BodyRowProps): React.ReactElement {
 
     return (
         <>
-            <div className={`feature-tree-row body${props.selected ? ' selected' : ''}`} onClick={props.onSelect}>
+            <div
+                className={`feature-tree-row body${props.selected ? ' selected' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={props.onSelect}
+                onKeyDown={(event) => activateOnRowKey(event, props.onSelect)}
+            >
                 <span className="codicon codicon-nuke-cad-cube feature-tree-icon" />
                 {props.renaming ? (
                     <InlineRename
@@ -782,9 +816,9 @@ function BodyRow(props: BodyRowProps): React.ReactElement {
                     </span>
                 )}
                 {!props.renaming && !editingMaterial && props.body.material !== undefined && (
-                    <span className="feature-tree-kind-chip" title="In-CAD material tag">
-                        {props.body.material}
-                    </span>
+                    <Tooltip content="In-CAD material tag" position="top">
+                        <span className="feature-tree-kind-chip">{props.body.material}</span>
+                    </Tooltip>
                 )}
                 {!props.renaming && editingMaterial && (
                     <input
@@ -877,7 +911,13 @@ function CurveRow(props: CurveRowProps): React.ReactElement {
 
     return (
         <>
-            <div className={`feature-tree-row curve${props.selected ? ' selected' : ''}`} onClick={props.onSelect}>
+            <div
+                className={`feature-tree-row curve${props.selected ? ' selected' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={props.onSelect}
+                onKeyDown={(event) => activateOnRowKey(event, props.onSelect)}
+            >
                 <span className="codicon codicon-nuke-cad-curve feature-tree-icon" />
                 {renaming ? (
                     <InlineRename value={editName} onChange={setEditName} onCommit={commitRename} onCancel={cancelRename} />
@@ -980,7 +1020,13 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
 
     return (
         <>
-            <div className={`feature-tree-row feature${props.selected ? ' selected' : ''} ${statusClass}`} onClick={props.onSelect}>
+            <div
+                className={`feature-tree-row feature${props.selected ? ' selected' : ''} ${statusClass}`}
+                role="button"
+                tabIndex={0}
+                onClick={props.onSelect}
+                onKeyDown={(event) => activateOnRowKey(event, props.onSelect)}
+            >
                 <span className={`codicon ${featureTreeIcon(feature.type)} feature-tree-icon`} />
                 {renaming ? (
                     <InlineRename value={editName} onChange={setEditName} onCommit={commitRename} onCancel={cancelRename} />
@@ -994,13 +1040,13 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
                         {feature.name}
                     </span>
                 )}
-                <span className="feature-tree-body-chip" title="Target body">
-                    {bodyNameMap.get(feature.body) ?? feature.body}
-                </span>
+                <Tooltip content="Target body" position="top">
+                    <span className="feature-tree-body-chip">{bodyNameMap.get(feature.body) ?? feature.body}</span>
+                </Tooltip>
                 {importSourceName !== undefined && (
-                    <span className="feature-tree-import-source" title={`Source: ${importSourcePath}`}>
-                        {importSourceName}
-                    </span>
+                    <Tooltip content={`Source: ${importSourcePath}`} position="top">
+                        <span className="feature-tree-import-source">{importSourceName}</span>
+                    </Tooltip>
                 )}
                 {isBoolean && (
                     <span className="feature-tree-boolean-hint">
@@ -1283,20 +1329,21 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                                     onCancel={() => setRenamingId(undefined)}
                                 />
                             ) : (
-                                <span
-                                    className="feature-tree-label"
-                                    title={`${instance.part}${grounded ? ' (grounded)' : ''} — double-click to rename`}
-                                    onDoubleClick={() => {
-                                        setRenamingId(instance.id);
-                                        setRenameValue(instance.id);
-                                    }}
-                                >
-                                    {instance.id}
-                                </span>
+                                <Tooltip content={`${instance.part}${grounded ? ' (grounded)' : ''} — double-click to rename`}>
+                                    <span
+                                        className="feature-tree-label"
+                                        onDoubleClick={() => {
+                                            setRenamingId(instance.id);
+                                            setRenameValue(instance.id);
+                                        }}
+                                    >
+                                        {instance.id}
+                                    </span>
+                                </Tooltip>
                             )}
-                            <span className="feature-tree-body-chip" title={instance.part}>
-                                {instance.part}
-                            </span>
+                            <Tooltip content={instance.part} position="top">
+                                <span className="feature-tree-body-chip">{instance.part}</span>
+                            </Tooltip>
                             {grounded && <span className="feature-tree-kind-chip">grounded</span>}
                             {!grounded && (
                                 <Tooltip content="Ground here" position="left">
@@ -1330,12 +1377,9 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                 {props.assembly.mates.map((mate, index) => (
                     <div key={mate.id} className="feature-tree-row feature">
                         <span className="codicon codicon-nuke-cad-mate feature-tree-icon" />
-                        <span
-                            className="feature-tree-label"
-                            title={`${mate.instanceA}:${mate.connectorA} ↔ ${mate.instanceB}:${mate.connectorB}`}
-                        >
-                            {mate.id}
-                        </span>
+                        <Tooltip content={`${mate.instanceA}:${mate.connectorA} ↔ ${mate.instanceB}:${mate.connectorB}`}>
+                            <span className="feature-tree-label">{mate.id}</span>
+                        </Tooltip>
                         <span className="feature-tree-kind-chip">{mate.type}</span>
                         {brokenMateIndexes.has(index) && <span className="feature-tree-ref-badge unmatched">broken ref</span>}
                         <Tooltip content="Delete mate" position="left">

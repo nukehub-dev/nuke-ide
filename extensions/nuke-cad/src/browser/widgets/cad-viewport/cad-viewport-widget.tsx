@@ -111,7 +111,7 @@ import {
     shouldUsePartialPlan
 } from '../../document/cad-document-store';
 import { NukeCadPreferences } from '../../nuke-cad-preferences';
-import { CAD_COMMAND_IDS } from '../../cad-command-registry';
+import { CAD_COMMAND_IDS, featureCreationRequiresSketch } from '../../cad-command-registry';
 import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
 import { QuickInputService } from '@theia/core/lib/browser/quick-input';
 import { DOCUMENT_TEMPLATES } from '../../../common/document-templates';
@@ -183,6 +183,7 @@ import {
     type DrawingDimensionPickRequest
 } from './edge-picker';
 import { type DressUpPickMode, dressUpPickRequest } from './dress-up-pick';
+import { type BooleanToolPickMode, booleanToolPickRequest, resolveBooleanToolPick } from './boolean-pick';
 import { expandTangentEdgeChain } from './tangent-edge-chain';
 import {
     DEFAULT_GHOST_OPACITY,
@@ -239,7 +240,13 @@ import { clampExplodeFactor, planGroupedExplodeOffsets, type ExplodeGroupCentroi
 import { visibleCurveIds, type CurvePathUser } from './curve-visibility';
 import { computeClipPlanes } from './clip-planes';
 import { headerRegionTarget, useDraggablePanel } from './draggable-panel';
-import { buildFeaturePreviewDocument, resolveCurvePick, type FeaturePreviewRequest } from './sweep-pipe';
+import {
+    buildFeaturePreviewDocument,
+    classifyFeaturePreviewError,
+    publishFeaturePreviewResult,
+    resolveCurvePick,
+    type FeaturePreviewRequest
+} from './sweep-pipe';
 import {
     assemblyConnectorTriads,
     connectorFrameInAssembly,
@@ -588,6 +595,14 @@ export class CadViewportWidget extends ReactWidget {
     private holePickMode?: { callback: (ref: TopologyRef, uv: [number, number]) => void };
     /** Active curve-pick mode and the callback that receives the picked curve id. */
     private curvePickMode?: { callback: (curveId: string) => void };
+    /**
+     * Active boolean tool-body pick mode and the callback that receives each
+     * picked body id. Unlike single-pick modes it stays active across clicks
+     * (each click toggles one tool body) until cancel; the dialog owns the
+     * resulting list.
+     */
+    private booleanToolPickMode?: BooleanToolPickMode;
+    private booleanToolPickCallback?: (bodyId: string) => void;
     /**
      * Active drawing-dimension edge-pick mode, driven by the Drawing Sheet
      * widget through the `edge-picker` broker (not by a local dialog):
@@ -2399,18 +2414,12 @@ export class CadViewportWidget extends ReactWidget {
         }
         const paramsRecord = params as Record<string, unknown>;
 
-        // Boolean, dress-up, pattern/mirror/hole, pipe, loft, and translate features do not consume a sketch.
+        // Sketch-free types (booleans, dress-ups, patterns, primitive, …) are
+        // classified in the command registry so the start guard and this
+        // submit guard cannot drift.
         const isBoolean = type === 'booleanFuse' || type === 'booleanCut' || type === 'booleanCommon';
-        const isDressUp = type === 'fillet' || type === 'chamfer' || type === 'draft' || type === 'shell';
         const isPatternOrMirrorOrHole = type === 'linearPattern' || type === 'circularPattern' || type === 'mirror' || type === 'hole';
-        const sketchFree =
-            isBoolean ||
-            isDressUp ||
-            isPatternOrMirrorOrHole ||
-            type === 'pipe' ||
-            type === 'loft' ||
-            type === 'translate' ||
-            type === 'coilSweep';
+        const sketchFree = !featureCreationRequiresSketch(type);
         const sketchId = sketchFree ? undefined : this.documentStore.selection.selectedSketchId;
         if (!sketchFree && sketchId === undefined) {
             this.messageService.warn('Select a closed sketch before adding a solid feature.');
@@ -2431,7 +2440,13 @@ export class CadViewportWidget extends ReactWidget {
             type === 'pipe' ||
             type === 'loft' ||
             type === 'helicalSweep' ||
-            type === 'coilSweep';
+            type === 'coilSweep' ||
+            type === 'primitive';
+        // A subtractive primitive cuts its target body, so it cannot start one.
+        if (type === 'primitive' && paramsRecord.subtractive === true && bodyId === undefined) {
+            this.messageService.warn('A subtractive primitive needs an existing target body.');
+            return;
+        }
         if (bodyId === undefined && isAdditive) {
             // Create a new body for the additive feature.
             const label = typeof paramsRecord.label === 'string' ? paramsRecord.label : undefined;
@@ -2493,6 +2508,21 @@ export class CadViewportWidget extends ReactWidget {
             }
             if (isPatternOrMirrorOrHole && typeof paramsRecord.source === 'string' && paramsRecord.source.length > 0) {
                 deps.add(paramsRecord.source);
+            }
+            if (type === 'multiTransform') {
+                for (const key of ['first', 'second'] as const) {
+                    const sourceId = paramsRecord[key];
+                    if (typeof sourceId === 'string' && sourceId.length > 0) {
+                        deps.add(sourceId);
+                    }
+                }
+            }
+            if (type === 'defeature') {
+                // computeDependsOn does not chain defeatures; depend on the tip.
+                const tip = this.resolveBodyTipFeature(bodyId);
+                if (tip !== undefined) {
+                    deps.add(tip);
+                }
             }
             dependsOn = [...deps];
         }
@@ -2795,6 +2825,36 @@ export class CadViewportWidget extends ReactWidget {
         this.update();
     };
 
+    protected readonly handleStartBooleanToolPick = (type: FeatureType, callback: (bodyId: string) => void): void => {
+        this.booleanToolPickMode = booleanToolPickRequest(type);
+        this.booleanToolPickCallback = callback;
+        this.update();
+    };
+
+    protected readonly handleBooleanToolPickCancel = (): void => {
+        this.booleanToolPickMode = undefined;
+        this.booleanToolPickCallback = undefined;
+        this.update();
+    };
+
+    /**
+     * Viewport click in boolean tool-body pick mode: the clicked face's body
+     * toggles in the dialog's tool list through the callback. The mode stays
+     * active for further toggles (booleans take a body list); a solid with no
+     * document body warns and the mode stays active for the next click.
+     */
+    protected readonly handleBooleanToolPick = (hit: FacePickHit): void => {
+        const doc = this.documentStore.document;
+        const candidate = hit.bodyId ?? this.stateManager.solidSummaries.find((summary) => summary.solidId === hit.solidId)?.bodyId;
+        const resolved = doc !== undefined ? resolveBooleanToolPick(doc.bodies, candidate) : undefined;
+        if (resolved === undefined) {
+            this.messageService.warn('The picked solid does not belong to a body in this document; click a tool body or cancel the pick.');
+            return;
+        }
+        this.booleanToolPickCallback?.(resolved);
+        this.update();
+    };
+
     /**
      * Broker callback: the Drawing Sheet dimension tool entered or left
      * viewport edge-pick mode. Entering resets the banner progress; leaving
@@ -2972,7 +3032,7 @@ export class CadViewportWidget extends ReactWidget {
      * path: a tentative mini-document holding only what the draft feature
      * references is written to a temp file, built, and its tessellation
      * rendered in the preview group with the ghost material. Failures clear
-     * the preview silently — the dialog's validation is the text feedback.
+     * the preview and publish the classified reason for the dialog status line.
      */
     private async buildFeaturePreview(request: FeaturePreviewRequest, token: number): Promise<void> {
         const doc = this.documentStore.document;
@@ -3005,8 +3065,12 @@ export class CadViewportWidget extends ReactWidget {
                 return;
             }
             this.update();
+            publishFeaturePreviewResult({ ok: true });
         } catch (error) {
             console.warn('[CadViewport] Feature preview build failed:', error);
+            if (token === this.featurePreviewToken) {
+                publishFeaturePreviewResult({ ok: false, ...classifyFeaturePreviewError(error) });
+            }
             if (token === this.featurePreviewToken && this.previewTessData !== undefined) {
                 this.previewTessData = undefined;
                 this.update();
@@ -3025,6 +3089,8 @@ export class CadViewportWidget extends ReactWidget {
         this.dressUpPickCallback = undefined;
         this.holePickMode = undefined;
         this.curvePickMode = undefined;
+        this.booleanToolPickMode = undefined;
+        this.booleanToolPickCallback = undefined;
         this.connectorPickMode = undefined;
         this.featurePreviewToken++;
         this.previewTessData = undefined;
@@ -3342,19 +3408,10 @@ export class CadViewportWidget extends ReactWidget {
             return;
         }
 
-        const isBoolean = type === 'booleanFuse' || type === 'booleanCut' || type === 'booleanCommon';
-        const isDressUp = type === 'fillet' || type === 'chamfer' || type === 'draft' || type === 'shell';
-        const isPatternOrMirrorOrHole = type === 'linearPattern' || type === 'circularPattern' || type === 'mirror' || type === 'hole';
-        if (
-            !isBoolean &&
-            !isDressUp &&
-            !isPatternOrMirrorOrHole &&
-            type !== 'pipe' &&
-            type !== 'loft' &&
-            type !== 'translate' &&
-            type !== 'coilSweep' &&
-            this.documentStore.selection.selectedSketchId === undefined
-        ) {
+        // Sketch-free types (primitive on a datum, defeature/multiTransform on
+        // bodies and sources, booleans, dress-ups, …) open their dialog with
+        // no sketch selected; the dialog owns their target/source checks.
+        if (featureCreationRequiresSketch(type) && this.documentStore.selection.selectedSketchId === undefined) {
             this.messageService.warn('Select a closed sketch in the feature tree before adding a solid feature.');
             return;
         }
@@ -4665,6 +4722,10 @@ export class CadViewportWidget extends ReactWidget {
                 onCurvePick={this.handleCurvePick}
                 onCurvePickCancel={this.handleCurvePickCancel}
                 curvePickMode={this.curvePickMode !== undefined}
+                onStartBooleanToolPick={this.handleStartBooleanToolPick}
+                onBooleanToolPick={this.handleBooleanToolPick}
+                onBooleanToolPickCancel={this.handleBooleanToolPickCancel}
+                booleanToolPickMode={this.booleanToolPickMode !== undefined}
                 onDrawingDimensionEdgePick={this.handleDrawingDimensionEdgePick}
                 onDrawingDimensionEdgePickCancel={this.handleDrawingDimensionEdgePickCancel}
                 drawingDimensionPickMode={this.drawingDimensionPickMode}
@@ -4880,6 +4941,11 @@ interface CadViewportComponentProps {
     readonly onCurvePick: (curveId: string) => void;
     readonly onCurvePickCancel: () => void;
     readonly curvePickMode?: boolean;
+    /** Boolean tool-body pick: viewport face clicks toggle bodies in the dialog list. */
+    readonly onStartBooleanToolPick: (type: FeatureType, callback: (bodyId: string) => void) => void;
+    readonly onBooleanToolPick: (hit: FacePickHit) => void;
+    readonly onBooleanToolPickCancel: () => void;
+    readonly booleanToolPickMode?: boolean;
     /** Drawing-dimension edge pick: viewport clicks feed the Drawing Sheet dimension tool. */
     readonly onDrawingDimensionEdgePick: (hit: EdgePickHit) => void;
     readonly onDrawingDimensionEdgePickCancel: () => void;
@@ -5102,6 +5168,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
         setDressUpPickMode?: (mode?: DressUpPickMode) => void;
         setHolePickMode?: (active: boolean) => void;
         setCurvePickMode?: (active: boolean) => void;
+        setBooleanToolPickMode?: (active: boolean) => void;
         setDrawingDimensionPickMode?: (active: boolean) => void;
         setConnectorPickMode?: (active: boolean) => void;
         setConnectorTriads?: (triads: readonly ConnectorTriad[]) => void;
@@ -5390,6 +5457,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                 props.onCurvePick,
                 props.onCurvePickCancel,
                 props.curvePickMode ?? false,
+                props.onBooleanToolPick,
+                props.onBooleanToolPickCancel,
+                props.booleanToolPickMode ?? false,
                 props.onDrawingDimensionEdgePick,
                 props.onDrawingDimensionEdgePickCancel,
                 props.drawingDimensionPickMode !== undefined,
@@ -5440,6 +5510,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setDressUpPickMode = api.setDressUpPickMode;
             viewportApi.current.setHolePickMode = api.setHolePickMode;
             viewportApi.current.setCurvePickMode = api.setCurvePickMode;
+            viewportApi.current.setBooleanToolPickMode = api.setBooleanToolPickMode;
             viewportApi.current.setDrawingDimensionPickMode = api.setDrawingDimensionPickMode;
             viewportApi.current.setConnectorPickMode = api.setConnectorPickMode;
             viewportApi.current.setConnectorTriads = api.setConnectorTriads;
@@ -5465,6 +5536,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             api.setDressUpPickMode(props.dressUpPickMode);
             api.setHolePickMode(props.holePickMode ?? false);
             api.setCurvePickMode(props.curvePickMode ?? false);
+            api.setBooleanToolPickMode(props.booleanToolPickMode ?? false);
             api.setConnectorPickMode(props.connectorPickMode !== undefined);
             api.setPreviewTessellation(props.previewTessData);
             api.setGhostTessellation(props.ghostPreview?.tessData, props.ghostPreview?.changedSolidIds);
@@ -5481,6 +5553,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             viewportApi.current.setDressUpPickMode = undefined;
             viewportApi.current.setHolePickMode = undefined;
             viewportApi.current.setCurvePickMode = undefined;
+            viewportApi.current.setBooleanToolPickMode = undefined;
             viewportApi.current.setDrawingDimensionPickMode = undefined;
             viewportApi.current.setConnectorPickMode = undefined;
             viewportApi.current.setConnectorTriads = undefined;
@@ -5528,6 +5601,10 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     React.useEffect(() => {
         viewportApi.current.setCurvePickMode?.(props.curvePickMode ?? false);
     }, [props.curvePickMode]);
+
+    React.useEffect(() => {
+        viewportApi.current.setBooleanToolPickMode?.(props.booleanToolPickMode ?? false);
+    }, [props.booleanToolPickMode]);
 
     React.useEffect(() => {
         viewportApi.current.setDrawingDimensionPickMode?.(props.drawingDimensionPickMode !== undefined);
@@ -5839,6 +5916,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             curvePickMode={props.curvePickMode}
             onStartCurvePick={props.onStartCurvePick}
             onCurvePickCancel={props.onCurvePickCancel}
+            booleanToolPickMode={props.booleanToolPickMode}
+            onStartBooleanToolPick={props.onStartBooleanToolPick}
+            onBooleanToolPickCancel={props.onBooleanToolPickCancel}
             onPreviewChange={props.onPreviewChange}
             measureActive={measureActive}
             measureCount={modeMeasurements.length}
@@ -6475,6 +6555,7 @@ interface ViewportApi {
     readonly setDressUpPickMode: (mode?: DressUpPickMode) => void;
     readonly setHolePickMode: (active: boolean) => void;
     readonly setCurvePickMode: (active: boolean) => void;
+    readonly setBooleanToolPickMode: (active: boolean) => void;
     readonly setDrawingDimensionPickMode: (active: boolean) => void;
     readonly setConnectorPickMode: (active: boolean) => void;
     readonly setConnectorTriads: (triads: readonly ConnectorTriad[]) => void;
@@ -6520,6 +6601,9 @@ function initViewport(
     onCurvePick: (curveId: string) => void,
     onCurvePickCancel: () => void,
     initialCurvePickMode: boolean,
+    onBooleanToolPick: (hit: FacePickHit) => void,
+    onBooleanToolPickCancel: () => void,
+    initialBooleanToolPickMode: boolean,
     onDrawingDimensionEdgePick: (hit: EdgePickHit) => void,
     onDrawingDimensionEdgePickCancel: () => void,
     initialDrawingDimensionPickMode: boolean,
@@ -6726,6 +6810,7 @@ function initViewport(
     let activeDressUpPickMode: DressUpPickMode | undefined;
     let activeHolePickMode = initialHolePickMode;
     let activeCurvePickMode = initialCurvePickMode;
+    let activeBooleanToolPickMode = initialBooleanToolPickMode;
     let activeDrawingDimensionPickMode = initialDrawingDimensionPickMode;
     let activeConnectorPickMode = initialConnectorPickMode;
     /** Curve hovered during curve-pick mode; highlighted like a selection. */
@@ -8253,6 +8338,7 @@ function initViewport(
         activeDressUpPickMode !== undefined ||
         activeHolePickMode ||
         activeCurvePickMode ||
+        activeBooleanToolPickMode ||
         activeDrawingDimensionPickMode ||
         activeConnectorPickMode ||
         measureState.active;
@@ -8431,6 +8517,16 @@ function initViewport(
             }
             return;
         }
+        if (activeBooleanToolPickMode) {
+            // Boolean tool pick mirrors dress-up face picking, but stays
+            // active across clicks: each body toggles in the tool list.
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            if (hit !== undefined) {
+                faceHighlighter.clear();
+                onBooleanToolPick(hit);
+            }
+            return;
+        }
         if (activeDrawingDimensionPickMode) {
             // Drawing-dimension pick mirrors dress-up edge picking, but stays
             // active across picks (distance needs two edges): the sheet
@@ -8520,6 +8616,7 @@ function initViewport(
             activeDressUpPickMode !== undefined ||
             activeHolePickMode ||
             activeCurvePickMode ||
+            activeBooleanToolPickMode ||
             activeDrawingDimensionPickMode ||
             activeConnectorPickMode
         ) {
@@ -8607,6 +8704,16 @@ function initViewport(
             if (hoverId !== curvePickHoverId) {
                 curvePickHoverId = hoverId;
                 applyCurveHighlight();
+            }
+            renderScene();
+            return;
+        }
+        if (activeBooleanToolPickMode) {
+            const hit = raycastFace(pickableMeshes(), raycaster, ndc, camera);
+            if (hit !== undefined) {
+                faceHighlighter.highlight(hit.mesh);
+            } else {
+                faceHighlighter.clear();
             }
             renderScene();
             return;
@@ -8709,6 +8816,7 @@ function initViewport(
             activeDressUpPickMode === undefined &&
             !activeHolePickMode &&
             !activeCurvePickMode &&
+            !activeBooleanToolPickMode &&
             !activeDrawingDimensionPickMode &&
             !activeConnectorPickMode
         ) {
@@ -8861,6 +8969,9 @@ function initViewport(
             curvePickHoverId = undefined;
             applyCurveHighlight();
             onCurvePickCancel();
+        } else if (activeBooleanToolPickMode) {
+            faceHighlighter.clear();
+            onBooleanToolPickCancel();
         } else if (activeDrawingDimensionPickMode) {
             edgeHighlighter.clear();
             onDrawingDimensionEdgePickCancel();
@@ -8985,6 +9096,14 @@ function initViewport(
             }
             return;
         }
+        if (activeBooleanToolPickMode) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                faceHighlighter.clear();
+                onBooleanToolPickCancel();
+            }
+            return;
+        }
         if (activeDrawingDimensionPickMode) {
             if (event.key === 'Escape') {
                 event.preventDefault();
@@ -9041,6 +9160,7 @@ function initViewport(
             activeDressUpPickMode === undefined &&
             !activeHolePickMode &&
             !activeCurvePickMode &&
+            !activeBooleanToolPickMode &&
             !activeDrawingDimensionPickMode &&
             !activeConnectorPickMode &&
             hasViewportSelection() &&
@@ -9193,6 +9313,7 @@ function initViewport(
             activeDressUpPickMode !== undefined ||
             activeHolePickMode ||
             activeCurvePickMode ||
+            activeBooleanToolPickMode ||
             activeDrawingDimensionPickMode
         ) {
             return;
@@ -9214,6 +9335,7 @@ function initViewport(
             activeDressUpPickMode !== undefined ||
             activeHolePickMode ||
             activeCurvePickMode ||
+            activeBooleanToolPickMode ||
             activeDrawingDimensionPickMode
         ) {
             return;
@@ -9255,6 +9377,7 @@ function initViewport(
             activeDressUpPickMode !== undefined ||
             activeHolePickMode ||
             activeCurvePickMode ||
+            activeBooleanToolPickMode ||
             activeDrawingDimensionPickMode
         ) {
             return;
@@ -9382,6 +9505,13 @@ function initViewport(
             if (!active) {
                 curvePickHoverId = undefined;
                 applyCurveHighlight();
+            }
+            renderScene();
+        },
+        setBooleanToolPickMode: (active) => {
+            activeBooleanToolPickMode = active;
+            if (!active) {
+                faceHighlighter.clear();
             }
             renderScene();
         },

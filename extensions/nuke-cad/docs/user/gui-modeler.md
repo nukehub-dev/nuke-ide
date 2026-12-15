@@ -434,19 +434,23 @@ The status line's snap and grid badges mirror both toggles (for example
 The constraint bar at the top-center of the viewport has icon chips for the
 most-used constraints — Coincident, Horizontal, Vertical, Parallel,
 Perpendicular, Tangent, Equal, Distance, Radius, and Angle — plus a **More**
-dropdown for Fix, Concentric, Symmetry, and Point on Object. Click a chip to
-start that constraint; click the active chip again, choose **None** in the
-**More** dropdown, or start another constraint to cancel. The bar shows how
-many primitives it still needs, for example `2 / 2 selected`.
+dropdown for Fix, Concentric, Symmetry, Point on Object, Distance X,
+Distance Y, and Block. Click a chip to start that constraint; click the
+active chip again, choose **None** in the **More** dropdown, or start another
+constraint to cancel. The bar shows how many primitives it still needs, for
+example `2 / 2 selected`.
 
 The primary chips are Coincident, Horizontal, Vertical, Parallel,
 Perpendicular, Tangent, Equal, Distance, Radius, and Angle. **More** exposes
-Fix, Concentric, Symmetry, and Point on Object.
+Fix, Concentric, Symmetry, Point on Object, Distance X, Distance Y, and
+Block.
 
 Most constraints are applied by selecting the required number of primitives.
 `distance`, `radius`, and `angle` additionally ask for a numeric value or
-parameter name. Distance supports horizontal, vertical, and diameter modes;
-there is no separate `DistanceX`/`DistanceY` or block chip. The **More**
+parameter name. **Distance X** and **Distance Y** (in **More**, or on the
+right-click menu for two points) are the signed horizontal/vertical variants
+of Distance between two points. **Block** freezes the picked primitive in
+place (recorded as ordinary Fix constraints on its points). The **More**
 dropdown shows the active kind while one of its constraints is armed and falls
 back to **More** otherwise.
 
@@ -454,8 +458,9 @@ back to **More** otherwise.
   constraints that fit the current selection: Horizontal/Vertical and **Add
   Length Dimension…** on a line, Parallel/Perpendicular/Equal and **Add Angle
   Dimension…** on two lines, Tangent on a line and circle/arc, Concentric/
-  Equal/Tangent on two curves, Coincident and **Add Distance Dimension…** on
-  two points, Point on Object on a point plus curve, and Fix on a point. The
+  Equal/Tangent on two curves, Coincident and **Add Distance Dimension…** (plus
+  the signed **Add Distance X/Y Dimension…**) on two points, Point on Object
+  on a point plus curve, Fix on a point, and Block on any single primitive. The
   menu also offers **Make Construction/Normal**, **Delete**, and **Clear
   Selection**. Dimension actions open the value box with the targets already
   chosen. Right-click empty canvas for **Fit Sketch**, **Show/Hide Grid**, and
@@ -506,8 +511,10 @@ A few shortcuts speed up repetitive drawing and feature creation:
 - **Context shortcut bar (`Q`)** — press `Q` anywhere in the viewport to open a
   small floating toolbar at the cursor. In sketch mode it lists the eight sketch
   tools plus the construction-geometry toggle; in document mode it lists
-  feature-creation actions (New Sketch, Pad, Pocket, Revolve, Groove, Fillet,
-  Chamfer, Draft, Shell, Linear/Circular Pattern, Mirror, Hole). Click an item
+  feature-creation actions (New Sketch, Pad, Pocket, Revolve, Groove, Sweep,
+  Pipe, Loft, Helical Sweep, Primitive, Fillet, Chamfer, Draft, Shell,
+  Defeature, Move, Linear/Circular Pattern, Mirror, Multi-Transform, Lattice,
+  Hole). Click an item
   to execute and close the bar; press `Escape` or move the pointer outside the
   viewport to close without action.
 - **Constraint relation popover** — in sketch mode, hold `Ctrl` and click a
@@ -696,6 +703,10 @@ commands in the Feature Tree:
   through-all.
 - **Primitive** — place a box, cylinder, sphere, cone, or torus on a datum,
   no sketch required; optionally subtractive (cuts into an existing body).
+  Find it in the **Additive** group, the `Q` shortcut bar, command search or
+  the Command Palette (**Add Primitive Feature**), or the Feature Tree **Add**
+  menu. An additive primitive can start a **New body**; a subtractive one
+  needs an existing target body.
 - **Sweep** — sweep a sketch section along a 3D curve.
 - **Pipe** — sweep a circular section of a given radius along a 3D curve (no
   sketch required).
@@ -713,7 +724,10 @@ commands in the Feature Tree:
 - **Shell** — hollow a body by a uniform wall thickness, optionally leaving
   selected faces open.
 - **Defeature** — delete selected faces (small holes, logos, and other
-  detail to remove before meshing/export).
+  detail to remove before meshing/export). Find it in the **Dress-up** group,
+  the `Q` shortcut bar, command search or the Command Palette (**Add
+  Defeature Feature**), or the Feature Tree **Add** menu; in its dialog, pick
+  the target body and the faces to delete.
 - **Move** — rigidly translate a body's accumulated shape by a non-zero
   `dx`/`dy`/`dz` in document units (e.g. lower a frame by entering a
   negative `dz`). Find it
@@ -727,6 +741,10 @@ commands in the Feature Tree:
 - **Mirror** — mirror a solid-producing feature across a coordinate plane or a
   datum plane.
 - **Multi-Transform** — chain two pattern/mirror features on the same body.
+  Find it in the **Pattern** group, the `Q` shortcut bar, command search or
+  the Command Palette (**Add Multi-Transform Feature**), or the Feature Tree
+  **Add** menu. It enables once two pattern/mirror features share a body; the
+  dialog checks that both sources are on the target body, in document order.
 - **Hole** — place a simple, counterbore, countersink, or counterdrill hole
   on a planar face, with optional taper, drill-point angle, and a cosmetic
   thread flag.
@@ -735,9 +753,19 @@ Each solid feature dialog asks for the target body, extrude direction/revolve
 axis, length or angle, and an optional **Label**. Every dialog also offers a
 **Preview** checkbox that ghosts the tentative result in the viewport while
 you edit (blind ends and valid inputs only; cuts and dress-ups preview
-against the body's current geometry). Boolean dialogs ask for a
+against the body's current geometry). When a preview cannot build, its ghost
+clears and the dialog says why: an invalid draft names its problem on the
+dialog's preview-failure line, and shapes that need the live body (non-blind
+ends, subtractive helix/primitives, imported bodies) say so beside the
+Preview control instead of offering a dead toggle. A preview build that
+fails or times out in the backend likewise clears its ghost. Boolean dialogs ask for a
 target body, one or more tool bodies, and whether to keep the tool bodies after
-the operation. Labels are important because they map to the region manifest: a
+the operation. Tool bodies can also be picked in the viewport: click **Pick in
+viewport** in the dialog, then click a body to toggle it as a tool body (hover
+highlights the face under the pointer; click it again to remove it). The target
+body cannot be its own tool. **Done picking**, `Escape`, or right-click ends
+the pick and returns to the dialog; the Tool bodies dropdown stays available
+as a fallback and writes the same list. Labels are important because they map to the region manifest: a
 labeled body or feature becomes a named volume in `selector_map`, and the
 `.regions.json` sidecar can then assign it a material name such as `fuel` or
 `clad`. Those material names flow into the DAGMC `.h5m` as `mat:<name>` groups
@@ -939,8 +967,9 @@ rectangular section along a document curve. Pick the path curve, then set:
 - **Stations** — loft resolution (`8..720`, default 60).
 
 Coil sweeps need no sketch and work as pattern, mirror, and lattice sources and
-as assembly bodies. They have no live preview in this release. For circular
-sections use **Pipe**; for a sketch section use **Sweep**.
+as assembly bodies. Optionally enable **Preview** to ghost the swept solid in
+the viewport while you edit. For circular sections use **Pipe**; for a sketch
+section use **Sweep**.
 
 ## Loft and helical sweep
 
@@ -1052,7 +1081,11 @@ Tree and Model Outline panels. Both panels are also available as **Feature
 Tree** and **Model Outline** buttons in the Inspect ribbon and command search.
 When the Feature Tree, Model Outline, or BOM has nothing to show, its empty
 card offers **New CAD Document** and/or **Open CAD Viewport** so the next step
-is one click away.
+is one click away. Feature Tree and Model Outline rows and section headers
+are keyboard-operable like the BOM's: Tab to a row and press Enter or Space
+to activate it exactly like a click (in the Model Outline, Ctrl/Cmd+Enter or
+Space adds to the selection), and section headers collapse/expand the same
+way.
 
 The **Feature Tree** panel shows five sections:
 
@@ -1521,13 +1554,6 @@ anyway, so this is at or below the pipeline's geometric resolution. The drift
 test compares the rebuilt per-body volumes against the STEP reference; spline-
 approximated bodies are held to a 1e-3 relative tolerance, while bodies with only
 planar/cylindrical/conical faces are held to 1e-6 plus an exact face-count check.
-
-## Current limitations
-
-This release supports the core workflow. These features are not implemented yet:
-
-- Direct viewport picking of tool bodies for booleans (use the dialog dropdowns
-  instead).
 
 Script mode is unaffected and remains the full-power path for any geometry that
 exceeds the GUI modeler's current scope.

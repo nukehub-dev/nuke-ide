@@ -105,6 +105,13 @@
     background: var(--theia-list-hoverBackground);
 }
 
+.feature-tree-row:focus-visible,
+.category-header-main:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+    background: var(--theia-list-hoverBackground);
+}
+
 .feature-tree-row.selected {
     background: var(--theia-list-activeSelectionBackground);
     color: var(--theia-list-activeSelectionForeground);

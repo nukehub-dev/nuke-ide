@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
 - nuke-cad: Example projects adds a full 360° tokamak with 12 TF coils, patterned inner legs, and a full-torus build
 - nuke-cad: Example projects adds an ARC V3A 10° blanket-sector sample with FLiBe, tungsten, shield, and outer-wall layers
+- nuke-cad: Primitive, Defeature, and MultiTransform can now be created from the ribbon, shortcut bar, and command palette
+- nuke-cad: boolean tool bodies can be picked directly in the viewport (dialog dropdowns remain as fallback)
+- nuke-cad: feature dialogs explain preview failures and CoilSweep previews live; Distance X/Y and Block sketch tools join the
+  More menu
+- nuke-cad: Feature Tree and Model Outline rows are keyboard-navigable (Enter/Space selects)
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
 - nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
@@ -233,6 +238,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
 - nuke-core: Nuke Tools tiles wrap labels at word boundaries instead of breaking them mid-word
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
+- nuke-cad: boolean preview failures show their reason, shortcut-bar disabled tools explain why, and the last native title
+  attributes use shared tooltips
 - nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
   screen edges
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry

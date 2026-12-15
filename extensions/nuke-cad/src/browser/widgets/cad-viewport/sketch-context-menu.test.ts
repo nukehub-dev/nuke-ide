@@ -51,6 +51,7 @@ describe('buildSketchContextMenu', () => {
             'Horizontal',
             'Vertical',
             'Add Length Dimension…',
+            'Block',
             'Make Construction',
             'Delete',
             'Clear Selection'
@@ -62,15 +63,16 @@ describe('buildSketchContextMenu', () => {
         });
     });
 
-    it('offers Fix only for a single point', () => {
+    it('offers Fix and Block for a single point', () => {
         const items = buildSketchContextMenu({
             selection: [target('point-1', 'point')],
             gridEnabled: true,
             canvas: false
         });
 
-        expect(labels(items)).toEqual(['Fix', 'Make Construction', 'Delete', 'Clear Selection']);
+        expect(labels(items)).toEqual(['Fix', 'Block', 'Make Construction', 'Delete', 'Clear Selection']);
         expect(items[0].action).toEqual({ kind: 'constraint', constraint: 'fix', targetIds: ['point-1'] });
+        expect(items[1].action).toEqual({ kind: 'constraint', constraint: 'block', targetIds: ['point-1'] });
     });
 
     it('offers line/line relations and an angle dimension at a shared endpoint', () => {
@@ -148,10 +150,28 @@ describe('buildSketchContextMenu', () => {
             canvas: false
         });
 
-        expect(labels(items)).toEqual(['Coincident', 'Add Distance Dimension…', 'Make Construction', 'Delete', 'Clear Selection']);
+        expect(labels(items)).toEqual([
+            'Coincident',
+            'Add Distance Dimension…',
+            'Add Distance X Dimension…',
+            'Add Distance Y Dimension…',
+            'Make Construction',
+            'Delete',
+            'Clear Selection'
+        ]);
         expect(items[1].action).toEqual({
             kind: 'valueConstraint',
             constraint: 'distance',
+            targetIds: ['point-1', 'point-2']
+        });
+        expect(items[2].action).toEqual({
+            kind: 'valueConstraint',
+            constraint: 'distanceX',
+            targetIds: ['point-1', 'point-2']
+        });
+        expect(items[3].action).toEqual({
+            kind: 'valueConstraint',
+            constraint: 'distanceY',
             targetIds: ['point-1', 'point-2']
         });
     });
@@ -178,7 +198,18 @@ describe('buildSketchContextMenu', () => {
             canvas: false
         });
 
-        expect(labels(items)).toEqual(['Make Construction', 'Delete', 'Clear Selection']);
+        expect(labels(items)).toEqual(['Block', 'Make Construction', 'Delete', 'Clear Selection']);
+        expect(items[0].action).toEqual({ kind: 'constraint', constraint: 'block', targetIds: ['ellipse-1'] });
+    });
+
+    it('offers Block for a single curve', () => {
+        const items = buildSketchContextMenu({
+            selection: [target('circle-1', 'circle')],
+            gridEnabled: true,
+            canvas: false
+        });
+
+        expect(labels(items)).toEqual(['Add Radius Dimension…', 'Block', 'Make Construction', 'Delete', 'Clear Selection']);
     });
 
     it('offers only entity actions for a three-entity selection', () => {
