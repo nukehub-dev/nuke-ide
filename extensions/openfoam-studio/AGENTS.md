@@ -56,12 +56,13 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   and toolchain-action clusters plus the Run-tab Solver-log, Environment-card, and Case parameter-form
   renders (cluster map in the run-stream controller header); the widget delegates one line per method.
 - Templates: `slab-1d-1g` (guided), `2d-fftf` (fixed reduced wedge core with sodium one-phase TH),
-  `generic-pwr` (fixed 2D r-z OFFBEAT rod), `3d-small-esfr` (reduced 2° wedge sector ported from the FFN
+  `generic-pwr` (fixed 2D r-z OFFBEAT rod), `3d-small-esfr` (reduced 10° wedge sector ported from the FFN
   `3D_SmallESFR` tutorial), `msr` (reduced radial-band wedge port of FFN `2D_MSFR`; pump momentum omitted
-  because FFN v2512 `Pump` is broken upstream), and `htgr` (reduced 2° pebble-bed wedge port of FFN `3D_HTR-10`;
+  because FFN v2512 `Pump` is broken upstream), and `htgr` (reduced 10° pebble-bed wedge port of FFN `3D_HTR-10`;
   constant-property helium at inlet state — the pinned API has no helium class — plus a uniform
   `powerDensityStructure` seed field because v2512 pebble C++ reads `powerDensity` while Python exports
-  `powerDensityNeutronics`) are buildable through the FFN API and qualified by gated real build+runs. Wedge model
+  `powerDensityNeutronics`) are buildable through the FFN API and qualified by gated real build+runs. The shared
+  wedge sector is 10° (2° near-axis slivers SIGFPE'd coupled tet-overlap mapping in source-built OpenFOAM). Wedge model
   metrics (sector power, inlet/outlet temperatures) cover FFTF, SmallESFR, MSFR, and HTGR; HTGR adds peak pebble
   fuel temperature. `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
   `<project>.nuke-openfoam` and `<project>/` and never start the solver.

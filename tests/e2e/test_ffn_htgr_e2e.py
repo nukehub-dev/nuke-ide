@@ -159,11 +159,11 @@ def test_htgr_builds_runs_and_summarizes(tmp_path: Path) -> None:
         {
             "caseDirectory": str(case_directory),
             "templateId": "htgr",
-            "wedgeAngle": 2.0,
+            "wedgeAngle": 10.0,
             "fullCorePower": 1.0e7,
         }
     )
     assert model_metrics["success"] is True, model_metrics
     assert model_metrics["metrics"]["fullCorePower"] == pytest.approx(1.0e7)
-    assert model_metrics["metrics"]["wedgeTargetPower"] == pytest.approx(1.0e7 * 2 / 360)
+    assert model_metrics["metrics"]["wedgeTargetPower"] == pytest.approx(1.0e7 * 10 / 360)
     assert model_metrics["metrics"]["peakPebbleFuelTemperature"] > 523.15
