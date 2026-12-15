@@ -52,15 +52,24 @@ import { validateTopologyRef, type TopologyRef } from './topology-refs';
  * in portrait orientation, so sheet dimensions derive from `size` alone and
  * legacy landscape documents need no migration.
  */
-export type DrawingSheetSize = 'A4' | 'A3' | 'A4-portrait' | 'A3-portrait';
+export type DrawingSheetSize = 'A5' | 'A4' | 'A3' | 'A2' | 'A5-portrait' | 'A4-portrait' | 'A3-portrait' | 'A2-portrait';
 
 /** Sheet orientation; mirrors the orientation encoded in {@link DrawingSheetSize}. */
 export type DrawingSheetOrientation = 'landscape' | 'portrait';
 
 /** Every supported sheet size, in picker order (landscape first per paper). */
-export const DRAWING_SHEET_SIZES: readonly DrawingSheetSize[] = ['A4', 'A4-portrait', 'A3', 'A3-portrait'];
+export const DRAWING_SHEET_SIZES: readonly DrawingSheetSize[] = [
+    'A5',
+    'A5-portrait',
+    'A4',
+    'A4-portrait',
+    'A3',
+    'A3-portrait',
+    'A2',
+    'A2-portrait'
+];
 
-/** Orientation encoded by a sheet size (`A4-portrait`/`A3-portrait` are portrait). */
+/** Orientation encoded by a sheet size (the `-portrait` suffix means portrait). */
 export function sheetOrientationForSize(size: DrawingSheetSize): DrawingSheetOrientation {
     return size.endsWith('-portrait') ? 'portrait' : 'landscape';
 }
@@ -127,10 +136,14 @@ export interface DrawingDimension {
 
 /** Sheet dimensions in mm for the fixed templates (portrait swaps width/height). */
 export const DRAWING_SHEET_DIMENSIONS_MM: Record<DrawingSheetSize, { width: number; height: number }> = {
+    A5: { width: 210, height: 148 },
     A4: { width: 297, height: 210 },
     A3: { width: 420, height: 297 },
+    A2: { width: 594, height: 420 },
+    'A5-portrait': { width: 148, height: 210 },
     'A4-portrait': { width: 210, height: 297 },
-    'A3-portrait': { width: 297, height: 420 }
+    'A3-portrait': { width: 297, height: 420 },
+    'A2-portrait': { width: 420, height: 594 }
 };
 
 /** Drag-to-place snap grid step in sheet mm. */

@@ -97,7 +97,14 @@ import {
 } from '../../common/cad-topology-edit';
 import { CAD_ASSEMBLY_EDIT_LIMIT, AssemblyChangeInput, AssemblyRemovedRegion, prepareAssemblyEdit } from '../../common/cad-assembly-edit';
 import { DRAWING_CHANGE_LIMIT, DrawingChangeAction, prepareDrawingEdit, type PreparedDrawingEdit } from '../../common/cad-drawing-edit';
-import { DRAWING_SHEET_DIMENSIONS_MM, formatDrawingScale, isPointOnSheet, type DrawingSheet } from '../../common/cad-drawing';
+import {
+    DRAWING_SHEET_DIMENSIONS_MM,
+    DRAWING_SHEET_SIZES,
+    formatDrawingScale,
+    isPointOnSheet,
+    type DrawingSheet,
+    type DrawingSheetSize
+} from '../../common/cad-drawing';
 import { AssemblyBomQuantityRow } from '../../common/assembly-bom';
 import { AssemblyInstance, instancePlacementToMatrix, isQuaternion, isVec3, PosQuatPlacement, Vec3 } from '../../common/assembly-document';
 import { findOpenmcRegionBlockers, OpenmcRegionBlocker } from '../../common/openmc-region-references';
@@ -523,8 +530,8 @@ const SUMMARIZE_DRAWING_OUTPUT_SCHEMA: NukeJsonSchema = {
                 properties: {
                     id: { type: 'string' },
                     name: { type: 'string' },
-                    size: { type: 'string', enum: ['A4', 'A3'] },
-                    orientation: { type: 'string', enum: ['landscape'] },
+                    size: { type: 'string', enum: [...DRAWING_SHEET_SIZES] },
+                    orientation: { type: 'string', enum: ['landscape', 'portrait'] },
                     sheetSizeMm: {
                         type: 'object',
                         properties: { width: { type: 'number' }, height: { type: 'number' } },
@@ -563,7 +570,7 @@ const PREVIEW_DRAWING_INPUT_SCHEMA: NukeJsonSchema = {
                     sheetId: { type: 'string', description: 'Existing drawing sheet id; every action targets the same sheet.' },
                     size: {
                         type: 'string',
-                        enum: ['A4', 'A3', 'A4-portrait', 'A3-portrait'],
+                        enum: [...DRAWING_SHEET_SIZES],
                         description: 'New sheet size (landscape or portrait); only for setSheetSize.'
                     },
                     viewId: { type: 'string', description: 'Existing view id; only for setViewDisplay.' },
@@ -4456,7 +4463,7 @@ export function readAssemblyActions(
  * Strictly shape-check one drawing preview request list.
  *
  * The pure planner validates sheet existence, duplicate/no-op targets, mixed
- * sheets, scale bounds, and A3 → A4 fit; this parser rejects malformed action
+ * sheets, scale bounds, and target-sheet fit; this parser rejects malformed action
  * objects and unknown fields before planning starts.
  */
 export function readDrawingChangeActions(
@@ -4488,10 +4495,10 @@ export function readDrawingChangeActions(
             if (unexpected !== undefined) {
                 return { ok: false, message: `${label} has an unknown field '${unexpected}'.` };
             }
-            if (record.size !== 'A4' && record.size !== 'A3' && record.size !== 'A4-portrait' && record.size !== 'A3-portrait') {
-                return { ok: false, message: `${label} sheet size must be 'A4', 'A3', 'A4-portrait', or 'A3-portrait'.` };
+            if (typeof record.size !== 'string' || !(DRAWING_SHEET_SIZES as readonly string[]).includes(record.size)) {
+                return { ok: false, message: `${label} sheet size must be one of ${DRAWING_SHEET_SIZES.join(', ')}.` };
             }
-            actions.push({ action: 'setSheetSize', sheetId: record.sheetId, size: record.size });
+            actions.push({ action: 'setSheetSize', sheetId: record.sheetId, size: record.size as DrawingSheetSize });
             continue;
         }
         if (action === 'setViewDisplay') {

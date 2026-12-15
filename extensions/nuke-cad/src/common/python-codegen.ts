@@ -1531,38 +1531,24 @@ function patternSourceToolExpr(
 
 /**
  * Fuse (`+`) or cut (`-`) operator for instances of a pattern/mirror/lattice
- * source: additive sources merge, subtractive sources (and subtractive
- * primitive/helicalSweep tools) cut — the same rule the backend applies in
- * `_apply_pattern_or_mirror`. Subtractive sweep/pipe/loft sources merge here
- * and hatch via {@link subtractiveSweepSourceNote} instead.
+ * source, mirroring the backend's `_pattern_source_is_subtractive`: pockets
+ * and grooves always cut; primitive/helicalSweep/sweep/pipe/loft sources cut
+ * with `subtractive: true` (the same rule direct features use); everything
+ * else merges. Pattern, mirror, and lattice emission all delegate to
+ * `_apply_pattern_or_mirror` with that flag, so the exported instances cut
+ * or fuse exactly like the GUI model.
  */
-/**
- * `# TODO(manual):` note for a subtractive sweep/pipe/loft pattern source:
- * `patternSourceOp` merges its instances (`+`) while the GUI model cuts them,
- * so the divergence hatches above the exported lines instead of silently
- * flipping the geometry. Undefined for every other source.
- */
-function subtractiveSweepSourceNote(sourceFeature: FeatureDef): string | undefined {
-    const subtractive = (sourceFeature.params as Record<string, unknown>).subtractive === true;
-    if (!subtractive || (sourceFeature.type !== 'sweep' && sourceFeature.type !== 'pipe' && sourceFeature.type !== 'loft')) {
-        return undefined;
-    }
-    return `# TODO(manual): source "${sourceFeature.name}" is subtractive in the GUI model (its instances cut); the exported instances below merge — flip the operator to '-' manually.`;
-}
-
 function patternSourceOp(sourceFeature: FeatureDef): '+' | '-' {
-    const sourceSubtractive =
-        (sourceFeature.type === 'primitive' || sourceFeature.type === 'helicalSweep') &&
-        (sourceFeature.params as Record<string, unknown>).subtractive === true;
-    const additive =
-        sourceFeature.type === 'pad' ||
-        sourceFeature.type === 'revolve' ||
-        sourceFeature.type === 'sweep' ||
-        sourceFeature.type === 'pipe' ||
-        sourceFeature.type === 'loft' ||
-        sourceFeature.type === 'helicalSweep' ||
-        sourceFeature.type === 'primitive';
-    return !sourceSubtractive && additive ? '+' : '-';
+    const subtractive =
+        sourceFeature.type === 'pocket' ||
+        sourceFeature.type === 'groove' ||
+        ((sourceFeature.type === 'primitive' ||
+            sourceFeature.type === 'helicalSweep' ||
+            sourceFeature.type === 'sweep' ||
+            sourceFeature.type === 'pipe' ||
+            sourceFeature.type === 'loft') &&
+            (sourceFeature.params as Record<string, unknown>).subtractive === true);
+    return subtractive ? '-' : '+';
 }
 
 function emitPatternOrMirror(
@@ -1587,7 +1573,6 @@ function emitPatternOrMirror(
     const toolExpr = tool.expr;
     const toolLines = tool.lines;
     const op = patternSourceOp(sourceFeature);
-    const sourceNote = subtractiveSweepSourceNote(sourceFeature);
 
     // Per-instance uniform scale about each instance's own bbox center,
     // applied after its transform. Scale 1 (or absent) emits exactly as
@@ -1603,10 +1588,7 @@ function emitPatternOrMirror(
         if (planeExpr === undefined) {
             return undefined;
         }
-        return [
-            ...(sourceNote !== undefined ? [sourceNote] : []),
-            `${bodyVar} = ${bodyVar} ${op} ${scaleInstance(`${toolExpr}.mirror(${planeExpr})`)}  # ${feature.name}`
-        ];
+        return [`${bodyVar} = ${bodyVar} ${op} ${scaleInstance(`${toolExpr}.mirror(${planeExpr})`)}  # ${feature.name}`];
     }
 
     const count = Number(params.count);
@@ -1614,11 +1596,7 @@ function emitPatternOrMirror(
         return undefined;
     }
     const toolVar = sanitizeIdentifier(`_tool_${feature.id}`);
-    const lines = [
-        ...toolLines,
-        ...(sourceNote !== undefined ? [sourceNote] : []),
-        `${toolVar} = ${toolExpr}  # source: ${sourceFeature.name}`
-    ];
+    const lines = [...toolLines, `${toolVar} = ${toolExpr}  # source: ${sourceFeature.name}`];
 
     if (feature.type === 'linearPattern') {
         const spacing = Number(params.spacing);
@@ -1803,12 +1781,7 @@ function emitLattice(
               : sourceFeature.name;
 
     const toolVar = sanitizeIdentifier(`_tool_${feature.id}`);
-    const sourceNote = subtractiveSweepSourceNote(sourceFeature);
-    const lines = [
-        ...tool.lines,
-        ...(sourceNote !== undefined ? [sourceNote] : []),
-        `${toolVar} = ${tool.expr}  # source: ${sourceFeature.name}`
-    ];
+    const lines = [...tool.lines, `${toolVar} = ${tool.expr}  # source: ${sourceFeature.name}`];
     const move = (dxExpr: string, dyExpr: string): string =>
         `${toolVar}.moved(${datumVar}.location * bd.Location((${dxExpr}, ${dyExpr}, 0)))`;
     const fuse = (dxExpr: string, dyExpr: string): string =>

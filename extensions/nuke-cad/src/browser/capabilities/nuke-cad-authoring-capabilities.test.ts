@@ -1763,9 +1763,12 @@ describe('readDrawingChangeActions', () => {
             ok: false,
             message: expect.stringContaining('sheetId')
         });
-        expect(readDrawingChangeActions({ changes: [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A2' }] })).toMatchObject({
+        expect(readDrawingChangeActions({ changes: [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'Letter' }] })).toMatchObject({
             ok: false,
-            message: expect.stringContaining("sheet size must be 'A4', 'A3', 'A4-portrait', or 'A3-portrait'")
+            message: expect.stringContaining('sheet size must be one of A5, A5-portrait, A4, A4-portrait, A3, A3-portrait, A2, A2-portrait')
+        });
+        expect(readDrawingChangeActions({ changes: [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A2-portrait' }] })).toMatchObject({
+            ok: true
         });
         expect(
             readDrawingChangeActions({ changes: [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A3', viewId: 'view-front' }] })

@@ -539,7 +539,7 @@ Actions:
 { "action": "setDimensionVisibility", "sheetId": "sheet-1", "dimensionId": "dimension-1", "visible": false }
 ```
 
-- `setSheetSize` switches an existing sheet between `A4`, `A3`, `A4-portrait`, and `A3-portrait`; the planner
+- `setSheetSize` switches an existing sheet between `A5`, `A4`, `A3`, `A2`, and their `-portrait` variants; the planner
   refuses a switch that would strand a view outside the target sheet bounds, and views are never moved.
 - `setViewDisplay` changes an existing view's `scale` (finite, `0.001` to `1000`; `1` is 1:1) and/or `showHidden`.
   A non-standard ratio is accepted with a warning. View kind, orientation, parent, section, detail, and position are

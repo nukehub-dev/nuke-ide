@@ -589,11 +589,50 @@ describe('generatePythonScript sweep/pipe emission', () => {
         expect(additive).toMatch(/body_\w+ = body_\w+ \+ bd\.sweep\(/);
     });
 
-    it('hatches a subtractive sweep pattern source above the instance lines', () => {
+    it('cuts instances of a subtractive sweep pattern source', () => {
         const doc = sweepDocument();
         (doc.features[0].params as Record<string, unknown>).subtractive = true;
         const script = generatePythonScript(doc);
-        expect(script).toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model (its instances cut)');
+        expect(script).toContain('body_Rail = body_Rail - _tool_pat_1.rotate(bd.Axis.Z, _k * 90)');
+        expect(script).not.toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model');
+        expect(script).not.toContain("flip the operator to '-' manually");
+        // Additive sweep sources keep the merged export.
+        expect(generatePythonScript(sweepDocument())).toContain('body_Rail = body_Rail + _tool_pat_1.rotate(bd.Axis.Z, _k * 90)');
+    });
+
+    it('cuts a mirror of a subtractive sweep source', () => {
+        const doc = sweepDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'mir_1',
+            name: 'Rail mirror',
+            type: 'mirror',
+            body: 'b1',
+            params: { source: 'sw_1', plane: 'XZ' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['sw_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toMatch(/body_Rail = body_Rail - bd\.sweep\(.*\.mirror\(bd\.Plane\.XZ\)/);
+        expect(script).not.toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model');
+    });
+
+    it('cuts lattice cells of a subtractive pipe source', () => {
+        const doc = sweepDocument();
+        (doc.features[1].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'lat_1',
+            name: 'Pipe lattice',
+            type: 'lattice',
+            body: 'b1',
+            params: { source: 'pp_1', latticeType: 'rectangular', rows: 2, cols: 2, pitch: 10, datumId: 'xy' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pp_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toMatch(/body_Rail = body_Rail - _tool_lat_1\.moved\(/);
+        expect(script).not.toContain('# TODO(manual): lattice feature "Pipe lattice"');
+        expect(script).not.toContain('# TODO(manual): source "Conduit" is subtractive in the GUI model');
     });
 
     it('matches the snapshot for the sweep/pipe document', () => {
@@ -690,6 +729,43 @@ describe('generatePythonScript loft/helicalSweep emission', () => {
         const script = generatePythonScript(doc);
         expect(script).not.toContain('# TODO(manual): "Transition loft" is subtractive in the GUI model');
         expect(script).toContain('body_Transition = body_Transition - bd.loft([');
+    });
+
+    it('cuts instances of a subtractive loft pattern source', () => {
+        const doc = loftHelixDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'pat_loft',
+            name: 'Loft pattern',
+            type: 'circularPattern',
+            body: 'b1',
+            params: { source: 'loft_1', count: 3, angle: 360, axis: 'z' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['loft_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain('body_Transition = body_Transition - _tool_pat_loft.rotate(bd.Axis.Z, _k * 120)');
+        expect(script).not.toContain('# TODO(manual): source "Transition loft" is subtractive in the GUI model');
+    });
+
+    it('cuts a mirror of a subtractive helicalSweep source', () => {
+        const doc = loftHelixDocument();
+        (doc.features[1].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'mir_helix',
+            name: 'Helix mirror',
+            type: 'mirror',
+            body: 'b1',
+            params: { source: 'helix_1', plane: 'XZ' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['helix_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain(
+            'body_Transition = body_Transition - bd.sweep(sketch_Spring_section_sk_sec().moved(' +
+                '_sweep_plane_helix_1.location * datum_XY_xy.location.inverse), path=_helix_helix_1).mirror(bd.Plane.XZ)'
+        );
+        expect(script).not.toContain('is subtractive in the GUI model');
     });
 
     it('emits a helical sweep as bd.Helix plus the sweep plane and bd.sweep', () => {
