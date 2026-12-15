@@ -693,6 +693,33 @@ def _extrude_end_mode(params: dict[str, Any], feature_id: str, feature_type: str
     return end
 
 
+def _extrude_taper_angle(params: dict[str, Any], feature_id: str, feature_type: str) -> float:
+    """Return the validated pad/pocket draft (taper) angle in degrees.
+
+    Follows build123d ``extrude(taper=...)`` semantics: the angle is in
+    degrees, positive shrinks the profile along the extrusion direction and
+    negative expands it; omitted/``None`` is a straight (0-degree) extrusion.
+    The range is (-90, 90) exclusive, mirroring the schema validator and the
+    draft dress-up. Pure (no build123d) so minimal-profile tests can cover
+    the contract.
+    """
+    angle = params.get("angle")
+    if angle is None:
+        return 0.0
+    if (
+        not isinstance(angle, (int, float))
+        or isinstance(angle, bool)
+        or not math.isfinite(angle)
+        or angle <= -90
+        or angle >= 90
+    ):
+        raise FeatureBuilderError(
+            f"feature '{feature_id}': {feature_type} draft angle must be a finite number "
+            f"in (-90, 90) degrees, got {angle!r}"
+        )
+    return float(angle)
+
+
 def _is_up_to_extrude(feature: dict[str, Any]) -> bool:
     """Return True when a pad/pocket feature uses a non-blind end condition.
 
@@ -709,40 +736,54 @@ def _is_up_to_extrude(feature: dict[str, Any]) -> bool:
     return raw_end is None and isinstance(params.get("upToFace"), dict)
 
 
-_REVOLVE_END_CONDITIONS = ("blind", "throughAll")
+_REVOLVE_END_CONDITIONS = ("blind", "upToFirst", "upToLast", "upToFace", "throughAll")
 
 
 def _revolve_end_mode(params: dict[str, Any], feature_id: str) -> str:
     """Return the validated end condition for a revolve/groove feature.
 
-    The default is ``blind``. The full UpTo set stays pad/pocket-only: any
-    other ``end`` value is a validation error, never silently accepted. Pure
-    (no build123d) so minimal-profile tests can cover the contract.
+    The default is ``blind``; the end set mirrors pad/pocket (``blind``,
+    ``upToFirst``, ``upToLast``, ``upToFace``, ``throughAll``), with the same
+    lenient upgrade: an ``upToFace`` ref without an explicit ``end`` upgrades
+    to ``upToFace`` mode. Any other ``end`` value is a validation error, never
+    silently accepted. Pure (no build123d) so minimal-profile tests can cover
+    the contract.
     """
     raw_end = params.get("end", "blind")
     if raw_end is None:
         raw_end = "blind"
     if raw_end not in _REVOLVE_END_CONDITIONS:
         raise FeatureBuilderError(
-            f"feature '{feature_id}': revolve end must be 'blind' or 'throughAll', got '{raw_end}'"
+            f"feature '{feature_id}': revolve end must be one of "
+            f"{', '.join(repr(e) for e in _REVOLVE_END_CONDITIONS)}, got '{raw_end}'"
         )
-    return str(raw_end)
+    end = str(raw_end)
+    if params.get("end") is None and isinstance(params.get("upToFace"), dict):
+        end = "upToFace"
+    return end
 
 
 def _validate_revolve_params(params: dict[str, Any], feature_id: str) -> str:
     """Validate revolve/groove params and return the end condition.
 
-    ``upToFace``/``upToBody`` are schema-accepted on pads/pockets only; on a
-    revolve/groove they fail explicitly instead of being silently ignored.
+    The UpTo ends reuse the pad/pocket machinery and shapes: an ``upToFace``
+    end requires an ``upToFace`` ref, ``upToFace``/``upToBody`` are mutually
+    exclusive, and ``upToBody`` requires an ``upToFirst``/``upToLast`` end
+    (enforced again by :func:`_resolve_up_to_body_target` at build time).
     Pure (no build123d) so minimal-profile tests can cover the contract.
     """
     end = _revolve_end_mode(params, feature_id)
-    unsupported = [name for name in ("upToFace", "upToBody") if params.get(name) is not None]
-    if unsupported:
-        names = ", ".join(f"'{name}'" for name in unsupported)
+    if end == "upToFace" and not isinstance(params.get("upToFace"), dict):
         raise FeatureBuilderError(
-            f"feature '{feature_id}': revolve parameter(s) {names} "
-            "are not yet supported; use a pad or pocket instead"
+            f"feature '{feature_id}': revolve upToFace end requires an upToFace reference"
+        )
+    if params.get("upToFace") is not None and params.get("upToBody") is not None:
+        raise FeatureBuilderError(
+            f"feature '{feature_id}': revolve upToBody and upToFace are mutually exclusive"
+        )
+    if params.get("upToBody") is not None and end not in ("upToFirst", "upToLast"):
+        raise FeatureBuilderError(
+            f"feature '{feature_id}': revolve upToBody requires end 'upToFirst' or 'upToLast'"
         )
     return end
 
@@ -758,6 +799,23 @@ def _is_revolve_through_all(feature: dict[str, Any]) -> bool:
         return False
     params = feature.get("params", {}) if isinstance(feature.get("params"), dict) else {}
     return params.get("end") == "throughAll"
+
+
+def _is_revolve_up_to(feature: dict[str, Any]) -> bool:
+    """Return True when a revolve feature uses any non-blind end condition.
+
+    This mirrors :func:`_is_up_to_extrude` without validation (the tool build
+    validates first): up-to/through-all revolve tools fuse into the body on
+    combine instead of going through the blind disjoint-regions guard. The
+    lenient legacy ``upToFace``-without-``end`` shape counts as upToFace.
+    """
+    if feature.get("type") != "revolve":
+        return False
+    params = feature.get("params", {}) if isinstance(feature.get("params"), dict) else {}
+    raw_end = params.get("end")
+    if raw_end in ("upToFirst", "upToLast", "upToFace", "throughAll"):
+        return True
+    return raw_end is None and isinstance(params.get("upToFace"), dict)
 
 
 def _bbox_span_along(
@@ -815,11 +873,15 @@ def _extrude_profiles_span(
     amount_bwd: float,
     feature_id: str,
     feature_type: str,
+    taper: float = 0.0,
 ) -> Any:
     """Extrude sketch faces over ``[−amount_bwd, +amount_fwd]`` along ``direction``.
 
     Inner wires are subtracted over the same span, mirroring the blind-path
     outer/inner-wire pairing. ``amount_bwd`` of 0 extrudes forward only.
+    ``taper`` is the build123d draft angle in degrees (positive shrinks);
+    inner wires taper with the flipped sign, mirroring build123d's
+    ``flip_inner`` behavior for faces with holes.
     """
     _require_build123d()
     assert bd is not None
@@ -834,16 +896,20 @@ def _extrude_profiles_span(
                 f"feature '{feature_id}': could not build outer face for {feature_type}"
             ) from exc
 
-        def _span(wire_face: Any) -> Any:
+        def _span(wire_face: Any, wire_taper: float) -> Any:
             try:
-                spanned = bd.extrude(wire_face, amount=amount_fwd, dir=direction, both=False)
+                spanned = bd.extrude(
+                    wire_face, amount=amount_fwd, dir=direction, both=False, taper=wire_taper
+                )
             except Exception as exc:
                 raise FeatureBuilderError(
                     f"feature '{feature_id}': {feature_type} extrusion failed"
                 ) from exc
             if amount_bwd > 0:
                 try:
-                    behind = bd.extrude(wire_face, amount=amount_bwd, dir=back, both=False)
+                    behind = bd.extrude(
+                        wire_face, amount=amount_bwd, dir=back, both=False, taper=wire_taper
+                    )
                 except Exception as exc:
                     raise FeatureBuilderError(
                         f"feature '{feature_id}': {feature_type} extrusion failed"
@@ -856,7 +922,7 @@ def _extrude_profiles_span(
                     ) from exc
             return spanned
 
-        tool = _span(outer_face)
+        tool = _span(outer_face, taper)
         for hole_wire in inner_wires:
             try:
                 hole_face = bd.Face(hole_wire)
@@ -864,7 +930,7 @@ def _extrude_profiles_span(
                 raise FeatureBuilderError(
                     f"feature '{feature_id}': could not build hole face for {feature_type}"
                 ) from exc
-            hole_solid = _span(hole_face)
+            hole_solid = _span(hole_face, -taper)
             try:
                 tool = tool - hole_solid
             except Exception as exc:
@@ -2396,7 +2462,7 @@ def _apply_pattern_or_mirror(
             for instance in instances:
                 result = result + instance
             return result
-    # pocket / groove / subtractive primitive / subtractive helicalSweep
+    # pocket / groove / subtractive primitive, helicalSweep, sweep, pipe, loft
     result = body
     for instance in instances:
         result = result - instance
@@ -2406,13 +2472,16 @@ def _apply_pattern_or_mirror(
 def _solid_feature_is_subtractive(feature: dict[str, Any]) -> bool:
     """Return True when a solid feature cuts from its body instead of adding.
 
-    Pockets and grooves are always subtractive; primitives and helicalSweeps
-    cut only with ``subtractive: true`` (default false). Pure (no build123d).
+    Pockets and grooves are always subtractive; primitives, helicalSweeps,
+    sweeps, pipes, and lofts cut only with a truthy ``subtractive`` flag
+    (default false; the schema validator enforces a real boolean, the
+    builder keeps the long-standing helicalSweep truthiness). Pure (no
+    build123d).
     """
     feature_type = feature.get("type")
     if feature_type in ("pocket", "groove"):
         return True
-    if feature_type in ("primitive", "helicalSweep"):
+    if feature_type in ("primitive", "helicalSweep", "sweep", "pipe", "loft"):
         params = feature.get("params", {}) if isinstance(feature.get("params"), dict) else {}
         return bool(params.get("subtractive", False))
     return False
@@ -2420,7 +2489,8 @@ def _solid_feature_is_subtractive(feature: dict[str, Any]) -> bool:
 
 def _pattern_source_is_subtractive(source: dict[str, Any]) -> bool:
     """Return True when a pattern/mirror source feature cuts (pocket/groove or
-    a primitive/helicalSweep with ``subtractive: true``). Pure (no build123d)."""
+    a primitive/helicalSweep/sweep/pipe/loft with ``subtractive: true``).
+    Pure (no build123d)."""
     return _solid_feature_is_subtractive(source)
 
 
@@ -2631,6 +2701,47 @@ def _hole_mouth_frame(
     z_dir = plane.z_dir
     axis = (float(z_dir.X), float(z_dir.Y), float(z_dir.Z))
     return center_3d, _inward_normal(body, face_entity, axis)
+
+
+def _hole_centers(params: dict[str, Any], feature_id: str) -> list[tuple[tuple[float, float], str]]:
+    """Return the hole centers to cut as ``((u, v), label)`` pairs, in order.
+
+    The primary ``center`` is index 0; each ``additionalCenters`` entry follows
+    (labels name the schema field so validation errors can point at the exact
+    entry). Every center must be a ``[u, v]`` tuple of finite numbers — a
+    malformed entry fails with its index named instead of a later float()
+    conversion error. Pure (no build123d) so minimal-profile tests can cover
+    the contract.
+    """
+    centers: list[tuple[tuple[float, float], str]] = []
+
+    def _coerce(value: Any, index: int, label: str) -> tuple[float, float]:
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != 2
+            or any(
+                not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+                for v in value
+            )
+        ):
+            raise FeatureBuilderError(
+                f"feature '{feature_id}': hole center {index} ({label}) must be a [u, v] "
+                f"tuple of finite numbers, got {value!r}"
+            )
+        return (float(value[0]), float(value[1]))
+
+    centers.append((_coerce(params.get("center"), 0, "center"), "center"))
+    additional = params.get("additionalCenters")
+    if additional is not None:
+        if not isinstance(additional, (list, tuple)):
+            raise FeatureBuilderError(
+                f"feature '{feature_id}': hole additionalCenters must be an array of "
+                f"[u, v] tuples, got {additional!r}"
+            )
+        for offset, extra in enumerate(additional):
+            label = f"additionalCenters[{offset}]"
+            centers.append((_coerce(extra, offset + 1, label), label))
+    return centers
 
 
 def _validate_modeled_thread(feature_id: str, params: dict[str, Any]) -> Any | None:
@@ -4218,12 +4329,12 @@ def _build_feature_shape(
         section_sketch_ids = [sketch_id]
 
     refs_with_paths = _collect_topology_refs(feature, datums, sketches)
-    # An upToFace pad/pocket resolves its target face like a dress-up face:
-    # against the target body's current B-rep when one exists, otherwise
-    # against the referenced predecessor feature's historical shape.
+    # An upToFace pad/pocket/revolve/groove resolves its target face like a
+    # dress-up face: against the target body's current B-rep when one exists,
+    # otherwise against the referenced predecessor feature's historical shape.
     up_to_face_path = f"feature.{feature_id}.params.upToFace"
     wants_up_to_face = (
-        feature_type in ("pad", "pocket")
+        feature_type in ("pad", "pocket", "revolve", "groove")
         and (
             params.get("end") == "upToFace"
             or (params.get("end") is None and isinstance(params.get("upToFace"), dict))
@@ -4367,14 +4478,11 @@ def _build_feature_shape(
         return tool_shape
 
     if feature_type in ("pad", "pocket"):
-        # angle is schema-accepted but unimplemented; reject explicitly instead
-        # of silently ignoring it. upToBody resolves its named target body
-        # (own body when omitted); upToFace is implemented below.
-        if params.get("angle") is not None:
-            raise FeatureBuilderError(
-                f"feature '{feature_id}': {feature_type} parameter(s) 'angle' "
-                "are not yet supported; use a fixed length instead"
-            )
+        # The draft angle follows build123d taper semantics (degrees,
+        # positive shrinks along the extrusion direction). upToBody resolves
+        # its named target body (own body when omitted); upToFace is
+        # implemented below.
+        taper = _extrude_taper_angle(params, feature_id, feature_type)
         axis = params.get("axis")
         direction = _extrude_direction(plane, axis, f"feature '{feature_id}'")
         end = _extrude_end_mode(params, feature_id, feature_type)
@@ -4409,7 +4517,7 @@ def _build_feature_shape(
                 feature_type,
             )
             tool_shape = _extrude_profiles_span(
-                faces, direction, amount_fwd, amount_bwd, feature_id, feature_type
+                faces, direction, amount_fwd, amount_bwd, feature_id, feature_type, taper=taper
             )
             tool_shapes[feature_id] = tool_shape
             return tool_shape
@@ -4438,7 +4546,8 @@ def _build_feature_shape(
         # extrusion. This keeps shared cylindrical surfaces originating from the
         # same underlying geometry so DAGMC imprint/merge can seal them exactly.
         # Both pads and pockets use the same semantics: inner wires represent
-        # removed material relative to the outer profile.
+        # removed material relative to the outer profile. Draft tapers flip
+        # sign on inner wires, mirroring build123d's flip_inner behavior.
         profile_tools: list[Any] = []
         for face in faces:
             inner_wires = face.inner_wires()
@@ -4450,7 +4559,9 @@ def _build_feature_shape(
                         f"feature '{feature_id}': could not build outer face for {feature_type}"
                     ) from exc
                 try:
-                    tool = bd.extrude(outer_face, amount=amount, dir=direction, both=both)
+                    tool = bd.extrude(
+                        outer_face, amount=amount, dir=direction, both=both, taper=taper
+                    )
                 except Exception as exc:
                     raise FeatureBuilderError(
                         f"feature '{feature_id}': {feature_type} extrusion failed"
@@ -4458,7 +4569,11 @@ def _build_feature_shape(
                 for hole_wire in inner_wires:
                     try:
                         hole_solid = bd.extrude(
-                            bd.Face(hole_wire), amount=amount, dir=direction, both=both
+                            bd.Face(hole_wire),
+                            amount=amount,
+                            dir=direction,
+                            both=both,
+                            taper=-taper,
                         )
                     except Exception as exc:
                         raise FeatureBuilderError(
@@ -4473,7 +4588,9 @@ def _build_feature_shape(
                 profile_tools.append(tool)
             else:
                 try:
-                    profile_tools.append(bd.extrude(face, amount=amount, dir=direction, both=both))
+                    profile_tools.append(
+                        bd.extrude(face, amount=amount, dir=direction, both=both, taper=taper)
+                    )
                 except Exception as exc:
                     raise FeatureBuilderError(
                         f"feature '{feature_id}': {feature_type} extrusion failed"
@@ -4518,26 +4635,61 @@ def _build_feature_shape(
         raise FeatureBuilderError(
             f"feature '{feature_id}': revolve/groove operation failed"
         ) from exc
-    if revolve_end == "throughAll":
-        # The blind revolve unions a slab of the profile extruded along the
-        # sketch-plane normal over plus/minus the target body's bbox diagonal,
-        # so the tool spans the body in the normal direction (the pad
-        # throughAll span is body-relative; the diagonal is the
-        # orientation-independent bound). A missing or degenerate target body
-        # fails with the pad "does not intersect" error style.
-        if body_shape is None:
-            raise FeatureBuilderError(
-                f"feature '{feature_id}': {feature_type} tool does not intersect the body"
-            )
-        diagonal = _body_bounding_box_diagonal(body_shape)
-        if diagonal <= 1e-9:
-            raise FeatureBuilderError(
-                f"feature '{feature_id}': {feature_type} tool does not intersect the body"
-            )
+    if revolve_end != "blind":
+        # Non-blind ends union a slab of the profile extruded along the
+        # sketch-plane normal into the revolved tool. throughAll spans
+        # plus/minus the target body's bbox diagonal (the orientation-
+        # independent bound; the pad throughAll span is body-relative). The
+        # UpTo ends reuse the pad/pocket measurement machinery along the same
+        # normal direction: the slab runs from the sketch plane forward to
+        # the target body's nearest/farthest intersection (upToBody names the
+        # target body, own body by default) or to the named face's centroid
+        # projection. A missing or degenerate target body fails with the pad
+        # "does not intersect" error style.
         normal = _normalized_vector(_extract_plane_normal(plane))
-        slab = _extrude_profiles_span(
-            faces, bd.Vector(normal), diagonal, diagonal, feature_id, feature_type
-        )
+        direction_vector = bd.Vector(normal)
+        if revolve_end == "throughAll":
+            if body_shape is None:
+                raise FeatureBuilderError(
+                    f"feature '{feature_id}': {feature_type} tool does not intersect the body"
+                )
+            diagonal = _body_bounding_box_diagonal(body_shape)
+            if diagonal <= 1e-9:
+                raise FeatureBuilderError(
+                    f"feature '{feature_id}': {feature_type} tool does not intersect the body"
+                )
+            slab = _extrude_profiles_span(
+                faces, direction_vector, diagonal, diagonal, feature_id, feature_type
+            )
+        else:
+            # _resolve_up_to_body_target also validates a stray upToBody on
+            # ends that cannot take one (the up-front _validate_revolve_params
+            # normally catches it first with the same message).
+            up_to_target = _resolve_up_to_body_target(
+                params,
+                revolve_end,
+                feature_id,
+                feature_type,
+                feature.get("body", ""),
+                body_shapes
+                if body_shapes is not None
+                else ({feature.get("body", ""): body_shape} if body_shape is not None else {}),
+                known_body_ids,
+            )
+            target_shape = up_to_target if revolve_end in ("upToFirst", "upToLast") else body_shape
+            amount_fwd, _amount_bwd = _extrude_span_for_end(
+                revolve_end,
+                plane,
+                faces,
+                direction_vector,
+                target_shape,
+                up_to_face_entity,
+                feature_id,
+                feature_type,
+            )
+            slab = _extrude_profiles_span(
+                faces, direction_vector, amount_fwd, 0.0, feature_id, feature_type
+            )
         try:
             tool_shape = tool_shape + slab
         except Exception as exc:
@@ -4795,10 +4947,11 @@ def _compute_implied_dependencies(
         topology (face/midplane datums and external geometry), so the sections'
         backing geometry is built (and kept fresh) before the loft — the same
         staleness discipline a sketch-based pad enjoys through its ``sketchId``.
-      * A pad/pocket with ``upToFace`` depends on the referenced feature so the
-        target face is built before the extrusion resolves it.
-      * A pad/pocket with ``upToBody`` depends on the target body's tip feature
-        so the other body's B-rep exists before the extrusion measures it.
+      * A pad/pocket/revolve/groove with ``upToFace`` depends on the referenced
+        feature so the target face is built before the extrusion resolves it.
+      * A pad/pocket/revolve/groove with ``upToBody`` depends on the target
+        body's tip feature so the other body's B-rep exists before it measures
+        the slab extent.
       * A pattern/mirror/primitive that names a face/midplane datum depends on
         the features that datum's references point to.
       * A lattice depends on its replicated ``source`` and on the features
@@ -4855,7 +5008,7 @@ def _compute_implied_dependencies(
             if isinstance(source, str) and source != feature["id"]:
                 edges.append((feature["id"], source))
             _depend_on_datum_refs(feature["id"], params.get("datumId"))
-        if feature_type in ("pad", "pocket"):
+        if feature_type in ("pad", "pocket", "revolve", "groove"):
             up_to_face = params.get("upToFace")
             if isinstance(up_to_face, dict) and isinstance(up_to_face.get("featureId"), str):
                 if up_to_face["featureId"] != feature["id"]:
@@ -5800,50 +5953,67 @@ def _execute_feature(state: _BuildState, feature_id: str) -> None:
                 face_path = f"feature.{feature_id}.params.face"
                 face_entity = entities[ref_path_to_index[face_path]]
                 hole_plane = _workplane_from_face(face_entity)
-                center = params.get("center")
-                if not isinstance(center, (list, tuple)) or len(center) != 2:
-                    raise FeatureBuilderError(f"feature '{feature_id}': hole center must be [u, v]")
+                # Every center (primary + additionalCenters) validates up front
+                # with its index named; each then cuts the same hole profile
+                # into the running body, so a center that misses the body fails
+                # the feature with its index instead of silently skipping.
+                centers = _hole_centers(params, feature_id)
                 # Thread validation runs before any OCP work so modeled-thread
                 # misuse (combos, through-holes, unknown values) fails with the
                 # thread-specific message even where the hole tool builder
                 # would raise its own error first.
                 thread_spec = _validate_modeled_thread(feature_id, params)
-                tool = _build_hole_tool(
-                    plane=hole_plane,
-                    center=(float(center[0]), float(center[1])),
-                    diameter=float(params.get("diameter", 0.0)),
-                    depth=params.get("depth"),
-                    body=previous_body,
-                    face_entity=face_entity,
-                    feature_id=feature_id,
-                    counterbore_diameter=params.get("counterboreDiameter"),
-                    counterbore_depth=params.get("counterboreDepth"),
-                    countersink_diameter=params.get("countersinkDiameter"),
-                    countersink_angle=params.get("countersinkAngle"),
-                    counterdrill_diameter=params.get("counterdrillDiameter"),
-                    counterdrill_depth=params.get("counterdrillDepth"),
-                    taper_angle=params.get("taperAngle"),
-                    drill_point_angle=params.get("drillPointAngle"),
-                )
-                _require_cut_intersection(previous_body, tool, feature_id, feature_type)
-                result_shape = previous_body - tool
+                result_shape = previous_body
+                for center_index, (center_uv, center_label) in enumerate(centers):
+                    try:
+                        tool = _build_hole_tool(
+                            plane=hole_plane,
+                            center=center_uv,
+                            diameter=float(params.get("diameter", 0.0)),
+                            depth=params.get("depth"),
+                            body=result_shape,
+                            face_entity=face_entity,
+                            feature_id=feature_id,
+                            counterbore_diameter=params.get("counterboreDiameter"),
+                            counterbore_depth=params.get("counterboreDepth"),
+                            countersink_diameter=params.get("countersinkDiameter"),
+                            countersink_angle=params.get("countersinkAngle"),
+                            counterdrill_diameter=params.get("counterdrillDiameter"),
+                            counterdrill_depth=params.get("counterdrillDepth"),
+                            taper_angle=params.get("taperAngle"),
+                            drill_point_angle=params.get("drillPointAngle"),
+                        )
+                        _require_cut_intersection(result_shape, tool, feature_id, feature_type)
+                        result_shape = result_shape - tool
+                        if thread_spec is not None:
+                            mouth_center, inward = _hole_mouth_frame(
+                                hole_plane,
+                                center_uv,
+                                previous_body,
+                                face_entity,
+                                feature_id,
+                            )
+                            thread_tool = _build_modeled_thread_tool(
+                                mouth_center,
+                                inward,
+                                float(params.get("depth")),
+                                thread_spec,
+                                feature_id,
+                            )
+                            _require_cut_intersection(
+                                result_shape, thread_tool, feature_id, feature_type
+                            )
+                            result_shape = result_shape - thread_tool
+                    except FeatureBuilderError as exc:
+                        detail = str(exc)
+                        prefix = f"feature '{feature_id}': "
+                        if detail.startswith(prefix):
+                            detail = detail[len(prefix) :]
+                        raise FeatureBuilderError(
+                            f"feature '{feature_id}': hole center {center_index} "
+                            f"({center_label} [{center_uv[0]}, {center_uv[1]}]): {detail}"
+                        ) from exc
                 if thread_spec is not None:
-                    mouth_center, inward = _hole_mouth_frame(
-                        hole_plane,
-                        (float(center[0]), float(center[1])),
-                        previous_body,
-                        face_entity,
-                        feature_id,
-                    )
-                    thread_tool = _build_modeled_thread_tool(
-                        mouth_center,
-                        inward,
-                        float(params.get("depth")),
-                        thread_spec,
-                        feature_id,
-                    )
-                    _require_cut_intersection(result_shape, thread_tool, feature_id, feature_type)
-                    result_shape = result_shape - thread_tool
                     # Modeled threads explode facet counts (one helical groove
                     # per turn); warn through the standard warnings channel so
                     # callers can compare against the display-triangle budget.
@@ -5920,7 +6090,7 @@ def _execute_feature(state: _BuildState, feature_id: str) -> None:
 
     previous_body = accumulators.get(body_id)
     up_to_fuse = (feature_type == "pad" and _is_up_to_extrude(feature)) or (
-        feature_type == "revolve" and _is_revolve_through_all(feature)
+        feature_type == "revolve" and _is_revolve_up_to(feature)
     )
 
     try:
@@ -5936,8 +6106,9 @@ def _execute_feature(state: _BuildState, feature_id: str) -> None:
             "import",
         ):
             if _solid_feature_is_subtractive(feature):
-                # Subtractive primitive / helicalSweep: cut needs an existing
-                # body and a disjoint tool fails exactly like a pocket.
+                # Subtractive primitive / helicalSweep / sweep / pipe / loft:
+                # cut needs an existing body and a disjoint tool fails exactly
+                # like a pocket.
                 if previous_body is None:
                     raise FeatureBuilderError(
                         f"feature '{feature_id}': {feature_type} requires an existing solid body"

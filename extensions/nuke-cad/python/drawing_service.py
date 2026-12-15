@@ -17,14 +17,17 @@ axis convention as ``section-plane.ts``: the cut sits at
 the minimum side) and HLR the result; cut-face loops carry hatch metadata.
 Detail views HLR the full body (clipping to the detail circle is
 client-side). SVG is emitted natively via stdlib string building; DXF goes
-through ``ezdxf`` (guarded optional import, structured error when absent).
-PDF export is not implemented.
+through ``ezdxf`` (guarded optional import, structured error when absent);
+PDF is emitted by a zero-dependency subset writer (stdlib ``zlib`` content
+streams, base64 over the JSON RPC) covering exactly the entity kinds the
+other emitters produce.
 
 RPC shape (``build_drawing``)::
 
     build_drawing(script_path, sheet_id) -> {
         'success': True,
-        'sheetId': str, 'size': 'A4' | 'A3', 'orientation': 'landscape',
+        'sheetId': str, 'size': 'A4' | 'A3' | 'A4-portrait' | 'A3-portrait',
+        'orientation': 'landscape' | 'portrait',
         'sheetSizeMm': [width, height],
         'views': [{
             'id': str, 'kind': str, 'orientation': str, 'scale': float,
@@ -39,6 +42,7 @@ RPC shape (``build_drawing``)::
             'anchors': [[[x, y], ...]], 'hidden': bool,
         }],
         'svg': str, 'dxf': str | None, 'dxfError': str | None,
+        'pdf': str | None (base64), 'pdfError': str | None,
         'warnings': [str],
     }
 
@@ -55,8 +59,8 @@ Associativity: dimension ``TopologyRef`` targets are re-resolved against the
 rebuilt shape via ``reference_resolver`` and values are recomputed from the
 3D measurement. ``unmatched``/``ambiguous`` refs keep the last-good text and
 set ``stale: True``. Hidden dimensions (``hidden: true``) stay in the
-computed ``dimensions`` result so the widget can list them, but SVG and DXF
-omit them; a dimension without ``hidden`` is visible.
+computed ``dimensions`` result so the widget can list them, but SVG, DXF,
+and PDF omit them; a dimension without ``hidden`` is visible.
 
 This module stays importable in the minimal pytest profile (pytest + numpy
 only): OCP, ``ezdxf``, and ``reference_resolver`` imports are guarded behind
@@ -65,11 +69,13 @@ only): OCP, ``ezdxf``, and ``reference_resolver`` imports are guarded behind
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import math
 import sys
 import traceback
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -125,11 +131,15 @@ class DrawingError(RuntimeError):
     """Structured drawing failure (returned as an error dict, never raised)."""
 
 
-#: Landscape sheet sizes in sheet-mm (width, height), matching the fixed
-#: A4/A3 landscape templates.
+#: Sheet sizes in sheet-mm (width, height), matching the fixed templates.
+#: The ``-portrait`` codes swap width/height of the bare landscape sizes, so
+#: sheet dimensions derive from ``size`` alone (legacy landscape docs keep
+#: working unchanged; no migration).
 SHEET_SIZES_MM: dict[str, tuple[float, float]] = {
     "A4": (297.0, 210.0),
     "A3": (420.0, 297.0),
+    "A4-portrait": (210.0, 297.0),
+    "A3-portrait": (297.0, 420.0),
 }
 
 #: Standard orientations. Each entry gives the eye-to-shape view direction
@@ -1046,6 +1056,352 @@ def _dxf_add_polyline(msp: Any, polyline: dict[str, Any], layer: str, linetype: 
         pass
 
 
+# ---------------------------------------------------------------------------
+# PDF emission (zero-dependency subset writer)
+#
+# Covers exactly the entity kinds emit_svg/emit_dxf produce from the same
+# views/dimensions data: sheet frame rect, visible/hidden polylines (hidden
+# dashed), analytic circles/arcs as cubic Beziers, section hatch loops as a
+# 45-degree clipped line pattern (ANSI31 parity), center marks, and centered
+# dimension text in base-14 Helvetica (WinAnsi). Coordinates convert mm ->
+# points (72/25.4); PDF user space is already y-up from the bottom-left, so
+# no axis flip is needed. Content streams are zlib-compressed; the RPC
+# carries the finished file base64-encoded (binary-safe JSON).
+# ---------------------------------------------------------------------------
+
+#: Millimetres to PDF points.
+_MM_TO_PT = 72.0 / 25.4
+
+#: Cubic Bezier circle constant (4 * (sqrt(2) - 1) / 3).
+_CIRCLE_KAPPA = 0.5522847498307936
+
+#: Helvetica advance widths (per 1000 em) for the characters dimension text
+#: uses; anything else falls back to a 556 average for centering offsets.
+_PDF_TEXT_WIDTHS: dict[str, int] = {
+    "0": 556,
+    "1": 556,
+    "2": 556,
+    "3": 556,
+    "4": 556,
+    "5": 556,
+    "6": 556,
+    "7": 556,
+    "8": 556,
+    "9": 556,
+    ".": 278,
+    ",": 278,
+    "-": 333,
+    "+": 556,
+    "/": 278,
+    ":": 278,
+    " ": 278,
+    "(": 333,
+    ")": 333,
+    "R": 722,
+    "D": 722,
+    "Ø": 776,
+}
+_PDF_TEXT_WIDTH_FALLBACK = 556
+
+
+def _pt(value_mm: float) -> float:
+    """Convert a sheet-mm length to PDF points."""
+    return float(value_mm) * _MM_TO_PT
+
+
+def _pdf_num(value: float) -> str:
+    """Format a PDF point value (compact, deterministic)."""
+    return _fmt(float(value))
+
+
+def _pdf_escape_text(text: Any) -> str:
+    """Escape text as a PDF literal string body (WinAnsi, ASCII-safe).
+
+    Non-WinAnsi characters fall back to ``?`` (dimension text is numeric, so
+    this only affects hand-written stale labels).
+    """
+    raw = str(text).encode("cp1252", errors="replace")
+    out: list[str] = []
+    for byte in raw:
+        char = chr(byte)
+        if char in "()\\":
+            out.append("\\" + char)
+        elif 32 <= byte <= 126:
+            out.append(char)
+        else:
+            out.append(f"\\{byte:03o}")
+    return "".join(out)
+
+
+def _pdf_text_width_pt(text: Any, font_size_pt: float) -> float:
+    """Estimated rendered width in points, for middle-anchored dimension text."""
+    raw = str(text).encode("cp1252", errors="replace")
+    units = sum(_PDF_TEXT_WIDTHS.get(chr(byte), _PDF_TEXT_WIDTH_FALLBACK) for byte in raw)
+    return units * font_size_pt / 1000.0
+
+
+def _pdf_points_path(points: Any, closed: bool) -> list[str]:
+    """PDF path operators for one sheet-mm polyline (no paint operator)."""
+    pts = [(float(x), float(y)) for x, y in points]
+    if len(pts) < 2:
+        return []
+    ops = [f"{_pdf_num(_pt(pts[0][0]))} {_pdf_num(_pt(pts[0][1]))} m"]
+    for x, y in pts[1:]:
+        ops.append(f"{_pdf_num(_pt(x))} {_pdf_num(_pt(y))} l")
+    if closed:
+        ops.append("h")
+    return ops
+
+
+def _pdf_circle_path(center: Any, radius: float) -> list[str]:
+    """PDF path operators for an analytic circle (four cubic Beziers)."""
+    cx, cy = float(center[0]), float(center[1])
+    r = float(radius)
+    k = _CIRCLE_KAPPA * r
+
+    def pt(x: float, y: float) -> str:
+        return f"{_pdf_num(_pt(x))} {_pdf_num(_pt(y))}"
+
+    return [
+        f"{pt(cx + r, cy)} m",
+        f"{pt(cx + r, cy + k)} {pt(cx + k, cy + r)} {pt(cx, cy + r)} c",
+        f"{pt(cx - k, cy + r)} {pt(cx - r, cy + k)} {pt(cx - r, cy)} c",
+        f"{pt(cx - r, cy - k)} {pt(cx - k, cy - r)} {pt(cx, cy - r)} c",
+        f"{pt(cx + k, cy - r)} {pt(cx + r, cy - k)} {pt(cx + r, cy)} c",
+        "h",
+    ]
+
+
+def _pdf_arc_path(arc: dict[str, Any], points: Any) -> list[str]:
+    """PDF path operators for an analytic arc (cubic segments of <= 90 degrees).
+
+    The sweep direction follows the sampled points (the same mid-point check
+    as ``_analytic_circle``); a zero sweep degenerates to a full circle.
+    """
+    cx, cy = float(arc["center"][0]), float(arc["center"][1])
+    radius = float(arc["radius"])
+    start = float(arc["startAngle"])
+    end = float(arc["endAngle"])
+    sweep_ccw = (end - start) % 360.0
+    if sweep_ccw <= 0.0:
+        return _pdf_circle_path(arc["center"], radius)
+    ccw = True
+    sampled = points or []
+    if len(sampled) >= 3:
+        mid_x, mid_y = float(sampled[len(sampled) // 2][0]), float(sampled[len(sampled) // 2][1])
+        mid_angle = math.degrees(math.atan2(mid_y - cy, mid_x - cx))
+        ccw = ((mid_angle - start) % 360.0) <= sweep_ccw
+    total_degrees = sweep_ccw if ccw else -(360.0 - sweep_ccw)
+    segments = max(1, math.ceil(abs(total_degrees) / 90.0))
+    step_degrees = total_degrees / segments
+    delta = math.radians(step_degrees)
+    alpha = (4.0 / 3.0) * math.tan(delta / 4.0)
+
+    def point_at(angle_degrees: float) -> tuple[float, float]:
+        angle = math.radians(angle_degrees)
+        return (cx + radius * math.cos(angle), cy + radius * math.sin(angle))
+
+    def tangent_at(angle_degrees: float) -> tuple[float, float]:
+        angle = math.radians(angle_degrees)
+        return (-math.sin(angle), math.cos(angle))
+
+    def num(point: tuple[float, float]) -> str:
+        return f"{_pdf_num(_pt(point[0]))} {_pdf_num(_pt(point[1]))}"
+
+    ops: list[str] = [f"{num(point_at(start))} m"]
+    for index in range(segments):
+        a0 = start + index * step_degrees
+        a1 = a0 + step_degrees
+        p0, p3 = point_at(a0), point_at(a1)
+        t0, t1 = tangent_at(a0), tangent_at(a1)
+        cp1 = (p0[0] + alpha * radius * t0[0], p0[1] + alpha * radius * t0[1])
+        cp2 = (p3[0] - alpha * radius * t1[0], p3[1] - alpha * radius * t1[1])
+        ops.append(f"{num(cp1)} {num(cp2)} {num(p3)} c")
+    return ops
+
+
+def _pdf_polyline_path(polyline: dict[str, Any]) -> list[str]:
+    """PDF path operators for one projected polyline (analytic when known)."""
+    circle = polyline.get("circle")
+    arc = polyline.get("arc")
+    if circle is not None:
+        return _pdf_circle_path(circle["center"], float(circle["radius"]))
+    if arc is not None:
+        return _pdf_arc_path(arc, polyline.get("points"))
+    return _pdf_points_path(polyline.get("points", []), bool(polyline.get("closed")))
+
+
+def _pdf_hatch_ops(loop: Any) -> list[str]:
+    """Clipped 45-degree hatch lines plus outline for one section loop (ANSI31 parity)."""
+    pts = [(float(x), float(y)) for x, y in loop]
+    if len(pts) < 3:
+        return []
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    min_x, max_x, min_y, max_y = min(xs), max(xs), min(ys), max(ys)
+    span = (max_x - min_x) + (max_y - min_y)
+    step = 3.0 * math.sqrt(2.0)
+    first = math.ceil((min_y - max_x) / step) * step
+    path = _pdf_points_path(pts, True)
+    ops: list[str] = ["q", f"{_pdf_num(_pt(0.25))} w", *path, "W n"]
+    intercept = first
+    while intercept <= max_y - min_x:
+        x0, x1 = min_x - span, max_x + span
+        ops.append(
+            f"{_pdf_num(_pt(x0))} {_pdf_num(_pt(x0 + intercept))} m "
+            f"{_pdf_num(_pt(x1))} {_pdf_num(_pt(x1 + intercept))} l"
+        )
+        intercept += step
+    ops.append("S")
+    ops.append("Q")
+    ops.extend([*path, "S"])
+    return ops
+
+
+def _pdf_dimension_label(dim: dict[str, Any]) -> tuple[float, float] | None:
+    """Middle-anchor label position in sheet mm (mirrors emit_svg/emit_dxf)."""
+    anchors = dim.get("anchors", [])
+    if len(anchors) >= 2:
+        mx = sum(float(p[0]) for p in anchors) / len(anchors)
+        my = sum(float(p[1]) for p in anchors) / len(anchors)
+    elif len(anchors) == 1:
+        mx, my = float(anchors[0][0]), float(anchors[0][1])
+    else:
+        return None
+    offset = dim.get("labelOffset", [0.0, 5.0])
+    try:
+        dx, dy = float(offset[0]), float(offset[1])
+    except (TypeError, ValueError, IndexError):
+        dx, dy = 0.0, 5.0
+    return (mx + dx, my + dy)
+
+
+def _pdf_page_content(
+    sheet_size: tuple[float, float], views: list[dict[str, Any]], dimensions: list[dict[str, Any]]
+) -> bytes:
+    """Build one page's content stream (uncompressed operators, ascii bytes)."""
+    width, height = sheet_size
+    ops: list[str] = ["0 G 0 g"]
+    # Sheet frame (the SVG export's outer rect).
+    ops.append(f"{_pdf_num(_pt(0.5))} w")
+    ops.append(f"0 0 {_pdf_num(_pt(width))} {_pdf_num(_pt(height))} re S")
+    for view in views:
+        ops.append(f"{_pdf_num(_pt(0.35))} w [] 0 d")
+        for polyline in view.get("visible", []):
+            try:
+                path = _pdf_polyline_path(polyline)
+            except Exception:
+                continue
+            if path:
+                ops.extend([*path, "S"])
+        ops.append(f"{_pdf_num(_pt(0.25))} w [{_pdf_num(_pt(2.0))} {_pdf_num(_pt(1.0))}] 0 d")
+        for polyline in view.get("hidden", []):
+            try:
+                path = _pdf_polyline_path(polyline)
+            except Exception:
+                continue
+            if path:
+                ops.extend([*path, "S"])
+        ops.append("[] 0 d")
+        for hatch in view.get("hatchLoops", []):
+            try:
+                ops.extend(_pdf_hatch_ops(hatch["loop"]))
+            except Exception:
+                continue
+        try:
+            cx, cy = float(view["center"][0]), float(view["center"][1])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        ops.append(f"{_pdf_num(_pt(0.2))} w")
+        ops.append(
+            f"{_pdf_num(_pt(cx - 3.0))} {_pdf_num(_pt(cy))} m {_pdf_num(_pt(cx + 3.0))} {_pdf_num(_pt(cy))} l S"
+        )
+        ops.append(
+            f"{_pdf_num(_pt(cx))} {_pdf_num(_pt(cy - 3.0))} m {_pdf_num(_pt(cx))} {_pdf_num(_pt(cy + 3.0))} l S"
+        )
+    font_size_pt = _pt(3.5)
+    for dim in dimensions:
+        if bool(dim.get("hidden", False)):
+            continue
+        label_pos = _pdf_dimension_label(dim)
+        if label_pos is None:
+            continue
+        text = str(dim.get("text", "?"))
+        x_pt = _pt(label_pos[0]) - _pdf_text_width_pt(text, font_size_pt) / 2.0
+        y_pt = _pt(label_pos[1])
+        ops.append(
+            f"BT /F1 {_pdf_num(font_size_pt)} Tf 0 g "
+            f"1 0 0 1 {_pdf_num(x_pt)} {_pdf_num(y_pt)} Tm ({_pdf_escape_text(text)}) Tj ET"
+        )
+    return "\n".join(ops).encode("ascii")
+
+
+def _build_pdf(
+    pages: list[tuple[tuple[float, float], list[dict[str, Any]], list[dict[str, Any]]]],
+) -> bytes:
+    """Assemble a PDF document: one page per ``(size, views, dimensions)`` entry.
+
+    Object layout: 1 catalog, 2 page tree, 3 shared Helvetica font, then a
+    (page, content) pair per sheet. ``build_drawing`` builds one sheet per
+    RPC, so its PDFs are single-page; the multi-page shape exists so the
+    writer stays sheet-set based like the SVG structure it mirrors.
+    """
+    objects: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"",  # page tree, filled below
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]
+    kids: list[str] = []
+    for sheet_size, views, dimensions in pages:
+        page_num = len(objects) + 1
+        content_num = page_num + 1
+        kids.append(f"{page_num} 0 R")
+        width, height = sheet_size
+        objects.append(
+            (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_pdf_num(_pt(width))} {_pdf_num(_pt(height))}] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_num} 0 R >>"
+            ).encode("ascii")
+        )
+        stream = zlib.compress(_pdf_page_content(sheet_size, views, dimensions), 9)
+        objects.append(
+            b"<< /Length "
+            + str(len(stream)).encode("ascii")
+            + b" /Filter /FlateDecode >>\nstream\n"
+            + stream
+            + b"\nendstream"
+        )
+    objects[1] = (f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(pages)} >>").encode(
+        "ascii"
+    )
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out.extend(f"{number} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+    xref_offset = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for offset in offsets:
+        out.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(out)
+
+
+def emit_pdf(
+    sheet_size: tuple[float, float], views: list[dict[str, Any]], dimensions: list[dict[str, Any]]
+) -> bytes:
+    """Emit the drawing sheet as a single-page PDF (stdlib only, no new dep)."""
+    return _build_pdf([(sheet_size, views, dimensions)])
+
+
 def _load_model_shape(script_path: str) -> tuple[Any, list[str]]:
     """Load the model B-rep for a ``.py`` script or ``.nuke-cad`` document.
 
@@ -1150,7 +1506,7 @@ def _load_model_shape(script_path: str) -> tuple[Any, list[str]]:
 def build_drawing(
     script_path: str, sheet_id: str | None = None, output_dir: str | None = None
 ) -> dict[str, Any]:
-    """Build a drawing sheet: HLR linework + dimensions + SVG/DXF strings.
+    """Build a drawing sheet: HLR linework + dimensions + SVG/DXF/PDF strings.
 
     ``script_path`` is a ``.nuke-cad`` document (which owns the ``drawings``
     block) or a ``.py`` model script; ``sheet_id`` selects the sheet (the
@@ -1203,7 +1559,7 @@ def build_drawing(
         if size not in SHEET_SIZES_MM:
             return {
                 "success": False,
-                "error": f"Unknown sheet size {size!r}; expected 'A4' or 'A3'",
+                "error": f"Unknown sheet size {size!r}; expected 'A4', 'A3', 'A4-portrait', or 'A3-portrait'",
                 "scriptPath": str(source),
             }
         sheet_size = SHEET_SIZES_MM[size]
@@ -1222,17 +1578,28 @@ def build_drawing(
         except DrawingError as exc:
             dxf_error = str(exc)
             warnings.append(dxf_error)
+        pdf: str | None = None
+        pdf_error: str | None = None
+        try:
+            pdf = base64.b64encode(emit_pdf(sheet_size, views, dimensions)).decode("ascii")
+        except Exception as exc:  # stdlib-only writer; degrade like DXF, never fail the build
+            pdf_error = f"PDF export failed: {exc}"
+            warnings.append(pdf_error)
         return {
             "success": True,
             "sheetId": sheet.get("id"),
             "size": size,
-            "orientation": sheet.get("orientation", "landscape"),
+            # Orientation derives from the size code so result consumers never
+            # see a sheet whose orientation contradicts its dimensions.
+            "orientation": "portrait" if str(size).endswith("-portrait") else "landscape",
             "sheetSizeMm": list(sheet_size),
             "views": views,
             "dimensions": dimensions,
             "svg": svg,
             "dxf": dxf,
             "dxfError": dxf_error,
+            "pdf": pdf,
+            "pdfError": pdf_error,
             "warnings": warnings,
             "scriptPath": str(source),
         }

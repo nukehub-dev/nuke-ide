@@ -539,14 +539,14 @@ Actions:
 { "action": "setDimensionVisibility", "sheetId": "sheet-1", "dimensionId": "dimension-1", "visible": false }
 ```
 
-- `setSheetSize` switches an existing landscape sheet between `A4` and `A3`. A3 to A4 is rejected when any view lies
-  outside the A4 bounds; views are never moved. A4 to A3 is allowed.
+- `setSheetSize` switches an existing sheet between `A4`, `A3`, `A4-portrait`, and `A3-portrait`; the planner
+  refuses a switch that would strand a view outside the target sheet bounds, and views are never moved.
 - `setViewDisplay` changes an existing view's `scale` (finite, `0.001` to `1000`; `1` is 1:1) and/or `showHidden`.
   A non-standard ratio is accepted with a warning. View kind, orientation, parent, section, detail, and position are
   preserved.
 - `setDimensionVisibility` writes the dimension's additive `hidden` field through `visible`. Hiding is
   presentation-only: the dimension stays in the document and in the returned dimension list, keeps resolving its value,
-  and is omitted from SVG and DXF output. It is never deleted.
+  and is omitted from SVG, DXF, and PDF output. It is never deleted.
 - Every action targets the same existing sheet. Duplicate, unknown, unchanged, or cross-sheet targets, an unparsable
   action, and more than sixteen actions reject the whole request. The view and dimension counts must stay unchanged.
 

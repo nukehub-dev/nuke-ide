@@ -401,20 +401,27 @@ def _revolve_doc(extra_params: dict, y0: float = 2.0, dx: float = 20.0, dy: floa
 
 
 def test_revolve_end_validation_pure() -> None:
-    """Revolve ends accept only blind/throughAll; the UpTo set stays pad-only."""
+    """Revolve ends mirror the pad/pocket set, including the UpTo ends."""
     assert fb._revolve_end_mode({}, "r") == "blind"
     assert fb._revolve_end_mode({"end": None}, "r") == "blind"
     assert fb._revolve_end_mode({"end": "throughAll"}, "r") == "throughAll"
-    for bad in ("upToFirst", "upToLast", "upToFace", "sideways", 42):
-        with pytest.raises(fb.FeatureBuilderError, match="blind.*throughAll"):
+    for good in ("upToFirst", "upToLast", "upToFace"):
+        assert fb._revolve_end_mode({"end": good}, "r") == good
+    # Legacy upToFace documents carry no explicit end and upgrade leniently.
+    assert fb._revolve_end_mode({"upToFace": {"a": 1}}, "r") == "upToFace"
+    for bad in ("sideways", 42):
+        with pytest.raises(fb.FeatureBuilderError, match="revolve end must be one of"):
             fb._revolve_end_mode({"end": bad}, "r")
-    for stray in ("upToFace", "upToBody"):
-        with pytest.raises(fb.FeatureBuilderError, match="not yet supported"):
-            fb._validate_revolve_params({"end": "blind", stray: {"a": 1}}, "r")
+    with pytest.raises(fb.FeatureBuilderError, match="upToFace end requires"):
+        fb._validate_revolve_params({"end": "upToFace"}, "r")
+    with pytest.raises(fb.FeatureBuilderError, match="requires end 'upToFirst' or 'upToLast'"):
+        fb._validate_revolve_params({"end": "blind", "upToBody": "body-2"}, "r")
     assert fb._is_revolve_through_all({"type": "revolve", "params": {"end": "throughAll"}})
     assert not fb._is_revolve_through_all({"type": "revolve", "params": {}})
     assert not fb._is_revolve_through_all({"type": "groove", "params": {"end": "throughAll"}})
     assert not fb._is_revolve_through_all({"type": "pad", "params": {"end": "throughAll"}})
+    assert fb._is_revolve_up_to({"type": "revolve", "params": {"end": "upToLast"}})
+    assert not fb._is_revolve_up_to({"type": "revolve", "params": {"end": "blind"}})
 
 
 def test_revolve_through_all_spans_body_diagonal() -> None:
@@ -569,3 +576,237 @@ def test_up_to_body_resolution_pure() -> None:
             fb._resolve_up_to_body_target(
                 {"upToBody": "body-2"}, end, "f", "pocket", "body-1", shapes, ids
             )
+
+
+def _revolve_profile_sketch(y0: float = 4.0) -> dict:
+    """1x1 profile at x 0..1, y y0..y0+1 on the XY plane (revolves around X)."""
+    return {
+        "id": "rev",
+        "name": "rev",
+        "datumId": "dxy",
+        "primitives": [
+            {"id": "p1", "type": "point", "x": 0, "y": y0},
+            {"id": "p2", "type": "point", "x": 1, "y": y0},
+            {"id": "p3", "type": "point", "x": 1, "y": y0 + 1},
+            {"id": "p4", "type": "point", "x": 0, "y": y0 + 1},
+            {"id": "l1", "type": "line", "p1_id": "p1", "p2_id": "p2"},
+            {"id": "l2", "type": "line", "p1_id": "p2", "p2_id": "p3"},
+            {"id": "l3", "type": "line", "p1_id": "p3", "p2_id": "p4"},
+            {"id": "l4", "type": "line", "p1_id": "p4", "p2_id": "p1"},
+        ],
+        "constraints": [],
+    }
+
+
+def _two_slab_groove_doc(cut_params: dict, cut_type: str = "groove") -> dict:
+    """Slabs z 0..5 and z 7..10 plus a profile over the origin slab footprint."""
+    datums = [
+        {"id": "dxy", "kind": "XY", "name": "XY"},
+        {"id": "off7", "kind": "offset", "name": "offset 7", "offset": 7.0},
+    ]
+    sketches = [
+        _rect_sketch(10.0, 10.0, "r1"),
+        _rect_sketch(10.0, 10.0, "r2", datum_id="off7"),
+        _revolve_profile_sketch(),
+    ]
+    features = [
+        _feature("s1", "pad", {"length": 5.0}, "r1"),
+        _feature("s2", "pad", {"length": 3.0}, "r2"),
+        {
+            "id": "cut",
+            "name": "cut",
+            "type": cut_type,
+            "sketchId": "rev",
+            "body": "body-1",
+            "params": {"axis": "x", "angle": 360, **cut_params},
+            "dependsOn": [],
+            "suppressed": False,
+        },
+    ]
+    return _document(features, sketches, datums=datums)
+
+
+def test_groove_up_to_face_stops_slab_at_face() -> None:
+    """A groove upToFace cuts the profile slab only up to the named face.
+
+    The throughAll groove additionally cuts the upper slab's 1x1 column
+    (exactly 3.0), while the blind groove cuts only the revolved ring.
+    """
+    pytest.importorskip("build123d", reason="build123d not installed")
+    pre = fb.build_document_shape(_two_slab_groove_doc({}))
+    assert pre["shape"] is not None
+    slab2_bottom = _face_ref(
+        "s2",
+        pre["shape"].wrapped,
+        lambda f: (
+            f.surface_type == "plane"
+            and f.normal is not None
+            and f.normal[2] < -0.9
+            and abs(f.center[2] - 7.0) < 0.1
+        ),
+    )
+
+    def _volume(params: dict) -> float:
+        result = fb.build_document_shape(_two_slab_groove_doc(params))
+        assert _by_id(result)["cut"]["status"] == "built", _by_id(result)["cut"].get("error")
+        assert result["shape"] is not None
+        return result["shape"].volume
+
+    blind = _volume({})
+    face = _volume({"end": "upToFace", "upToFace": slab2_bottom})
+    through = _volume({"end": "throughAll"})
+    assert face < blind
+    assert math.isclose(through, face - 3.0, rel_tol=1e-6, abs_tol=1e-6)
+
+
+def test_revolve_up_to_first_and_last_measure_slab() -> None:
+    """UpToFirst stops the revolve slab at the near slab, Last bridges both.
+
+    Two pads (z 8..10 and z 12..14) separate First from Last: Last's slab
+    additionally bridges the z 10..12 gap with exactly its 1x1x2 segment
+    (inside the pads the slab adds no net volume, and the ring, radius
+    <= 5, never reaches either pad).
+    """
+    pytest.importorskip("build123d", reason="build123d not installed")
+    datums = [
+        {"id": "dxy", "kind": "XY", "name": "XY"},
+        {"id": "off8", "kind": "offset", "name": "offset 8", "offset": 8.0},
+        {"id": "off12", "kind": "offset", "name": "offset 12", "offset": 12.0},
+    ]
+    sketches = [
+        _rect_sketch(10.0, 10.0, "r2", datum_id="off8"),
+        _rect_sketch(10.0, 10.0, "r3", datum_id="off12"),
+        _revolve_profile_sketch(),
+    ]
+
+    def _revolve_volume(params: dict) -> float:
+        doc = _document(
+            [
+                _feature("s2", "pad", {"length": 2.0}, "r2"),
+                _feature("s3", "pad", {"length": 2.0}, "r3"),
+                {
+                    "id": "rev",
+                    "name": "rev",
+                    "type": "revolve",
+                    "sketchId": "rev",
+                    "body": "body-1",
+                    "params": {"axis": "x", "angle": 360, **params},
+                    "dependsOn": [],
+                    "suppressed": False,
+                },
+            ],
+            sketches,
+            datums=datums,
+        )
+        result = fb.build_document_shape(doc)
+        assert _by_id(result)["rev"]["status"] == "built", _by_id(result)["rev"].get("error")
+        assert result["shape"] is not None
+        return result["shape"].volume
+
+    blind = _revolve_volume({})
+    # Disjoint pads (200 + 200) plus ring volume pi*(5^2-4^2)*1 = 9*pi.
+    assert math.isclose(blind, 400.0 + 9.0 * math.pi, rel_tol=1e-6)
+    first = _revolve_volume({"end": "upToFirst"})
+    last = _revolve_volume({"end": "upToLast"})
+    assert first > blind
+    assert math.isclose(last - first, 2.0, rel_tol=1e-6, abs_tol=1e-6)
+
+
+def test_groove_up_to_body_measures_other_body() -> None:
+    """upToFirst + upToBody measures the groove slab against the named body.
+
+    Both slabs cover the groove body's z 0..5 fully, so the measured cut
+    equals the throughAll cut; the blind groove cuts only the ring.
+    """
+    pytest.importorskip("build123d", reason="build123d not installed")
+    datums = [
+        {"id": "dxy", "kind": "XY", "name": "XY"},
+        {"id": "off8", "kind": "offset", "name": "offset 8", "offset": 8.0},
+    ]
+    sketches = [
+        _rect_sketch(10.0, 10.0, "r1"),
+        _rect_sketch(10.0, 10.0, "r2", datum_id="off8"),
+        _revolve_profile_sketch(),
+    ]
+    bodies = [{"id": "body-1", "name": "B1"}, {"id": "body-2", "name": "B2"}]
+
+    def _groove_volume(params: dict) -> float:
+        doc = _document(
+            [
+                _feature("s1", "pad", {"length": 5.0}, "r1", body="body-1"),
+                _feature("s2", "pad", {"length": 2.0}, "r2", body="body-2"),
+                {
+                    "id": "cut",
+                    "name": "cut",
+                    "type": "groove",
+                    "sketchId": "rev",
+                    "body": "body-1",
+                    "params": {"axis": "x", "angle": 360, **params},
+                    "dependsOn": [],
+                    "suppressed": False,
+                },
+            ],
+            sketches,
+            bodies=bodies,
+            datums=datums,
+        )
+        result = fb.build_document_shape(doc)
+        assert _by_id(result)["cut"]["status"] == "built", _by_id(result)["cut"].get("error")
+        assert result["shape"] is not None
+        return result["shape"].volume
+
+    blind = _groove_volume({})
+    measured = _groove_volume({"end": "upToFirst", "upToBody": "body-2"})
+    through = _groove_volume({"end": "throughAll"})
+    assert measured < blind
+    assert math.isclose(measured, through, rel_tol=1e-6, abs_tol=1e-6)
+
+
+def test_revolve_up_to_face_on_empty_body_uses_historical_shape() -> None:
+    """upToFace works as the first feature on a body via the predecessor shape."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    top_ref, _shape = _build_base_and_capture_top_face(length=5.0)
+    doc = _document(
+        [
+            _feature("base", "pad", {"length": 5.0}, "rect"),
+            {
+                "id": "rev",
+                "name": "rev",
+                "type": "revolve",
+                "sketchId": "rev",
+                "body": "body-2",
+                "params": {"axis": "x", "angle": 360, "end": "upToFace", "upToFace": top_ref},
+                "dependsOn": [],
+                "suppressed": False,
+            },
+        ],
+        [_rect_sketch(), _revolve_profile_sketch()],
+        bodies=[{"id": "body-1", "name": "B1"}, {"id": "body-2", "name": "B2"}],
+    )
+    result = fb.build_document_shape(doc)
+    assert _by_id(result)["rev"]["status"] == "built", _by_id(result)["rev"].get("error")
+    assert result["shape"] is not None
+    assert result["shape"].volume > 500.0
+
+
+def test_revolve_up_to_body_unknown_fails() -> None:
+    """A missing upToBody target on a revolve is a clear validation error."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    doc = _two_slab_groove_doc({"end": "upToFirst", "upToBody": "body-9"}, cut_type="revolve")
+    # The additive revolve overlaps the slabs; use a groove-shaped doc on one
+    # slab so the only failure is the unknown body resolution.
+    doc["features"] = doc["features"][:1] + [
+        {
+            "id": "cut",
+            "name": "cut",
+            "type": "groove",
+            "sketchId": "rev",
+            "body": "body-1",
+            "params": {"axis": "x", "angle": 360, "end": "upToFirst", "upToBody": "body-9"},
+            "dependsOn": [],
+            "suppressed": False,
+        }
+    ]
+    result = fb.build_document_shape(doc)
+    assert _by_id(result)["cut"]["status"] == "failed"
+    assert "unknown body" in _by_id(result)["cut"]["error"].lower()

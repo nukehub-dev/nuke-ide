@@ -47,7 +47,9 @@ import type { NukeCadDocument } from './cad-document';
 import { validateNukeCadDocument } from './cad-document';
 import {
     DRAWING_SHEET_DIMENSIONS_MM,
+    DRAWING_SHEET_SIZES,
     formatDrawingScale,
+    sheetOrientationForSize,
     type DrawingDimension,
     type DrawingDimensionKind,
     type DrawingSheetSize,
@@ -161,14 +163,20 @@ function isStandardDrawingScale(scale: number): boolean {
     return STANDARD_DRAWING_SCALES.some((standard) => standard === scale);
 }
 
-/** A4 bounds used to reject shrinking a sheet under views that would fall off it. */
-function viewFitsA4(view: DrawingView): boolean {
-    const { width, height } = DRAWING_SHEET_DIMENSIONS_MM.A4;
+/** Target-size bounds used to reject a size change that strands a view off-sheet. */
+function viewFitsSize(view: DrawingView, size: DrawingSheetSize): boolean {
+    const { width, height } = DRAWING_SHEET_DIMENSIONS_MM[size];
     if (!Array.isArray(view.position) || view.position.length !== 2) {
         return false;
     }
     const [x, y] = view.position;
     return x >= 0 && x <= width && y >= 0 && y <= height;
+}
+
+/** Sheet area in mm² for the smaller-sheet warning. */
+function sheetAreaMm2(size: DrawingSheetSize): number {
+    const { width, height } = DRAWING_SHEET_DIMENSIONS_MM[size];
+    return width * height;
 }
 
 /**
@@ -177,8 +185,9 @@ function viewFitsA4(view: DrawingView): boolean {
  * The whole request is rejected if any action is invalid, so a call either
  * produces a complete candidate or no document at all. All actions must target
  * one existing sheet; duplicate targets and no-op actions are rejected because
- * a batch exists to make real changes. A3 → A4 additionally requires every
- * view to fit inside A4, since view positions never move.
+ * a batch exists to make real changes. A size change additionally requires
+ * every view to fit inside the target size, since view positions never move
+ * (shrinking A3 → A4, or switching orientation, can strand a view off-sheet).
  */
 export function prepareDrawingEdit(document: NukeCadDocument, actions: readonly DrawingChangeAction[]): DrawingEditPrepareResult {
     if (!isRecord(document)) {
@@ -231,15 +240,15 @@ export function prepareDrawingEdit(document: NukeCadDocument, actions: readonly 
             }
             sheetSizeSeen = true;
             const size = action.size;
-            if (size !== 'A4' && size !== 'A3') {
-                return reject(`Drawing change action ${index + 1} sheet size must be 'A4' or 'A3'.`);
+            if (!DRAWING_SHEET_SIZES.includes(size)) {
+                return reject(`Drawing change action ${index + 1} sheet size must be one of ${DRAWING_SHEET_SIZES.join(', ')}.`);
             }
             if (size === beforeSheet.size) {
                 return reject(`Sheet '${beforeSheet.name}' is already ${size}; the edit would not change anything.`);
             }
-            if (size === 'A4' && beforeSheet.views.some((view) => !viewFitsA4(view))) {
+            if (beforeSheet.views.some((view) => !viewFitsSize(view, size))) {
                 return reject(
-                    `Sheet '${beforeSheet.name}' cannot shrink to A4 because at least one view lies outside the A4 bounds; move it first.`
+                    `Sheet '${beforeSheet.name}' cannot change to ${size} because at least one view lies outside the ${size} bounds; move it first.`
                 );
             }
             pending.push({ kind: 'size', previous: beforeSheet.size, size });
@@ -327,6 +336,7 @@ export function prepareDrawingEdit(document: NukeCadDocument, actions: readonly 
     for (const change of pending) {
         if (change.kind === 'size') {
             afterSheet.size = change.size;
+            afterSheet.orientation = sheetOrientationForSize(change.size);
             continue;
         }
         if (change.kind === 'view') {
@@ -426,8 +436,8 @@ export function prepareDrawingEdit(document: NukeCadDocument, actions: readonly 
         });
     }
 
-    if (sizeAfter === 'A4' && beforeSheet.size === 'A3') {
-        warnings.push('A4 is smaller; view positions stay fixed.');
+    if (sheetAreaMm2(sizeAfter) < sheetAreaMm2(beforeSheet.size)) {
+        warnings.push(`${sizeAfter} is smaller; view positions stay fixed.`);
     }
 
     return {

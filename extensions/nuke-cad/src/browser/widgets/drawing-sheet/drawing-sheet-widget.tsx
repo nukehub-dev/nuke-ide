@@ -75,8 +75,10 @@ import {
 } from '../cad-viewport/edge-picker';
 import {
     DRAWING_DEFAULT_LABEL_OFFSET,
+    DRAWING_SHEET_SIZES,
     clampSheetPosition,
     formatDrawingScale,
+    formatDrawingSheetSize,
     layoutDrawingLabels,
     lockProjectedViewPosition,
     sectionLineEndpoints,
@@ -1376,7 +1378,7 @@ export class DrawingSheetWidget extends ReactWidget {
         this.fitView(sheet, view);
     }
 
-    private async exportDrawing(format: 'svg' | 'dxf'): Promise<void> {
+    private async exportDrawing(format: 'svg' | 'dxf' | 'pdf'): Promise<void> {
         const sheet = this.activeSheet();
         if (sheet === undefined) {
             return;
@@ -1385,17 +1387,34 @@ export class DrawingSheetWidget extends ReactWidget {
             await this.refreshDrawing();
         }
         const built = this.buildResult;
-        const text = format === 'svg' ? built?.svg : built?.dxf;
-        if (built?.success !== true || typeof text !== 'string' || text.length === 0) {
-            const reason = format === 'dxf' ? built?.dxfError : undefined;
+        const payload = format === 'svg' ? built?.svg : format === 'dxf' ? built?.dxf : built?.pdf;
+        if (built?.success !== true || typeof payload !== 'string' || payload.length === 0) {
+            const reason = format === 'dxf' ? built?.dxfError : format === 'pdf' ? built?.pdfError : undefined;
             this.messageService.warn(reason ?? `No ${format.toUpperCase()} was produced. Refresh the drawing and try again.`);
             return;
         }
         const docName = this.documentStore.document?.name ?? 'drawing';
         const stem = `${docName}-${sheet.name}`.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'drawing';
-        const blob = new Blob([text], {
-            type: format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8'
-        });
+        let blob: Blob;
+        if (format === 'pdf') {
+            // The RPC carries the PDF as base64 (binary-safe JSON); decode to bytes.
+            let bytes: Uint8Array<ArrayBuffer>;
+            try {
+                const binary = atob(payload);
+                bytes = new Uint8Array(binary.length);
+                for (let index = 0; index < binary.length; index++) {
+                    bytes[index] = binary.charCodeAt(index);
+                }
+            } catch {
+                this.messageService.warn('No PDF was produced. Refresh the drawing and try again.');
+                return;
+            }
+            blob = new Blob([bytes], { type: 'application/pdf' });
+        } else {
+            blob = new Blob([payload], {
+                type: format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8'
+            });
+        }
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url;
@@ -1539,7 +1558,7 @@ export class DrawingSheetWidget extends ReactWidget {
     }
 
     private renderEmptyState(): React.ReactNode {
-        const sizes: DrawingSheetSize[] = ['A4', 'A3'];
+        const sizes = DRAWING_SHEET_SIZES;
         const orientations: { id: DrawingViewOrientation; title: string; hint: string }[] = [
             { id: 'front', title: 'Front', hint: 'Face-on base view' },
             { id: 'top', title: 'Top', hint: 'Plan view from above' },
@@ -1574,7 +1593,7 @@ export class DrawingSheetWidget extends ReactWidget {
                                         this.update();
                                     }}
                                 >
-                                    <span className="nuke-cad-drawing-size-name">{size}</span>
+                                    <span className="nuke-cad-drawing-size-name">{formatDrawingSheetSize(size)}</span>
                                     <span className="nuke-cad-drawing-size-meta">
                                         {dimensions.width} × {dimensions.height} mm
                                     </span>
@@ -1636,7 +1655,10 @@ export class DrawingSheetWidget extends ReactWidget {
                             className="nuke-cad-drawing-sheet-select"
                             ariaLabel="Drawing sheet"
                             value={sheet.id}
-                            options={drawings.map((entry) => ({ value: entry.id, label: `${entry.name} (${entry.size})` }))}
+                            options={drawings.map((entry) => ({
+                                value: entry.id,
+                                label: `${entry.name} (${formatDrawingSheetSize(entry.size)})`
+                            }))}
                             onChange={(value) => {
                                 this.buildGeneration++;
                                 this.activeSheetId = value;
@@ -1652,10 +1674,7 @@ export class DrawingSheetWidget extends ReactWidget {
                             className="nuke-cad-drawing-size-select"
                             ariaLabel="New sheet size"
                             value={this.newSheetSize}
-                            options={[
-                                { value: 'A4', label: 'A4' },
-                                { value: 'A3', label: 'A3' }
-                            ]}
+                            options={DRAWING_SHEET_SIZES.map((size) => ({ value: size, label: formatDrawingSheetSize(size) }))}
                             onChange={(value) => {
                                 this.newSheetSize = value as DrawingSheetSize;
                                 this.update();
@@ -1764,6 +1783,9 @@ export class DrawingSheetWidget extends ReactWidget {
                         <button className="theia-button secondary" onClick={() => void this.exportDrawing('dxf')}>
                             <span className="codicon codicon-download" /> DXF
                         </button>
+                        <button className="theia-button secondary" onClick={() => void this.exportDrawing('pdf')}>
+                            <span className="codicon codicon-download" /> PDF
+                        </button>
                     </NukeToolbarGroup>
                 </NukeToolbar>
                 <div className="nuke-cad-drawing-view-controls">
@@ -1857,6 +1879,14 @@ export class DrawingSheetWidget extends ReactWidget {
                 </div>
             );
         }
+        if (typeof this.buildResult?.pdfError === 'string' && this.buildResult.pdfError.length > 0) {
+            notices.push(
+                <div key="pdf" className="nuke-cad-drawing-notice warning">
+                    <span className="codicon codicon-warning" aria-hidden="true" />
+                    <span>PDF export unavailable: {this.buildResult.pdfError}</span>
+                </div>
+            );
+        }
         if (this.tool === 'dimension' && (this.pendingTargets.length > 0 || this.viewportPickActive())) {
             notices.push(
                 <div key="pick" className="nuke-cad-drawing-notice info">
@@ -1888,15 +1918,12 @@ export class DrawingSheetWidget extends ReactWidget {
                         <NukeSelect
                             ariaLabel="Sheet size"
                             value={sheet.size}
-                            options={[
-                                { value: 'A4', label: 'A4' },
-                                { value: 'A3', label: 'A3' }
-                            ]}
+                            options={DRAWING_SHEET_SIZES.map((size) => ({ value: size, label: formatDrawingSheetSize(size) }))}
                             onChange={(value) => this.setSheetSize(value as DrawingSheetSize)}
                             style={{ width: '100%' }}
                         />
                         <span>Orientation</span>
-                        <strong>landscape</strong>
+                        <strong>{sheet.orientation}</strong>
                         <span>Scale</span>
                         <strong>{this.sheetScaleLabel(sheet)}</strong>
                         <span>Views</span>
@@ -2097,7 +2124,7 @@ export class DrawingSheetWidget extends ReactWidget {
         return (
             <div className="nuke-cad-drawing-status">
                 <span className="nuke-cad-drawing-status-sheet">
-                    {sheet.name} · {sheet.size} landscape
+                    {sheet.name} · {formatDrawingSheetSize(sheet.size)}
                 </span>
                 <span>
                     {width} × {height} mm
@@ -2258,7 +2285,7 @@ export class DrawingSheetWidget extends ReactWidget {
                     {truncate(sheet.name, 14)}
                 </text>
                 <text x={3} y={22} className="nuke-cad-drawing-title-block-caption">
-                    {sheet.size} landscape
+                    {formatDrawingSheetSize(sheet.size)}
                 </text>
                 <text x={61} y={22} className="nuke-cad-drawing-title-block-value">
                     {this.sheetScaleLabel(sheet)}

@@ -2947,6 +2947,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [holeTaperAngle, setHoleTaperAngle] = React.useState('');
     const [holeDrillPointAngle, setHoleDrillPointAngle] = React.useState('');
     const [holeThread, setHoleThread] = React.useState<'none' | 'cosmetic' | 'modeled'>('none');
+    // Additional hole centers on the same placement face, as entered [u, v]
+    // text pairs (the primary picked center stays in `center`).
+    const [holeAdditionalCenters, setHoleAdditionalCenters] = React.useState<Array<[string, string]>>([]);
 
     // Sweep/pipe state.
     const curves = doc?.curves ?? [];
@@ -2954,6 +2957,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [sweepOrientation, setSweepOrientation] = React.useState<'frenet' | 'fixedBinormal'>('frenet');
     const [sweepBinormal, setSweepBinormal] = React.useState<[string, string, string]>(['0', '0', '1']);
     const [pipeRadius, setPipeRadius] = React.useState('1');
+    // Sweep/pipe `subtractive` cuts the swept tool from the target body.
+    const [sweepSubtractive, setSweepSubtractive] = React.useState(false);
 
     // Coil-sweep state: rectangular section swept along a document curve
     // (sketch-free; ghost preview builds standalone via the closure path).
@@ -2969,6 +2974,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const sketches = doc?.sketches ?? [];
     const [loftSections, setLoftSections] = React.useState<string[]>([]);
     const [loftRuled, setLoftRuled] = React.useState(false);
+    // Loft `subtractive` cuts the lofted tool from the target body.
+    const [loftSubtractive, setLoftSubtractive] = React.useState(false);
 
     // Helical sweep state: the helix is derived from params (no document curve).
     const [helixAxis, setHelixAxis] = React.useState<HelixAxis>('Z');
@@ -2990,7 +2997,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     const [twoSided, setTwoSided] = React.useState(false);
     const [upToFaceRef, setUpToFaceRef] = React.useState<TopologyRef | undefined>();
     const [upToBody, setUpToBody] = React.useState('');
-    const [revolveEnd, setRevolveEnd] = React.useState<'blind' | 'throughAll'>('blind');
+    const [revolveEnd, setRevolveEnd] = React.useState<'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll'>('blind');
+    // Pad/pocket draft (taper) angle in degrees as entered; blank/0 = straight.
+    const [extrudeDraftAngle, setExtrudeDraftAngle] = React.useState('');
 
     // Pattern scale (blank/1 = unscaled, exactly today's behavior).
     const [patternScale, setPatternScale] = React.useState('1');
@@ -3053,11 +3062,22 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             setTwoSided(Boolean(p.twoSided));
             setUpToFaceRef(p.upToFace as TopologyRef | undefined);
             setUpToBody(typeof p.upToBody === 'string' ? p.upToBody : '');
+            setExtrudeDraftAngle(p.angle !== undefined ? String(p.angle) : '');
         }
         if (isRevolve) {
             setAngle(p.angle !== undefined ? String(p.angle) : '90');
             setAxis((p.axis as 'x' | 'y' | 'z') ?? 'z');
-            setRevolveEnd(p.end === 'throughAll' ? 'throughAll' : 'blind');
+            const revolveEditEnd = p.end as string | undefined;
+            setRevolveEnd(
+                revolveEditEnd === 'upToFirst' ||
+                    revolveEditEnd === 'upToLast' ||
+                    revolveEditEnd === 'upToFace' ||
+                    revolveEditEnd === 'throughAll'
+                    ? revolveEditEnd
+                    : 'blind'
+            );
+            setUpToFaceRef(p.upToFace as TopologyRef | undefined);
+            setUpToBody(typeof p.upToBody === 'string' ? p.upToBody : '');
         }
         if (isBoolean) {
             setTargetBody(typeof p.targetBody === 'string' ? p.targetBody : feature.body);
@@ -3175,6 +3195,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             setHoleTaperAngle(p.taperAngle !== undefined ? String(p.taperAngle) : '');
             setHoleDrillPointAngle(p.drillPointAngle !== undefined ? String(p.drillPointAngle) : '');
             setHoleThread(p.thread === 'modeled' ? 'modeled' : p.thread === 'cosmetic' ? 'cosmetic' : 'none');
+            const additional = Array.isArray(p.additionalCenters) ? (p.additionalCenters as Array<[number, number]>) : [];
+            setHoleAdditionalCenters(additional.map((uv) => [String(uv[0] ?? ''), String(uv[1] ?? '')] as [string, string]));
         }
         if (isCurveSweep) {
             setPathCurveId(typeof p.pathCurveId === 'string' ? p.pathCurveId : '');
@@ -3182,6 +3204,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             const binormal = p.binormal as [number, number, number] | undefined;
             setSweepBinormal(binormal !== undefined ? [String(binormal[0]), String(binormal[1]), String(binormal[2])] : ['0', '0', '1']);
             setPipeRadius(p.radius !== undefined ? String(p.radius) : '1');
+            setSweepSubtractive(p.subtractive === true);
         }
         if (isCoilSweep) {
             const draft = coilSweepDraftFromParams(p);
@@ -3196,6 +3219,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             const draft = loftDraftFromParams(p);
             setLoftSections([...draft.sectionSketchIds]);
             setLoftRuled(draft.ruled);
+            setLoftSubtractive(p.subtractive === true);
         }
         if (isHelicalSweep) {
             const draft = helicalSweepDraftFromParams(p);
@@ -3253,7 +3277,8 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         counterdrillDepthText: holeCounterdrillDepth,
         taperAngleText: holeTaperAngle,
         drillPointAngleText: holeDrillPointAngle,
-        thread: holeThread
+        thread: holeThread,
+        additionalCenterTexts: holeAdditionalCenters
     };
 
     // Ghosted preview: a valid draft is debounced into a preview request the
@@ -3280,27 +3305,35 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         let request: FeaturePreviewRequest | undefined;
         let invalidReason: string | undefined;
         if (isCurveSweep) {
-            const validation = validateSweepPipeDraft(
-                {
-                    type: isPipe ? 'pipe' : 'sweep',
-                    pathCurveId,
-                    orientation: sweepOrientation,
-                    binormal: sweepBinormal,
-                    radius: pipeRadius
-                },
-                curves
-            );
-            if (validation.ok) {
-                request = { type: isPipe ? 'pipe' : 'sweep', sketchId: props.sketchId, params: validation.params };
-            } else {
-                invalidReason = validation.error;
+            // Subtractive sweep/pipe drafts need the live target body: no
+            // preview, hint text in the dialog (same convention as helix).
+            if (!sweepSubtractive) {
+                const validation = validateSweepPipeDraft(
+                    {
+                        type: isPipe ? 'pipe' : 'sweep',
+                        pathCurveId,
+                        orientation: sweepOrientation,
+                        binormal: sweepBinormal,
+                        radius: pipeRadius
+                    },
+                    curves
+                );
+                if (validation.ok) {
+                    request = { type: isPipe ? 'pipe' : 'sweep', sketchId: props.sketchId, params: validation.params };
+                } else {
+                    invalidReason = validation.error;
+                }
             }
         } else if (isLoft) {
-            const validation = validateLoftDraft({ sectionSketchIds: loftSections, ruled: loftRuled }, sketches);
-            if (validation.ok) {
-                request = { type: 'loft', params: validation.params };
-            } else {
-                invalidReason = validation.error;
+            // Subtractive loft drafts need the live target body: no preview,
+            // hint text in the dialog (same convention as helix).
+            if (!loftSubtractive) {
+                const validation = validateLoftDraft({ sectionSketchIds: loftSections, ruled: loftRuled }, sketches);
+                if (validation.ok) {
+                    request = { type: 'loft', params: validation.params };
+                } else {
+                    invalidReason = validation.error;
+                }
             }
         } else if (isCoilSweep) {
             // Coil sweeps preview standalone on the preview body through the
@@ -3354,15 +3387,24 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     end: extrudeEnd
                 });
                 if (validation.ok) {
-                    // Subtractive drafts preview against their target body (the
-                    // builder retargets onto it); additive pads preview standalone.
-                    const previewBodyId = type === 'pocket' && bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
-                    request = {
-                        type: type === 'pocket' ? 'pocket' : 'pad',
-                        sketchId: props.sketchId,
-                        params: validation.params,
-                        ...(previewBodyId !== undefined ? { bodyId: previewBodyId } : {})
-                    };
+                    // The shared extrude validator carries no draft angle; a
+                    // valid entered angle rides along on the preview params
+                    // (the builder tapers the ghost identically).
+                    const draftText = extrudeDraftAngle.trim();
+                    const draftValue = draftText === '' ? 0 : Number(draftText);
+                    if (!Number.isFinite(draftValue) || draftValue <= -90 || draftValue >= 90) {
+                        invalidReason = 'Draft angle must be in (-90, 90) degrees.';
+                    } else {
+                        // Subtractive drafts preview against their target body (the
+                        // builder retargets onto it); additive pads preview standalone.
+                        const previewBodyId = type === 'pocket' && bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
+                        request = {
+                            type: type === 'pocket' ? 'pocket' : 'pad',
+                            sketchId: props.sketchId,
+                            params: draftValue !== 0 ? { ...validation.params, angle: draftValue } : validation.params,
+                            ...(previewBodyId !== undefined ? { bodyId: previewBodyId } : {})
+                        };
+                    }
                 }
             }
         } else if (isRevolve) {
@@ -3513,8 +3555,10 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         sweepOrientation,
         sweepBinormal,
         pipeRadius,
+        sweepSubtractive,
         loftSections,
         loftRuled,
+        loftSubtractive,
         helixAxis,
         helixStartRadius,
         helixPitch,
@@ -3533,6 +3577,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         symmetric,
         twoSided,
         extrudeEnd,
+        extrudeDraftAngle,
         upToBody,
         bodyId,
         angle,
@@ -3568,6 +3613,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         holeTaperAngle,
         holeDrillPointAngle,
         holeThread,
+        holeAdditionalCenters,
         targetBody,
         toolBodies,
         keepTools,
@@ -3873,7 +3919,17 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 return;
             }
             const effectiveBodyId = bodyId === NEW_BODY_SENTINEL ? undefined : bodyId;
-            finish({ ...result.params, bodyId: effectiveBodyId, label });
+            // A subtractive sweep/pipe cuts the target body, so it needs one.
+            if (sweepSubtractive && effectiveBodyId === undefined) {
+                setError(`A subtractive ${isPipe ? 'pipe' : 'sweep'} needs an existing target body.`);
+                return;
+            }
+            finish({
+                ...result.params,
+                ...(sweepSubtractive ? { subtractive: true } : {}),
+                bodyId: effectiveBodyId,
+                label
+            });
             return;
         }
         if (isLoft) {
@@ -3883,7 +3939,17 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 return;
             }
             const effectiveBodyId = bodyId === NEW_BODY_SENTINEL ? undefined : bodyId;
-            finish({ ...result.params, bodyId: effectiveBodyId, label });
+            // A subtractive loft cuts the target body, so it needs one.
+            if (loftSubtractive && effectiveBodyId === undefined) {
+                setError('A subtractive loft needs an existing target body.');
+                return;
+            }
+            finish({
+                ...result.params,
+                ...(loftSubtractive ? { subtractive: true } : {}),
+                bodyId: effectiveBodyId,
+                label
+            });
             return;
         }
         if (isHelicalSweep) {
@@ -4043,6 +4109,19 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 }
                 params.upToFace = upToFaceRef;
             }
+            // Draft (taper) angle: blank/0 = straight walls (omitted, today's
+            // behavior exactly); positive shrinks, negative expands.
+            const draftText = extrudeDraftAngle.trim();
+            if (draftText !== '') {
+                const draftValue = Number(draftText);
+                if (!Number.isFinite(draftValue) || draftValue <= -90 || draftValue >= 90) {
+                    setError('Draft angle must be in (-90, 90) degrees.');
+                    return;
+                }
+                if (draftValue !== 0) {
+                    params.angle = draftValue;
+                }
+            }
             finish(params);
         } else if (isRevolve) {
             const value = Number(angle);
@@ -4052,14 +4131,32 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             }
             const effectiveBodyId = bodyId === NEW_BODY_SENTINEL ? undefined : bodyId;
             // Blind stays omitted (today's behavior exactly); throughAll
-            // spans the body like the pad end of the same name.
-            finish({
-                axis,
-                angle: value,
-                ...(revolveEnd !== 'blind' ? { end: revolveEnd } : {}),
-                bodyId: effectiveBodyId,
-                label
-            });
+            // spans the body like the pad end of the same name, and the UpTo
+            // ends measure the profile slab along the sketch-plane normal
+            // against the named face/body (pad/pocket machinery).
+            const revolveParams: Record<string, unknown> = { axis, angle: value, bodyId: effectiveBodyId, label };
+            if (revolveEnd !== 'blind') {
+                revolveParams.end = revolveEnd;
+            }
+            if (upToBody !== '') {
+                if (revolveEnd === 'upToFace') {
+                    setError('Up-to body and Up to Face are mutually exclusive.');
+                    return;
+                }
+                if (revolveEnd !== 'upToFirst' && revolveEnd !== 'upToLast') {
+                    setError("Up-to body requires an 'Up to first' or 'Up to last' end.");
+                    return;
+                }
+                revolveParams.upToBody = upToBody;
+            }
+            if (revolveEnd === 'upToFace') {
+                if (upToFaceRef === undefined) {
+                    setError('Pick a face in the viewport for Up to Face.');
+                    return;
+                }
+                revolveParams.upToFace = upToFaceRef;
+            }
+            finish(revolveParams);
         }
     };
 
@@ -4473,6 +4570,18 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                 onChange={(value) => setAxis(value as 'x' | 'y' | 'z')}
                             />
                         </NukeFormRow>
+                        <NukeFormRow
+                            label="Draft angle (°)"
+                            hint="Blank/0 = straight; positive shrinks, negative expands"
+                            className="cad-feature-dialog-row"
+                        >
+                            <input
+                                type="number"
+                                step="any"
+                                value={extrudeDraftAngle}
+                                onChange={(e) => setExtrudeDraftAngle(e.target.value)}
+                            />
+                        </NukeFormRow>
                     </NukeSection>
                     <NukeSection title="End condition">
                         <NukeFormRow
@@ -4594,11 +4703,51 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                             value={revolveEnd}
                             options={[
                                 { value: 'blind', label: 'Blind' },
+                                { value: 'upToFirst', label: 'Up to first' },
+                                { value: 'upToLast', label: 'Up to last' },
+                                { value: 'upToFace', label: 'Up to face' },
                                 { value: 'throughAll', label: 'Through all' }
                             ]}
-                            onChange={(value) => setRevolveEnd(value as 'blind' | 'throughAll')}
+                            onChange={(value) => setRevolveEnd(value as 'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll')}
                         />
                     </div>
+                    {revolveEnd === 'upToFace' && (
+                        <div className="cad-feature-dialog-row vertical">
+                            <span className="cad-feature-dialog-label">
+                                Limit face {upToFaceRef !== undefined ? `(${upToFaceRef.featureId})` : '(none)'}
+                            </span>
+                            <div className="cad-feature-dialog-actions">
+                                <button
+                                    className={`theia-button secondary ${isPicking && isRevolve ? 'active' : ''}`}
+                                    onClick={() => {
+                                        if (isPicking) {
+                                            props.onDressUpPickCancel();
+                                        } else {
+                                            props.onStartDressUpPick(type, 'face', (ref) => setUpToFaceRef(ref));
+                                        }
+                                    }}
+                                >
+                                    <span className="codicon codicon-target" /> {isPicking && isRevolve ? 'Cancel pick' : 'Pick face'}
+                                </button>
+                                {upToFaceRef !== undefined && (
+                                    <button className="theia-button secondary" onClick={() => setUpToFaceRef(undefined)}>
+                                        <span className="codicon codicon-close" /> Clear
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                    {(revolveEnd === 'upToFirst' || revolveEnd === 'upToLast') && (
+                        <div className="cad-feature-dialog-row">
+                            Up-to body (blank = this body)
+                            <NukeSelect
+                                ariaLabel="Up-to body"
+                                value={upToBody}
+                                options={[{ value: '', label: 'None' }, ...bodies.map((b) => ({ value: b.id, label: b.name }))]}
+                                onChange={(value) => setUpToBody(value)}
+                            />
+                        </div>
+                    )}
                     {props.onPreviewChange !== undefined && (
                         <label className="cad-feature-dialog-row check">
                             <input
@@ -4611,7 +4760,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                         </label>
                     )}
                     {revolveEnd !== 'blind' && (
-                        <span className="cad-feature-dialog-label">Through-all ends need the live body state and cannot be previewed.</span>
+                        <span className="cad-feature-dialog-label">Non-blind ends need the live body state and cannot be previewed.</span>
                     )}
                 </>
             )}
@@ -4691,11 +4840,25 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                             <input type="number" value={pipeRadius} onChange={(e) => setPipeRadius(e.target.value)} autoFocus />
                         </label>
                     )}
+                    <label className="cad-feature-dialog-row check">
+                        <input type="checkbox" checked={sweepSubtractive} onChange={(e) => setSweepSubtractive(e.target.checked)} />
+                        Subtractive (cut from the target body)
+                    </label>
                     {props.onPreviewChange !== undefined && (
                         <label className="cad-feature-dialog-row check">
-                            <input type="checkbox" checked={previewEnabled} onChange={(e) => setPreviewEnabled(e.target.checked)} />
+                            <input
+                                type="checkbox"
+                                checked={previewEnabled}
+                                disabled={sweepSubtractive}
+                                onChange={(e) => setPreviewEnabled(e.target.checked)}
+                            />
                             Preview (ghosted build)
                         </label>
+                    )}
+                    {sweepSubtractive && (
+                        <span className="cad-feature-dialog-label">
+                            Subtractive sweep/pipe drafts need the live target body and cannot be previewed.
+                        </span>
                     )}
                 </>
             )}
@@ -4838,11 +5001,25 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                         <input type="checkbox" checked={loftRuled} onChange={(e) => setLoftRuled(e.target.checked)} />
                         Ruled (straight skin between sections; unchecked = smooth)
                     </label>
+                    <label className="cad-feature-dialog-row check">
+                        <input type="checkbox" checked={loftSubtractive} onChange={(e) => setLoftSubtractive(e.target.checked)} />
+                        Subtractive (cut from the target body)
+                    </label>
                     {props.onPreviewChange !== undefined && (
                         <label className="cad-feature-dialog-row check">
-                            <input type="checkbox" checked={previewEnabled} onChange={(e) => setPreviewEnabled(e.target.checked)} />
+                            <input
+                                type="checkbox"
+                                checked={previewEnabled}
+                                disabled={loftSubtractive}
+                                onChange={(e) => setPreviewEnabled(e.target.checked)}
+                            />
                             Preview (ghosted build)
                         </label>
+                    )}
+                    {loftSubtractive && (
+                        <span className="cad-feature-dialog-label">
+                            Subtractive loft drafts need the live target body and cannot be previewed.
+                        </span>
                     )}
                 </>
             )}
@@ -5202,11 +5379,95 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                         props.onStartHolePick((ref, uv) => {
                                             setHoleFaceRef(ref);
                                             setHoleCenterUv(uv);
+                                            // A new primary placement invalidates
+                                            // centers listed for the old face.
+                                            setHoleAdditionalCenters([]);
                                         });
                                     }
                                 }}
                             >
                                 <span className="codicon codicon-target" /> {props.holePickMode ? 'Cancel pick' : 'Pick face'}
+                            </button>
+                        </div>
+                    </div>
+                    <div className="cad-feature-dialog-row vertical">
+                        <span className="cad-feature-dialog-label">Additional centers ({holeAdditionalCenters.length})</span>
+                        <div className="cad-feature-dialog-refs">
+                            {holeAdditionalCenters.map((centerText, index) => (
+                                <div key={`hole-center-${index}`} className="cad-feature-dialog-row">
+                                    <span className="cad-feature-dialog-label">U</span>
+                                    <input
+                                        type="number"
+                                        step="any"
+                                        value={centerText[0]}
+                                        onChange={(e) =>
+                                            setHoleAdditionalCenters((prev) =>
+                                                prev.map((pair, i) => (i === index ? [e.target.value, pair[1]] : pair))
+                                            )
+                                        }
+                                    />
+                                    <span className="cad-feature-dialog-label">V</span>
+                                    <input
+                                        type="number"
+                                        step="any"
+                                        value={centerText[1]}
+                                        onChange={(e) =>
+                                            setHoleAdditionalCenters((prev) =>
+                                                prev.map((pair, i) => (i === index ? [pair[0], e.target.value] : pair))
+                                            )
+                                        }
+                                    />
+                                    <Tooltip content="Remove center" position="left">
+                                        <button
+                                            className="theia-button secondary"
+                                            onClick={() => setHoleAdditionalCenters((prev) => prev.filter((_, i) => i !== index))}
+                                        >
+                                            <span className="codicon codicon-close" />
+                                        </button>
+                                    </Tooltip>
+                                </div>
+                            ))}
+                            {holeAdditionalCenters.length === 0 && (
+                                <span className="cad-feature-dialog-label">None — one hole at the picked center.</span>
+                            )}
+                        </div>
+                        <div className="cad-feature-dialog-actions">
+                            <button
+                                className="theia-button secondary"
+                                onClick={() =>
+                                    setHoleAdditionalCenters((prev) => [
+                                        ...prev,
+                                        holeCenterUv !== undefined ? [String(holeCenterUv[0]), String(holeCenterUv[1])] : ['0', '0']
+                                    ])
+                                }
+                            >
+                                <span className="codicon codicon-add" /> Add center
+                            </button>
+                            <button
+                                className={`theia-button secondary ${props.holePickMode ? 'active' : ''}`}
+                                onClick={() => {
+                                    if (props.holePickMode) {
+                                        props.onHolePickCancel();
+                                    } else {
+                                        props.onStartHolePick((ref, uv) => {
+                                            const sameFace =
+                                                holeFaceRef !== undefined &&
+                                                ref.featureId === holeFaceRef.featureId &&
+                                                JSON.stringify(ref.fingerprint) === JSON.stringify(holeFaceRef.fingerprint);
+                                            if (!sameFace) {
+                                                // A different face restarts placement:
+                                                // the pick becomes the primary center.
+                                                setHoleFaceRef(ref);
+                                                setHoleCenterUv(uv);
+                                                setHoleAdditionalCenters([]);
+                                            } else {
+                                                setHoleAdditionalCenters((prev) => [...prev, [String(uv[0]), String(uv[1])]]);
+                                            }
+                                        });
+                                    }
+                                }}
+                            >
+                                <span className="codicon codicon-target" /> {props.holePickMode ? 'Cancel pick' : 'Pick additional point'}
                             </button>
                         </div>
                     </div>
@@ -5742,9 +6003,11 @@ function latticePreviewCellNames(
 }
 
 /** String-state inputs of the hole wizard dialog. */
-interface HoleDialogInputs {
+export interface HoleDialogInputs {
     readonly face: TopologyRef | undefined;
     readonly center: [number, number] | undefined;
+    /** Additional centers on the same face as entered [u, v] text pairs. */
+    readonly additionalCenterTexts: readonly (readonly [string, string])[];
     readonly diameterText: string;
     readonly depthText: string;
     readonly holeType: 'simple' | 'counterbore' | 'countersink' | 'counterdrill';
@@ -5765,15 +6028,32 @@ interface HoleDialogInputs {
  * Returns the feature params without `bodyId`/`label` (the submit path adds
  * those); the preview carries the target body's history instead.
  */
-function validateHoleDialogInputs(inputs: HoleDialogInputs): DialogValidation<HoleParams> {
+export function validateHoleDialogInputs(inputs: HoleDialogInputs): DialogValidation<HoleParams> {
     if (inputs.face === undefined || inputs.center === undefined) {
         return { ok: false, error: 'Pick a planar face in the viewport to place the hole.' };
+    }
+    const additionalCenters: [number, number][] = [];
+    for (const [index, pair] of inputs.additionalCenterTexts.entries()) {
+        const uText = pair[0].trim();
+        const vText = pair[1].trim();
+        const u = Number(uText);
+        const v = Number(vText);
+        if (uText === '' || vText === '' || !Number.isFinite(u) || !Number.isFinite(v)) {
+            return {
+                ok: false,
+                error: `Additional center ${index + 2} (index ${index + 1}): U and V must be finite numbers.`
+            };
+        }
+        additionalCenters.push([u, v]);
     }
     const diameter = Number(inputs.diameterText);
     if (!Number.isFinite(diameter) || diameter <= 0) {
         return { ok: false, error: 'Diameter must be a positive number.' };
     }
     const params: HoleParams = { face: inputs.face, center: inputs.center, diameter };
+    if (additionalCenters.length > 0) {
+        params.additionalCenters = additionalCenters;
+    }
     const depth = inputs.depthText.trim() === '' ? undefined : Number(inputs.depthText);
     if (depth !== undefined && (!Number.isFinite(depth) || depth <= 0)) {
         return { ok: false, error: 'Depth must be a positive number when provided.' };

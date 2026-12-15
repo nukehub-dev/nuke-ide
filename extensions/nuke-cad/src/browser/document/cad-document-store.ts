@@ -69,7 +69,14 @@ import {
     validateW7xDesignStudy,
     migrateNukeCadDocument
 } from '../../common/cad-document';
-import { clampSheetPosition, lockProjectedViewPosition, sheetDimensions, snapDrawingPosition } from '../../common/cad-drawing';
+import {
+    DRAWING_SHEET_SIZES,
+    clampSheetPosition,
+    lockProjectedViewPosition,
+    sheetDimensions,
+    sheetOrientationForSize,
+    snapDrawingPosition
+} from '../../common/cad-drawing';
 import { applyDocumentTemplate, createEmptyNukeCadDocument } from '../../common/document-templates';
 import { createSampleDocument as createSampleProjectDocument } from '../../common/sample-projects';
 import {
@@ -2370,7 +2377,7 @@ export class CadDocumentStore {
     // *************************************************************************
 
     /**
-     * Add a drawing sheet with the given landscape size.
+     * Add a drawing sheet with the given size (portrait codes included).
      *
      * Returns the new sheet id on success.
      */
@@ -2379,8 +2386,8 @@ export class CadDocumentStore {
         if (!check.success) {
             return { success: false, error: check.error, issues: check.issues };
         }
-        if (size !== 'A4' && size !== 'A3') {
-            return { success: false, error: `Unknown sheet size '${size}' (expected 'A4' or 'A3')` };
+        if (!DRAWING_SHEET_SIZES.includes(size)) {
+            return { success: false, error: `Unknown sheet size '${size}' (expected ${DRAWING_SHEET_SIZES.join(', ')})` };
         }
         const doc = cloneDocument(check.value!);
         const drawings = doc.drawings ?? [];
@@ -2389,7 +2396,7 @@ export class CadDocumentStore {
             id,
             name: typeof name === 'string' && name.length > 0 ? name : `Sheet ${drawings.length + 1}`,
             size,
-            orientation: 'landscape',
+            orientation: sheetOrientationForSize(size),
             views: [],
             dimensions: []
         };

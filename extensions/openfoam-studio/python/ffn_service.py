@@ -115,7 +115,9 @@ OPENMC_DOMAIN_TYPES = ("cell", "material", "universe")
 MAX_SCATTERING_ORDER = 6
 MIN_ENERGY_GROUP_EDGES = 2
 MAX_DISCOVERED_DOMAINS = 500
-FFTF_WEDGE_ANGLE = 2.0
+# Reduced-sector width shared by the wedge templates. Kept wide enough that
+# near-axis cells stay well conditioned for the coupled tet-overlap mapping.
+FFTF_WEDGE_ANGLE = 10.0
 FFTF_FULL_CIRCLE_SCALE = 360.0 / FFTF_WEDGE_ANGLE
 FFTF_RADIAL_ZONES = (
     ("DRI_IFU", 0.03, 0.33),
@@ -657,7 +659,7 @@ TUTORIAL_CATALOG = [
         "description": (
             "Fixed reduced 2D MSFR loop sector with six-group liquid-fuel diffusion, precursor "
             "drift, and molten-salt thermal hydraulics. The closed tutorial loop becomes radial "
-            "core, intermediate, heat-exchanger, and pump bands on a 2-degree wedge; cross "
+            "core, intermediate, heat-exchanger, and pump bands on a 10-degree wedge; cross "
             "sections stay at the tutorial reference state."
         ),
         "buildable": True,
@@ -1090,7 +1092,7 @@ def small_esfr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]
     states, and a thermo-mechanical region that expands the mesh. This
     reduced model keeps its one-group reference cross sections, 8 delayed
     groups, sodium properties, fuel-pin power model, and 800 MW / 668 K
-    operating point on a 2-degree wedge sector: axial zones fold into the
+    operating point on a 10-degree wedge sector: axial zones fold into the
     radial bands, control rods stay withdrawn (the follower band), and the
     thermo-mechanical expansion and perturbed cross-section states are
     omitted. The default mass flow reproduces the tutorial 4.56 m/s inlet
@@ -1247,7 +1249,7 @@ def msfr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
     exchanger, pump) run as three staged cases: a thermal-hydraulics
     steady state, an energy steady state with the velocity frozen, then a
     10 s transient. This reduced model folds that sequence into one coupled
-    case on a 2-degree wedge sector: the loop zones become radial bands
+    case on a 10-degree wedge sector: the loop zones become radial bands
     (main_fd core inside, then intermed, the cooled hx band, and the pump
     return band outside) with salt entering at the bottom and leaving at
     the top, fluid mechanics stays solved, and the salt properties,
@@ -1346,7 +1348,7 @@ def htgr_state(parameters: dict[str, Any] | None = None) -> dict[str, Any]:
     tutorial to port. This reduced model keeps its pebble/TRISO radii, material
     coefficients, 8335 TRISO particles per pebble, 0.57 packing fraction,
     porous drag and heat-transfer correlations, and the 10 MW / 523.15 K /
-    450 K-rise operating point on a 2-degree wedge sector: the pebble bed
+    450 K-rise operating point on a 10-degree wedge sector: the pebble bed
     (radius 0.9 m) and a graphite side reflector (to 1.5 m) become radial bands
     over the 2.9 m axial length, one-group diffusion supplies the pebble power
     with a representative near-critical equilibrium-core cross-section set (the

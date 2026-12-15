@@ -136,6 +136,20 @@ describe('prepareDrawingEdit', () => {
         expect(result.afterDocument.drawings![0].views[1].position).toEqual([100, 160]);
     });
 
+    it('switches to a portrait size and mirrors the orientation', () => {
+        const doc = drawingDocument();
+        const result = prepareOk(doc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A4-portrait' }]);
+        expect(result.sizeAfter).toBe('A4-portrait');
+        expect(result.afterDocument.drawings![0]).toMatchObject({ size: 'A4-portrait', orientation: 'portrait' });
+        expect(result.warnings).toEqual([]);
+
+        const stranded = drawingDocument();
+        stranded.drawings![0].views[1].position = [250, 160];
+        expect(prepareMessage(stranded, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A4-portrait' }])).toContain(
+            'outside the A4-portrait bounds'
+        );
+    });
+
     it('updates view scale and hidden lines in one plan row', () => {
         const doc = drawingDocument();
         const result = prepareOk(doc, [{ action: 'setViewDisplay', sheetId: 'sheet-1', viewId: 'view-top', scale: 0.5, showHidden: true }]);
@@ -282,7 +296,7 @@ describe('prepareDrawingEdit', () => {
         const doc = drawingDocument();
         expect(prepareMessage(doc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A4' }])).toContain('would not change anything');
         expect(prepareMessage(doc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A0' as unknown as 'A4' }])).toContain(
-            "must be 'A4' or 'A3'"
+            'must be one of A4, A4-portrait, A3, A3-portrait'
         );
         expect(
             prepareMessage(doc, [

@@ -561,7 +561,11 @@ const PREVIEW_DRAWING_INPUT_SCHEMA: NukeJsonSchema = {
                         description: 'Drawing setting to change.'
                     },
                     sheetId: { type: 'string', description: 'Existing drawing sheet id; every action targets the same sheet.' },
-                    size: { type: 'string', enum: ['A4', 'A3'], description: 'New landscape sheet size; only for setSheetSize.' },
+                    size: {
+                        type: 'string',
+                        enum: ['A4', 'A3', 'A4-portrait', 'A3-portrait'],
+                        description: 'New sheet size (landscape or portrait); only for setSheetSize.'
+                    },
                     viewId: { type: 'string', description: 'Existing view id; only for setViewDisplay.' },
                     scale: { type: 'number', description: 'View multiplier in [0.001, 1000]; only for setViewDisplay.' },
                     showHidden: { type: 'boolean', description: 'Draw hidden lines; only for setViewDisplay.' },
@@ -4484,8 +4488,8 @@ export function readDrawingChangeActions(
             if (unexpected !== undefined) {
                 return { ok: false, message: `${label} has an unknown field '${unexpected}'.` };
             }
-            if (record.size !== 'A4' && record.size !== 'A3') {
-                return { ok: false, message: `${label} sheet size must be 'A4' or 'A3'.` };
+            if (record.size !== 'A4' && record.size !== 'A3' && record.size !== 'A4-portrait' && record.size !== 'A3-portrait') {
+                return { ok: false, message: `${label} sheet size must be 'A4', 'A3', 'A4-portrait', or 'A3-portrait'.` };
             }
             actions.push({ action: 'setSheetSize', sheetId: record.sheetId, size: record.size });
             continue;

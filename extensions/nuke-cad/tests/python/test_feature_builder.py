@@ -3247,11 +3247,12 @@ def test_pad_up_to_face_builds_to_named_face() -> None:
     assert math.isclose(result["shape"].volume, 10.0 * 10.0 * 5.0, rel_tol=1e-6)
 
 
-def test_pad_rejects_unsupported_angle_and_up_to_body() -> None:
-    """Pad angle stays unimplemented; upToBody needs an up-to end."""
+def test_pad_rejects_out_of_range_angle_and_stray_up_to_body() -> None:
+    """Draft angles outside (-90, 90) fail; upToBody still needs an up-to end."""
     pytest.importorskip("build123d", reason="build123d not installed")
     for extra, message in (
-        ({"angle": 5.0}, "not yet supported"),
+        ({"angle": 90.0}, "draft angle"),
+        ({"angle": -120.0}, "draft angle"),
         ({"upToBody": "body-1"}, "requires end"),
     ):
         doc = _document(
@@ -4585,3 +4586,249 @@ def test_subtractive_helical_sweep_needs_body_and_intersection() -> None:
     by_id = {r["featureId"]: r for r in result["featureResults"]}
     assert by_id["cut"]["status"] == "failed"
     assert "does not intersect" in by_id["cut"]["error"].lower()
+
+
+def _frustum_volume(side: float, length: float, angle_deg: float) -> float:
+    """Square-profile taper volume: top side shrinks by 2*h*tan(angle)."""
+    top = side - 2.0 * length * math.tan(math.radians(angle_deg))
+    a1, a2 = side * side, top * top
+    return length / 3.0 * (a1 + a2 + math.sqrt(a1 * a2))
+
+
+def test_pad_draft_angle_tapers_like_build123d() -> None:
+    """Positive draft shrinks along the extrusion, negative expands (degrees)."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    volumes = {}
+    for angle in (10.0, 0.0, -10.0):
+        doc = _document(
+            [_pad_feature({"length": 10.0, "angle": angle})],
+            sketches=[_rect_sketch(width=10.0, height=10.0)],
+        )
+        result = fb.build_document_shape(doc)
+        by_id = {r["featureId"]: r for r in result["featureResults"]}
+        assert by_id["base"]["status"] == "built", by_id["base"].get("error")
+        assert result["shape"] is not None
+        volumes[angle] = result["shape"].volume
+        assert math.isclose(volumes[angle], _frustum_volume(10.0, 10.0, angle), rel_tol=1e-6), angle
+    assert volumes[10.0] < volumes[0.0] < volumes[-10.0]
+
+
+def test_symmetric_pad_draft_angle_mirrors_both_ways() -> None:
+    """A symmetric drafted pad tapers away from the sketch plane on both sides."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    doc = _document(
+        [_pad_feature({"length": 10.0, "symmetric": True, "angle": -10.0})],
+        sketches=[_rect_sketch(width=10.0, height=10.0)],
+    )
+    result = fb.build_document_shape(doc)
+    assert result["shape"] is not None
+    bbox = result["shape"].bounding_box()
+    assert bbox.min.Z == pytest.approx(-5.0, abs=1e-6)
+    assert bbox.max.Z == pytest.approx(5.0, abs=1e-6)
+    assert math.isclose(
+        result["shape"].volume, 2.0 * _frustum_volume(10.0, 5.0, -10.0), rel_tol=1e-6
+    )
+
+
+def test_pocket_draft_angle_shrinks_the_cut() -> None:
+    """A positively drafted pocket removes less than the straight pocket."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+
+    def _pocket_volume(angle: float | None) -> float:
+        pocket_params: dict[str, Any] = {"length": 5.0}
+        if angle is not None:
+            pocket_params["angle"] = angle
+        doc = _document(
+            [
+                _pad_feature({"length": 10.0}),
+                {
+                    "id": "cut",
+                    "name": "cut",
+                    "type": "pocket",
+                    "sketchId": "pock",
+                    "body": "body-1",
+                    "params": pocket_params,
+                    "dependsOn": [],
+                    "suppressed": False,
+                },
+            ],
+            sketches=[_rect_sketch(), _offset_rect_sketch("pock", 5.0, 5.0, 4.0, 4.0)],
+        )
+        result = fb.build_document_shape(doc)
+        by_id = {r["featureId"]: r for r in result["featureResults"]}
+        assert by_id["cut"]["status"] == "built", by_id["cut"].get("error")
+        assert result["shape"] is not None
+        return result["shape"].volume
+
+    straight = _pocket_volume(None)
+    assert math.isclose(straight, 8000.0 - 80.0, rel_tol=1e-6)
+    assert _pocket_volume(10.0) > straight
+
+
+def _straight_path_curve(y: float = 10.0) -> dict[str, Any]:
+    """Straight document curve along +X through the default pad's mid-height."""
+    return _points_curve(
+        "path",
+        [[-5.0 + 10.0 * i, y, 5.0] for i in range(6)],
+    )
+
+
+def test_subtractive_sweep_cuts() -> None:
+    """A subtractive sweep cuts its swept tool out of the body."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+
+    def _sweep_doc(params: dict[str, Any], with_base: bool) -> dict[str, Any]:
+        features: list[dict[str, Any]] = []
+        if with_base:
+            features.append(_pad_feature({"length": 10.0}))
+        features.append(
+            {
+                "id": "sw1",
+                "name": "sweep",
+                "type": "sweep",
+                "sketchId": "sec",
+                "body": "body-1",
+                "params": params,
+                "dependsOn": [],
+                "suppressed": False,
+            }
+        )
+        doc = _document(
+            features,
+            sketches=[_rect_sketch(), _centered_rect_sketch(4.0, 4.0, "sec")],
+        )
+        doc["curves"] = [_straight_path_curve()]
+        return doc
+
+    base_params = {"pathCurveId": "path", "orientation": "frenet"}
+    additive, _ = _build_with_curves(_sweep_doc(base_params, with_base=False))
+    assert additive["shape"] is not None
+    assert math.isclose(additive["shape"].volume, 16.0 * 50.0, rel_tol=1e-3)
+
+    cut, _ = _build_with_curves(_sweep_doc({**base_params, "subtractive": True}, with_base=True))
+    by_id = {r["featureId"]: r for r in cut["featureResults"]}
+    assert by_id["sw1"]["status"] == "built", by_id["sw1"].get("error")
+    assert cut["shape"] is not None
+    # Only the x 0..40 span lies inside the 40x20x10 pad.
+    assert math.isclose(cut["shape"].volume, 8000.0 - 16.0 * 40.0, rel_tol=1e-3)
+
+
+def test_subtractive_pipe_cuts() -> None:
+    """A subtractive pipe cuts its circular tool out of the body."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+
+    def _pipe_doc(params: dict[str, Any], with_base: bool) -> dict[str, Any]:
+        features: list[dict[str, Any]] = []
+        if with_base:
+            features.append(_pad_feature({"length": 10.0}))
+        features.append(
+            {
+                "id": "p1",
+                "name": "pipe",
+                "type": "pipe",
+                "body": "body-1",
+                "params": params,
+                "dependsOn": [],
+                "suppressed": False,
+            }
+        )
+        doc = _document(features, sketches=[_rect_sketch()])
+        doc["curves"] = [_straight_path_curve()]
+        return doc
+
+    base_params = {"pathCurveId": "path", "radius": 2.0, "orientation": "frenet"}
+    cut, _ = _build_with_curves(_pipe_doc({**base_params, "subtractive": True}, with_base=True))
+    by_id = {r["featureId"]: r for r in cut["featureResults"]}
+    assert by_id["p1"]["status"] == "built", by_id["p1"].get("error")
+    assert cut["shape"] is not None
+    assert math.isclose(cut["shape"].volume, 8000.0 - math.pi * 4.0 * 40.0, rel_tol=1e-3)
+
+    lonely, _ = _build_with_curves(_pipe_doc({**base_params, "subtractive": True}, with_base=False))
+    by_id = {r["featureId"]: r for r in lonely["featureResults"]}
+    assert by_id["p1"]["status"] == "failed"
+    assert "existing solid body" in by_id["p1"]["error"].lower()
+
+
+def test_subtractive_loft_cuts() -> None:
+    """A subtractive loft cuts the lofted tool (fully inside the pad) out."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+    datums = [
+        {"id": "dxy", "kind": "XY", "name": "XY"},
+        {"id": "dz2", "kind": "offset", "name": "Z2", "offset": 2.0},
+        {"id": "dz8", "kind": "offset", "name": "Z8", "offset": 8.0},
+    ]
+    sections = [
+        _offset_rect_sketch("r1", 20.0, 10.0, 30.0, 10.0, "dz2"),
+        _offset_rect_sketch("r2", 20.0, 10.0, 20.0, 8.0, "dz8"),
+    ]
+
+    def _loft_doc(params: dict[str, Any], with_base: bool) -> dict[str, Any]:
+        features: list[dict[str, Any]] = []
+        if with_base:
+            features.append(_pad_feature({"length": 10.0}))
+        features.append(
+            {
+                "id": "loft1",
+                "name": "loft",
+                "type": "loft",
+                "body": "body-1",
+                "params": params,
+                "dependsOn": [],
+                "suppressed": False,
+            }
+        )
+        doc = _document(features, sketches=[_rect_sketch(), *sections])
+        doc["datums"] = datums
+        return doc
+
+    base_params = {"sectionSketchIds": ["r1", "r2"], "ruled": True}
+    additive = fb.build_document_shape(_loft_doc(base_params, with_base=False))
+    assert additive["shape"] is not None
+    tool_volume = additive["shape"].volume
+    assert tool_volume > 0.0
+
+    cut = fb.build_document_shape(_loft_doc({**base_params, "subtractive": True}, with_base=True))
+    by_id = {r["featureId"]: r for r in cut["featureResults"]}
+    assert by_id["loft1"]["status"] == "built", by_id["loft1"].get("error")
+    assert cut["shape"] is not None
+    assert math.isclose(cut["shape"].volume, 8000.0 - tool_volume, rel_tol=1e-6)
+
+
+def test_subtractive_sweep_needs_body_and_intersection() -> None:
+    """Subtractive sweeps fail on an empty body and on a disjoint tool."""
+    pytest.importorskip("build123d", reason="build123d not installed")
+
+    def _doc(params: dict[str, Any], curve: dict[str, Any], with_base: bool) -> dict[str, Any]:
+        features: list[dict[str, Any]] = []
+        if with_base:
+            features.append(_pad_feature({"length": 10.0}))
+        features.append(
+            {
+                "id": "sw1",
+                "name": "sweep",
+                "type": "sweep",
+                "sketchId": "sec",
+                "body": "body-1",
+                "params": params,
+                "dependsOn": [],
+                "suppressed": False,
+            }
+        )
+        doc = _document(
+            features,
+            sketches=[_rect_sketch(), _centered_rect_sketch(4.0, 4.0, "sec")],
+        )
+        doc["curves"] = [curve]
+        return doc
+
+    params = {"pathCurveId": "path", "orientation": "frenet", "subtractive": True}
+    lonely, _ = _build_with_curves(_doc(params, _straight_path_curve(), with_base=False))
+    by_id = {r["featureId"]: r for r in lonely["featureResults"]}
+    assert by_id["sw1"]["status"] == "failed"
+    assert "existing solid body" in by_id["sw1"]["error"].lower()
+
+    far = _straight_path_curve(y=100.0)
+    disjoint, _ = _build_with_curves(_doc(params, far, with_base=True))
+    by_id = {r["featureId"]: r for r in disjoint["featureResults"]}
+    assert by_id["sw1"]["status"] == "failed"
+    assert "does not intersect" in by_id["sw1"]["error"].lower()

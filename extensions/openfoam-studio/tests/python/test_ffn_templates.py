@@ -810,7 +810,7 @@ def test_run_reactor_and_fuel_templates(
             assert grid.cell_data["T"].min() > 600
     pytest.importorskip("pyvista")
     measured = ffn_service.summarize_run_model(
-        {**field_request, "wedgeAngle": 2, "fullCorePower": 2e8}
+        {**field_request, "wedgeAngle": 10, "fullCorePower": 2e8}
     )
     assert measured["success"], measured["findings"]
     assert measured["time"] == {"id": time_dir, "unit": "h" if offbeat else "s"}
@@ -823,7 +823,7 @@ def test_run_reactor_and_fuel_templates(
         assert metrics["coolantTemperatureRise"] == pytest.approx(
             metrics["coolantOutletTemperature"] - metrics["coolantInletTemperature"]
         )
-        assert metrics["wedgeTargetPower"] == pytest.approx(2e8 / 180)
+        assert metrics["wedgeTargetPower"] == pytest.approx(2e8 / 36)
         if parameters.get("transient"):
             assert 0 < metrics["wedgeFuelPinPower"] < metrics["wedgeTargetPower"]
     if offbeat or parameters.get("transient"):

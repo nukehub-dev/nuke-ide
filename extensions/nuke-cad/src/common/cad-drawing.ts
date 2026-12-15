@@ -35,7 +35,7 @@
  * could not re-resolve (`unmatched`/`ambiguous` keep last-good text).
  *
  * This module also owns the drawing RPC JSON shapes (`buildDrawing({scriptPath, sheetId})` returning per-view polylines +
- * dimension values + svg/dxf strings) and the pure sheet-math helpers the
+ * dimension values + svg/dxf strings and a base64 `pdf` string) and the pure sheet-math helpers the
  * drawing-sheet widget and the document store share (5 mm snap, pointer
  * mapping, projected-view alignment lock, section-line geometry, and the
  * auto-deconflict label layout mirroring the sketch dimension-label
@@ -46,11 +46,29 @@
 
 import { validateTopologyRef, type TopologyRef } from './topology-refs';
 
-/** Landscape sheet sizes supported by the fixed title-block template. */
-export type DrawingSheetSize = 'A4' | 'A3';
+/**
+ * Sheet sizes supported by the fixed title-block template. The bare codes are
+ * the original landscape sizes; the `-portrait` variants carry the same paper
+ * in portrait orientation, so sheet dimensions derive from `size` alone and
+ * legacy landscape documents need no migration.
+ */
+export type DrawingSheetSize = 'A4' | 'A3' | 'A4-portrait' | 'A3-portrait';
 
-/** Sheet orientation; only landscape is supported. */
-export type DrawingSheetOrientation = 'landscape';
+/** Sheet orientation; mirrors the orientation encoded in {@link DrawingSheetSize}. */
+export type DrawingSheetOrientation = 'landscape' | 'portrait';
+
+/** Every supported sheet size, in picker order (landscape first per paper). */
+export const DRAWING_SHEET_SIZES: readonly DrawingSheetSize[] = ['A4', 'A4-portrait', 'A3', 'A3-portrait'];
+
+/** Orientation encoded by a sheet size (`A4-portrait`/`A3-portrait` are portrait). */
+export function sheetOrientationForSize(size: DrawingSheetSize): DrawingSheetOrientation {
+    return size.endsWith('-portrait') ? 'portrait' : 'landscape';
+}
+
+/** Human-readable sheet size label (`A4 landscape`, `A3 portrait`). */
+export function formatDrawingSheetSize(size: DrawingSheetSize): string {
+    return size.endsWith('-portrait') ? `${size.slice(0, -'-portrait'.length)} portrait` : `${size} landscape`;
+}
 
 /** View kinds: one base view plus views derived from a parent view. */
 export type DrawingViewKind = 'base' | 'projected' | 'section' | 'detail';
@@ -107,10 +125,12 @@ export interface DrawingDimension {
     hidden?: boolean;
 }
 
-/** Sheet dimensions in mm for the fixed landscape templates. */
+/** Sheet dimensions in mm for the fixed templates (portrait swaps width/height). */
 export const DRAWING_SHEET_DIMENSIONS_MM: Record<DrawingSheetSize, { width: number; height: number }> = {
     A4: { width: 297, height: 210 },
-    A3: { width: 420, height: 297 }
+    A3: { width: 420, height: 297 },
+    'A4-portrait': { width: 210, height: 297 },
+    'A3-portrait': { width: 297, height: 420 }
 };
 
 /** Drag-to-place snap grid step in sheet mm. */
@@ -126,7 +146,7 @@ export const DRAWING_DEFAULT_LABEL_OFFSET: [number, number] = [0, 12];
 export function sheetDimensions(size: DrawingSheetSize): { width: number; height: number } {
     const dims = DRAWING_SHEET_DIMENSIONS_MM[size];
     if (dims === undefined) {
-        throw new Error(`Unknown drawing sheet size '${size}' (expected 'A4' or 'A3')`);
+        throw new Error(`Unknown drawing sheet size '${size}' (expected ${DRAWING_SHEET_SIZES.join(', ')})`);
     }
     return dims;
 }
@@ -303,7 +323,7 @@ export function layoutDrawingLabels(
 // `python/drawing_service.py` owns the drawing backend (dispatched append-only through
 // `python/geometry_service.py --from-drawing --sheet-id <id>`) and its JSON
 // is normative here: `buildDrawing({scriptPath, sheetId})` returns per-view
-// polylines + dimension values + svg/dxf strings.
+// polylines + dimension values + svg/dxf strings and a base64-encoded `pdf`.
 // *****************************************************************************
 
 /** Request to build one drawing sheet's HLR linework. */
@@ -407,6 +427,9 @@ export interface DrawingBuildResult {
     readonly svg?: string;
     readonly dxf?: string;
     readonly dxfError?: string;
+    /** Base64-encoded single-page PDF of the sheet (binary-safe over the JSON RPC). */
+    readonly pdf?: string;
+    readonly pdfError?: string;
     readonly warnings?: string[];
     readonly scriptPath?: string;
     /** Captured stderr/stdout from the drawing service. */
@@ -561,11 +584,17 @@ export function validateDrawingSheet(sheet: unknown, path: string, sink: Drawing
     if (!isString(sheet.name)) {
         sink.issue(`${path}.name`, 'name must be a string');
     }
-    if (sheet.size !== 'A4' && sheet.size !== 'A3') {
-        sink.issue(`${path}.size`, `unknown sheet size '${sheet.size}' (expected 'A4' or 'A3')`);
+    const sizeKnown = DRAWING_SHEET_SIZES.includes(sheet.size as DrawingSheetSize);
+    if (!sizeKnown) {
+        sink.issue(`${path}.size`, `unknown sheet size '${sheet.size}' (expected ${DRAWING_SHEET_SIZES.join(', ')})`);
     }
-    if (sheet.orientation !== 'landscape') {
-        sink.issue(`${path}.orientation`, `unknown sheet orientation '${sheet.orientation}' (expected 'landscape')`);
+    if (sheet.orientation !== 'landscape' && sheet.orientation !== 'portrait') {
+        sink.issue(`${path}.orientation`, `unknown sheet orientation '${sheet.orientation}' (expected 'landscape' or 'portrait')`);
+    } else if (sizeKnown && sheet.orientation !== sheetOrientationForSize(sheet.size as DrawingSheetSize)) {
+        sink.issue(
+            `${path}.orientation`,
+            `orientation '${sheet.orientation}' does not match sheet size '${sheet.size}' (expected '${sheetOrientationForSize(sheet.size as DrawingSheetSize)}')`
+        );
     }
     const views = sheet.views;
     if (!Array.isArray(views)) {

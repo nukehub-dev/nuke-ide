@@ -129,16 +129,28 @@ def test_extrude_end_mode_defaults_and_validation() -> None:
         fb._extrude_end_mode({"end": "upToFirst", "twoSided": True}, "f", "pad")
 
 
-def test_revolve_end_mode_and_unsupported_params() -> None:
+def test_revolve_end_mode_and_up_to_params() -> None:
     assert fb._revolve_end_mode({}, "f") == "blind"
     assert fb._revolve_end_mode({"end": None}, "f") == "blind"
+    assert fb._revolve_end_mode({"end": "upToFirst"}, "f") == "upToFirst"
+    # Legacy upToFace documents carry no explicit end and upgrade leniently.
+    assert fb._revolve_end_mode({"upToFace": {"kind": "face"}}, "f") == "upToFace"
     assert fb._validate_revolve_params({"end": "throughAll"}, "f") == "throughAll"
-    with pytest.raises(fb.FeatureBuilderError, match="must be 'blind' or 'throughAll'"):
-        fb._revolve_end_mode({"end": "upToFirst"}, "f")
-    with pytest.raises(
-        fb.FeatureBuilderError, match="'upToFace', 'upToBody' are not yet supported"
-    ):
-        fb._validate_revolve_params({"upToFace": {"kind": "face"}, "upToBody": "body-2"}, "f")
+    assert fb._validate_revolve_params({"end": "upToLast", "upToBody": "body-2"}, "f") == "upToLast"
+    assert (
+        fb._validate_revolve_params({"end": "upToFace", "upToFace": {"kind": "face"}}, "f")
+        == "upToFace"
+    )
+    with pytest.raises(fb.FeatureBuilderError, match="revolve end must be one of"):
+        fb._revolve_end_mode({"end": "sideways"}, "f")
+    with pytest.raises(fb.FeatureBuilderError, match="upToFace end requires"):
+        fb._validate_revolve_params({"end": "upToFace"}, "f")
+    with pytest.raises(fb.FeatureBuilderError, match="mutually exclusive"):
+        fb._validate_revolve_params(
+            {"end": "upToFirst", "upToFace": {"kind": "face"}, "upToBody": "body-2"}, "f"
+        )
+    with pytest.raises(fb.FeatureBuilderError, match="requires end 'upToFirst' or 'upToLast'"):
+        fb._validate_revolve_params({"end": "blind", "upToBody": "body-2"}, "f")
 
 
 def test_extrude_and_revolve_predicates() -> None:
@@ -151,6 +163,47 @@ def test_extrude_and_revolve_predicates() -> None:
     assert fb._is_revolve_through_all({"type": "pad", "params": {"end": "throughAll"}}) is False
     assert fb._is_revolve_through_all({"type": "revolve", "params": {}}) is False
     assert fb._is_revolve_through_all({"type": "revolve", "params": {"end": "throughAll"}}) is True
+    assert fb._is_revolve_up_to({"type": "revolve", "params": {"end": "throughAll"}}) is True
+    assert fb._is_revolve_up_to({"type": "revolve", "params": {"end": "upToFace"}}) is True
+    assert (
+        fb._is_revolve_up_to({"type": "revolve", "params": {"upToFace": {"kind": "face"}}}) is True
+    )
+    assert fb._is_revolve_up_to({"type": "revolve", "params": {"end": "blind"}}) is False
+    assert fb._is_revolve_up_to({"type": "groove", "params": {"end": "throughAll"}}) is False
+    assert fb._is_revolve_up_to({"type": "pad", "params": {"end": "upToLast"}}) is False
+
+
+def test_extrude_taper_angle_pure() -> None:
+    """Draft angles are degrees in (-90, 90); absent means straight."""
+    assert fb._extrude_taper_angle({}, "f", "pad") == 0.0
+    assert fb._extrude_taper_angle({"angle": None}, "f", "pad") == 0.0
+    assert fb._extrude_taper_angle({"angle": 10}, "f", "pocket") == 10.0
+    assert fb._extrude_taper_angle({"angle": -2.5}, "f", "pad") == -2.5
+    for bad in (90, -90, 180, "5", True, float("inf")):
+        with pytest.raises(fb.FeatureBuilderError, match="draft angle"):
+            fb._extrude_taper_angle({"angle": bad}, "f", "pad")
+
+
+def test_subtractive_flag_pure() -> None:
+    """Sweep/pipe/loft join primitive/helicalSweep as flag-responsive cuts."""
+    for ftype in ("sweep", "pipe", "loft", "helicalSweep", "primitive"):
+        assert fb._solid_feature_is_subtractive({"id": "x", "type": ftype, "params": {}}) is False
+        assert (
+            fb._solid_feature_is_subtractive(
+                {"id": "x", "type": ftype, "params": {"subtractive": True}}
+            )
+            is True
+        )
+        # The builder keeps the helicalSweep truthiness precedent; the schema
+        # validator is the strict boolean gate.
+        assert (
+            fb._solid_feature_is_subtractive(
+                {"id": "x", "type": ftype, "params": {"subtractive": 1}}
+            )
+            is True
+        )
+    assert fb._solid_feature_is_subtractive({"id": "x", "type": "pocket", "params": {}}) is True
+    assert fb._solid_feature_is_subtractive({"id": "x", "type": "pad", "params": {}}) is False
 
 
 def test_extrude_direction_axis_validation() -> None:
@@ -1309,7 +1362,7 @@ def test_hole_rejects_invalid_center() -> None:
     )
     by_id = _by_id(fb.build_document_shape(doc))
     assert by_id["h"]["status"] == "failed"
-    assert "hole center must be [u, v]" in by_id["h"]["error"]
+    assert "hole center 0 (center) must be a [u, v] tuple" in by_id["h"]["error"]
 
 
 def test_pad_and_revolve_parameter_validation() -> None:

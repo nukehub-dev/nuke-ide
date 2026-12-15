@@ -125,8 +125,8 @@ def test_msfr_builds_runs_and_summarizes(tmp_path: Path) -> None:
     assert 0 < run["keff"] < 5
     assert run["power"] is not None
     assert math.isfinite(run["power"])
-    # The 2-degree wedge carries 1/180 of the 20 MW full-core target.
-    assert run["power"] == pytest.approx(2.0e7 / 180.0, rel=1e-3)
+    # The 10-degree wedge carries 1/36 of the 20 MW full-core target.
+    assert run["power"] == pytest.approx(2.0e7 / 36.0, rel=1e-3)
 
     log_text = (case_directory / "log.GeN-Foam").read_text(encoding="utf-8", errors="replace")
     log_powers = [float(value) for value in _LOG_POWER.findall(log_text)]
