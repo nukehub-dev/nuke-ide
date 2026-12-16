@@ -246,6 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
 - nuke-cad: boolean preview failures show their reason, shortcut-bar disabled tools explain why, and the last native title
   attributes use shared tooltips
+- nuke-cad: spreadsheet parameter edits are refused while a referencing sketch is open, and Export Python emits
+  MultiTransform compositions
 - nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
   screen edges
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
