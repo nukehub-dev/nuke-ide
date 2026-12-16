@@ -205,7 +205,7 @@ describe('drawing-sheet store mutations', () => {
         const store = new CadDocumentStore();
         const doc = {
             ...minimalDoc(),
-            drawings: [{ id: 'sheet-1', name: 'S', size: 'A5', orientation: 'landscape', views: [], dimensions: [] }]
+            drawings: [{ id: 'sheet-1', name: 'S', size: 'Letter', orientation: 'landscape', views: [], dimensions: [] }]
         };
         const result = store.loadDocument(doc);
         expect(result.success).toBe(false);

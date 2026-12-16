@@ -214,7 +214,7 @@ describe('NukeCapabilityDelegateClientImpl', () => {
     it('rejects a read capability that is not on the MCP allowlist', async () => {
         const candidate = {
             ...cadCapability(),
-            id: 'nuke.cad.listSketchDimensions',
+            id: 'nuke.cad.previewFeatureChange',
             invoke: vi.fn(async () => ({ ok: true }))
         };
         const { client, invoke } = setup(candidate);

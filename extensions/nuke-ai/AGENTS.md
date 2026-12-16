@@ -65,7 +65,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   field selection to its project and revision; expired or foreign ids fail cleanly, and returned links open the ordinary
   review or field selection rather than applying it. Validation links open Case fields. Saved Results evidence is
   attempt-scoped. No raw dictionary, shell command, arbitrary solver input, direct run control, or OpenMC transport path
-  exists. The new tools are chat-only and not MCP/diagnostics allowlisted. See `../openfoam-studio/AGENTS.md`.
+  exists. Read-only inspection/explain tools are MCP-allowlisted within the cap; authoring previews stay chat-only.
+  See `../openfoam-studio/AGENTS.md`.
 - `nuke-ai` registers `NUKE_AI_PROMPT_COMMAND` (`nuke.ai.askWithPrompt`) from `nuke-core`'s
   `src/common/nuke-ai-command-protocol.ts` for domain-authored prompts; args are `{ prompt, displayText, agentId?, precondition? }`
   with the 12,000/200 limits. The deprecated `NUKE_AI_FESTIM_PROMPT_COMMAND` (`nuke.ai.askFestimWithPrompt`) remains a
@@ -174,8 +175,8 @@ includes the `@theia/ai-*` runtime and provider dependencies and the welcome the
   `risk: 'read'` may register, and the raw handler and tool handler re-check it. The script ids
   (`inspectScriptSource`, `previewScriptChange`, `applyScriptChange`) are never allowlisted. The FESTIM OpenMC handoff
   and finding-fix previews, the OpenMC finding-fix and setup-plan previews, and docs search/read are the read-only
-  allowlist additions; their applies are never MCP. `MCP_MAX_TOOLS` is 30 and must stay at or above the allowlist
-  length. Per-session tool rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the
+  allowlist additions; their applies are never MCP. `MCP_MAX_TOOLS` is 50 (44 allowlisted + 6 headroom) and must stay
+  at or above the allowlist length. Per-session tool rate limits, 30-minute idle eviction, and the redacted 200-row audit ring live beside the
   contribution. See `docs/dev/mcp.md`.
 - `src/node/skills/nuke-skill-service.ts` exposes the packaged skill root over RPC; `src/browser/skills/`,
   `src/browser/context/`, and `src/browser/resources/` own the Theia skill directory, `#nukeContext`, and read-only

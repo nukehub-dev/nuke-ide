@@ -150,6 +150,23 @@ describe('prepareDrawingEdit', () => {
         );
     });
 
+    it('accepts the A5 and A2 sizes under the same generic fit check', () => {
+        const grown = prepareOk(drawingDocument(), [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A2-portrait' }]);
+        expect(grown.afterDocument.drawings![0]).toMatchObject({ size: 'A2-portrait', orientation: 'portrait' });
+        expect(grown.warnings).toEqual([]);
+
+        // The fixture's top view sits at y=160, beyond A5 landscape's 148mm height.
+        expect(prepareMessage(drawingDocument(), [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A5' }])).toContain(
+            'outside the A5 bounds'
+        );
+
+        const shrunkDoc = drawingDocument();
+        shrunkDoc.drawings![0].views.forEach((view) => (view.position = [50, 50]));
+        const shrunk = prepareOk(shrunkDoc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A5' }]);
+        expect(shrunk.sizeAfter).toBe('A5');
+        expect(shrunk.warnings).toContain('A5 is smaller; view positions stay fixed.');
+    });
+
     it('updates view scale and hidden lines in one plan row', () => {
         const doc = drawingDocument();
         const result = prepareOk(doc, [{ action: 'setViewDisplay', sheetId: 'sheet-1', viewId: 'view-top', scale: 0.5, showHidden: true }]);
@@ -296,7 +313,7 @@ describe('prepareDrawingEdit', () => {
         const doc = drawingDocument();
         expect(prepareMessage(doc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A4' }])).toContain('would not change anything');
         expect(prepareMessage(doc, [{ action: 'setSheetSize', sheetId: 'sheet-1', size: 'A0' as unknown as 'A4' }])).toContain(
-            'must be one of A4, A4-portrait, A3, A3-portrait'
+            'must be one of A5, A5-portrait, A4, A4-portrait, A3, A3-portrait, A2, A2-portrait'
         );
         expect(
             prepareMessage(doc, [

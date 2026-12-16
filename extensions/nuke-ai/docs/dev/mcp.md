@@ -42,38 +42,52 @@ Only catalog entries with `mcpReadOnly: true` and `risk: 'read'` may cross the e
 `MCP_READ_ONLY_CAPABILITY_IDS` in `src/common/nuke-capability-catalog.ts`, which `src/common/nuke-mcp-protocol.ts`
 re-exports:
 
-| Capability                         | MCP tool name                         |
-| ---------------------------------- | ------------------------------------- |
-| `nuke.cad.summarizeDocument`       | `nuke_cad_summarize_document`         |
-| `nuke.cad.inspectSelection`        | `nuke_cad_inspect_selection`          |
-| `nuke.cad.diagnoseModel`           | `nuke_cad_diagnose_model`             |
-| `nuke.openmc.summarizeProject`     | `nuke_openmc_summarize_project`       |
-| `nuke.openmc.summarizeMaterials`   | `nuke_openmc_summarize_materials`     |
-| `nuke.openmc.summarizeTallies`     | `nuke_openmc_summarize_tallies`       |
-| `nuke.openmc.summarizeGeometry`    | `nuke_openmc_summarize_geometry`      |
-| `nuke.openmc.validateProject`      | `nuke_openmc_validate_project`        |
-| `nuke.openmc.getRunStatus`         | `nuke_openmc_get_run_status`          |
-| `nuke.openmc.diagnoseProject`      | `nuke_openmc_diagnose_project`        |
-| `nuke.openmc.diagnoseRun`          | `nuke_openmc_diagnose_run`            |
-| `nuke.viz.summarizeStatepoint`     | `nuke_viz_summarize_statepoint`       |
-| `nuke.viz.diagnoseStatepoint`      | `nuke_viz_diagnose_statepoint`        |
-| `nuke.viz.captureView`             | `nuke_viz_capture_view`               |
-| `nuke.openmc.summarizeSettings`    | `nuke_openmc_summarize_settings`      |
-| `nuke.openmc.summarizeSources`     | `nuke_openmc_summarize_sources`       |
-| `nuke.festim.summarizeCase`        | `nuke_festim_summarize_case`          |
-| `nuke.festim.validateCase`         | `nuke_festim_validate_case`           |
-| `nuke.festim.getRunStatus`         | `nuke_festim_get_run_status`          |
-| `nuke.festim.diagnoseRun`          | `nuke_festim_diagnose_run`            |
-| `nuke.festim.previewOpenMcHandoff` | `nuke_festim_preview_open_mc_handoff` |
-| `nuke.festim.suggestFindingFix`    | `nuke_festim_suggest_finding_fix`     |
-| `nuke.festim.explainFinding`       | `nuke_festim_explain_finding`         |
-| `nuke.festim.summarizeRun`         | `nuke_festim_summarize_run`           |
-| `nuke.festim.compareRuns`          | `nuke_festim_compare_runs`            |
-| `nuke.openmc.explainFinding`       | `nuke_openmc_explain_finding`         |
-| `nuke.openmc.suggestFindingFix`    | `nuke_openmc_suggest_finding_fix`     |
-| `nuke.openmc.previewSetupPlan`     | `nuke_openmc_preview_setup_plan`      |
-| `nuke.docs.search`                 | `nuke_docs_search`                    |
-| `nuke.docs.read`                   | `nuke_docs_read`                      |
+| Capability                           | MCP tool name                          |
+| ------------------------------------ | -------------------------------------- |
+| `nuke.cad.summarizeDocument`         | `nuke_cad_summarize_document`          |
+| `nuke.cad.inspectSelection`          | `nuke_cad_inspect_selection`           |
+| `nuke.cad.diagnoseModel`             | `nuke_cad_diagnose_model`              |
+| `nuke.openmc.summarizeProject`       | `nuke_openmc_summarize_project`        |
+| `nuke.openmc.summarizeMaterials`     | `nuke_openmc_summarize_materials`      |
+| `nuke.openmc.summarizeTallies`       | `nuke_openmc_summarize_tallies`        |
+| `nuke.openmc.summarizeGeometry`      | `nuke_openmc_summarize_geometry`       |
+| `nuke.openmc.validateProject`        | `nuke_openmc_validate_project`         |
+| `nuke.openmc.getRunStatus`           | `nuke_openmc_get_run_status`           |
+| `nuke.openmc.diagnoseProject`        | `nuke_openmc_diagnose_project`         |
+| `nuke.openmc.diagnoseRun`            | `nuke_openmc_diagnose_run`             |
+| `nuke.viz.summarizeStatepoint`       | `nuke_viz_summarize_statepoint`        |
+| `nuke.viz.diagnoseStatepoint`        | `nuke_viz_diagnose_statepoint`         |
+| `nuke.viz.captureView`               | `nuke_viz_capture_view`                |
+| `nuke.openmc.summarizeSettings`      | `nuke_openmc_summarize_settings`       |
+| `nuke.openmc.summarizeSources`       | `nuke_openmc_summarize_sources`        |
+| `nuke.festim.summarizeCase`          | `nuke_festim_summarize_case`           |
+| `nuke.festim.validateCase`           | `nuke_festim_validate_case`            |
+| `nuke.festim.getRunStatus`           | `nuke_festim_get_run_status`           |
+| `nuke.festim.diagnoseRun`            | `nuke_festim_diagnose_run`             |
+| `nuke.festim.previewOpenMcHandoff`   | `nuke_festim_preview_open_mc_handoff`  |
+| `nuke.festim.suggestFindingFix`      | `nuke_festim_suggest_finding_fix`      |
+| `nuke.festim.explainFinding`         | `nuke_festim_explain_finding`          |
+| `nuke.festim.summarizeRun`           | `nuke_festim_summarize_run`            |
+| `nuke.festim.compareRuns`            | `nuke_festim_compare_runs`             |
+| `nuke.openmc.explainFinding`         | `nuke_openmc_explain_finding`          |
+| `nuke.openmc.suggestFindingFix`      | `nuke_openmc_suggest_finding_fix`      |
+| `nuke.openmc.previewSetupPlan`       | `nuke_openmc_preview_setup_plan`       |
+| `nuke.docs.search`                   | `nuke_docs_search`                     |
+| `nuke.docs.read`                     | `nuke_docs_read`                       |
+| `nuke.cad.listSketchDimensions`      | `nuke_cad_list_sketch_dimensions`      |
+| `nuke.cad.summarizeAssembly`         | `nuke_cad_summarize_assembly`          |
+| `nuke.cad.summarizeDrawing`          | `nuke_cad_summarize_drawing`           |
+| `nuke.cad.listDocumentTemplates`     | `nuke_cad_list_document_templates`     |
+| `nuke.openmc.explainRun`             | `nuke_openmc_explain_run`              |
+| `nuke.festim.explainCfdImport`       | `nuke_festim_explain_cfd_import`       |
+| `nuke.festim.explainCadImport`       | `nuke_festim_explain_cad_import`       |
+| `nuke.openfoam.summarizeCase`        | `nuke_openfoam_summarize_case`         |
+| `nuke.openfoam.validateCase`         | `nuke_openfoam_validate_case`          |
+| `nuke.openfoam.getEnvironmentStatus` | `nuke_openfoam_get_environment_status` |
+| `nuke.openfoam.getRunStatus`         | `nuke_openfoam_get_run_status`         |
+| `nuke.openfoam.explainRun`           | `nuke_openfoam_explain_run`            |
+| `nuke.openfoam.diagnoseRun`          | `nuke_openfoam_diagnose_run`           |
+| `nuke.openfoam.readSweep`            | `nuke_openfoam_read_sweep`             |
 
 The catalog is rebuilt per session from `delegate.listCapabilities()`:
 
@@ -85,8 +99,8 @@ The catalog is rebuilt per session from `delegate.listCapabilities()`:
   `zod.fromJSONSchema`, canonical read-only annotations, a bounded description, and one worked example.
 - Tool results and resource reads are bounded to 1 MiB; inline data URIs are omitted from the MCP result projection.
 - Missing, disabled, unsafe, duplicate, or unconvertible descriptors are skipped at debug level. The catalog is capped
-  at 30 tools, matching the allowlist size; the eval and MCP catalog test assert that the allowlist never exceeds the
-  cap.
+  at 50 tools (`MCP_MAX_TOOLS`): the allowlist holds 44 entries, so the cap is 44 + 6 headroom and never silently
+  skips an allowlisted tool; the eval and MCP catalog test assert that the allowlist never exceeds the cap.
 - When the frontend is not connected the session opens with an empty tool list. A tool invocation that loses the
   frontend returns `isError: true` with `NukeIDE frontend is not connected.`; the endpoint never falls back to a stale
   static catalog.
@@ -102,7 +116,11 @@ observation only and has no apply flow. Read-only previews are deliberate except
 write no files, and have a separate apply that stays chat-only: the FESTIM OpenMC handoff preview, the FESTIM and OpenMC
 finding-fix previews, and the OpenMC setup-plan preview. The external surface cannot cross from preview to a write, and
 every corresponding apply capability is never MCP. The docs search/read pair is pure observation; the material, tally,
-and geometry summaries expose the ids those edits need without crossing that boundary.
+and geometry summaries expose the ids those edits need without crossing that boundary. Pure observation reads added
+the same way include the CAD sketch-dimension, assembly, drawing, and document-template lists, the OpenMC and FESTIM
+run/import explanations, and the OpenFOAM case, validation, environment, run-status, run explanation/diagnosis, and
+saved-sweep reads. Evidence-id-bound OpenFOAM review/study reads and the CAD script-source inspection stay chat-only:
+an external client has no path to a Studio-captured evidence id, and script inspection requires confirmation in the IDE.
 
 ## Resources
 

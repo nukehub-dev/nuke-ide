@@ -140,7 +140,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         summary: 'Returns the document path, document parameters, and per-sketch ids, names, datums, consumers, and dimensions.',
         domain: 'cad',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 31
     },
     {
         id: 'nuke.cad.previewSketchChange',
@@ -220,7 +222,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns the active document, grounded instances, part sources, placements, connectors, mates, selector solid ids, BOM quantities, and the overlap policy; use it before any assembly change and never guess an instance, part, or body id.',
         domain: 'cad',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 32
     },
     {
         id: 'nuke.cad.previewAssemblyChange',
@@ -250,7 +254,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns the document path, drawing version, every sheet with its size and views, and every dimension with its view, visibility, and stale state; the title block is fixed and read-only.',
         domain: 'cad',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 33
     },
     {
         id: 'nuke.cad.previewDrawingChange',
@@ -279,7 +285,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         summary: 'Lists the shipped document templates read-only and ungated.',
         domain: 'cad',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 34
     },
     {
         id: 'nuke.cad.prepareDocumentCreation',
@@ -652,7 +660,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns bounded, basename-redacted evidence from the active project latest statepoint: run status, k-effective with uncertainty and batch trend, entropy trend, active/inactive generations, capped tally results with relative errors, and warnings; read-only and never starts a run.',
         domain: 'openmc',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 35
     },
     {
         id: 'nuke.openmc.explainFinding',
@@ -904,7 +914,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns bounded evidence from the active CFD handoff preview (field ranges, D_eff derivation, patch mapping, same-mesh verification, findings) for explanation; never writes or imports.',
         domain: 'festim',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 36
     },
     {
         id: 'nuke.festim.explainCadImport',
@@ -914,7 +926,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns bounded evidence from the last CAD mesh import (source document, region/surface tags with materials and roles, mesh quality, planned scaffold, warnings) for explanation; never meshes or writes.',
         domain: 'festim',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 37
     },
     {
         id: 'nuke.festim.previewFestimChange',
@@ -1137,7 +1151,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Summarizes the active .nuke-openfoam template, path, solver, mesh, run settings, nuclear-data zone names and group counts, and environment readiness without returning cross-section vectors.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 38
     },
     {
         id: 'nuke.openfoam.validateCase',
@@ -1147,7 +1163,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Validates the active .nuke-openfoam draft or template parameters and returns stable openfoam.* findings with severity and counts.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 39
     },
     {
         id: 'nuke.openfoam.getEnvironmentStatus',
@@ -1157,7 +1175,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Reports the last foamForNuclear toolchain probe: whether it ran, readiness, missing labels, and bounded findings; it never starts a probe.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 40
     },
     {
         id: 'nuke.openfoam.getRunStatus',
@@ -1167,7 +1187,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Reports the current or latest run state, phase, k-eff, power, residual count, start time, and a bounded log tail; never starts, cancels, or changes a run.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 41
     },
     {
         id: 'nuke.openfoam.explainRun',
@@ -1176,7 +1198,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
         summary: 'Explains the current run or an exact saved attempt or measurement using the evidenceId supplied by Results.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 42
     },
     {
         id: 'nuke.openfoam.diagnoseRun',
@@ -1186,7 +1210,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Checks the run and log with severity-coded findings. Pass the evidenceId supplied by Results to diagnose a saved attempt.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 43
     },
     {
         id: 'nuke.openfoam.readReview',
@@ -1266,7 +1292,9 @@ export const NUKE_CAPABILITY_CATALOG: readonly NukeCapabilityCatalogEntry[] = [
             'Returns the bounded saved-sweep plan, per-variant outcomes and metrics, counts, and saved verification definition for the active project; read-only and never measures or runs.',
         domain: 'openfoam',
         risk: 'read',
-        chat: true
+        chat: true,
+        mcpReadOnly: true,
+        mcpOrder: 44
     },
     {
         id: 'nuke.openfoam.previewReadinessFixes',

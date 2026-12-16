@@ -136,10 +136,14 @@ class DrawingError(RuntimeError):
 #: sheet dimensions derive from ``size`` alone (legacy landscape docs keep
 #: working unchanged; no migration).
 SHEET_SIZES_MM: dict[str, tuple[float, float]] = {
+    "A5": (210.0, 148.0),
     "A4": (297.0, 210.0),
     "A3": (420.0, 297.0),
+    "A2": (594.0, 420.0),
+    "A5-portrait": (148.0, 210.0),
     "A4-portrait": (210.0, 297.0),
     "A3-portrait": (297.0, 420.0),
+    "A2-portrait": (420.0, 594.0),
 }
 
 #: Standard orientations. Each entry gives the eye-to-shape view direction
@@ -1559,7 +1563,7 @@ def build_drawing(
         if size not in SHEET_SIZES_MM:
             return {
                 "success": False,
-                "error": f"Unknown sheet size {size!r}; expected 'A4', 'A3', 'A4-portrait', or 'A3-portrait'",
+                "error": f"Unknown sheet size {size!r}; expected one of {', '.join(SHEET_SIZES_MM)}",
                 "scriptPath": str(source),
             }
         sheet_size = SHEET_SIZES_MM[size]

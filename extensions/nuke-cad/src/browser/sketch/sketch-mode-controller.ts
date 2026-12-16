@@ -211,6 +211,8 @@ export class SketchModeController {
     private mainCamera?: THREE.PerspectiveCamera;
     private orthoCamera?: THREE.OrthographicCamera;
     private activeSketchName = 'Sketch';
+    /** Stored-sketch id of the live session (undefined for new-sketch creation). */
+    private activeSessionSketchId: string | undefined;
     private modelGroup?: THREE.Group;
     private readonly originalModelVisibility = new Map<THREE.Object3D, boolean>();
 
@@ -790,6 +792,8 @@ export class SketchModeController {
         }
 
         await this.createSession(sketchDef, inheritedParameters);
+        this.activeSessionSketchId = sketchDef?.id;
+        this.documentStore?.setActiveSketchSessionId(sketchDef?.id);
         this.setupCamera();
         if (sketchDef !== undefined) {
             this.fitSketchView();
@@ -807,6 +811,10 @@ export class SketchModeController {
         if (this.session === undefined) {
             return;
         }
+        if (this.activeSessionSketchId !== undefined && this.documentStore?.activeSketchSessionId === this.activeSessionSketchId) {
+            this.documentStore.setActiveSketchSessionId(undefined);
+        }
+        this.activeSessionSketchId = undefined;
         this.unbindSession();
         const session = this.session;
         if (this.disposeSessionOnExit) {

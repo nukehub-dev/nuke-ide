@@ -38,6 +38,7 @@
  * @module nuke-cad/browser/widgets/outline-panel
  */
 
+import type { NamedConfiguration } from '../../../common/cad-document';
 import type { ParameterUsage } from '../../document/cad-document-store';
 import type { SolidSummary } from '../../state/nuke-cad-state-manager';
 
@@ -57,6 +58,33 @@ export function compareParamRows(a: ParameterUsage, b: ParameterUsage, key: Para
         result = a.name.localeCompare(b.name);
     }
     return descending ? -result : result;
+}
+
+/** One named-configuration row for the Parameters section's Configurations block. */
+export interface ConfigurationRow {
+    /** Canonical configuration name (the spelling stored on the document). */
+    readonly name: string;
+    /** Whether this is the active configuration (trimmed, case-insensitive match). */
+    readonly active: boolean;
+    /** How many document parameters the configuration snapshots. */
+    readonly parameterCount: number;
+}
+
+/**
+ * Build the Configurations rows in document order. The active marker resolves
+ * the pointer trimmed/case-insensitively, exactly like the store's name
+ * resolution, so a hand-authored pointer spelling still marks its row.
+ */
+export function buildConfigurationRows(
+    configurations: readonly NamedConfiguration[] | undefined,
+    activeConfiguration: string | undefined
+): ConfigurationRow[] {
+    const activeKey = activeConfiguration?.trim().toLowerCase();
+    return (configurations ?? []).map((configuration) => ({
+        name: configuration.name,
+        active: activeKey !== undefined && activeKey.length > 0 && configuration.name.trim().toLowerCase() === activeKey,
+        parameterCount: Object.keys(configuration.parameters).length
+    }));
 }
 
 /** One-line summary of a parameter's referrers for the used-by cell tooltip. */

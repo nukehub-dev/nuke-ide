@@ -1325,12 +1325,42 @@ when the document is unit-less); parameters are plain numbers in that unit.
   the feature graph. Hover a cell for the full referrer list.
 - Add rows with the name/value footer; delete rows with the per-row button.
   Adding a duplicate name is rejected, and deleting a referenced parameter is
-  rejected with the referrer list — unbind the dimension or rewrite the curve
-  expression first, the same way deleting a referenced sketch works.
+  rejected with the referrer list — unbind the dimension, rewrite the curve
+  expression, or delete the configuration that snapshots it first, the same
+  way deleting a referenced sketch works.
+- Editing a value re-solves every sketch referencing it and re-samples every
+  parametric curve naming it, in the same single undo step as the value
+  itself — geometry never lags the spreadsheet. If the new value cannot be
+  solved or a curve cannot be re-sampled, nothing commits and the reason
+  shows inline under the row.
 - Edits write through the normal document mutation path: schema validation,
   snapshot undo/redo, and rebuild scheduling all behave exactly like any
   other edit (`auto` rebuilds immediately, `manual` marks the model stale
   until **Rebuild CAD Geometry** runs).
+
+### Configurations
+
+Below the parameter table, the **Configurations** block stores named sets of
+parameter values in the document (for example `Small` and `Big` variants of
+one part):
+
+- **Save current as…** snapshots the current effective values under a name
+  you type and makes the new set active. Saving changes no values by itself.
+- The list marks the **active** configuration. While one is active, editing
+  parameters in the spreadsheet updates the active set too, so it always
+  tracks the values you are working with; switching away and back restores
+  them.
+- **Switch** applies another set over the current values (parameters the set
+  does not name keep their values), re-solves referencing sketches, and
+  re-samples referencing curves — all in one undo step, exactly like a
+  spreadsheet edit. One **Undo** restores the previous values, geometry, and
+  active set together.
+- The trash button deletes a configuration. The active one cannot be deleted
+  (switch to another set first; its tooltip says so). Deleting the last
+  configuration removes the block entirely, leaving the plain parameter table
+  you had before.
+- A document with no configurations behaves exactly as before: the parameter
+  table is the whole story.
 
 The panel header's **BOM** button exports a bill of materials as CSV
 (`instance/body, label, material, volume`): one row per built solid from the
@@ -1464,7 +1494,7 @@ through the sidecar link.
 **Open Drawing Sheet** (**Tools → CAD → Panels → Drawing Sheet**) opens the drawing workspace
 for the current document:
 
-1. Choose a sheet size (A4/A3, landscape or portrait) and a front/top/right
+1. Choose a sheet size (A5/A4/A3/A2, landscape or portrait) and a front/top/right
    base view on the empty workspace. The first sheet can also be created from
    the toolbar.
 2. The toolbar groups sheet, view, dimension, and output actions: add base,
@@ -1500,11 +1530,11 @@ Export SVG (native), DXF (visible/hidden/section/dimension layers), or PDF
 from the sheet. The PDF is a single page at the sheet's true paper size —
 landscape or portrait — with the same linework, hatching, center marks, and
 dimension labels as the SVG. Switching a sheet between landscape and portrait
-(or A4 and A3) is available in the inspector's **Size** control; a switch that
+(or between paper sizes A5–A2) is available in the inspector's **Size** control; a switch that
 would strand a view outside the new sheet is refused until the view moves.
 
 NukeAI can adjust an existing sheet when **Nuke CAD: AI Authoring** is on:
-switch the sheet size (A4/A3 in either orientation), change a view's scale or hidden-line
+switch the sheet size (A5/A4/A3/A2 in either orientation), change a view's scale or hidden-line
 display, or hide/show a dimension. It never adds or deletes a sheet, view, or
 dimension, never moves a view, never edits the title block, and never changes
 geometry. Shrinking A3 to A4 is refused when a view would fall outside A4. The

@@ -81,9 +81,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-cad: Feature Tree and Model Outline rows are keyboard-navigable (Enter/Space selects)
 - nuke-cad: drawings export PDF and support portrait A4/A3 sheets
 - nuke-cad: pad/pocket draft angle, revolve/groove up-to ends, subtractive sweep/pipe/loft, and multi-hole patterns
+- nuke-cad: drawings add A5/A2 sheet sizes in both orientations
+- nuke-cad: named configurations switch whole parameter sets with sketches re-solved and curves resampled in one undoable commit
+- nuke-cad: Export Python cuts subtractive pattern/lattice instances instead of merging them
 - nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
 - nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
 - nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
+- nuke-ai: external MCP exposes 44 read-only tools (cap raised to 50), including run explanations and CAD/OpenMC/OpenFOAM summaries
 - nuke-ai: FESTIM finding-fix and run-insight tools are available in chat, with read-only MCP previews and no MCP apply path
 - nuke-ai: chat falls back to a ready model when no default is configured, so Ask AI prompt actions work in fresh sessions
 - nuke-ai: chat session naming uses the same ready-model fallback, and fallback-served sessions show the serving model
@@ -242,6 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
 - nuke-cad: boolean preview failures show their reason, shortcut-bar disabled tools explain why, and the last native title
   attributes use shared tooltips
+- nuke-cad: spreadsheet parameter edits are refused while a referencing sketch is open, and Export Python emits
+  MultiTransform compositions
 - nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
   screen edges
 - nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry

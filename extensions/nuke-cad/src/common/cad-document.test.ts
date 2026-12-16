@@ -36,7 +36,9 @@ import {
     type FeatureDef,
     type W7xCoilStudy,
     type W7xCoilShapeStudy,
-    validateW7xDesignStudy
+    validateW7xDesignStudy,
+    resolveNamedConfiguration,
+    MAX_NAMED_CONFIGURATIONS
 } from './cad-document';
 import { type Point3, type TopologyRef } from './topology-refs';
 
@@ -3021,5 +3023,116 @@ describe('W7-X native coil shape study (additive v3)', () => {
         const countDoc = makeDocument();
         countDoc.designStudy = { kind: 'w7x-coil-study', report: { moduleCount: 7 } } as unknown as W7xCoilStudy;
         expect(validateNukeCadDocument(countDoc).issues.map((i) => i.path)).toContain('designStudy.report.moduleCount');
+    });
+});
+
+describe('named configurations validation', () => {
+    function configurationDocument(): NukeCadDocument {
+        const doc = makeDocument();
+        doc.configurations = [
+            { name: 'Big', parameters: { width: 20, height: 8 } },
+            { name: 'Small', parameters: { width: 4 } }
+        ];
+        doc.activeConfiguration = 'Big';
+        return doc;
+    }
+
+    it('accepts an absent block as the implicit parameter set', () => {
+        const doc = makeDocument();
+        expect(doc.configurations).toBeUndefined();
+        expect(doc.activeConfiguration).toBeUndefined();
+        expect(validateNukeCadDocument(doc).valid).toBe(true);
+        expect(resolveNamedConfiguration(doc, 'Big')).toBeUndefined();
+    });
+
+    it('accepts a valid block with a resolving active pointer', () => {
+        expect(validateNukeCadDocument(configurationDocument()).valid).toBe(true);
+        const roundTripped = JSON.parse(JSON.stringify(configurationDocument())) as NukeCadDocument;
+        expect(validateNukeCadDocument(roundTripped).valid).toBe(true);
+        expect(roundTripped.configurations).toEqual(configurationDocument().configurations);
+        expect(roundTripped.activeConfiguration).toBe('Big');
+    });
+
+    it('resolves names trimmed and case-insensitively, returning the canonical entry', () => {
+        const doc = configurationDocument();
+        expect(resolveNamedConfiguration(doc, ' big ')?.name).toBe('Big');
+        expect(resolveNamedConfiguration(doc, 'SMALL')?.name).toBe('Small');
+        expect(resolveNamedConfiguration(doc, 'missing')).toBeUndefined();
+        expect(resolveNamedConfiguration(doc, '  ')).toBeUndefined();
+        doc.activeConfiguration = 'big';
+        expect(validateNukeCadDocument(doc).valid).toBe(true);
+    });
+
+    it('rejects duplicate names compared case-insensitively', () => {
+        const doc = configurationDocument();
+        doc.configurations!.push({ name: ' big ', parameters: {} });
+        const result = validateNukeCadDocument(doc);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((i) => i.path)).toContain('configurations[2].name');
+    });
+
+    it('rejects blank names and non-object entries', () => {
+        for (const name of ['', '   ']) {
+            const doc = configurationDocument();
+            doc.configurations = [{ name, parameters: {} }];
+            delete doc.activeConfiguration;
+            const result = validateNukeCadDocument(doc);
+            expect(result.valid).toBe(false);
+            expect(result.issues.map((i) => i.path)).toContain('configurations[0].name');
+        }
+        const doc = configurationDocument();
+        doc.configurations = ['Big'] as unknown as NukeCadDocument['configurations'];
+        delete doc.activeConfiguration;
+        expect(validateNukeCadDocument(doc).valid).toBe(false);
+    });
+
+    it('caps the block at MAX_NAMED_CONFIGURATIONS entries', () => {
+        const doc = configurationDocument();
+        doc.configurations = Array.from({ length: MAX_NAMED_CONFIGURATIONS + 1 }, (_, i) => ({ name: `Cfg ${i}`, parameters: {} }));
+        delete doc.activeConfiguration;
+        const result = validateNukeCadDocument(doc);
+        expect(result.valid).toBe(false);
+        expect(result.issues.some((i) => i.path === 'configurations')).toBe(true);
+    });
+
+    it('rejects non-finite values and keys naming no document parameter', () => {
+        const nonFinite = configurationDocument();
+        nonFinite.configurations![0].parameters.width = Number.NaN;
+        let result = validateNukeCadDocument(nonFinite);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((i) => i.path)).toContain('configurations[0].parameters.width');
+
+        const unknown = configurationDocument();
+        unknown.configurations![0].parameters.depth = 3;
+        result = validateNukeCadDocument(unknown);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((i) => i.path)).toContain('configurations[0].parameters.depth');
+    });
+
+    it('requires the active pointer to resolve against a non-empty block', () => {
+        const noBlock = makeDocument();
+        noBlock.activeConfiguration = 'Big';
+        expect(validateNukeCadDocument(noBlock).issues.map((i) => i.path)).toContain('activeConfiguration');
+
+        const emptyBlock = makeDocument();
+        emptyBlock.configurations = [];
+        emptyBlock.activeConfiguration = 'Big';
+        expect(validateNukeCadDocument(emptyBlock).issues.map((i) => i.path)).toContain('activeConfiguration');
+
+        const unresolved = configurationDocument();
+        unresolved.activeConfiguration = 'Missing';
+        expect(validateNukeCadDocument(unresolved).issues.map((i) => i.path)).toContain('activeConfiguration');
+
+        const blank = configurationDocument();
+        blank.activeConfiguration = '   ';
+        expect(validateNukeCadDocument(blank).issues.map((i) => i.path)).toContain('activeConfiguration');
+    });
+
+    it('rejects a non-array configurations block', () => {
+        const doc = makeDocument();
+        doc.configurations = { name: 'Big' } as unknown as NukeCadDocument['configurations'];
+        const result = validateNukeCadDocument(doc);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((i) => i.path)).toContain('configurations');
     });
 });

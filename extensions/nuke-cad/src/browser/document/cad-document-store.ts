@@ -60,6 +60,9 @@ import {
     type SavedMeasurement,
     type SavedMeasurementKind,
     type SavedNamedView,
+    type NamedConfiguration,
+    MAX_NAMED_CONFIGURATIONS,
+    resolveNamedConfiguration,
     type ImportParams,
     type W7xCoilStudy,
     type W7xDesignStudy,
@@ -138,10 +141,22 @@ export interface DocumentSelection {
 
 /** One atomic sketch-authoring transaction. */
 export interface SketchAuthoringEdit {
-    /** Full replacement definitions for existing sketches. */
+    /**
+     * Full replacement definitions for existing sketches. May be empty when
+     * the edit only changes parameters (curve-only resample, unreferenced
+     * parameter) or switches the active configuration.
+     */
     readonly sketches: readonly SketchDef[];
     /** Document parameter values changed by the edit. */
     readonly parameters?: Readonly<Record<string, number>>;
+    /**
+     * When the property is present, switch the active configuration to this
+     * name (resolved trimmed/case-insensitively, stored canonically) in the
+     * same commit. Parameter values are then merged without dual-writing:
+     * the target configuration already holds them, and the previously active
+     * configuration must keep its own values untouched.
+     */
+    readonly activeConfiguration?: string;
 }
 
 /** One exact feature-parameter replacement for {@link CadDocumentStore.replaceFeatureParamsBatch}. */
@@ -398,6 +413,34 @@ function cloneW7xCoilStudy(study: W7xCoilStudy): W7xCoilStudy {
     };
 }
 
+function cloneNamedConfiguration(configuration: NamedConfiguration): NamedConfiguration {
+    return { name: configuration.name, parameters: { ...configuration.parameters } };
+}
+
+/**
+ * Dual-write changed effective values into the active configuration's map.
+ *
+ * While a configuration is active it is the live snapshot: parameter writes
+ * update `doc.parameters` and the active map in the same commit, so the
+ * configuration keeps tracking the effective values of the keys written
+ * while active. Callers pass only values that actually changed; with no
+ * active configuration this is a no-op. Mutates the (already cloned)
+ * candidate document only.
+ */
+function dualWriteActiveConfiguration(doc: NukeCadDocument, changedValues: Readonly<Record<string, number>>): void {
+    const active = doc.activeConfiguration;
+    if (active === undefined || doc.configurations === undefined) {
+        return;
+    }
+    const configuration = resolveNamedConfiguration(doc, active);
+    if (configuration === undefined) {
+        return;
+    }
+    for (const [name, value] of Object.entries(changedValues)) {
+        configuration.parameters[name] = value;
+    }
+}
+
 function cloneDesignStudy(study: W7xDesignStudy): W7xDesignStudy {
     if (study.kind === 'w7x-coil-shape-study') {
         return { kind: study.kind, report: { ...study.report } };
@@ -438,6 +481,10 @@ function cloneDocument(doc: NukeCadDocument): NukeCadDocument {
         ...(doc.measurements !== undefined ? { measurements: doc.measurements.map((m) => cloneSavedMeasurement(m)) } : {}),
         ...(doc.views !== undefined ? { views: doc.views.map((v) => cloneSavedNamedView(v)) } : {}),
         ...(doc.designStudy !== undefined ? { designStudy: cloneDesignStudy(doc.designStudy) } : {}),
+        ...(doc.configurations !== undefined
+            ? { configurations: doc.configurations.map((configuration) => cloneNamedConfiguration(configuration)) }
+            : {}),
+        ...(doc.activeConfiguration !== undefined ? { activeConfiguration: doc.activeConfiguration } : {}),
         ...(assembly !== undefined ? { assembly } : {})
     };
 }
@@ -1062,6 +1109,23 @@ export class CadDocumentStore {
     private undoStack: DocumentHistoryEntry[] = [];
     private redoStack: DocumentHistoryEntry[] = [];
 
+    /**
+     * Sketch currently open in a live editing session (runtime only, never
+     * persisted): parameter transactions refuse to re-solve it underneath the
+     * session; the sketch controller sets/clears it on enter/exit.
+     */
+    private activeSketchSessionIdValue: string | undefined;
+
+    /** Sketch id open in a live editing session, when any. */
+    get activeSketchSessionId(): string | undefined {
+        return this.activeSketchSessionIdValue;
+    }
+
+    /** Record (or clear, with undefined) the sketch open in a live session. */
+    setActiveSketchSessionId(id: string | undefined): void {
+        this.activeSketchSessionIdValue = id;
+    }
+
     /** Subscribe to store change events. Returns an unsubscribe function. */
     onChange(listener: DocumentStoreListener): () => void {
         this.listeners.add(listener);
@@ -1212,6 +1276,7 @@ export class CadDocumentStore {
         }
         this.undoStack = [];
         this.redoStack = [];
+        this.activeSketchSessionIdValue = undefined;
         this.documentEpochCounter++;
         this.state = {
             document,
@@ -1362,6 +1427,7 @@ export class CadDocumentStore {
         // Updating an existing sketch re-merges its parameters so edits flow
         // back into the document-level parameter table.
         const localParams = sketchDef.parameters ?? {};
+        const changedLocalParams: Record<string, number> = {};
         for (const [name, value] of Object.entries(localParams)) {
             const existing = doc.parameters[name];
             if (!isUpdate && existing !== undefined && existing !== value) {
@@ -1371,7 +1437,11 @@ export class CadDocumentStore {
                 };
             }
             doc.parameters[name] = value;
+            if (existing !== value) {
+                changedLocalParams[name] = value;
+            }
         }
+        dualWriteActiveConfiguration(doc, changedLocalParams);
 
         const sketchWithoutLocalParams: SketchDef = {
             ...sketchDef,
@@ -1397,16 +1467,35 @@ export class CadDocumentStore {
      * parameter table. {@link upsertSketch} cannot express this transaction: it
      * replaces one sketch at a time and would commit each dependent sketch as a
      * separate history entry.
+     *
+     * An edit with no sketches is a parameter-only transaction (spreadsheet
+     * value change, configuration switch already re-solved by the caller):
+     * it still re-samples referencing curves here so value, primitives, and
+     * samples always commit together. An edit carrying `activeConfiguration`
+     * switches the active pointer in the same commit and skips dual-write
+     * (see {@link SketchAuthoringEdit}); any other parameter change while a
+     * configuration is active dual-writes the changed values into it.
      */
     applySketchAuthoringEdit(edit: SketchAuthoringEdit): DocumentMutationResult {
         const check = this.requireDocument();
         if (!check.success) {
             return { success: false, error: check.error, issues: check.issues };
         }
-        if (!Array.isArray(edit.sketches) || edit.sketches.length === 0) {
-            return { success: false, error: 'Sketch authoring edit requires at least one sketch' };
+        const hasActiveConfiguration = Object.prototype.hasOwnProperty.call(edit, 'activeConfiguration');
+        const explicitParameters = edit.parameters ?? {};
+        if (
+            !Array.isArray(edit.sketches) ||
+            (edit.sketches.length === 0 && Object.keys(explicitParameters).length === 0 && !hasActiveConfiguration)
+        ) {
+            return { success: false, error: 'Sketch authoring edit requires at least one sketch or parameter change' };
         }
         const original = check.value!;
+        const targetConfiguration = hasActiveConfiguration
+            ? resolveNamedConfiguration(original, edit.activeConfiguration ?? '')
+            : undefined;
+        if (hasActiveConfiguration && targetConfiguration === undefined) {
+            return { success: false, error: `Configuration '${edit.activeConfiguration}' not found` };
+        }
 
         for (const sketchDef of edit.sketches) {
             if (!original.sketches.some((s) => s.id === sketchDef.id)) {
@@ -1414,7 +1503,6 @@ export class CadDocumentStore {
             }
         }
 
-        const explicitParameters = edit.parameters ?? {};
         for (const [name, value] of Object.entries(explicitParameters)) {
             if (!Number.isFinite(value)) {
                 return { success: false, error: `Parameter '${name}' must be a finite number` };
@@ -1435,6 +1523,19 @@ export class CadDocumentStore {
         for (const [name, value] of Object.entries(explicitParameters)) {
             doc.parameters[name] = value;
             changedParameterNames.add(name);
+        }
+
+        if (targetConfiguration !== undefined) {
+            doc.activeConfiguration = targetConfiguration.name;
+        } else {
+            const changedValues: Record<string, number> = {};
+            for (const name of changedParameterNames) {
+                const value = doc.parameters[name];
+                if (value !== undefined && original.parameters[name] !== value) {
+                    changedValues[name] = value;
+                }
+            }
+            dualWriteActiveConfiguration(doc, changedValues);
         }
 
         if (changedParameterNames.size > 0) {
@@ -1777,6 +1878,10 @@ export class CadDocumentStore {
      *
      * The name must be non-empty and the new value must be finite. Validation
      * catches collisions with sketch-local parameters that use the same name.
+     * This synchronous setter commits the value only (plus active-configuration
+     * dual-write); the spreadsheet path re-solves dependent sketches and
+     * re-samples curves through the sketch-edit transaction before committing,
+     * so geometry never lags the value there.
      */
     setParameter(name: string, value: number): DocumentMutationResult {
         const nameError = validateParameterName(name);
@@ -1791,7 +1896,11 @@ export class CadDocumentStore {
             return { success: false, error: `Parameter '${name}' must be a finite number, got ${value}` };
         }
         const doc = cloneDocument(check.value!);
+        const previous = doc.parameters[name];
         doc.parameters[name] = value;
+        if (previous !== value) {
+            dualWriteActiveConfiguration(doc, { [name]: value });
+        }
         return this.commit(doc);
     }
 
@@ -1820,6 +1929,7 @@ export class CadDocumentStore {
         }
         const doc = cloneDocument(check.value!);
         doc.parameters[name] = value;
+        dualWriteActiveConfiguration(doc, { [name]: value });
         return this.commit(doc);
     }
 
@@ -1828,9 +1938,10 @@ export class CadDocumentStore {
      *
      * Rejects unknown names and — like `deleteSketch`/`deleteFeature` — names
      * still referenced by sketches, curves, or (transitively) features, listing
-     * the referrers from {@link collectParameterUsages} in the error. Remove
-     * the usages first (unbind the dimension, rewrite the curve expression),
-     * then delete.
+     * the referrers from {@link collectParameterUsages} in the error. A name
+     * any configuration still snapshots is referenced too: delete (or edit)
+     * those configurations first. Remove the usages first (unbind the
+     * dimension, rewrite the curve expression), then delete.
      */
     removeParameter(name: string): DocumentMutationResult {
         const nameError = validateParameterName(name);
@@ -1845,9 +1956,14 @@ export class CadDocumentStore {
             return { success: false, error: `Unknown parameter '${name}'` };
         }
         const usage = collectParameterUsages(check.value!).find((entry) => entry.name === name);
-        const referrers = usage?.usedBy ?? [];
+        const referrers = (usage?.usedBy ?? []).map((ref) => `${ref.kind} '${ref.label}' (${ref.detail})`);
+        for (const configuration of check.value!.configurations ?? []) {
+            if (Object.prototype.hasOwnProperty.call(configuration.parameters, name)) {
+                referrers.push(`configuration '${configuration.name}' (parameter set)`);
+            }
+        }
         if (referrers.length > 0) {
-            const shown = referrers.slice(0, 5).map((ref) => `${ref.kind} '${ref.label}' (${ref.detail})`);
+            const shown = referrers.slice(0, 5);
             const tail = referrers.length > 5 ? `, and ${referrers.length - 5} more` : '';
             return {
                 success: false,
@@ -1856,6 +1972,80 @@ export class CadDocumentStore {
         }
         const doc = cloneDocument(check.value!);
         delete doc.parameters[name];
+        return this.commit(doc);
+    }
+
+    /**
+     * Snapshot the effective parameter values as a new named configuration.
+     *
+     * The name is trimmed and must be unique within the document (compared
+     * case-insensitively, mirroring saved named views); the block is capped
+     * at {@link MAX_NAMED_CONFIGURATIONS}. The new configuration becomes the
+     * active one in the same commit: the snapshot equals the current
+     * effective values, so activation changes no values — it only makes
+     * later dual-written edits track the new set instead of a previously
+     * active configuration. Rides the normal commit path (validation,
+     * snapshot undo/redo, dirty flag); callers must not schedule a rebuild
+     * for it, since no effective value changes.
+     */
+    saveConfigurationAs(name: string): DocumentMutationResult {
+        const check = this.requireDocument();
+        if (!check.success) {
+            return { success: false, error: check.error, issues: check.issues };
+        }
+        if (typeof name !== 'string' || name.trim().length === 0) {
+            return { success: false, error: 'Configuration name must be a non-empty string' };
+        }
+        const trimmed = name.trim();
+        const doc = cloneDocument(check.value!);
+        const configurations = doc.configurations ?? [];
+        if (configurations.length >= MAX_NAMED_CONFIGURATIONS) {
+            return { success: false, error: `Configurations are limited to ${MAX_NAMED_CONFIGURATIONS} per document` };
+        }
+        if (resolveNamedConfiguration(doc, trimmed) !== undefined) {
+            return { success: false, error: `A configuration called '${trimmed}' already exists` };
+        }
+        doc.configurations = [...configurations, { name: trimmed, parameters: { ...doc.parameters } }];
+        doc.activeConfiguration = trimmed;
+        return this.commit(doc);
+    }
+
+    /**
+     * Delete a named configuration by name (trimmed, case-insensitive).
+     *
+     * The active configuration is refused (switch first — deleting it would
+     * orphan the pointer, and its values are the live effective set). Unknown
+     * names are a structured error. Deleting the last configuration drops
+     * both `configurations` and `activeConfiguration`, keeping the canonical
+     * absent-means-none form. Undo-covered; never schedules a rebuild.
+     */
+    deleteConfiguration(name: string): DocumentMutationResult {
+        const check = this.requireDocument();
+        if (!check.success) {
+            return { success: false, error: check.error, issues: check.issues };
+        }
+        if (typeof name !== 'string' || name.trim().length === 0) {
+            return { success: false, error: 'Configuration name must be a non-empty string' };
+        }
+        const doc = cloneDocument(check.value!);
+        const target = resolveNamedConfiguration(doc, name);
+        if (target === undefined) {
+            return { success: false, error: `Configuration '${name.trim()}' not found` };
+        }
+        const active = doc.activeConfiguration !== undefined ? resolveNamedConfiguration(doc, doc.activeConfiguration) : undefined;
+        if (active !== undefined && active.name === target.name) {
+            return {
+                success: false,
+                error: `Cannot delete the active configuration '${target.name}'; switch to another configuration first`
+            };
+        }
+        const remaining = (doc.configurations ?? []).filter((configuration) => configuration.name !== target.name);
+        if (remaining.length === 0) {
+            delete doc.configurations;
+            delete doc.activeConfiguration;
+        } else {
+            doc.configurations = remaining;
+        }
         return this.commit(doc);
     }
 

@@ -852,6 +852,38 @@ export interface W7xCoilShapeStudy {
 /** Union of the explicitly experimental W7-X design-study markers. */
 export type W7xDesignStudy = W7xCoilStudy | W7xCoilShapeStudy;
 
+/**
+ * One named parameter configuration (additive v3, no migration): a named
+ * snapshot of effective document-parameter values. Switching merges the map
+ * over `doc.parameters` (keys the configuration does not name keep their
+ * current values); `doc.parameters` always stays the effective table the
+ * builders' solved primitives and curve samples were derived from. Absent on
+ * the document means today's single implicit parameter set.
+ */
+export interface NamedConfiguration {
+    name: string;
+    parameters: Record<string, number>;
+}
+
+/** Maximum number of named configurations per document (mirrors the `views` cap). */
+export const MAX_NAMED_CONFIGURATIONS = 32;
+
+/**
+ * Resolve a configuration by name (trimmed, case-insensitive — the same
+ * comparison the uniqueness rule uses), returning the stored entry so
+ * callers learn the canonical spelling. `undefined` when absent/unmatched.
+ */
+export function resolveNamedConfiguration(doc: NukeCadDocument, name: string): NamedConfiguration | undefined {
+    if (typeof name !== 'string') {
+        return undefined;
+    }
+    const key = name.trim().toLowerCase();
+    if (key.length === 0) {
+        return undefined;
+    }
+    return (doc.configurations ?? []).find((configuration) => configuration.name.trim().toLowerCase() === key);
+}
+
 /** Complete `.nuke-cad` document. */
 export interface NukeCadDocument {
     version: number;
@@ -919,6 +951,19 @@ export interface NukeCadDocument {
      * `cloneDocument` preserves the block.
      */
     designStudy?: W7xDesignStudy;
+    /**
+     * Additive named parameter configurations (schema v3). Absent means the
+     * document carries only the implicit effective parameter set in
+     * `parameters`; no migration exists and older builds tolerate the block.
+     */
+    configurations?: NamedConfiguration[];
+    /**
+     * Name of the active configuration (schema v3). Valid only when
+     * `configurations` is a non-empty array and must resolve to one of its
+     * names. While active, parameter writes dual-write into the active
+     * configuration's map so it keeps tracking the effective values.
+     */
+    activeConfiguration?: string;
 }
 
 /** A single validation issue. */
@@ -2163,6 +2208,58 @@ function validateSavedNamedView(ctx: MutableValidationContext, view: SavedNamedV
     }
 }
 
+function validateNamedConfigurations(ctx: MutableValidationContext, doc: NukeCadDocument): void {
+    if (doc.configurations !== undefined) {
+        if (!Array.isArray(doc.configurations)) {
+            issue(ctx, 'configurations', 'configurations must be an array of named configurations');
+        } else {
+            if (doc.configurations.length > MAX_NAMED_CONFIGURATIONS) {
+                issue(ctx, 'configurations', `configurations are limited to ${MAX_NAMED_CONFIGURATIONS} per document`);
+            }
+            const documentParamNames = new Set<string>(Object.keys(doc.parameters ?? {}));
+            const names = new Set<string>();
+            for (const [i, configuration] of doc.configurations.entries()) {
+                const path = `configurations[${i}]`;
+                if (!isPlainObject(configuration)) {
+                    issue(ctx, path, 'configuration must be an object');
+                    continue;
+                }
+                const entry = configuration as unknown as NamedConfiguration;
+                if (!isString(entry.name) || entry.name.trim().length === 0) {
+                    issue(ctx, `${path}.name`, 'name must be a non-empty string');
+                } else {
+                    const key = entry.name.trim().toLowerCase();
+                    if (names.has(key)) {
+                        issue(ctx, `${path}.name`, `duplicate configuration name '${entry.name.trim()}'`);
+                    }
+                    names.add(key);
+                }
+                if (!isPlainObject(entry.parameters)) {
+                    issue(ctx, `${path}.parameters`, 'parameters must be an object');
+                } else {
+                    for (const [name, value] of Object.entries(entry.parameters)) {
+                        if (!isFiniteNumber(value)) {
+                            issue(ctx, `${path}.parameters.${name}`, 'parameter value must be finite');
+                        }
+                        if (!documentParamNames.has(name)) {
+                            issue(ctx, `${path}.parameters.${name}`, `unknown document parameter '${name}'`);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (doc.activeConfiguration !== undefined) {
+        if (!isString(doc.activeConfiguration) || doc.activeConfiguration.trim().length === 0) {
+            issue(ctx, 'activeConfiguration', 'activeConfiguration must be a non-empty string when present');
+        } else if (!Array.isArray(doc.configurations) || doc.configurations.length === 0) {
+            issue(ctx, 'activeConfiguration', 'activeConfiguration requires a non-empty configurations array');
+        } else if (resolveNamedConfiguration(doc, doc.activeConfiguration) === undefined) {
+            issue(ctx, 'activeConfiguration', `unknown configuration '${doc.activeConfiguration.trim()}'`);
+        }
+    }
+}
+
 /** Accepted module counts for the experimental W7-X coil-count study. */
 const W7X_COIL_STUDY_MODULE_COUNTS: readonly number[] = [4, 5, 6];
 
@@ -2455,6 +2552,7 @@ export function validateNukeCadDocument(doc: NukeCadDocument): ValidationResult 
     if (doc.designStudy !== undefined) {
         validateW7xDesignStudyValue(ctx, 'designStudy', doc.designStudy);
     }
+    validateNamedConfigurations(ctx, doc);
 
     // Dangling reference pass.
     const datumIds = new Set<string>(doc.datums?.map((d) => (d as DatumPlane).id).filter(isString) ?? []);

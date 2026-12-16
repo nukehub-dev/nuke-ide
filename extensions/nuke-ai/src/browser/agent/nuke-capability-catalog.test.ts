@@ -323,7 +323,7 @@ describe('NukeCapabilityCatalog', () => {
             expect(isAllowedMcpCapability(item.id)).toBe(false);
             expect(NUKE_SYSTEM_PROMPT).toContain(item.toolName);
         }
-        expect(MCP_READ_ONLY_CAPABILITY_IDS).toHaveLength(30);
+        expect(MCP_READ_ONLY_CAPABILITY_IDS).toHaveLength(44);
     });
 
     it('keeps the generated chat prompt within its line budget', () => {

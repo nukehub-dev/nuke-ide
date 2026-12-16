@@ -73,7 +73,8 @@ jobs:
           docker run --rm -w /opt/nuke-ide --entrypoint /bin/bash nuke-ide:latest -c "
             pip install -q pytest &&
             for d in 'extensions/nuke-cad/tests/python/test_[a-e]*.py' \
-                     'extensions/nuke-cad/tests/python/test_[f-m]*.py' \
+                     'extensions/nuke-cad/tests/python/test_[f-j]*.py' \
+                     'extensions/nuke-cad/tests/python/test_[k-m]*.py' \
                      'extensions/nuke-cad/tests/python/test_[n-z]*.py extensions/festim-studio/tests/python' \
                      'extensions/nuke-visualizer/tests/python' \
                      'extensions/openmc-studio/tests/python' \

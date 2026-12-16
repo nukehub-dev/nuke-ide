@@ -1221,6 +1221,10 @@ function emitFeature(
         return emitLattice(feature, doc, bodyVar, sketchFuncById, datumVarById, datumById, curveVarById, unbuildableSketches);
     }
 
+    if (feature.type === 'multiTransform') {
+        return emitMultiTransform(feature, doc, bodyVar, sketchFuncById, datumVarById, datumById, curveVarById, unbuildableSketches);
+    }
+
     return undefined;
 }
 
@@ -1531,38 +1535,24 @@ function patternSourceToolExpr(
 
 /**
  * Fuse (`+`) or cut (`-`) operator for instances of a pattern/mirror/lattice
- * source: additive sources merge, subtractive sources (and subtractive
- * primitive/helicalSweep tools) cut — the same rule the backend applies in
- * `_apply_pattern_or_mirror`. Subtractive sweep/pipe/loft sources merge here
- * and hatch via {@link subtractiveSweepSourceNote} instead.
+ * source, mirroring the backend's `_pattern_source_is_subtractive`: pockets
+ * and grooves always cut; primitive/helicalSweep/sweep/pipe/loft sources cut
+ * with `subtractive: true` (the same rule direct features use); everything
+ * else merges. Pattern, mirror, and lattice emission all delegate to
+ * `_apply_pattern_or_mirror` with that flag, so the exported instances cut
+ * or fuse exactly like the GUI model.
  */
-/**
- * `# TODO(manual):` note for a subtractive sweep/pipe/loft pattern source:
- * `patternSourceOp` merges its instances (`+`) while the GUI model cuts them,
- * so the divergence hatches above the exported lines instead of silently
- * flipping the geometry. Undefined for every other source.
- */
-function subtractiveSweepSourceNote(sourceFeature: FeatureDef): string | undefined {
-    const subtractive = (sourceFeature.params as Record<string, unknown>).subtractive === true;
-    if (!subtractive || (sourceFeature.type !== 'sweep' && sourceFeature.type !== 'pipe' && sourceFeature.type !== 'loft')) {
-        return undefined;
-    }
-    return `# TODO(manual): source "${sourceFeature.name}" is subtractive in the GUI model (its instances cut); the exported instances below merge — flip the operator to '-' manually.`;
-}
-
 function patternSourceOp(sourceFeature: FeatureDef): '+' | '-' {
-    const sourceSubtractive =
-        (sourceFeature.type === 'primitive' || sourceFeature.type === 'helicalSweep') &&
-        (sourceFeature.params as Record<string, unknown>).subtractive === true;
-    const additive =
-        sourceFeature.type === 'pad' ||
-        sourceFeature.type === 'revolve' ||
-        sourceFeature.type === 'sweep' ||
-        sourceFeature.type === 'pipe' ||
-        sourceFeature.type === 'loft' ||
-        sourceFeature.type === 'helicalSweep' ||
-        sourceFeature.type === 'primitive';
-    return !sourceSubtractive && additive ? '+' : '-';
+    const subtractive =
+        sourceFeature.type === 'pocket' ||
+        sourceFeature.type === 'groove' ||
+        ((sourceFeature.type === 'primitive' ||
+            sourceFeature.type === 'helicalSweep' ||
+            sourceFeature.type === 'sweep' ||
+            sourceFeature.type === 'pipe' ||
+            sourceFeature.type === 'loft') &&
+            (sourceFeature.params as Record<string, unknown>).subtractive === true);
+    return subtractive ? '-' : '+';
 }
 
 function emitPatternOrMirror(
@@ -1587,7 +1577,6 @@ function emitPatternOrMirror(
     const toolExpr = tool.expr;
     const toolLines = tool.lines;
     const op = patternSourceOp(sourceFeature);
-    const sourceNote = subtractiveSweepSourceNote(sourceFeature);
 
     // Per-instance uniform scale about each instance's own bbox center,
     // applied after its transform. Scale 1 (or absent) emits exactly as
@@ -1603,10 +1592,7 @@ function emitPatternOrMirror(
         if (planeExpr === undefined) {
             return undefined;
         }
-        return [
-            ...(sourceNote !== undefined ? [sourceNote] : []),
-            `${bodyVar} = ${bodyVar} ${op} ${scaleInstance(`${toolExpr}.mirror(${planeExpr})`)}  # ${feature.name}`
-        ];
+        return [`${bodyVar} = ${bodyVar} ${op} ${scaleInstance(`${toolExpr}.mirror(${planeExpr})`)}  # ${feature.name}`];
     }
 
     const count = Number(params.count);
@@ -1614,11 +1600,7 @@ function emitPatternOrMirror(
         return undefined;
     }
     const toolVar = sanitizeIdentifier(`_tool_${feature.id}`);
-    const lines = [
-        ...toolLines,
-        ...(sourceNote !== undefined ? [sourceNote] : []),
-        `${toolVar} = ${toolExpr}  # source: ${sourceFeature.name}`
-    ];
+    const lines = [...toolLines, `${toolVar} = ${toolExpr}  # source: ${sourceFeature.name}`];
 
     if (feature.type === 'linearPattern') {
         const spacing = Number(params.spacing);
@@ -1683,6 +1665,166 @@ function emitPatternOrMirror(
     const step = angle === 360 ? 360 / count : angle / (count - 1);
     lines.push(`for _k in range(1, ${count}):`);
     lines.push(`${INDENT}${bodyVar} = ${bodyVar} ${op} ${scaleInstance(`${toolVar}.rotate(${axisExpr}, _k * ${formatNumber(step)})`)}`);
+    lines.push(`# ${feature.name}`);
+    return lines;
+}
+
+/**
+ * One pattern/mirror feature as an instance operation for MultiTransform
+ * composition: a single mirror application, or a counted loop whose step
+ * expression depends on the loop variable. The per-instance scale wraps the
+ * transformed instance exactly like {@link emitPatternOrMirror}. Undefined
+ * when the pattern cannot be exported (same gates as that emitter).
+ */
+type MultiTransformOp =
+    | { readonly kind: 'mirror'; readonly apply: (expr: string) => string }
+    | { readonly kind: 'loop'; readonly count: number; readonly apply: (expr: string, k: string) => string };
+
+function multiTransformOp(
+    pattern: FeatureDef,
+    datumVarById: Map<string, string>,
+    datumById: Map<string, DatumPlane>
+): MultiTransformOp | undefined {
+    const params = pattern.params as Record<string, unknown>;
+    const scale = params.scale === undefined ? 1 : Number(params.scale);
+    if (!Number.isFinite(scale) || scale <= 0) {
+        return undefined;
+    }
+    const wrap = (expr: string): string => (scale === 1 ? expr : `_scaled_about_center(${expr}, ${formatNumber(scale)})`);
+    if (pattern.type === 'mirror') {
+        const planeExpr = mirrorPlaneExpr(params, datumVarById, datumById);
+        if (planeExpr === undefined) {
+            return undefined;
+        }
+        return { kind: 'mirror', apply: (expr) => wrap(`${expr}.mirror(${planeExpr})`) };
+    }
+    if (pattern.type === 'linearPattern') {
+        const count = Number(params.count);
+        const spacing = Number(params.spacing);
+        if (!Number.isFinite(count) || !Number.isFinite(spacing)) {
+            return undefined;
+        }
+        const moved = (k: string): string | undefined => {
+            if (typeof params.axisDatumId === 'string' && params.axisDatumId.length > 0) {
+                const datum = datumById.get(params.axisDatumId);
+                const datumVar = datumVarById.get(params.axisDatumId);
+                if (datum === undefined || datumVar === undefined) {
+                    return undefined;
+                }
+                if (datum.kind === 'line2Point') {
+                    const direction = lineDatumUnitDirection(datum);
+                    if (direction === undefined) {
+                        return undefined;
+                    }
+                    const [sx, sy, sz] = direction.map((c) => formatNumber(c * spacing));
+                    return `bd.Location((${sx} * ${k}, ${sy} * ${k}, ${sz} * ${k}))`;
+                }
+                if (!datumKindExportable(datum.kind)) {
+                    return undefined;
+                }
+                return `bd.Location(${datumVar}.z_dir * ${formatNumber(spacing)} * ${k})`;
+            }
+            const axis = String(params.axis ?? 'z');
+            if (axis !== 'x' && axis !== 'y' && axis !== 'z') {
+                return undefined;
+            }
+            const [sx, sy, sz] = axisComponents(axis).map((c) => formatNumber(c * spacing));
+            return `bd.Location((${sx} * ${k}, ${sy} * ${k}, ${sz} * ${k}))`;
+        };
+        if (moved('_k') === undefined) {
+            return undefined;
+        }
+        return { kind: 'loop', count, apply: (expr, k) => wrap(`${expr}.moved(${moved(k)!})`) };
+    }
+    if (pattern.type === 'circularPattern') {
+        const count = Number(params.count);
+        if (!Number.isFinite(count) || count < 1) {
+            return undefined;
+        }
+        const axisExpr = circularAxisExpr(params, datumVarById, datumById);
+        if (axisExpr === undefined) {
+            return undefined;
+        }
+        const angle = Number(params.angle ?? 360);
+        if (!Number.isFinite(angle)) {
+            return undefined;
+        }
+        const step = angle === 360 ? 360 / count : angle / (count - 1);
+        return { kind: 'loop', count, apply: (expr, k) => wrap(`${expr}.rotate(${axisExpr}, ${k} * ${formatNumber(step)})`) };
+    }
+    return undefined;
+}
+
+/**
+ * MultiTransform emission mirroring the backend cartesian product: the second
+ * pattern's operations apply over the first pattern's full instance set
+ * (identity source placement included), built from the FIRST pattern's source
+ * tool; fuse/cut follows the SECOND pattern's source (`patternSourceOp`),
+ * matching `_apply_pattern_or_mirror(..., source_subtractive=…(second_source))`.
+ * Undefined (whole-feature `# TODO(manual):`) when either side cannot export.
+ */
+function emitMultiTransform(
+    feature: FeatureDef,
+    doc: NukeCadDocument,
+    bodyVar: string,
+    sketchFuncById: Map<string, string>,
+    datumVarById: Map<string, string>,
+    datumById: Map<string, DatumPlane>,
+    curveVarById: Map<string, string>,
+    unbuildableSketches: Set<string>
+): string[] | undefined {
+    const params = feature.params as Record<string, unknown>;
+    const first = doc.features.find((f) => f.id === params.first);
+    const second = doc.features.find((f) => f.id === params.second);
+    const isPatternKind = (f: FeatureDef): boolean => f.type === 'linearPattern' || f.type === 'circularPattern' || f.type === 'mirror';
+    if (
+        first === undefined ||
+        second === undefined ||
+        first.suppressed ||
+        second.suppressed ||
+        !isPatternKind(first) ||
+        !isPatternKind(second)
+    ) {
+        return undefined;
+    }
+    const secondSource = doc.features.find((f) => f.id === (second.params as Record<string, unknown>).source);
+    if (secondSource === undefined) {
+        return undefined;
+    }
+    const tool = patternSourceToolExpr(first, doc, sketchFuncById, datumVarById, datumById, curveVarById, unbuildableSketches);
+    if (tool === undefined) {
+        return undefined;
+    }
+    const firstOp = multiTransformOp(first, datumVarById, datumById);
+    const secondOp = multiTransformOp(second, datumVarById, datumById);
+    if (firstOp === undefined || secondOp === undefined) {
+        return undefined;
+    }
+    const firstSource = doc.features.find((f) => f.id === (first.params as Record<string, unknown>).source);
+    const op = patternSourceOp(secondSource);
+    const toolVar = sanitizeIdentifier(`_tool_${feature.id}`);
+    const lines = [...tool.lines, `${toolVar} = ${tool.expr}  # source: ${firstSource?.name ?? ''}`];
+    const applyLine = (expr: string, depth: number): void => {
+        lines.push(`${INDENT.repeat(depth)}${bodyVar} = ${bodyVar} ${op} ${expr}`);
+    };
+    if (secondOp.kind === 'mirror') {
+        applyLine(secondOp.apply(toolVar), 0);
+        if (firstOp.kind === 'mirror') {
+            applyLine(secondOp.apply(firstOp.apply(toolVar)), 0);
+        } else {
+            lines.push(`for _k1 in range(1, ${formatNumber(firstOp.count)}):`);
+            applyLine(secondOp.apply(firstOp.apply(toolVar, '_k1')), 1);
+        }
+    } else {
+        lines.push(`for _k2 in range(1, ${formatNumber(secondOp.count)}):`);
+        applyLine(secondOp.apply(toolVar, '_k2'), 1);
+        if (firstOp.kind === 'mirror') {
+            applyLine(secondOp.apply(firstOp.apply(toolVar), '_k2'), 1);
+        } else {
+            lines.push(`${INDENT}for _k1 in range(1, ${formatNumber(firstOp.count)}):`);
+            applyLine(secondOp.apply(firstOp.apply(toolVar, '_k1'), '_k2'), 2);
+        }
+    }
     lines.push(`# ${feature.name}`);
     return lines;
 }
@@ -1803,12 +1945,7 @@ function emitLattice(
               : sourceFeature.name;
 
     const toolVar = sanitizeIdentifier(`_tool_${feature.id}`);
-    const sourceNote = subtractiveSweepSourceNote(sourceFeature);
-    const lines = [
-        ...tool.lines,
-        ...(sourceNote !== undefined ? [sourceNote] : []),
-        `${toolVar} = ${tool.expr}  # source: ${sourceFeature.name}`
-    ];
+    const lines = [...tool.lines, `${toolVar} = ${tool.expr}  # source: ${sourceFeature.name}`];
     const move = (dxExpr: string, dyExpr: string): string =>
         `${toolVar}.moved(${datumVar}.location * bd.Location((${dxExpr}, ${dyExpr}, 0)))`;
     const fuse = (dxExpr: string, dyExpr: string): string =>

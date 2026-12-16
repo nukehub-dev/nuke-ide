@@ -131,10 +131,14 @@ def test_module_imports_without_heavy_deps() -> None:
     assert isinstance(drawing_service.HAS_OCP, bool)
     assert isinstance(drawing_service.HAS_EZDXF, bool)
     assert isinstance(drawing_service.HAS_REFERENCE_RESOLVER, bool)
+    assert drawing_service.SHEET_SIZES_MM["A5"] == (210.0, 148.0)
     assert drawing_service.SHEET_SIZES_MM["A4"] == (297.0, 210.0)
     assert drawing_service.SHEET_SIZES_MM["A3"] == (420.0, 297.0)
+    assert drawing_service.SHEET_SIZES_MM["A2"] == (594.0, 420.0)
+    assert drawing_service.SHEET_SIZES_MM["A5-portrait"] == (148.0, 210.0)
     assert drawing_service.SHEET_SIZES_MM["A4-portrait"] == (210.0, 297.0)
     assert drawing_service.SHEET_SIZES_MM["A3-portrait"] == (297.0, 420.0)
+    assert drawing_service.SHEET_SIZES_MM["A2-portrait"] == (420.0, 594.0)
 
 
 def test_build_drawing_without_ocp_is_structured_error(monkeypatch) -> None:

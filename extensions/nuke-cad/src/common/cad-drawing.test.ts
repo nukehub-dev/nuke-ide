@@ -92,24 +92,35 @@ function collectIssues(sheet: unknown): { path: string; message: string }[] {
 }
 
 describe('drawing sheet sizes', () => {
-    it('defines A4/A3 landscape dimensions in mm', () => {
+    it('defines A5/A4/A3/A2 landscape dimensions in mm', () => {
+        expect(sheetDimensions('A5')).toEqual({ width: 210, height: 148 });
         expect(sheetDimensions('A4')).toEqual({ width: 297, height: 210 });
         expect(sheetDimensions('A3')).toEqual({ width: 420, height: 297 });
+        expect(sheetDimensions('A2')).toEqual({ width: 594, height: 420 });
     });
 
-    it('defines A4/A3 portrait dimensions as the swapped landscape pair', () => {
+    it('defines portrait dimensions as the swapped landscape pair', () => {
+        expect(sheetDimensions('A5-portrait')).toEqual({ width: 148, height: 210 });
         expect(sheetDimensions('A4-portrait')).toEqual({ width: 210, height: 297 });
         expect(sheetDimensions('A3-portrait')).toEqual({ width: 297, height: 420 });
-        expect(DRAWING_SHEET_SIZES).toEqual(['A4', 'A4-portrait', 'A3', 'A3-portrait']);
+        expect(sheetDimensions('A2-portrait')).toEqual({ width: 420, height: 594 });
+        expect(DRAWING_SHEET_SIZES).toEqual(['A5', 'A5-portrait', 'A4', 'A4-portrait', 'A3', 'A3-portrait', 'A2', 'A2-portrait']);
     });
 
     it('derives orientation and labels from the size code', () => {
+        expect(sheetOrientationForSize('A5')).toBe('landscape');
         expect(sheetOrientationForSize('A4')).toBe('landscape');
         expect(sheetOrientationForSize('A3')).toBe('landscape');
+        expect(sheetOrientationForSize('A2')).toBe('landscape');
+        expect(sheetOrientationForSize('A5-portrait')).toBe('portrait');
         expect(sheetOrientationForSize('A4-portrait')).toBe('portrait');
         expect(sheetOrientationForSize('A3-portrait')).toBe('portrait');
+        expect(sheetOrientationForSize('A2-portrait')).toBe('portrait');
         expect(formatDrawingSheetSize('A4')).toBe('A4 landscape');
+        expect(formatDrawingSheetSize('A5')).toBe('A5 landscape');
+        expect(formatDrawingSheetSize('A5-portrait')).toBe('A5 portrait');
         expect(formatDrawingSheetSize('A3-portrait')).toBe('A3 portrait');
+        expect(formatDrawingSheetSize('A2-portrait')).toBe('A2 portrait');
     });
 
     it('rejects unknown sheet sizes', () => {
@@ -162,6 +173,19 @@ describe('validateDrawingSheet', () => {
         expect(collectIssues(sheet)).toEqual([]);
         const a3 = { ...validSheet(), size: 'A3-portrait', orientation: 'portrait' };
         expect(collectIssues(a3)).toEqual([]);
+    });
+
+    it('accepts every supported size with its encoded orientation', () => {
+        for (const size of DRAWING_SHEET_SIZES) {
+            const sheet = { ...validSheet(), size, orientation: sheetOrientationForSize(size) };
+            expect(collectIssues(sheet)).toEqual([]);
+            const contradicted = {
+                ...validSheet(),
+                size,
+                orientation: sheetOrientationForSize(size) === 'portrait' ? 'landscape' : 'portrait'
+            };
+            expect(collectIssues(contradicted).some((i) => i.path === 'drawings[0].orientation')).toBe(true);
+        }
     });
 
     it('rejects an orientation that contradicts the size code', () => {

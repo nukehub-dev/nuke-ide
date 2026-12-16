@@ -47,7 +47,7 @@ the shipped behavior rather than a second implementation.
 - A later catalog or skill change updates the heading snapshot intentionally. The 251-line prompt
   budget is an upper bound and the eval requires at least four lines of headroom; the rendered prompt
   is 245 lines (six lines of headroom), so new prompt text must remove equivalent lines. The external
-  MCP cap is 30 tools and must stay at or above the read-only allowlist length.
+  MCP cap is 50 tools (44 allowlisted + 6 headroom) and must stay at or above the read-only allowlist length.
 
 ## Adding a case
 

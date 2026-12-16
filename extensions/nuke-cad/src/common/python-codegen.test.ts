@@ -589,11 +589,50 @@ describe('generatePythonScript sweep/pipe emission', () => {
         expect(additive).toMatch(/body_\w+ = body_\w+ \+ bd\.sweep\(/);
     });
 
-    it('hatches a subtractive sweep pattern source above the instance lines', () => {
+    it('cuts instances of a subtractive sweep pattern source', () => {
         const doc = sweepDocument();
         (doc.features[0].params as Record<string, unknown>).subtractive = true;
         const script = generatePythonScript(doc);
-        expect(script).toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model (its instances cut)');
+        expect(script).toContain('body_Rail = body_Rail - _tool_pat_1.rotate(bd.Axis.Z, _k * 90)');
+        expect(script).not.toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model');
+        expect(script).not.toContain("flip the operator to '-' manually");
+        // Additive sweep sources keep the merged export.
+        expect(generatePythonScript(sweepDocument())).toContain('body_Rail = body_Rail + _tool_pat_1.rotate(bd.Axis.Z, _k * 90)');
+    });
+
+    it('cuts a mirror of a subtractive sweep source', () => {
+        const doc = sweepDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'mir_1',
+            name: 'Rail mirror',
+            type: 'mirror',
+            body: 'b1',
+            params: { source: 'sw_1', plane: 'XZ' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['sw_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toMatch(/body_Rail = body_Rail - bd\.sweep\(.*\.mirror\(bd\.Plane\.XZ\)/);
+        expect(script).not.toContain('# TODO(manual): source "Rail sweep" is subtractive in the GUI model');
+    });
+
+    it('cuts lattice cells of a subtractive pipe source', () => {
+        const doc = sweepDocument();
+        (doc.features[1].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'lat_1',
+            name: 'Pipe lattice',
+            type: 'lattice',
+            body: 'b1',
+            params: { source: 'pp_1', latticeType: 'rectangular', rows: 2, cols: 2, pitch: 10, datumId: 'xy' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pp_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toMatch(/body_Rail = body_Rail - _tool_lat_1\.moved\(/);
+        expect(script).not.toContain('# TODO(manual): lattice feature "Pipe lattice"');
+        expect(script).not.toContain('# TODO(manual): source "Conduit" is subtractive in the GUI model');
     });
 
     it('matches the snapshot for the sweep/pipe document', () => {
@@ -690,6 +729,43 @@ describe('generatePythonScript loft/helicalSweep emission', () => {
         const script = generatePythonScript(doc);
         expect(script).not.toContain('# TODO(manual): "Transition loft" is subtractive in the GUI model');
         expect(script).toContain('body_Transition = body_Transition - bd.loft([');
+    });
+
+    it('cuts instances of a subtractive loft pattern source', () => {
+        const doc = loftHelixDocument();
+        (doc.features[0].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'pat_loft',
+            name: 'Loft pattern',
+            type: 'circularPattern',
+            body: 'b1',
+            params: { source: 'loft_1', count: 3, angle: 360, axis: 'z' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['loft_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain('body_Transition = body_Transition - _tool_pat_loft.rotate(bd.Axis.Z, _k * 120)');
+        expect(script).not.toContain('# TODO(manual): source "Transition loft" is subtractive in the GUI model');
+    });
+
+    it('cuts a mirror of a subtractive helicalSweep source', () => {
+        const doc = loftHelixDocument();
+        (doc.features[1].params as Record<string, unknown>).subtractive = true;
+        doc.features.push({
+            id: 'mir_helix',
+            name: 'Helix mirror',
+            type: 'mirror',
+            body: 'b1',
+            params: { source: 'helix_1', plane: 'XZ' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['helix_1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain(
+            'body_Transition = body_Transition - bd.sweep(sketch_Spring_section_sk_sec().moved(' +
+                '_sweep_plane_helix_1.location * datum_XY_xy.location.inverse), path=_helix_helix_1).mirror(bd.Plane.XZ)'
+        );
+        expect(script).not.toContain('is subtractive in the GUI model');
     });
 
     it('emits a helical sweep as bd.Helix plus the sweep plane and bd.sweep', () => {
@@ -1333,7 +1409,7 @@ describe('generatePythonScript extended feature emission', () => {
         expect(mixedScript).not.toContain('_tool_lat1');
     });
 
-    it('hatches multiTransform, defeature, and taper/drill-point holes with their params', () => {
+    it('hatches defeature and taper/drill-point holes with their params', () => {
         const doc = extendedDocument();
         pushExtendedFeature(doc, {
             id: 'lin1',
@@ -1390,11 +1466,132 @@ describe('generatePythonScript extended feature emission', () => {
             dependsOn: ['pad1']
         });
         const script = generatePythonScript(doc);
-        expect(script).toContain('# TODO(manual): multiTransform feature "Combined"');
+        expect(script).not.toContain('# TODO(manual): multiTransform feature "Combined"');
+        expect(script).toContain(
+            'body_B1 = body_B1 + _tool_mt1.moved(bd.Location((4 * _k1, 0 * _k1, 0 * _k1))).moved(bd.Location((4 * _k2, 0 * _k2, 0 * _k2)))'
+        );
         expect(script).toContain('# TODO(manual): defeature feature "Clean"');
         expect(script).toContain('# TODO(manual): hole feature "Mounting hole"');
         expect(script).toContain('#   taperAngle: 5');
         expect(script).toContain('#   drillPointAngle: 118');
+    });
+
+    it('emits a multiTransform cartesian product over the first pattern tool', () => {
+        const doc = extendedDocument();
+        pushExtendedFeature(doc, {
+            id: 'lin1',
+            name: 'Rows',
+            type: 'linearPattern',
+            body: 'b1',
+            params: { source: 'pad1', count: 2, spacing: 4, axis: 'x' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pad1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'lin2',
+            name: 'Cols',
+            type: 'linearPattern',
+            body: 'b1',
+            params: { source: 'pad1', count: 3, spacing: 2, axis: 'y' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pad1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'mt1',
+            name: 'Combined',
+            type: 'multiTransform',
+            body: 'b1',
+            params: { first: 'lin1', second: 'lin2' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['lin1', 'lin2']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).not.toContain('# TODO(manual): multiTransform feature "Combined"');
+        expect(script).toContain('_tool_mt1 = bd.extrude(');
+        expect(script).toContain('for _k2 in range(1, 3):');
+        expect(script).toContain('body_B1 = body_B1 + _tool_mt1.moved(bd.Location((0 * _k2, 2 * _k2, 0 * _k2)))');
+        expect(script).toContain('for _k1 in range(1, 2):');
+        expect(script).toContain(
+            '_tool_mt1.moved(bd.Location((4 * _k1, 0 * _k1, 0 * _k1))).moved(bd.Location((0 * _k2, 2 * _k2, 0 * _k2)))'
+        );
+    });
+
+    it('cuts multiTransform instances when the second source is subtractive', () => {
+        const doc = extendedDocument();
+        pushExtendedFeature(doc, {
+            id: 'pocket1',
+            name: 'PocketBase',
+            type: 'pocket',
+            body: 'b1',
+            sketchId: 'sk1',
+            params: { length: 2 } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: []
+        });
+        pushExtendedFeature(doc, {
+            id: 'lin1',
+            name: 'Rows',
+            type: 'linearPattern',
+            body: 'b1',
+            params: { source: 'pad1', count: 2, spacing: 4, axis: 'x' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pad1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'linPocket',
+            name: 'PocketRows',
+            type: 'linearPattern',
+            body: 'b1',
+            params: { source: 'pocket1', count: 2, spacing: 3, axis: 'z' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pocket1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'mt1',
+            name: 'Combined',
+            type: 'multiTransform',
+            body: 'b1',
+            params: { first: 'lin1', second: 'linPocket' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['lin1', 'linPocket']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain('body_B1 = body_B1 - _tool_mt1.moved(bd.Location((0 * _k2, 0 * _k2, 3 * _k2)))');
+        expect(script).not.toContain('+ _tool_mt1.moved');
+    });
+
+    it('emits a mirror second transform without a loop', () => {
+        const doc = extendedDocument();
+        pushExtendedFeature(doc, {
+            id: 'lin1',
+            name: 'Rows',
+            type: 'linearPattern',
+            body: 'b1',
+            params: { source: 'pad1', count: 2, spacing: 4, axis: 'x' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pad1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'mir1',
+            name: 'Flip',
+            type: 'mirror',
+            body: 'b1',
+            params: { source: 'pad1', plane: 'XZ' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['pad1']
+        });
+        pushExtendedFeature(doc, {
+            id: 'mt1',
+            name: 'Combined',
+            type: 'multiTransform',
+            body: 'b1',
+            params: { first: 'lin1', second: 'mir1' } as FeatureDef['params'],
+            suppressed: false,
+            dependsOn: ['lin1', 'mir1']
+        });
+        const script = generatePythonScript(doc);
+        expect(script).toContain('body_B1 = body_B1 + _tool_mt1.mirror(bd.Plane.XZ)');
+        expect(script).toContain('_tool_mt1.moved(bd.Location((4 * _k1, 0 * _k1, 0 * _k1))).mirror(bd.Plane.XZ)');
     });
 });
 
