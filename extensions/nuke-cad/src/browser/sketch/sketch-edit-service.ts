@@ -285,7 +285,7 @@ export class NukeCadSketchEditService {
     async prepareParameterValues(
         document: NukeCadDocument,
         updates: Readonly<Record<string, number>>,
-        options?: { readonly activeConfiguration?: string }
+        options?: { readonly activeConfiguration?: string; readonly activeSketchId?: string }
     ): Promise<ParameterTransactionPrepareResult> {
         const sessions: SketchSession[] = [];
         try {
@@ -308,12 +308,20 @@ export class NukeCadSketchEditService {
     }
 
     /** Prepare switching to a named configuration (merge over the base values). */
-    async prepareConfigurationSwitch(document: NukeCadDocument, name: string): Promise<ParameterTransactionPrepareResult> {
+    async prepareConfigurationSwitch(
+        document: NukeCadDocument,
+        name: string,
+        options?: { readonly activeSketchId?: string }
+    ): Promise<ParameterTransactionPrepareResult> {
         const target = resolveNamedConfiguration(document, name);
         if (target === undefined) {
             return { ok: false, code: 'configuration-not-found', message: `Configuration '${name}' not found` };
         }
-        return this.prepareParameterValues(document, { ...target.parameters }, { activeConfiguration: target.name });
+        return this.prepareParameterValues(
+            document,
+            { ...target.parameters },
+            { activeConfiguration: target.name, activeSketchId: options?.activeSketchId }
+        );
     }
 
     /** Commit a prepared parameter transaction as one store revision (no-op when `noop`). */
@@ -338,7 +346,7 @@ export class NukeCadSketchEditService {
         if (document === undefined) {
             return { success: false, error: 'No active document' };
         }
-        const prepared = await this.prepareParameterValues(document, updates);
+        const prepared = await this.prepareParameterValues(document, updates, { activeSketchId: store.activeSketchSessionId });
         if (!prepared.ok) {
             return { success: false, error: prepared.message };
         }
@@ -356,7 +364,7 @@ export class NukeCadSketchEditService {
         if (document === undefined) {
             return { success: false, error: 'No active document' };
         }
-        const prepared = await this.prepareConfigurationSwitch(document, name);
+        const prepared = await this.prepareConfigurationSwitch(document, name, { activeSketchId: store.activeSketchSessionId });
         if (!prepared.ok) {
             return { success: false, error: prepared.message };
         }
@@ -366,7 +374,7 @@ export class NukeCadSketchEditService {
     private async prepareParameterValuesInternal(
         document: NukeCadDocument,
         updates: Readonly<Record<string, number>>,
-        options: { readonly activeConfiguration?: string } | undefined,
+        options: { readonly activeConfiguration?: string; readonly activeSketchId?: string } | undefined,
         sessions: SketchSession[]
     ): Promise<ParameterTransactionPrepareResult> {
         if (updates === null || typeof updates !== 'object' || Array.isArray(updates)) {
@@ -433,6 +441,19 @@ export class NukeCadSketchEditService {
             }
         }
         const affectedSketches = document.sketches.filter((sketch) => affectedSketchIds.has(sketch.id));
+
+        // A sketch open in a live editing session owns its in-progress
+        // primitives: re-solving it underneath would be overwritten (or
+        // resurrect stale edits) when the session finishes. Refuse with a
+        // reason instead; unaffected parameters still apply.
+        const activeSketchId = options?.activeSketchId;
+        if (activeSketchId !== undefined && affectedSketchIds.has(activeSketchId)) {
+            const openSketch = document.sketches.find((sketch) => sketch.id === activeSketchId);
+            reject(
+                'sketch-session-open',
+                `Sketch '${openSketch?.name ?? activeSketchId}' is open for editing — finish it before changing parameters it references`
+            );
+        }
 
         const affectedFeatureIdSet = new Set<string>();
         for (const sketch of affectedSketches) {

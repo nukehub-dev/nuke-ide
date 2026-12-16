@@ -1109,6 +1109,23 @@ export class CadDocumentStore {
     private undoStack: DocumentHistoryEntry[] = [];
     private redoStack: DocumentHistoryEntry[] = [];
 
+    /**
+     * Sketch currently open in a live editing session (runtime only, never
+     * persisted): parameter transactions refuse to re-solve it underneath the
+     * session; the sketch controller sets/clears it on enter/exit.
+     */
+    private activeSketchSessionIdValue: string | undefined;
+
+    /** Sketch id open in a live editing session, when any. */
+    get activeSketchSessionId(): string | undefined {
+        return this.activeSketchSessionIdValue;
+    }
+
+    /** Record (or clear, with undefined) the sketch open in a live session. */
+    setActiveSketchSessionId(id: string | undefined): void {
+        this.activeSketchSessionIdValue = id;
+    }
+
     /** Subscribe to store change events. Returns an unsubscribe function. */
     onChange(listener: DocumentStoreListener): () => void {
         this.listeners.add(listener);
@@ -1259,6 +1276,7 @@ export class CadDocumentStore {
         }
         this.undoStack = [];
         this.redoStack = [];
+        this.activeSketchSessionIdValue = undefined;
         this.documentEpochCounter++;
         this.state = {
             document,

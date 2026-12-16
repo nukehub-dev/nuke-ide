@@ -555,6 +555,22 @@ describe('parameter transactions (spreadsheet and configuration path)', () => {
         expect(store.document!.curves[0].samples[0][0]).toBeCloseTo(4, 8);
     });
 
+    it('rejects edits referencing the sketch open in a live session', async () => {
+        const { document } = await parameterDocument();
+        const prepared = await newService().prepareParameterValues(document, { radius: 8 }, { activeSketchId: 's1' });
+        expect(prepared.ok).toBe(false);
+        if (!prepared.ok) {
+            expect(prepared.code).toBe('sketch-session-open');
+            expect(prepared.message).toContain('open for editing');
+        }
+    });
+
+    it('allows edits that do not reference the open sketch', async () => {
+        const { document } = await parameterDocument();
+        const prepared = await newService().prepareParameterValues(document, { amp: 4 }, { activeSketchId: 's1' });
+        expect(prepared.ok).toBe(true);
+    });
+
     it('prepareParameterValues is pure and reports the affected sketches, curves, and features', async () => {
         const { document } = await parameterDocument();
         const snapshot = JSON.parse(JSON.stringify(document)) as NukeCadDocument;

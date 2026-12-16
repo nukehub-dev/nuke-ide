@@ -151,6 +151,7 @@ export type SketchEditErrorCode =
     | 'solver-failed'
     | 'solve-conflicting'
     | 'curve-resample-failed'
+    | 'sketch-session-open'
     | 'document-validation-failed';
 
 /** Result of {@link NukeCadSketchEditService.prepare}. */

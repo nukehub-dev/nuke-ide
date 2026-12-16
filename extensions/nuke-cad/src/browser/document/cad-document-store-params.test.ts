@@ -94,6 +94,18 @@ describe('validateParameterName', () => {
 });
 
 describe('addParameter / setParameter / removeParameter', () => {
+    it('tracks the live sketch session id and clears it on document install', () => {
+        const store = storeWithDoc(minimalDoc());
+        expect(store.activeSketchSessionId).toBeUndefined();
+        store.setActiveSketchSessionId('sketch-1');
+        expect(store.activeSketchSessionId).toBe('sketch-1');
+        store.setActiveSketchSessionId(undefined);
+        expect(store.activeSketchSessionId).toBeUndefined();
+        store.setActiveSketchSessionId('sketch-1');
+        expect(store.loadDocument(minimalDoc()).success).toBe(true);
+        expect(store.activeSketchSessionId).toBeUndefined();
+    });
+
     it('adds a new parameter through the commit path (dirty + undo)', () => {
         const store = storeWithDoc(minimalDoc());
         const result = store.addParameter('width', 10);
