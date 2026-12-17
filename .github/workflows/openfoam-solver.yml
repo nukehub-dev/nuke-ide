@@ -86,6 +86,19 @@ jobs:
         # same readiness probe the tests use must report ready, on the
         # pinned OpenFOAM line, with GeN-Foam reachable after sourcing.
         run: |
+          # Runner-environment diagnostics: the wedge-template SIGFPE in
+          # libmeshTools tet-overlap mapping does not reproduce in a local
+          # docker replica of this job (same Ubuntu release, compiler, and
+          # compile lines), so capture the runner CPU/glibc/compiler-search
+          # facts that could differ. Diagnostics only; never fail the step.
+          uname -a || true
+          head -3 /etc/os-release || true
+          lscpu 2>/dev/null | grep -E 'Model name|Vendor ID|^CPU\(s\):' || true
+          grep -m1 flags /proc/cpuinfo | cut -c1-400 || true
+          ldd --version | head -1 || true
+          g++ -v -E -x c++ /dev/null 2>&1 | grep -A20 'search starts' | head -25 || true
+          locale || true
+          env | grep -E '^(WM_|FOAM_|LD_|OMP_|OPENBLAS|MKL_|LANG|LC_)' || true
           set -e
           # OpenFOAM's bashrc probes return non-zero internally; sourcing it
           # under `set -e/-u` kills the step shell before anything runs.
