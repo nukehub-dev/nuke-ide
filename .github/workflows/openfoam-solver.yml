@@ -146,8 +146,55 @@ jobs:
             tests/e2e/test_ffn_htgr_e2e.py \
             2>&1 | tee "$RUNNER_TEMP/openfoam-solver-logs/pytest.log"
 
-      - name: Upload logs on failure
-        if: failure()
+      - name: Capture SIGFPE diagnostics under gdb
+        # Diagnostics only, so the lane stays green either way: rebuild
+        # the SmallESFR case into a fixed dir through the probe script
+        # (same build_case call as the gated e2e) and run
+        # GeN-Foam -initializeMappedFields under gdb batch, stopping on
+        # SIGFPE to capture the backtrace, registers, $_siginfo, and
+        # locals from tetTetOverlap. If the process exits normally on
+        # this runner, that fleet variance is itself evidence. Output
+        # tees to gdb-sigfpe.log in the uploaded logs dir.
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/openfoam-solver-logs" "$RUNNER_TEMP/sigfpe-case"
+          : >> "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log"
+          set -o pipefail
+          command -v gdb >/dev/null 2>&1 || sudo apt-get install -y gdb || true
+          set +eu
+          source "$HOME/.nuke-ide/toolchains/openfoam-studio/src/OpenFOAM-$OPENFOAM_VERSION/etc/bashrc"
+          set -eu
+          if ! command -v gdb >/dev/null 2>&1; then
+            echo "gdb unavailable after install attempt; skipping SIGFPE capture" \
+              | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log"
+            exit 0
+          fi
+          if ! command -v GeN-Foam >/dev/null 2>&1; then
+            echo "GeN-Foam unavailable after sourcing bashrc; skipping SIGFPE capture" \
+              | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log"
+            exit 0
+          fi
+          case_dir="$(python tests/e2e/sigfpe_probe.py "$RUNNER_TEMP/sigfpe-case" 2>&1 \
+            | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log" | tail -n 1 || true)"
+          echo "SIGFPE probe case directory: $case_dir" \
+            | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log"
+          if [ -z "$case_dir" ] || [ ! -d "$case_dir/system" ]; then
+            echo "probe did not produce a case directory; skipping gdb capture" \
+              | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log"
+            exit 0
+          fi
+          (cd "$case_dir" && gdb -batch -ex "set pagination off" \
+            -ex "handle SIGFPE stop print" -ex run -ex bt \
+            -ex "info registers" -ex "print \$_siginfo" -ex "info locals" \
+            --args GeN-Foam -initializeMappedFields) 2>&1 \
+            | tee -a "$RUNNER_TEMP/openfoam-solver-logs/gdb-sigfpe.log" || true
+
+      # Always upload (not failure-only) so the SIGFPE gdb capture in
+      # gdb-sigfpe.log is retrievable even when the gated suite is
+      # green via the wedge-run xfails.
+      - name: Upload logs
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: openfoam-solver-logs
