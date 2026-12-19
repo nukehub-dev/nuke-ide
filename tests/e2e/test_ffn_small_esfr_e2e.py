@@ -78,15 +78,6 @@ def _finite_field_values(path: Path) -> list[float]:
     not _RUN_GATE,
     reason="Set NUKE_E2E_FFN=1 and NUKE_TEST_PYTHON to run the SmallESFR FFN case.",
 )
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "GeN-Foam -initializeMappedFields SIGFPE in tetTetOverlap "
-        "(cellVolumeWeight meshToMesh) on CI runners; upstream report "
-        "filed upstream (foamForNuclear#16): "
-        "https://gitlab.com/foamForNuclear/foamForNuclear/-/work_items/16",
-    ),
-)
 def test_small_esfr_builds_runs_and_summarizes(tmp_path: Path) -> None:
     """Build, run, and summarize the reduced SmallESFR case in a real FFN environment."""
     pytest.importorskip(
@@ -126,6 +117,13 @@ def test_small_esfr_builds_runs_and_summarizes(tmp_path: Path) -> None:
     assert (case_directory / "system" / "fluidRegion" / "blockMeshDict").is_file()
 
     run = ffn_service.run_case({"projectFile": built["projectFile"]})
+    if run["success"] is not True and "SIGFPE" in str(run.get("error", "")):
+        # CI-built toolchain SIGFPEs in tetTetOverlap during mapped-field
+        # initialization (foamForNuclear#16); local/source builds pass.
+        pytest.xfail(
+            "GeN-Foam SIGFPE in tetTetOverlap (cellVolumeWeight meshToMesh); "
+            "upstream foamForNuclear#16"
+        )
     assert run["success"] is True, run.get("error")
     assert run["keff"] is not None
     assert math.isfinite(run["keff"])
