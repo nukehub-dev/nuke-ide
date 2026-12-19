@@ -39,7 +39,7 @@ type PreferenceReader = Pick<PreferenceService, 'get'>;
 
 function serviceWith(
     proxy: Partial<OpenFOAMStudioBackendService>,
-    preferences: PreferenceReader = { get: () => undefined }
+    preferences: PreferenceReader = { get: (() => undefined) as unknown as PreferenceReader['get'] }
 ): OpenFOAMFrontendService {
     const service = new OpenFOAMFrontendService();
     (service as unknown as { proxy: OpenFOAMStudioBackendService }).proxy = proxy as OpenFOAMStudioBackendService;
@@ -48,7 +48,7 @@ function serviceWith(
 }
 
 function preferencesWith(value: unknown): PreferenceReader {
-    return { get: () => value };
+    return { get: (() => value) as unknown as PreferenceReader['get'] };
 }
 
 function preferencesByKey(values: Record<string, unknown>): PreferenceReader {

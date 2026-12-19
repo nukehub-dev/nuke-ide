@@ -76,13 +76,13 @@ test('sheet size and dimension visibility refresh the drawing without a geometry
         await expect(drawing.locator('.nuke-cad-drawing-dimension')).toHaveCount(1);
 
         const sizeSelect = drawing.getByRole('combobox', { name: 'Sheet size', exact: true });
-        await expect(sizeSelect).toHaveText('A4');
+        await expect(sizeSelect).toHaveText('A4 landscape');
         await sizeSelect.click();
-        const a3Option = page.locator('.nuke-select-list .nuke-select-option', { hasText: 'A3' }).first();
+        const a3Option = page.locator('.nuke-select-list .nuke-select-option', { hasText: 'A3 landscape' }).first();
         await expect(a3Option).toBeVisible();
         await a3Option.click();
-        await expect(sizeSelect).toHaveText('A3');
-        await expect(drawing.locator('.nuke-cad-drawing-status-sheet')).toContainText('A3');
+        await expect(sizeSelect).toHaveText('A3 landscape');
+        await expect(drawing.locator('.nuke-cad-drawing-status-sheet')).toContainText('A3 landscape');
         await waitForDrawingIdle();
         await expect(geometryOverlay).toBeHidden();
 

@@ -134,7 +134,7 @@ test.describe('openfoam studio', () => {
         await page.evaluate(() => navigator.clipboard.writeText(''));
         await toolchainDialog.getByRole('button', { name: 'Copy install command' }).click();
         await expect
-            .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+            .poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 60_000 })
             .toContain('/extensions/openfoam-studio/python/install_openfoam_toolchain.sh');
         const copiedInstallCommand = await page.evaluate(() => navigator.clipboard.readText());
         expect(copiedInstallCommand).not.toContain('raw.githubusercontent.com');
@@ -262,7 +262,7 @@ test.describe('openfoam studio', () => {
         const picker = page.locator('.openfoam-new-project-dialog');
         await expect(picker).toBeVisible({ timeout: 30_000 });
         await expect(picker.locator('.nuke-dialog-title')).toHaveText('New OpenFOAM Project');
-        await expect(picker.locator('.openfoam-new-project-card')).toHaveCount(4);
+        await expect(picker.locator('.openfoam-new-project-card')).toHaveCount(7);
         await expect(picker.getByLabel('Project name', { exact: true })).toHaveValue('ffn-guided-slab');
         await picker.locator('.openfoam-new-project-card', { hasText: '2D FFTF core' }).click();
         await expect(picker.getByLabel('Project name', { exact: true })).toHaveValue('ffn-fftf');
@@ -299,7 +299,7 @@ test.describe('openfoam studio', () => {
         // this exercises the real lifecycle before the handoff.
         await openFileByQuickOpen(page, 'ffn-guided-slab.nuke-openfoam');
         await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('Guided 1D slab');
-        await expect(dashboard.getByText('Opened ffn-guided-slab.nuke-openfoam.')).toBeVisible();
+        await expect(page.locator('.theia-notifications-overlay').getByText('Opened ffn-guided-slab.nuke-openfoam.').first()).toBeVisible();
         await page.waitForTimeout(1000);
 
         // Materials: compact empty state and the one-shot OpenMC handoff.

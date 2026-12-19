@@ -140,7 +140,7 @@ test('simulation dashboard groups project prompts in one menu and keeps validati
 
     await dashboard.getByRole('button', { name: 'Simulation', exact: true }).click();
 
-    const actions = dashboard.locator('.nuke-ai-actions');
+    const actions = dashboard.locator('.nuke-ai-actions[aria-label="NukeAI actions"]');
     await expect(actions).toBeVisible();
     await expect(actions.locator('.nuke-ai-action-group-label .codicon-hubot').first()).toBeVisible();
     await expect(actions.locator('.nuke-ai-action-group-label').first()).toHaveCSS('text-transform', 'none');

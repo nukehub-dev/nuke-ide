@@ -1152,7 +1152,7 @@ export class OpenMCStateManager {
             if (patterns.length === 0) {
                 return;
             }
-            const current = this.preferences.get<{ [pattern: string]: boolean }>('files.watcherExclude', {}) ?? {};
+            const current = this.preferences.get<{ [pattern: string]: boolean }>('files.watcherExclude', { fallback: {} });
             const missing = patterns.filter((pattern) => !(pattern in current));
             if (missing.length === 0) {
                 return;
