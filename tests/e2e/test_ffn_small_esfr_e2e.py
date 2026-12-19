@@ -83,7 +83,8 @@ def _finite_field_values(path: Path) -> list[float]:
     reason=(
         "GeN-Foam -initializeMappedFields SIGFPE in tetTetOverlap "
         "(cellVolumeWeight meshToMesh) on CI runners; upstream report "
-        "prepared, filing pending",
+        "filed upstream (foamForNuclear#16): "
+        "https://gitlab.com/foamForNuclear/foamForNuclear/-/work_items/16",
     ),
 )
 def test_small_esfr_builds_runs_and_summarizes(tmp_path: Path) -> None:
