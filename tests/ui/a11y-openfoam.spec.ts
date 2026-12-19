@@ -209,7 +209,7 @@ async function auditTheme(page: Page, theme: 'dark' | 'light', projectFile: stri
     // project and dialog components used by the smoke path.
     await openFileByQuickOpen(page, path.basename(projectFile));
     await expect(dashboard.locator('.openfoam-header-title-text')).toContainText('Guided 1D slab');
-    await expect(dashboard.getByText('Opened ffn-a11y-slab.nuke-openfoam.')).toBeVisible();
+    await expect(page.locator('.theia-notifications-overlay').getByText('Opened ffn-a11y-slab.nuke-openfoam.').first()).toBeVisible();
     await page.waitForTimeout(1000);
     await page.getByRole('tab', { name: 'Materials & Nuclear Data', exact: true }).click();
     await expect(page.getByRole('tab', { name: 'Materials & Nuclear Data', exact: true })).toHaveAttribute('aria-selected', 'true');

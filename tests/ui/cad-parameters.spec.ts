@@ -259,9 +259,12 @@ test('document section summarizes metadata and sets units', async ({ page }) => 
     await expect(section).toBeVisible({ timeout: 30_000 });
     const header = section.locator('.category-header');
     // The short "Document" label stays on one line at the default 200 px panel
-    // width; the full "Document settings" wording lives in the title tooltip.
+    // width; the full "Document settings" wording lives in the shared tooltip.
     await expect(header).toHaveText('Document');
-    await expect(header).toHaveAttribute('title', 'Document settings');
+    await header.hover();
+    await expect(page.locator('.nuke-tooltip')).toContainText('Document settings');
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.nuke-tooltip')).toHaveCount(0);
 
     const row = (label: string) => section.locator('.document-settings-row', { hasText: label });
     await expect(row('Name').locator('.document-settings-value')).toHaveText('pincell');

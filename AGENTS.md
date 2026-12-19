@@ -206,6 +206,7 @@ High-level layout; see the Child NAD Index below for domain-specific details.
 - **Keep `**/ssh2` pinned in root `resolutions`**: multiple ssh2 copies (hoisted + nested under `@theia/remote`) each build `sshcrypto.node`, and the bundler fails with `Conflict: Multiple assets emit different content to the same filename native/sshcrypto.node`.
 - **Theia does not read VS Code's `button.secondary*` theme keys**: `.theia-button.secondary` is styled from Theia-native `secondaryButton.background/foreground/hoverBackground`. Themes must define both key families or secondary buttons fall back to Theia's slate-navy default.
 - **Theia CSS variables preserve case**: `--theia-<colorId>` only replaces dots with dashes (`focusBorder` → `--theia-focusBorder`). Kebab-case guesses like `--theia-focus-border` or `--theia-input-placeholder-foreground` resolve to nothing.
+- **Theia 1.78 packages are ESM-only; extensions stay CommonJS**: `configs/base.tsconfig.json` uses `module: commonjs`, `moduleResolution: bundler`, and `esModuleInterop` for TS 7 to resolve Theia exports without converting extensions; keep Electron aligned with `@theia/electron`'s required range.
 
 ## Child NAD Index
 

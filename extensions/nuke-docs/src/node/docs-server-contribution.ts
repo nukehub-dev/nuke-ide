@@ -94,7 +94,8 @@ export class DocsServerContribution implements BackendApplicationContribution {
         app.get('/docs-api/content', (req, res) => {
             const file = this.resolveDocPath(String(req.query.path || ''), rawPaths);
             if (!file || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-                return res.status(404).json({ error: 'Not found' });
+                res.status(404).json({ error: 'Not found' });
+                return;
             }
             res.type('text/markdown').sendFile(file);
         });
@@ -102,7 +103,8 @@ export class DocsServerContribution implements BackendApplicationContribution {
         app.get('/docs-api/file', (req, res) => {
             const file = this.resolveDocPath(String(req.query.path || ''), rawPaths);
             if (!file || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-                return res.status(404).json({ error: 'Not found' });
+                res.status(404).json({ error: 'Not found' });
+                return;
             }
             res.sendFile(file);
         });
@@ -111,7 +113,10 @@ export class DocsServerContribution implements BackendApplicationContribution {
             const q = String(req.query.q || '')
                 .toLowerCase()
                 .trim();
-            if (!q) return res.json([]);
+            if (!q) {
+                res.json([]);
+                return;
+            }
             const results = this.searchIndex
                 .filter((item) => item.title.toLowerCase().includes(q) || item.snippet.toLowerCase().includes(q))
                 .slice(0, 20);
