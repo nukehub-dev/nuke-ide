@@ -101,6 +101,7 @@ import {
 import { type DocumentTemplate } from '../../../common/document-templates';
 import { type DressUpPickMode } from './dress-up-pick';
 import { toggleBooleanToolBody } from './boolean-pick';
+import { sketchToolHint } from './sketch-tool-hint';
 import { CadCommandSearchLauncher } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
 import { validRelations, type SketchEntityType } from './constraint-relations';
@@ -681,17 +682,12 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
     const refCounts = countReferenceResults(relevantRefs);
     const snapSummary = controller.isSnapEnabled() ? `Snap ${controller.getSnapRadiusPx()}px` : 'Snap off';
     const gridEnabled = controller.isGridEnabled();
-    const gestureHint =
-        active && tool === 'ellipse'
-            ? 'Click: center · Click: major-axis endpoint · Click: minor-radius point'
-            : active && tool === 'bspline'
-              ? 'Click: place poles · Double-click / Enter: finish (min 2 poles)'
-              : undefined;
-    const selectHint =
-        active && tool === 'select' && constraintInput === undefined
-            ? 'Click: select · Ctrl+Click: multi-select / relations · Q: shortcut bar · Del: delete · Esc: clear'
-            : gestureHint;
-    const hintParts = buildHintParts(status, refCounts, selectHint);
+    const guide =
+        active && session && !constraintInput && !facePickMode && !measureActive && !controller.getAutoDimensionInput()
+            ? sketchToolHint(session, selectionCount)
+            : undefined;
+    const toolLabel = guide && TOOLS.find((entry) => entry.tool === tool)?.label;
+    const hintParts = buildHintParts(status, refCounts, guide);
     const hintText = hintTextOf(hintParts);
     const hintIsWarning = hintParts.transient !== undefined && status.hintKind === 'warning';
     const hasDiagnostics =
@@ -1108,9 +1104,11 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
                 >
                     <span
                         className="cad-sketch-status-hints"
+                        role="status"
                         onMouseEnter={hintsTooltip.onMouseEnter}
                         onMouseLeave={hintsTooltip.onMouseLeave}
                     >
+                        {toolLabel && <strong className="cad-sketch-guide-tool">{toolLabel}</strong>}
                         {hintParts.context.length > 0 && hintParts.context.join(' · ')}
                         {hintParts.context.length > 0 && hintParts.transient !== undefined ? ' · ' : ''}
                         {hintParts.transient !== undefined && (
@@ -1639,8 +1637,9 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
     const toolbarRef = React.useRef<HTMLDivElement>(null);
     const [ribbonDensity, setRibbonDensity] = React.useState<NukeRibbonDensity>('tiles');
 
-    // Measure the whole bar (not the ribbon) so the info block and units select
-    // count against the density decision. Hysteresis lives in the pure model.
+    const [compactCaptions, setCompactCaptions] = React.useState(false);
+    // Re-evaluate the preferred density only on width or content changes.
+    // A height change after falling back must not promote the row again.
     React.useLayoutEffect(() => {
         const toolbar = toolbarRef.current;
         if (toolbar === null) {
@@ -1648,19 +1647,15 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
         }
         let disposed = false;
         let previous: NukeRibbonDensity | undefined;
+        let lastWidth: number | undefined;
         const applyWidth = (width: number): void => {
-            if (disposed) {
+            if (disposed || width === lastWidth) {
                 return;
             }
-            let next = selectRibbonDensity(width, previous);
-            // Width thresholds cannot see a long document name or a dense
-            // section; when the rendered row overflows, collapse to section
-            // menus instead of clipping captions ("Sk...") or buttons.
-            if (next !== 'menus' && toolbar.scrollWidth > toolbar.clientWidth + 1) {
-                next = 'menus';
-            }
-            previous = next;
-            setRibbonDensity((current) => (current === next ? current : next));
+            lastWidth = width;
+            previous = selectRibbonDensity(width, previous);
+            setCompactCaptions(width < 630);
+            setRibbonDensity(previous);
         };
         // Keep the shared viewer chrome (ViewCube/ViewBadge, CSS `top`) clear
         // of the bar as its density changes its height.
@@ -1691,7 +1686,7 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                 host.style.removeProperty('--nuke-cad-toolbar-bottom');
             }
         };
-    }, []);
+    }, [doc?.name, props.ribbonPins, props.ribbonLabels]);
 
     const commandContext: CadCommandContext = {
         hasDocument: props.documentStore.hasDocument,
@@ -1782,6 +1777,15 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
     // width-selected icons/menus densities are unchanged.
     const effectiveDensity: NukeRibbonDensity = ribbonDensity === 'tiles' && !props.ribbonLabels ? 'icons' : ribbonDensity;
 
+    // Section captions and buttons keep their intrinsic widths. Measure inside
+    // the action container because the toolbar itself can still fit on screen.
+    React.useLayoutEffect(() => {
+        const ribbon = toolbarRef.current?.querySelector('.cad-document-toolbar-ribbon');
+        if (ribbon && effectiveDensity !== 'menus' && ribbon.scrollWidth > ribbon.clientWidth + 1) {
+            setRibbonDensity(effectiveDensity === 'tiles' ? 'icons' : 'menus');
+        }
+    });
+
     // The search consumes exactly the same specs (promoted + caret-menu tails).
     const searchActions: CadCommandSearchAction[] = commands.map((command) => ({
         id: command.id,
@@ -1836,7 +1840,7 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                             <NukeRibbonSection
                                 key={group.label}
                                 label={group.label}
-                                shortLabel={group.shortLabel}
+                                shortLabel={compactCaptions ? group.shortLabel : undefined}
                                 items={group.actions}
                                 promoted={group.promoted}
                                 promotedIds={group.promotedIds}
@@ -1864,6 +1868,38 @@ function DocumentModeToolbar(props: DocumentModeToolbarProps): React.ReactElemen
                     align="start"
                 />
             </CadCommandSearchLauncher>
+        </>
+    );
+}
+
+function GestureButtons({
+    controller,
+    tool,
+    transforms
+}: {
+    controller: SketchModeController;
+    tool: SketchTool;
+    transforms: boolean;
+}): React.ReactElement {
+    const disabled = transforms && controller.getSelection().size === 0;
+    return (
+        <>
+            {TOOLS.filter((entry) => TRANSFORM_GESTURE_TOOLS.has(entry.tool) === transforms).map(({ tool: t, label, icon, key }) => {
+                return (
+                    <Tooltip key={t} content={disabled ? `${label} — Select entities first` : `${label} (${key})`} position="bottom">
+                        <button
+                            className={`theia-button secondary cad-sketch-tool-button ${tool === t ? 'active' : ''}`}
+                            disabled={disabled}
+                            aria-label={label}
+                            aria-pressed={tool === t}
+                            onClick={() => controller.setTool(t)}
+                        >
+                            <span className={`codicon ${icon}`} aria-hidden="true" />
+                            <span className="cad-sketch-tool-label">{label.replace(/^Sketch /, '')}</span>
+                        </button>
+                    </Tooltip>
+                );
+            })}
         </>
     );
 }
@@ -2010,6 +2046,7 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                     <Tooltip content="Show Sketch Tools" position="bottom">
                         <button
                             className="theia-button secondary cad-sketch-toolbar-toggle"
+                            aria-label="Show Sketch Tools"
                             onClick={() => {
                                 if (!drag.dragMovedRef.current) {
                                     setCollapsed(false);
@@ -2070,13 +2107,19 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                     <Tooltip content="Keyboard Shortcuts" position="top">
                         <button
                             className={`theia-button secondary cad-sketch-tool-button ${shortcutsOpen ? 'active' : ''}`}
+                            aria-label="Keyboard Shortcuts"
+                            aria-pressed={shortcutsOpen}
                             onClick={() => setShortcutsOpen(!shortcutsOpen)}
                         >
                             <span className="codicon codicon-nuke-cad-keyboard" />
                         </button>
                     </Tooltip>
                     <Tooltip content="Collapse Sketch Tools" position="top">
-                        <button className="theia-button secondary cad-sketch-toolbar-collapse" onClick={() => setCollapsed(true)}>
+                        <button
+                            className="theia-button secondary cad-sketch-toolbar-collapse"
+                            aria-label="Collapse Sketch Tools"
+                            onClick={() => setCollapsed(true)}
+                        >
                             <span className="codicon codicon-chevron-left" />
                         </button>
                     </Tooltip>
@@ -2084,47 +2127,42 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                 <div className="cad-sketch-toolbar-body">
                     <div className="cad-sketch-toolbar-group">
                         <div className="cad-sketch-toolbar-group-label">Draw</div>
-                        {TOOLS.map(({ tool: t, label, icon, key }) => {
-                            const disabled = TRANSFORM_GESTURE_TOOLS.has(t) && selectionCount === 0;
-                            return (
-                                <Tooltip
-                                    key={t}
-                                    content={disabled ? `${label} — Select entities first` : `${label} (${key})`}
-                                    position="bottom"
-                                >
-                                    <button
-                                        className={`theia-button secondary cad-sketch-tool-button ${tool === t ? 'active' : ''}`}
-                                        disabled={disabled}
-                                        aria-disabled={disabled}
-                                        onClick={() => controller.setTool(t)}
-                                    >
-                                        <span className={`codicon ${icon}`} />
-                                    </button>
-                                </Tooltip>
-                            );
-                        })}
+                        <GestureButtons controller={controller} tool={tool} transforms={false} />
                     </div>
                     <div className="cad-sketch-toolbar-separator" />
                     <div className="cad-sketch-toolbar-group">
                         <div className="cad-sketch-toolbar-group-label">Reference</div>
                         <Tooltip content="Construction Geometry" position="bottom">
                             <button
+                                aria-label="Construction Geometry"
+                                aria-pressed={construction}
                                 className={`theia-button secondary cad-sketch-tool-button ${construction ? 'active' : ''}`}
                                 onClick={() => controller.setConstruction(!construction)}
                             >
                                 <span className="codicon codicon-nuke-cad-construction" />
+                                <span className="cad-sketch-tool-label">Construction</span>
                             </button>
                         </Tooltip>
-                        <Tooltip content="Toggle Construction on Selection" position="bottom">
+                        <Tooltip
+                            content={
+                                selectionCount ? 'Toggle Construction on Selection' : 'Select entities to change their construction state'
+                            }
+                            position="bottom"
+                        >
                             <button
+                                aria-label="Toggle Construction on Selection"
+                                disabled={selectionCount === 0}
                                 className="theia-button secondary cad-sketch-tool-button"
                                 onClick={() => void controller.toggleConstructionForSelection()}
                             >
                                 <span className="codicon codicon-edit" />
+                                <span className="cad-sketch-tool-label">Convert</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={externalGeometryTooltip} position="bottom">
                             <button
+                                aria-label="External Geometry"
+                                aria-pressed={facePickMode === 'externalGeometry'}
                                 className={`theia-button secondary cad-sketch-tool-button ${facePickMode === 'externalGeometry' ? 'active' : ''}`}
                                 disabled={externalGeometryTarget === undefined}
                                 aria-disabled={externalGeometryTarget === undefined}
@@ -2138,29 +2176,40 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                                 }}
                             >
                                 <span className="codicon codicon-nuke-cad-external-ref" />
+                                <span className="cad-sketch-tool-label">External</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={carbonCopyTooltip} position="bottom">
                             <button
+                                aria-label="Carbon Copy"
                                 className="theia-button secondary cad-sketch-tool-button"
                                 disabled={selectedSketch === undefined}
                                 aria-disabled={selectedSketch === undefined}
                                 onClick={() => void handleCarbonCopy()}
                             >
                                 <span className="codicon codicon-copy" />
+                                <span className="cad-sketch-tool-label">Carbon Copy</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={snapEnabled ? 'Disable Snapping' : 'Enable Snapping'} position="bottom">
                             <button
+                                aria-label="Snapping"
+                                aria-pressed={snapEnabled}
                                 className={`theia-button secondary cad-sketch-tool-button ${snapEnabled ? 'active' : ''}`}
                                 onClick={() => controller.setSnapEnabled(!snapEnabled)}
                             >
                                 <span className="codicon codicon-nuke-cad-snap" />
+                                <span className="cad-sketch-tool-label">Snap</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={`Snap Radius: ${snapPreset.px}px (click to change)`} position="bottom">
-                            <button className="theia-button secondary cad-sketch-tool-button" onClick={cycleSnapRadius}>
+                            <button
+                                className="theia-button secondary cad-sketch-tool-button"
+                                aria-label={`Snap radius, ${snapPreset.px} pixels`}
+                                onClick={cycleSnapRadius}
+                            >
                                 {snapPreset.label}
+                                <span className="cad-sketch-tool-label">Radius</span>
                             </button>
                         </Tooltip>
                         <Tooltip content="Toggle Sketch Grid" position="bottom">
@@ -2173,6 +2222,7 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                                 <span className="cad-sketch-grid-glyph" aria-hidden="true">
                                     ▦
                                 </span>
+                                <span className="cad-sketch-tool-label">Grid</span>
                             </button>
                         </Tooltip>
                     </div>
@@ -2181,26 +2231,35 @@ function SketchToolbar(props: SketchToolbarProps): React.ReactElement {
                         <div className="cad-sketch-toolbar-group-label">Inspect</div>
                         <Tooltip content="Parameters" position="bottom">
                             <button
+                                aria-label="Parameters"
+                                aria-pressed={paramsOpen}
                                 className={`theia-button secondary cad-sketch-tool-button ${paramsOpen ? 'active' : ''}`}
                                 onClick={() => setParamsOpen(!paramsOpen)}
                             >
                                 <span className="codicon codicon-symbol-variable" />
+                                <span className="cad-sketch-tool-label">Parameters</span>
                             </button>
                         </Tooltip>
                         <Tooltip content="Measure (click two points)" position="bottom">
                             <button
+                                aria-label="Measure"
+                                aria-pressed={measureActive}
                                 className={`theia-button secondary cad-sketch-tool-button ${measureActive ? 'active' : ''}`}
                                 onClick={() => onToggleMeasure?.()}
                             >
                                 <span className="codicon codicon-nuke-cad-measure" />
+                                <span className="cad-sketch-tool-label">Measure</span>
                             </button>
                         </Tooltip>
                         <Tooltip content={`Measurements${measureCount ? ` (${measureCount})` : ''}`} position="bottom">
                             <button
+                                aria-label="Measurements"
+                                aria-pressed={measureListOpen}
                                 className={`theia-button secondary cad-sketch-tool-button ${measureListOpen ? 'active' : ''}`}
                                 onClick={() => onToggleMeasureList?.()}
                             >
                                 <span className="codicon codicon-list-unordered" />
+                                <span className="cad-sketch-tool-label">Measures</span>
                             </button>
                         </Tooltip>
                     </div>
@@ -2616,44 +2675,53 @@ function TransformActions(props: TransformActionsProps): React.ReactElement {
             <div className="cad-sketch-toolbar-separator" />
             <div className="cad-sketch-toolbar-group">
                 <div className="cad-sketch-toolbar-group-label">Transform</div>
+                <GestureButtons controller={controller} tool={tool} transforms />
                 <Tooltip content={selectionDisabled ? `Scale selection — ${selectionReason}` : 'Scale selection…'} position="bottom">
                     <button
+                        aria-label="Scale selection"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'scale' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('scale')}
                     >
                         <span className="codicon codicon-nuke-cad-scale" />
+                        <span className="cad-sketch-tool-label">Scale</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={selectionDisabled ? `Rectangular array — ${selectionReason}` : 'Rectangular array…'} position="bottom">
                     <button
+                        aria-label="Rectangular array"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'array' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('array')}
                     >
                         <span className="codicon codicon-nuke-cad-array" />
+                        <span className="cad-sketch-tool-label">Array</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={selectionDisabled ? `Offset wire — ${selectionReason}` : 'Offset wire…'} position="bottom">
                     <button
+                        aria-label="Offset wire"
                         className={`theia-button secondary cad-sketch-tool-button ${open === 'offset' ? 'active' : ''}`}
                         disabled={selectionDisabled}
                         aria-disabled={selectionDisabled}
                         onClick={() => togglePopover('offset')}
                     >
                         <span className="codicon codicon-nuke-cad-offset" />
+                        <span className="cad-sketch-tool-label">Offset</span>
                     </button>
                 </Tooltip>
                 <Tooltip content={joinDisabled ? `Join open ends — ${joinReason}` : 'Join open ends'} position="bottom">
                     <button
+                        aria-label="Join open ends"
                         className="theia-button secondary cad-sketch-tool-button"
                         disabled={joinDisabled}
                         aria-disabled={joinDisabled}
                         onClick={runJoin}
                     >
                         <span className="codicon codicon-nuke-cad-join" />
+                        <span className="cad-sketch-tool-label">Join</span>
                     </button>
                 </Tooltip>
             </div>
@@ -6491,13 +6559,14 @@ interface HintParts {
 }
 
 /**
- * Left side of the sketch status line: transient hints only. Solver state
+ * Show tool guidance and transient hints on the left. Solver state
  * (conflicts/redundancy/DOF) belongs to the adjacent badges, not this text.
  */
-function buildHintParts(status: SketchStatus, referenceCounts?: ReferenceCounts, selectHint?: string): HintParts {
+function buildHintParts(status: SketchStatus, referenceCounts?: ReferenceCounts, guide?: string): HintParts {
     const context: string[] = [];
-    if (selectHint !== undefined) {
-        context.push(selectHint);
+    // A failed gesture takes precedence over the normal placement instruction.
+    if (guide !== undefined && status.hintKind !== 'warning') {
+        context.push(guide);
     }
     if (referenceCounts !== undefined) {
         if (referenceCounts.ambiguous > 0) {

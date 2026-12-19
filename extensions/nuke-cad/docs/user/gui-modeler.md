@@ -182,11 +182,15 @@ Disabled toolbar actions stay visible and explain themselves: hover a disabled
 button for `<action> — <reason>`, or open its section's caret menu to read that
 reason as a muted second line under the action.
 
-Ribbon buttons show text under their icons by default. Turn off **Show text
-under ribbon icons** (`nukeCad.ribbonLabels`) to render compact icon-only
-buttons; sections still collapse to caption menus when the toolbar is narrow.
-Every section's caret menu lists all of its commands, including the ones
-already inline. Use the pin button next to a row to **Pin to toolbar** (render
+Click a section name such as **Sketch** or its arrow to see all the commands
+in that section, including those already on the ribbon. Wide panes show names
+under the icons. As the pane narrows, the ribbon switches to icons and then
+section menus. In the smallest panes, some names shorten (for example,
+**Document** becomes **Doc**) and the menus can wrap onto another row.
+Turn off **Show text under ribbon icons** (`nukeCad.ribbonLabels`) to keep
+compact icons even in a wide pane.
+
+Use the pin button next to a row to **Pin to toolbar** (render
 it inline in that section) or **Unpin from toolbar** (return it to the menu).
 Pins persist in `nukeCad.ribbonPins`; a section renders at most eight inline
 buttons, defaults included.
@@ -243,6 +247,8 @@ it opens it in the CAD viewport by default.
   fingerprint, or a circle fit when no center is known; non-circular edges
   are rejected with a warning). 3D mode snaps to picked surface points,
   sketch mode always measures distance with the active snap settings.
+  In the sketch palette, use **Inspect → Measure** to pick the points and
+  **Measures** to open the list.
   Measurements live in a list popover where individual rows can be deleted;
   they are viewport-only annotations (never saved into the document) and are
   cleared when the model rebuilds. Pinning a row (3D measurements only)
@@ -356,7 +362,7 @@ modified to force an export.
 
 ![CAD sketch mode with the floating sketch toolbar, constraint bar, grid, and solver status line](images/sketch-mode.png)
 
-_In sketch mode the floating toolbar holds the draw, reference, inspect, and transform tools; the top-center constraint bar applies relations; and the status line reports degrees of freedom, snap radius, and grid state._
+_Choose a tool in the floating palette, then follow the prompt at the bottom of the sketch. The top bar applies constraints. The badges show degrees of freedom, snap radius, and grid state._
 
 ### Enter sketch mode
 
@@ -382,6 +388,11 @@ grays out the 3D model, and shows a sketch grid (toggle it from the toolbar's
 **Grid** button).
 
 ### Draw with snap and auto-constraints
+
+Choose a tool under **Draw** and follow the next step in the status line.
+For example, pick **Rectangle** and click one corner. The prompt changes to
+**Click the opposite corner**. Press `Esc` to cancel the current placement.
+Press `M` to switch rectangle modes.
 
 The sketch toolbar has 21 tools (press the letter, or use the keyboard icon
 on the toolbar header for the full cheat sheet — shortcuts apply while the
@@ -422,22 +433,25 @@ viewport has focus):
 
 ### Transform selection
 
-With entities selected, the transform group offers **Move** (`V`) and
-**Copy** (`G`, click base then target points), **Rotate** (`I`, click center
-then an angle point), and **Mirror** (`N`, exactly one selected line as the
-axis, mirrored copies plus symmetry constraints). **Scale**, **Rectangular
-Array** (rows/columns/spacing), and **Offset** (distance, with an auto-trim
-checkbox that miter-joins overlaps, on by default) open inline
-popovers; **Join** connects two selected open endpoints immediately.
+Select the geometry first, then choose a tool under **Transform**.
+
+- **Move** (`V`) and **Copy** (`G`) take a base point and a destination.
+- **Rotate** (`I`) takes a center and a point that sets the angle.
+- **Mirror** (`N`) asks you to click a line to use as the mirror axis.
+- **Scale**, **Array** and **Offset** open a settings panel. For a rectangular
+  array, set rows, columns and spacing. For an offset, set the distance and
+  choose whether to trim overlaps automatically (on by default).
+- **Join** connects two selected open endpoints immediately.
 
 The snap engine prioritizes endpoint → midpoint → center → quadrant →
 on-curve → grid. Hovering shows a snap marker; clicks commit the snapped
 position. When a click lands on an existing endpoint or curve, an auto-
 coincident or point-on-object constraint is added automatically.
 
-The **magnet toggle** on the sketch toolbar turns snapping off entirely for
-free placement, and the adjacent **S/M/L** control sets the snap radius
-(6/12/24 px). The **Grid** button next to them shows or hides the sketch grid.
+Under **Reference**, use **Construction** for new construction geometry or
+**Convert** to switch selected entities between normal and construction geometry.
+Toggle **Snap** off for free placement. **Radius** cycles through **S/M/L**
+(6/12/24 px). **Grid** shows or hides the sketch grid.
 The status line's snap and grid badges mirror both toggles (for example
 `Snap 12px` and `Grid`).
 
@@ -546,7 +560,7 @@ A few shortcuts speed up repetitive drawing and feature creation:
 You can project edges or faces from existing solid bodies into the active sketch
 as construction geometry:
 
-1. Click the **External Geometry** tool in the sketch toolbar (it targets the
+1. Click **External** under **Reference** in the sketch toolbar (it targets the
    most recent non-suppressed solid-producing feature).
 2. Click a face or edge of the body in the viewport.
 3. The picked entity is added to the sketch's **External Geometry** list and,
@@ -568,8 +582,9 @@ itself is rejected.
 
 ### Diagnostics, pan, zoom, and exit
 
-The status line at the bottom keeps transient hints on the left (shortcuts,
-auto-constraints, reference ambiguity) and solver badges on the right:
+The status line shows the active tool and next step alongside shortcuts,
+auto-constraints, and reference warnings. A failed gesture replaces the
+prompt with a warning. The solver badges show
 conflicting and redundant constraint counts when present, the remaining
 degrees of freedom (`12 DOF`) or **Fully constrained**, and the snap/grid
 state. Click the line when diagnostics exist to open the **Solver Diagnostics**
@@ -592,11 +607,12 @@ double-click it and choose **Reset Position** to put it back in the corner.
 The other sketch panels — Parameters, Solver Diagnostics, External Geometry,
 Keyboard Shortcuts, and Measurements — drag the same way: grab the panel
 header to move it, right-click or double-click the header to reset it to its
-default spot. Panels always stay inside the canvas. The toolbar body groups
-its buttons into two labelled columns (Draw & edit / Reference / Inspect /
-Transform) and scrolls under the fixed **SKETCH** header when the palette is
-taller than the canvas, so every tool stays reachable above the status line.
-The active tool is highlighted.
+default spot. Panels always stay inside the canvas. The palette groups buttons
+under **Draw**, **Reference**, **Inspect**, and **Transform**. Scroll below
+the fixed **SKETCH** header to reach the lower groups. The active tool is
+highlighted. In narrow panes the palette switches to four columns of icons.
+Hover over an icon to see the tool name and any keyboard shortcut.
+
 Dimension labels shift apart automatically when they would overlap; drag a
 label to pin it to a spot of your choosing — pinned labels keep their
 placement while you zoom and pan, and unpinned labels keep auto-shifting.

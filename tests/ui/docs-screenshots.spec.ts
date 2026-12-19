@@ -503,9 +503,10 @@ test.describe('docs screenshots', () => {
         }
         await page.keyboard.press('r');
         await page.mouse.click(viewportBox.x + 560, viewportBox.y + 390);
+        const guide = viewport.locator('.cad-sketch-status-line').getByRole('status');
+        await expect(guide).toContainText('Click the opposite corner');
         await page.mouse.click(viewportBox.x + 820, viewportBox.y + 560);
-        await page.waitForTimeout(250);
-        await page.keyboard.press('Escape');
+        await expect(guide).toContainText('Click the first corner');
         await capture(page, 'cad-sketch', viewport);
         expect(severeErrors(errors), `console/page errors:\n${errors.join('\n')}`).toEqual([]);
     });

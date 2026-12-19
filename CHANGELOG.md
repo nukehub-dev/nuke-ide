@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
+- nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
+- nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
 
 ## [0.4.0] - 2026-12-19
 

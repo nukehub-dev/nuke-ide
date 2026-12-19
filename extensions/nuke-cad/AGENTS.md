@@ -69,7 +69,7 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   lines/circles/arcs, ellipses/B-splines take point-level ones; evaluation lives in
   `sketch-curves.ts`. See `docs/dev/sketch.md`.
 - Sketch UI is three layers (`sketch-session.ts`, `sketch-mode-controller.ts`,
-  `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, magnet + S/M/L),
+  `cad-sketch-overlay.tsx`) with session-scoped snap (default 12px, Snap + Radius S/M/L),
   a controller-owned grid toggle, a top-center constraint chip bar plus a **More**
   select (Distance X/Y and Block live there and in the right-click menu, persisted as canonical
   distance/fix constraints), a selection-aware right-click menu, and split hints/solver badges plus
@@ -78,6 +78,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   snapshots; finish-save prompt on unsaved documents); face/edge picking
   (`face-picker.ts`, `edge-picker.ts`) feeds `externalRefs` as construction geometry.
   See `docs/dev/sketch.md`.
+- Sketch tool names collapse to icons in narrow panes. Derive placement prompts from the live
+  session and prioritize gesture warnings. See `docs/dev/sketch.md`.
 - Feature recompute (`feature-graph.ts`: DAG, topological order, cycle rejection,
   `markDirty`/`recomputePlan`/`markClean`, suppression → stale) plus fingerprint
   `TopologyRef`s (`topology-refs.ts` types, Python scoring/resolver,
@@ -195,8 +197,9 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Document opens are generation-guarded: a slower file read, rebuild, or cached-fast-path
   parse is discarded after a newer `.nuke-cad` open, and the Drawing Sheet clears per-document
   linework/results via `CadDocumentStore.documentEpoch` before refreshing the new document.
-- Narrow document toolbars wrap the ribbon and use compact section menus; explode groups
-  solids by instance/body and separates centered shells vertically.
+- Ribbon captions open section menus. Fit the action row to the available pane width,
+  keeping captions readable at every density. See `docs/dev/viewport-outline.md`.
+- Explode groups solids by instance/body and separates centered shells vertically.
 - Assembly-panel hover help uses the shared `Tooltip`/`useTooltip`; no native `title`.
 - Per-body appearance overrides (`BodyDef.appearance`: `color` `#rrggbb` + `opacity` 0–1,
   display-only, no rebuild) use one cloned material per overridden body; selection keeps

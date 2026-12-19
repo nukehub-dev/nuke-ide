@@ -259,7 +259,7 @@ test('document-mode header toolbar renders with grouped actions and hides welcom
     expect(severe, `unexpected severe errors:\n${severe.join('\n')}`).toEqual([]);
 });
 
-test('document toolbar collapses to section menus without wrapping at narrow width', async ({ page }) => {
+test('document toolbar keeps section captions readable across tiles, icons, and menus', async ({ page }) => {
     const errors = collectErrors(page);
     await page.goto('/');
     await waitForWorkbench(page);
@@ -282,9 +282,17 @@ test('document toolbar collapses to section menus without wrapping at narrow wid
     const toolbar = page.locator('.cad-document-toolbar').first();
     await expect(toolbar).toBeVisible({ timeout: 60_000 });
 
+    // The workbench may restore Explorer alongside the Feature Tree. Measure
+    // the space outside the toolbar so we exercise the same pane sizes either way.
+    const resizeToolbar = async (width: number): Promise<void> => {
+        const chrome = await toolbar.evaluate((element) => window.innerWidth - element.getBoundingClientRect().width);
+        await page.setViewportSize({ width: Math.round(width + chrome), height: 800 });
+        await expect.poll(() => toolbar.evaluate((el) => el.offsetWidth)).toBeCloseTo(width, -1);
+    };
+
     // Wide window: tiles density with short captions; full labels stay in the
     // tooltip and the section menu.
-    await page.setViewportSize({ width: 2200, height: 800 });
+    await resizeToolbar(1890);
     await expect(toolbar.locator('.nuke-ribbon-tiles')).toBeVisible({ timeout: 10_000 });
     await expect(toolbar.locator('[role="group"][aria-label="Document"] .nuke-ribbon-item-label')).toHaveText([
         'New',
@@ -312,7 +320,8 @@ test('document toolbar collapses to section menus without wrapping at narrow wid
     await exportRow.locator('button[aria-label="Pin to toolbar"]').click();
     // Pinning never closes the menu or runs the command.
     await expect(sectionMenu).toBeVisible();
-    await expect(exportRow.locator('button[aria-label="Unpin from toolbar"]')).toBeVisible();
+    // The first user preference write can queue behind workbench startup.
+    await expect(exportRow.locator('button[aria-label="Unpin from toolbar"]')).toBeVisible({ timeout: 90_000 });
     await page.keyboard.press('Escape');
     await expect(sectionMenu).toBeHidden();
 
@@ -333,8 +342,35 @@ test('document toolbar collapses to section menus without wrapping at narrow wid
     await expect(documentTiles).toHaveCount(5);
     await expect(exportTile).toHaveCount(0);
 
-    // Narrow the window: the bar must switch to caption menus, not wrap.
-    await page.setViewportSize({ width: 900, height: 800 });
+    const captions = toolbar.locator('.nuke-ribbon-caption-label');
+    const checkCaptions = async (): Promise<void> => {
+        await expect(captions).toHaveCount(7);
+        await expect
+            .poll(() => captions.evaluateAll((nodes) => nodes.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent)))
+            .toEqual([]);
+        expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    };
+    await checkCaptions();
+    await resizeToolbar(1010);
+    await expect(toolbar.locator('.nuke-ribbon-icons')).toBeVisible();
+    await checkCaptions();
+    await toolbar.screenshot({ path: 'test-results/cad-ribbon-icons.png' });
+    // The caption itself opens the menu, even away from the chevron.
+    const sketchCaption = captions.filter({ hasText: 'Sketch' });
+    const captionBox = (await sketchCaption.boundingBox())!;
+    await page.mouse.click(captionBox.x + 5, captionBox.y + captionBox.height / 2);
+    await expect(sectionMenu.getByRole('menuitem').first()).toContainText('New Sketch');
+    await page.keyboard.press('Escape');
+    await expect(sectionMenu).toBeHidden();
+
+    // A split pane can be narrow even on a desktop display.
+    await resizeToolbar(410);
+    await expect(toolbar.locator('.nuke-ribbon-menus')).toBeVisible();
+    await checkCaptions();
+    await toolbar.screenshot({ path: 'test-results/cad-ribbon-compact.png' });
+
+    // At this width all seven caption menus fit in one row.
+    await resizeToolbar(590);
     await expect(toolbar.locator('.nuke-ribbon-menus')).toBeVisible({ timeout: 10_000 });
     await expect(toolbar.locator('.nuke-ribbon-section')).toHaveCount(7);
     await expect(viewport.locator('.cad-command-search-trigger')).toBeVisible();
@@ -344,6 +380,7 @@ test('document toolbar collapses to section menus without wrapping at narrow wid
         await expect(menuTriggers.nth(index)).toBeVisible();
     }
 
+    await checkCaptions();
     // One action row, no horizontal overflow.
     const box = await toolbar.boundingBox();
     expect(box, 'toolbar bounding box').not.toBeNull();

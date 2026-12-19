@@ -128,8 +128,39 @@ test('sketch constraint chips, solver badges, grid toggle, and palette groups', 
     expect(barBox!.x + barBox!.width).toBeLessThan(finishBox!.x + 1);
 
     expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
+    const rectangle = toolbar.getByRole('button', { name: 'Rectangle', exact: true });
+    const guide = statusLine.getByRole('status');
+    await expect(rectangle.getByText('Rectangle')).toBeVisible();
+    await rectangle.click();
+    await expect(rectangle).toHaveAttribute('aria-pressed', 'true');
+    await expect(guide).toContainText('Click the first corner');
+    await viewport.click({ position: { x: 430, y: 340 } });
+    await expect(guide).toContainText('Click the opposite corner');
+    await page.keyboard.press('Escape');
+    await expect(guide).toContainText('Click the first corner');
+    await page.keyboard.press('m');
+    await expect(guide).toContainText('Click the center');
+    await page.keyboard.press('Escape');
+    await expect(rectangle).toHaveAttribute('aria-pressed', 'false');
     await viewport.screenshot({ path: 'test-results/cad-sketch-ui.png' });
     await page.screenshot({ path: 'test-results/cad-sketch-ui-full.png' });
+    await page.setViewportSize({ width: 940, height: 760 });
+    await expect(rectangle.getByText('Rectangle')).toBeHidden();
+    await rectangle.click();
+    await expect(guide).toContainText('Rectangle');
+    await expect(guide).toContainText('Click the center');
+    await viewport.screenshot({ path: 'test-results/cad-sketch-compact.png' });
+    for (const width of [940, 760]) {
+        await page.setViewportSize({ width, height: 760 });
+        await expect
+            .poll(async () => {
+                const bar = await constraintBar.boundingBox();
+                const palette = await toolbar.boundingBox();
+                return bar && palette && bar.y + bar.height <= palette.y;
+            })
+            .toBe(true);
+        await expect(joinButton).toBeVisible();
+    }
 
     const severe = errors.filter((e) => !e.includes('l10n') && !e.includes('localization bundles'));
     expect(severe, `unexpected severe errors:\n${severe.join('\n')}`).toEqual([]);

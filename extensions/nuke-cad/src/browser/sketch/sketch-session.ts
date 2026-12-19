@@ -1051,6 +1051,21 @@ export class SketchSession {
         return this.inProgress !== undefined;
     }
 
+    /** Completed picks in the current gesture, derived from the actual staged geometry. */
+    getPlacementStage(): number {
+        const pending = this.inProgress;
+        if (!pending || pending.tool !== this.tool) {
+            return 0;
+        }
+        if (pending.tool === 'bspline') {
+            return pending.poleIds.length;
+        }
+        if (pending.tool === 'polyline') {
+            return pending.arcMidId === undefined ? 1 : 2;
+        }
+        return pending.stage;
+    }
+
     /** Subscribe to sketch change events. Returns an unsubscribe function. */
     onChange(listener: ChangeListener): () => void {
         this.listeners.add(listener);
@@ -1212,7 +1227,6 @@ export class SketchSession {
     setTool(tool: SketchTool): void {
         this.cancel();
         this.tool = tool;
-        this.status = { ...this.status, lastAutoConstraints: [] };
         this.emitChange();
     }
 
@@ -1248,8 +1262,8 @@ export class SketchSession {
 
     /** Cancel the in-progress entity (Esc semantics). */
     cancel(): void {
+        this.status = { ...this.status, lastAutoConstraints: [], hint: undefined, hintKind: undefined };
         if (this.inProgress === undefined) {
-            this.status = { ...this.status, lastAutoConstraints: [] };
             return;
         }
         if (this.inProgress.tool === 'polyline') {
@@ -1261,13 +1275,11 @@ export class SketchSession {
             } else {
                 this.inProgress = undefined;
             }
-            this.status = { ...this.status, lastAutoConstraints: [] };
             this.emitChange();
             return;
         }
         this.clearInProgressPoints();
         this.inProgress = undefined;
-        this.status = { ...this.status, lastAutoConstraints: [] };
         this.emitChange();
     }
 

@@ -397,15 +397,17 @@
  * the header (and its collapse/reset gestures) stays put.
  */
 .cad-sketch-toolbar {
+    --cad-tools-top: 64px;
+    --cad-status-space: 36px;
     position: absolute;
-    top: 64px;
+    top: var(--cad-tools-top);
     left: 8px;
     z-index: 20;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
     min-width: 40px;
-    max-height: calc(100% - 100px);
+    max-height: calc(100% - var(--cad-tools-top) - var(--cad-status-space));
     border: 1px solid var(--theia-panel-border);
     border-radius: 6px;
     background: var(--theia-editorWidget-background);
@@ -606,8 +608,7 @@
 }
 
 /*
- * Compact two-column grouped grid: drawing tools / modify & constraint tools /
- * inspect lists, separated by thin rules and labelled by full-width captions.
+ * Labelled grid with an icon-only layout for narrow CAD panes.
  * The body owns scrolling (the toolbar root clips) so the header stays put and
  * long palettes never spill under the status line. Tooltips anchor below the
  * buttons (position="bottom"; header buttons use "top") so chips never sit on
@@ -629,7 +630,7 @@
 .cad-sketch-toolbar-body {
     display: grid;
     flex: 1 1 auto;
-    grid-template-columns: repeat(2, 28px);
+    grid-template-columns: repeat(2, 110px);
     align-content: start;
     justify-content: center;
     gap: 3px 4px;
@@ -735,6 +736,39 @@
     width: 28px;
     height: 28px;
     padding: 0;
+}
+
+.cad-sketch-toolbar-body .cad-sketch-tool-button {
+    justify-content: flex-start;
+    width: 110px;
+    gap: 6px;
+    padding-inline: 6px;
+}
+
+.cad-sketch-tool-label {
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.cad-sketch-toolbar-body .cad-sketch-tool-button:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+@container (max-width: 759px) {
+    .cad-sketch-toolbar-body {
+        grid-template-columns: repeat(4, 28px);
+    }
+
+    .cad-sketch-toolbar-body .cad-sketch-tool-button {
+        justify-content: center;
+        width: 28px;
+        padding: 0;
+    }
+
+    .cad-sketch-tool-label {
+        display: none;
+    }
 }
 
 .cad-sketch-tool-button:disabled {
@@ -1048,6 +1082,59 @@
     max-width: 118px;
 }
 
+/* Leave room for the collapsed tools at the left and Finish Sketch at
+   the right. In split panes move constraints below both controls. */
+@container (max-width: 830px) {
+    .cad-sketch-constraint-bar {
+        left: 48px;
+        right: 156px;
+        transform: none;
+        max-width: none;
+    }
+
+    .cad-sketch-constraint-label {
+        display: none;
+    }
+
+    .cad-sketch-toolbar {
+        --cad-tools-top: 82px;
+    }
+}
+
+@container (max-width: 610px) {
+    .cad-sketch-constraint-bar {
+        top: 40px;
+        left: 8px;
+        right: 8px;
+    }
+
+    .cad-sketch-toolbar {
+        --cad-tools-top: 114px;
+        --cad-status-space: 62px;
+    }
+
+    .cad-sketch-overlay .cad-sketch-status-line {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+
+    .cad-sketch-status-hints,
+    .cad-sketch-status-badges {
+        max-width: 100%;
+    }
+
+    .cad-sketch-status-badges {
+        overflow-x: auto;
+    }
+}
+
+@container (max-width: 330px) {
+    .cad-sketch-toolbar {
+        --cad-tools-top: 144px;
+    }
+}
+
 .cad-sketch-constraint-more .nuke-select-trigger {
     height: 26px;
     padding: 2px 6px;
@@ -1110,9 +1197,14 @@
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
-    color: var(--theia-descriptionForeground);
+    color: color-mix(in srgb, var(--theia-foreground) 65%, var(--theia-descriptionForeground));
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+
+.cad-sketch-guide-tool {
+    color: var(--theia-foreground);
+    margin-right: 10px;
 }
 
 .cad-sketch-status-hint-warning {
@@ -1810,6 +1902,7 @@
 }
 
 .cad-document-toolbar-name {
+    max-width: 18ch;
     overflow: hidden;
     font-size: var(--theia-ui-font-size2);
     font-weight: 600;
@@ -1866,15 +1959,77 @@
     color: var(--theia-foreground);
 }
 
-/*
- * The shared ribbon owns section spacing, separators, and button sizing
- * (nuke-essentials `nuke-ribbon.css`); the host only right-aligns it and lets
- * it shrink at narrow widths.
- */
+/* Keep excess width measurable on the right, even when the ribbon is
+   aligned to the end of the toolbar. The host can then reduce density. */
 .cad-document-toolbar-actions .nuke-ribbon {
     flex: 1 1 auto;
-    justify-content: flex-end;
+    justify-content: safe flex-end;
     min-width: 0;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-section {
+    flex: none;
+    min-width: max-content;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption {
+    position: relative;
+    border-radius: 4px;
+    height: 19px;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption-label {
+    color: var(--theia-foreground);
+    font-size: 12px;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption .nuke-ribbon-menu-trigger::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-caption:is(:hover, :has([aria-expanded='true'])) {
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-buttons {
+    justify-content: center;
+}
+
+/* Measure the final button widths as soon as the density changes. */
+.cad-document-toolbar-ribbon .nuke-ribbon-item {
+    transition-property: background-color, border-color, color;
+}
+
+.cad-document-toolbar-ribbon .nuke-ribbon-item-tiles {
+    width: auto;
+    min-width: 56px;
+    padding-inline: 5px;
+}
+
+@container (max-width: 830px) {
+    .cad-document-toolbar-ribbon .nuke-ribbon-section-icons + .nuke-ribbon-section-icons {
+        margin-left: 4px;
+        padding-left: 4px;
+    }
+
+    .cad-document-toolbar-ribbon .nuke-ribbon-buttons {
+        gap: 2px;
+    }
+}
+
+@container (max-width: 600px) {
+    .cad-document-toolbar-ribbon.nuke-ribbon-menus {
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .cad-document-toolbar-ribbon .nuke-ribbon-section-menus + .nuke-ribbon-section-menus {
+        margin: 0;
+        padding: 0;
+        border: none;
+    }
 }
 
 /*
@@ -1940,9 +2095,10 @@
 /* Narrow viewport: keep the document info on the first row and give the
    ribbon a full-width second row. Otherwise seven section menus (or their
    captions) are squeezed into the leftover pixels and clip to ellipses. */
-@media (max-width: 900px) {
+@container (max-width: 950px) {
     .cad-document-toolbar {
         flex-wrap: wrap;
+        gap: 6px;
         align-items: flex-start;
     }
 
@@ -1958,7 +2114,9 @@
     .cad-document-toolbar-actions .nuke-ribbon {
         justify-content: flex-start;
     }
+}
 
+@media (max-width: 900px) {
     /* The wide-screen banner reserves 430 px for the ViewCube/panel column;
        at narrow widths that collapses to one word per line. Use the full row
        and push the assembly card below it. */
