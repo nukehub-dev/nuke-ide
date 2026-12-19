@@ -7,300 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+NukeIDE 0.4.0 introduces OpenFOAM Studio, a five-tab foamForNuclear/GeN-Foam/OFFBEAT workbench with templates, managed toolchains, live runs, sweeps, field results, verification, and OpenMC/FESTIM handoffs; completes FESTIM Studio with full physics, 3D CAD meshing, results/AI workflows, and eleven starters; and adds named CAD configurations, microstructure generation, drawing PDF/sheet sizes, native Visualizer playback/slices/probes, shared NukeAI plan review, expanded read-only MCP, and the Theia 1.78/Electron 45.4.1 refresh.
+
 ### Added
 
-- festim-studio: New Project offers eleven validated starters plus blank, replacing permeator-probe and monoblock-permeation
-- festim-studio: the 3D layered component starter copies its bundled tetrahedral mesh into the workspace and opens runnable
-- festim-studio: 3D monoblock starter uses the task 08 mesh and heat solve, three materials, two LTE interfaces, and per-volume fields
-- festim-studio: ARC blanket sector (3D) starter uses a bundled 10° ARC V3A FLiBe mesh with a transient tritium source and VTKHDF playback
-- festim-studio: Mesh → From CAD meshes the active CAD document or imports a `.festim-mesh.json` handoff into a tagged 3D project
-- festim-studio: a Quick Start guide, starter gallery, wrapped tab bar, and Results checklist Fix actions walk first-time users to a run
-- festim-studio: Quick Start and validation findings sit below the tab header, and Results has its own run guide
-- festim-studio: Save and Save As persist `.nuke-festim` projects from the dashboard and menu
-- festim-studio: inline header rename edits name and description, header Save/Open/New actions, and an in-tab guide on every physics tab
-- festim-studio: the Theia tab title follows the project name and dirty state
-- festim-studio: the Environment card, Tools commands, and status bar pick the interpreter and install missing FESTIM/DOLFINx packages
-- festim-studio: the dashboard tab bar shows Validate, Run, and Stop while the dashboard is active
-- festim-studio: Results leads with Validate and Save & Run plus an inline findings report
-- festim-studio: validation Fix and Previous/Next issue jump to the owning tab, card, and first field, and tab badges count errors and warnings
-- festim-studio: Save & Run auto-saves an unsaved case and starts the run with the log in view
-- festim-studio: Export model.py downloads the current generated script, and run actions stay in sync while a job runs
-- festim-studio: Results artifact chips open run files, so XDMF/VTKHDF/VTX field exports render in the native viewer from the dashboard
-- festim-studio: Results adds NukeAI Diagnose Case, Validate and Explain, Diagnose Run, and Explain Run
-- festim-studio: the 1D TDS starter is the workshop two-trap tungsten case with Gaussian implantation and an 8 K/s ramp
-- festim-studio: the continuous or discontinuous problem family is selectable, with species volume restrictions and 1D point manifolds
-- festim-studio: imported CAD meshes keep named surfaces as separate surface subdomains, so front and back boundary conditions differ
-- festim-studio: stress-assisted drift (`StressDriftTerm`) is authorable with V_H and σ_h, with inert warnings
-- festim-studio: export-time tolerances and `Stepsize.milestone_tolerance` are authorable in Settings and emitted
-- festim-studio: Results runs MPI cases with guarded process counts, adaptive stepsize, and callable solver tolerances
-- festim-studio: reopening a project keeps the problem family, implicit species, traps, gas species, and run configuration
-- festim-studio: checkpoint imports cover temperature, initial conditions, and particle/heat sources with backend inference and format refusal
-- festim-studio: field exports accept sorted times with near-duplicate warnings and preflight mixed-domain custom-field time dependence
-- festim-studio: non-Cartesian derived quantities are refused except `SurfaceFlux`, while profile and field exports remain available
-- festim-studio: OpenMC tallies and checkpoint temperatures import into the active case with preview, apply, and a patched project copy
-- festim-studio: same-mesh unstructured tallies import as DG0 source checkpoints with rate, scale, and units, falling back to uniform on mismatch
-- festim-studio: OpenFOAM velocity, temperature, turbulent viscosity, and source fields import same-mesh with CFD-derived diffusivity
-- festim-studio: the CFD field handoff dialog gains Explain CFD import with AI from bounded preview evidence
-- festim-studio: Mesh → From CAD gains Explain CAD import with AI, and case summaries list resolvable entry ids for AI authoring
-- festim-studio: FESTIM joins the environment health checks and the bundled container image
-- festim-studio: Results summarizes each CSV export with its latest value, finite range, sample count, units, and surface/volume label
-- festim-studio: CAD mesh scaffolds create named materials and surface-role boundary-condition hints without inventing Arrhenius values
-- festim-studio: CAD interface surfaces create LTE interfaces, per-volume boundary surfaces, and a discontinuous scaffold with per-volume field exports
-- festim-studio: Results records successful-run export summaries and compares labeled runs with deltas and a 5% mesh-convergence warning
-- festim-studio: PETSc presets tune large 3D and coupled heat/hydrogen solves from Settings
-- festim-studio: Results restarts a case from a checkpoint into a new unsaved project without touching the original
-- festim-studio: Review & Run projects the configured case before a run, links each error to its owning card, and blocks Save & Run only on errors
-- festim-studio: Mesh Coverage lists surface, volume, and region-link completeness, and Show in CAD selects the mapped CAD body from a coverage row
-- festim-studio: display units (mm, mol/m³, J, bar, hours) are editable while saved values and model.py stay canonical, with CAD unit guidance
-- festim-studio: Results shows live step/time/dt, Newton/residual, elapsed/ETA, process count, and a first-error jump while a case runs
-- festim-studio: Results queues up to eight labeled local runs, cancels the current case, pauses the rest, and keeps the queue across tab switches
-- festim-studio: Results plans bounded scalar sweeps over final time, tolerances, temperature, or a BC value with per-run folders and history labels
-- festim-studio: Results adds an honest conservation card and exports a portable Markdown/JSON run report without absolute paths
-- festim-studio: a first-wall tile benchmark template ships with a checked inventory reference and an opt-in full-profile run
-- festim-studio: NukeAI creates projects (with bundled 3D meshes), imports CAD handoffs, and starts Ask AI actions from the active case
-- festim-studio: NukeAI previews and applies sources, initial conditions, temperature/heat, coupled problems, drift, interfaces, manifolds, and exports in the shared review with session undo
-- festim-studio: NukeAI creates a tagged FESTIM project from a saved CAD document in one confirmed flow and reports the mesh and import steps separately
-- festim-studio: NukeAI previews run and sweep settings with environment and guard checks, then starts the existing Results queue after confirmation and keeps it cancellable
-- festim-studio: Results adds Explain/Fix with AI, a confirmation-gated finding-fix review with session undo, and read-only run summary/comparison
-- festim-studio: tabs, dialogs, and Results surfaces are keyboard- and screen-reader-correct, with reduced motion and an axe UI audit
-- festim-studio: new starters add 1D permeation, a barrier stack, 2D heat, a pumped H2 gap, 2D advection, and a Voronoi microstructure
-- festim-studio: heat-only projects generate and run the heat model as model.py without a hydrogen species
-- festim-studio: Results adds bounded derived CSV series, a multi-series chart, and run-history/report persistence
-- festim-studio: Results adds a TDS Fit workflow with parameter bounds, a measured CSV objective, and apply-to-copy
-- festim-studio: the Drift tab adds a static spatial-expression velocity mode emitted as a vector fem.Function
-- festim-studio: uploaded vector velocity checkpoints are read on the model mesh for an AdvectionTerm
-- festim-studio: Materials adds an optional h_transport_materials browser with explicit picks and citations
-- nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and XDMF
-- nuke-cad: the microstructure command exports STEP, tessellation, region manifest, and a FESTIM mesh handoff
-- nuke-cad: Example projects adds a full 360° tokamak with 12 TF coils, patterned inner legs, and a full-torus build
-- nuke-cad: Example projects adds an ARC V3A 10° blanket-sector sample with FLiBe, tungsten, shield, and outer-wall layers
-- nuke-cad: Primitive, Defeature, and MultiTransform can now be created from the ribbon, shortcut bar, and command palette
-- nuke-cad: boolean tool bodies can be picked directly in the viewport (dialog dropdowns remain as fallback)
-- nuke-cad: feature dialogs explain preview failures and CoilSweep previews live; Distance X/Y and Block sketch tools join the
-  More menu
-- nuke-cad: Feature Tree and Model Outline rows are keyboard-navigable (Enter/Space selects)
-- nuke-cad: drawings export PDF and support portrait A4/A3 sheets
-- nuke-cad: pad/pocket draft angle, revolve/groove up-to ends, subtractive sweep/pipe/loft, and multi-hole patterns
-- nuke-cad: drawings add A5/A2 sheet sizes in both orientations
-- nuke-cad: named configurations switch whole parameter sets with sketches re-solved and curves resampled in one undoable commit
-- nuke-cad: Export Python cuts subtractive pattern/lattice instances instead of merging them
-- nuke-ai: the Nuke Tools sidebar lists Validate, Explain, and Diagnose FESTIM actions beside the CAD, OpenMC, and statepoint actions
-- nuke-ai: domain actions and welcome quick starts disappear when their extension is not part of the build
-- nuke-ai: Ask AI/Fix with AI, active context, grouped review, one confirmation, and session undo are shared across CAD, OpenMC, and FESTIM
-- nuke-ai: external MCP exposes 44 read-only tools (cap raised to 50), including run explanations and CAD/OpenMC/OpenFOAM summaries
-- nuke-ai: FESTIM finding-fix and run-insight tools are available in chat, with read-only MCP previews and no MCP apply path
-- nuke-ai: chat falls back to a ready model when no default is configured, so Ask AI prompt actions work in fresh sessions
-- nuke-ai: chat session naming uses the same ready-model fallback, and fallback-served sessions show the serving model
-- nuke-ai: preview and apply OpenMC→FESTIM handoffs; preview is MCP read-only, apply is confirmed and never MCP
-- nuke-ai: the opt-in MCP endpoint serves up to 30 read-only tools, including FESTIM and docs, with no apply, run, or write path
-- nuke-cad: CAD Ask AI adds selection, feature, template, and two-step FESTIM prompts plus a confirmed mesh-to-handoff capability
-- nuke-cad: Mesh for FESTIM builds the FEM volume/facet XDMF pair and opens a tagged FESTIM scaffold
-- nuke-cad: named surfaces in the region manifest become distinct FESTIM boundary targets, with a warning when the mesher skips one
-- nuke-cad: region manifests mark internal surfaces as FESTIM interfaces with two volume references
-- nuke-cad: Mesh for FESTIM adds size/order/refinement options, a pre-handoff quality review, and quality/material/role metadata in the handoff
-- nuke-docs: consistent sidebar names/order, full-width search, focus-returning screenshot previews, and an optional Ask AI page action
-- nuke-docs: NukeAI searches and reads the shipped docs, cites the page and heading, and keeps the lookup read-only
-- nuke-visualizer: temporal XDMF/VTKHDF/VTX exports gain Playback with sorted steps in the shared time-series viewer
-- nuke-visualizer: Playback opens large VTKHDF series with hundreds of steps without an extraction buffer failure
-- nuke-visualizer: Playback keeps a translucent boundary shell with adjustable point opacity, and Points shading exposes interior volume
-  nodes with log-scale fields
-- nuke-visualizer: time-series Playback gains play/pause with 0.5×–4× speed, and clipped tetrahedral volumes show a colored cross-section
-  heatmap
-- nuke-visualizer: XDMF/VTKHDF/VTX field viewers probe point/line values across every exported time with CSV export
-- nuke-visualizer: active-view context and prompt actions give NukeAI the dataset, tab, selection, color-by, camera, and probe state
-- nuke-visualizer: view recipes replay color-by, camera, clip, probe, compare, and capture steps with one confirmation for writes
-- nuke-visualizer: native viewer gains slice planes (axis/position/resolution, 1/3/5 parallel planes) colored by the active field
-- nuke-visualizer: slice planes follow temporal playback, gain an Ortho preset, and volume rendering adds an opacity histogram
-  and crop box
-- nuke-visualizer: temporal field-series and Exodus viewers gain the shared screenshot export menu
-- nuke-visualizer: rectilinear grids gain isosurface shells, slice planes drag along their axis in 3D, and the volume crop
-  persists in saved views
-- nuke-visualizer: pane resizes (including opening Viewer Settings) re-fit narrow views to the available canvas until you
-  navigate the camera yourself
-- nuke-visualizer: grid isosurface shells hint to enable Smooth or Clip when they are hidden inside the opaque volume
-- nuke-visualizer: DAGMC tally drape gains the full volume transfer controls (opacity curve, blend, shade, crop, histogram)
-- openfoam-studio: a five-tab workbench opens, saves, and reopens `.nuke-openfoam` projects, with guided slab, FFTF, and OFFBEAT templates
-- openfoam-studio: the custom Case tab adds a numbered build/check guide, and copy actions report through IDE notifications
-- openfoam-studio: the Environment card labels runtime paths, and toolchain setup opens the managed installer in a terminal or a focused
-  Manage toolchains dialog
-- openfoam-studio: toolchain rows name their root and Managed state, validate detected trees on registration, and offer Repair in terminal
-- openfoam-studio: an environment checklist and registered toolchains select foamForNuclear, OpenFOAM, GeN-Foam, OFFBEAT, MPI, and OpenMC
-- openfoam-studio: Nuke Tools lists OpenFOAM Toolchains to open the register, validate, pin, and remove panel
-- openfoam-studio: a Sweeps tab runs up to five values for one guided-slab or FFTF parameter, resumes variants, and exports the comparison
-- openfoam-studio: streamed runs report phase, time, k-eff, power, residuals, and logs with cancellation and saved attempt snapshots
-- openfoam-studio: custom laminar, heated, and fluid–solid cases use block or named Gmsh meshes, MPI, named boundaries, and OpenMC heating
-- openfoam-studio: external cases open read-only with fields, patch histories, CSV export, and a same-mesh FESTIM snapshot handoff
-- openfoam-studio: the OpenMC statepoint handoff detects zones, materials, and universes, previews ranges, and writes a patched project copy
-- openfoam-studio: Results plays saved fields, compares attempts in linked panes, and samples points, lines, and cut planes at exact writes
-- openfoam-studio: temperature isosurfaces and inlet-seeded streamlines save named views that reopen at the exact solve write
-- openfoam-studio: remote SSH and Slurm runs reconnect to jobs and download selected checkpoints in bounded batches with per-write status
-- openfoam-studio: Run Review groups setup, runtime, mesh, and solver findings and opens the exact field, patch, log line, or artifact
-- openfoam-studio: a dockable run monitor and Results outline chart residuals and Courant number and focus exact attempts and writes
-- openfoam-studio: the channel benchmark, three-grid GCI study, two-layer fixture, and integrated transient heat budgets report verdicts
-- openfoam-studio: a docked mesh inspector shows both fluid and solid artifacts, logs, metrics, Gmsh zones, and verified checkMesh cell sets
-- openfoam-studio: one engineering HTML report and matching JSON evidence include the attempt, mesh, runtime, and verification
-- openfoam-studio: existing OpenFOAM trees register as logical toolchains, validate, and pin per project or globally
-- openfoam-studio: attempts record launcher, toolchain, and observed runtime; Continue compares changes before an explicit launch
-- openfoam-studio: NukeAI explains cases, runs, findings, studies, mesh findings, and thermal terms with exact retained links
-- openfoam-studio: NukeAI previews template and custom-case edits, run plans, view recipes, and project creation with confirmation and undo
-- openfoam-studio: NukeAI gains Explain this sweep and Fix readiness with AI actions, and run explanations fall back to the latest
-  saved attempt
-- openfoam-studio: the MSFR starter is now buildable (reduced wedge-sector model ported from the FFN 2D_MSFR tutorial and
-  qualified by a real run)
-- openfoam-studio: the SmallESFR starter is now buildable (reduced wedge-sector model ported from the FFN tutorial and qualified
-  by a real run)
-- openfoam-studio: the HTGR starter is now buildable (reduced pebble-bed wedge sector ported from the FFN 3D_HTR-10 tutorial and
-  qualified by a real run)
-- openfoam-studio: SmallESFR, MSFR, and HTGR runs report wedge model metrics (sector power and inlet/outlet temperatures; HTGR
-  adds peak pebble fuel temperature)
-- openfoam-studio: imported cases can become editable copies with one reversible `controlDict` end-time edit without changing the source
-- openmc-studio: the Simulation tab shows a Nuke Core environment card with change and install actions
-- openmc-studio: send a comparison statepoint or tally to FESTIM Studio's handoff dialog
-- openmc-studio: completed statepoints offer Send to OpenFOAM Studio when the optional extension is installed, prefilling the handoff dialog
-- openmc-studio: the Simulation tab gains Explain this run with AI (k-eff and entropy trends, tally warnings)
-- openmc-studio: validation, CSG, DAGMC, tally, and comparison add Ask AI, Explain, and Fix with AI, with previews in the AI review panel
-- openmc-studio: Ask AI groups settings, sources, materials, and tallies into one setup plan with one confirmation and one plan-level undo
-- openmc-studio: the Simulation Dashboard opens to templates, project open, and XML import when no project is active
-- openmc-studio: the New Project gallery adds a fusion TBR blanket starter with tunable Li-6 enrichment, first-wall thickness, and breeder
-  thickness
-- openmc-studio: the New Project gallery adds a TRISO fuel compact starter with tunable enrichment and particle pitch
+- festim-studio: eleven validated starters plus blank cover 1D permeation/TDS, barrier stacks, 2D/3D heat and monoblock, ARC blanket sector, first-wall
+  tile, pumped H2 gap, 2D advection, Voronoi microstructure, and bundled 3D layered meshes
+- festim-studio: full physics authoring covers continuous/discontinuous families, species volume restrictions and 1D point manifolds, enclosures,
+  interfaces, gas pressure, stress-assisted drift, static and checkpoint velocity fields, heat-only cases, and export/milestone tolerances
+- festim-studio: Mesh → From CAD and `.festim-mesh.json` handoffs create tagged 3D projects with named surface subdomains, LTE interfaces,
+  per-volume boundary surfaces, material/BC hints, Mesh Coverage with Show in CAD, and quality/material/role metadata
+- festim-studio: Materials h_transport_materials browser, display units, PETSc presets, Environment card with FESTIM 2.2 line support, checkpoint
+  restarts, and complete checkpoint/export/import authoring
+- festim-studio: OpenMC tally and checkpoint-temperature imports, same-mesh unstructured DG0 tallies, and OpenFOAM CFD field handoff with
+  CFD-derived diffusivity and Explain CFD import with AI
+- festim-studio: Results adds Review & Run preflight, live step/residual/ETA monitoring, an eight-run queue, bounded sweeps, checkpoint restart,
+  labeled run comparison, conservation card, derived CSV charts, TDS Fit, CSV summaries, and portable Markdown/JSON reports
+- festim-studio: NukeAI creates projects, previews and applies physics, run, sweep, and export changes with shared review and session undo, and
+  offers Explain/Fix finding review and read-only run summaries
+- nuke-ai: shared plan review gives Ask AI/Fix with AI active context, grouped diffs, one confirmation, and session undo across CAD, OpenMC,
+  FESTIM, OpenFOAM, and Visualizer recipes
+- nuke-ai: external MCP exposes 44 read-only tools (cap raised to 50), including run explanations and CAD/OpenMC/OpenFOAM summaries, with no
+  apply, run, or write path; chat falls back to a ready model when no default is configured
+- nuke-cad: Mesh for FESTIM builds FEM volume/facet XDMF with size/order/refinement options, quality review, named surface boundaries, internal
+  interfaces, and material/role metadata
+- nuke-cad: Generate Microstructure builds a deterministic 2D Voronoi mesh with grain/grain-boundary tags and exports STEP, tessellation, region
+  manifest, and a FESTIM mesh handoff; examples add the 360° 12-TF-coil tokamak and 10° ARC V3A blanket sector
+- nuke-cad: drawings export PDF and add portrait A4/A3 plus A5/A2 sheet sizes in both orientations
+- nuke-cad: named configurations switch whole parameter sets with sketches re-solved and curves resampled in one undoable commit; Export Python
+  emits MultiTransform compositions and cuts subtractive pattern/lattice instances
+- nuke-cad: feature authoring adds pad/pocket draft angles, up-to revolve/groove ends, subtractive sweep/pipe/loft, multi-hole patterns, more
+  entry points, viewport boolean tool picking, live CoilSweep previews, keyboard-navigable trees, and CAD Ask AI prompts/handoff capability
+- nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, a header layout switch, and refreshed domain
+  marks/order; optional toolchain providers register machine-local descriptors and resolve logical pins without probes in a bare build
+- nuke-docs: docs navigation/search follow the built extension set while cross-links resolve; NukeAI reads and searches shipped docs with
+  page/heading citations, and screenshot previews and the optional Ask AI page action are focus-returning
+- nuke-visualizer: XDMF/VTKHDF/VTX exports open natively with time-series Playback (sorted steps, 0.5×–4× speed, large series), translucent
+  boundary shells with point opacity, clipped-volume cross-sections, and point/line probes across every exported time with CSV export
+- nuke-visualizer: slice planes (1/3/5 planes, Ortho preset) follow playback, rectilinear isosurface shells and in-3D slice drag work, opacity
+  histogram/crop box and saved-view persistence land, and DAGMC tally drape gains full volume transfer controls
+- nuke-visualizer: NukeAI active-view context and replayable view recipes cover color-by, camera, clip, probe, compare, and capture steps with one
+  confirmation for writes
+- openfoam-studio: five-tab workbench opens/saves `.nuke-openfoam` projects with guided slab, FFTF, OFFBEAT, and buildable MSFR/SmallESFR/HTGR
+  wedge templates with wedge model metrics
+- openfoam-studio: Environment card, Nuke Tools toolchains, and managed installer register/detect/validate/repair/pin/remove OpenFOAM trees with
+  frozen runtime provenance
+- openfoam-studio: custom laminar, heated, and fluid–solid cases use block or named Gmsh meshes, local MPI, named boundaries, OpenMC heating,
+  external read-only intake, and editable copies
+- openfoam-studio: streamed runs report phase/time/k-eff/power/residuals/logs with cancellation, saved attempts, five-value sweeps, remote
+  SSH/Slurm reconnect, and bounded checkpoint downloads
+- openfoam-studio: Results plays saved fields, linked attempt comparison, point/line/cut-plane sampling at exact writes, temperature isosurfaces,
+  inlet streamlines, and named views; Run Review, run monitor/outline, docked mesh inspector, benchmarks/GCI/thermal budgets, engineering
+  HTML/JSON reports, OpenMC statepoint handoff, and FESTIM snapshot handoff round out verification
+- openfoam-studio: NukeAI explains cases, runs, findings, studies, mesh findings, and thermal terms, and previews edits, run plans, view recipes,
+  project creation, Explain sweep, and Fix readiness with confirmation and undo
+- openmc-studio: Simulation tab adds an environment card, Explain this run with AI, grouped Ask AI setup plan with one confirmation/undo, and
+  Ask AI/Explain/Fix across validation, CSG, DAGMC, tally, and comparison; statepoints and comparisons send to FESTIM or OpenFOAM Studio
+  handoff dialogs, and the dashboard opens to templates/open/XML import with fusion TBR and TRISO starters
 
 ### Changed
 
-- festim-studio: Validate, Run, and Stop stay in the Results Run panel; the header keeps Save, Open, and New
-- festim-studio: the project rename pencil and 2px active-tab marker match OpenMC Studio
-- festim-studio: the dashboard uses the official colored FESTIM mark
-- festim-studio: the environment installs the supported FESTIM 2.2 line (`>=2.2,<2.3`) and flags builds outside it
-- festim-studio: the empty dashboard keeps project actions centered when they wrap
-- festim-studio: heat handoff and heat-only runs use the heat problem settings, and steady heat-only cases are valid
-- festim-studio: GasPressure resolves the named gas species in both preview and run codegen
-- nuke-ai: AI Chat uses the Torus icon and a theme-colored 3D welcome mascot with a soft glow and click reactions
-- nuke-cad: the viewport groups NukeAI context commands and prompts in one menu beside Search
-- nuke-cad: the Tokamak with divertor example is now the 180° sector card beside the full 360° variant
-- nuke-core: Nuke Tools adds a launcher with pins, workbench shortcuts, ranked keyboard search, and a header layout switch
-- nuke-core: Nuke Tools uses softened official OpenMC and FESTIM marks and the flat NukeAI Torus icon
-- nuke-core: Nuke Tools browse order puts NukeAI, CAD, and Visualizer before the studio workspaces, with nested compact-list groups visually
-  separated
-- nuke-core: optional toolchain providers register machine-local descriptors and resolve logical project pins with no providers or probes in
-  a bare build
-- nuke-docs: docs navigation and search follow the built extension set, hiding excluded extensions while cross-links still resolve
+- build: Theia 1.78.0, Electron 45.4.1, TypeScript 7.1, Playwright 1.66, Prettier 3.10, and refreshed workspace tooling
+- festim-studio: dashboard uses the official colored FESTIM mark and OpenMC-aligned chrome; heat-only settings/BCs stay in heat_model.py and
+  GasPressure resolves named gas species
+- nuke-ai: AI Chat uses the Torus icon and theme-colored 3D welcome mascot; chat session naming follows the ready-model fallback
+- nuke-cad: the viewport groups NukeAI context commands beside Search, and the Tokamak with divertor example is the 180° sector card beside the
+  full 360° variant
+- openfoam-studio: Case tab focuses the active project, local run timeout and remote transfer timeout are settings, editable copies cover numeric
+  controlDict entries, named Gmsh fluid–solid cases support per-region MPI, and notifications replace inline status boxes
+- openmc-studio: dashboard header uses the official colored OpenMC mark/eyebrow and grouped project actions; NukeAI actions sit in one header
+  dropdown; the environment installs OpenMC 0.15.3–0.16 and warns on newer builds
 - nuke-visualizer: the empty viewer adapts to narrow panes and lists supported formats on demand
-- openfoam-studio: the Case tab focuses on the active project, and readiness rows name the interpreter, source script, or remote host
-- openfoam-studio: thermal and OpenMC heating forms share aligned grids, run and remote actions sit in bordered footers, and blocked runs
-  notify instead of pinning inline text
-- openfoam-studio: local run timeout is a user setting (`openfoamStudio.runTimeoutSeconds`, default 3600s, up to 7 days)
-- openfoam-studio: sweeps freeze the configured run timeout at creation, and remote profiles gain a transfer timeout (default 1800s)
-- openfoam-studio: named Gmsh fluid–solid cases support local MPI with per-region decomposition
-- openfoam-studio: editable case copies edit any simple numeric `controlDict` entry, not only `endTime`
-- openmc-studio: the dashboard header uses the official colored OpenMC mark
-- openmc-studio: the dashboard header adds the OpenMC Studio eyebrow and groups project actions
-- openmc-studio: the dashboard and DAGMC Editor each group NukeAI actions in a single header dropdown
-- openmc-studio: the rename tooltip anchors to the pencil instead of the project name
-- openmc-studio: the environment installs the supported OpenMC 0.15.3–0.16 line and warns on newer builds
 
 ### Fixed
 
-- festim-studio: steady heat handoffs no longer require a transient case, and heat BCs stay in heat_model.py
-- festim-studio: Preview model.py opens the current case's generated script in Results
-- festim-studio: every dashboard section keeps an add action in empty and populated states
-- festim-studio: Save & Run on a new case runs in the saved project's folder instead of failing with a spawn error
-- festim-studio: generated and previewed templates run as written (material bindings, trap names, export volumes)
-- festim-studio: monoblock, ARC blanket, and permeator templates run on their authored meshes and coordinate systems
-- festim-studio: the dashboard tab bar keeps a stable height across tabs
-- festim-studio: Results shows only artifacts written by the current run and surfaces the failing error line
-- festim-studio: readiness sits before Run, the Mesh summary icon renders, and the model.py preview no longer duplicates Export
-- festim-studio: Run log sits under the run controls, artifacts render as compact chips, and the chart has axes and grid lines
-- festim-studio: the 1D TDS starter validates cleanly; implicit species without shared sites warn instead of failing validation
-- festim-studio: readiness reflects the latest validation result instead of claiming Ready to run
-- festim-studio: surface-derived exports (SurfaceFlux, TotalSurface, and the other surface quantities) launch with FESTIM's `surface=` keyword
-- festim-studio: Run uses the Environment card's interpreter and reports a missing interpreter with a clear message
-- festim-studio: creating a new project clears the previous active case and tab-local run state
-- festim-studio: UFL and Python expression fields span the form width, grow with their content, and show a valid example when empty
-- festim-studio: MPI runs fold per-rank derived CSV rows into one canonical profile even when the writer emits a single header
-- festim-studio: heat and coupled model generation no longer sends PETSc options to the heat problem
-- festim-studio: the run log header shows the active run phase and names the generated script without an absolute path
-- festim-studio: the one-run comparison card keeps spacing below the recorded-run row
-- festim-studio: Results charts label both axes and use the CSV quantity for the y axis
-- festim-studio: discontinuous cases no longer pass the continuous-only `element_immobile` argument to FESTIM
-- festim-studio: CAD handoff import no longer waits on dashboard focus before adopting the scaffold
-- festim-studio: NukeAI case summaries expose material, species, and temperature entry ids for scoped previews
-- festim-studio: SurfaceFlux exports whose surface id matches a volume id no longer fail validation
-- festim-studio: CSV export summary values, ranges, and file names stay aligned across rows
-- festim-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
-- festim-studio: the New Project template details pane accepts keyboard focus so scrollable content is reachable
-- openmc-studio: the template picker scrolls its card gallery internally so Parameters and Create stay visible
-- festim-studio: the Python GasPressure path resolves top-level speciesIds and emits gas_constant like the preview
-- festim-studio: heat transient/finalTime authored in the Temperature & Heat tab are honored by both generators
-- festim-studio: the TS generator registers boundary surfaces in the hydrogen problem, fixing a TDS run divergence
-- festim-studio: heat-only runs no longer emit a hydrogen model or require a species
-- festim-studio: the ARC blanket-sector wedge cut faces are no-flux symmetry planes, with plasma-facing and outer fluxes reported
-  separately
-- festim-studio: CFD field handoff refuses fields it cannot verify instead of copying mismatched dofs
-- festim-studio: New Project numeric parameters display very large and small values in scientific notation
-- nuke-cad: 2D microstructure facet XDMF uses line topology that DOLFINx/FESTIM read
-- nuke-cad: multi-block triangle facet XDMF is written as one Triangle topology so FESTIM can read 3D CAD meshes
-- nuke-cad: Mesh for FESTIM is hidden from the menu, palette, and Nuke Tools when FESTIM Studio is excluded from the build
-- nuke-cad: Mesh for FESTIM writes one `exterior` facet group for models without named surfaces, so the mesh loads in FESTIM and boundary conditions stay authorable
-- nuke-cad: per-volume refinement fields in Mesh for FESTIM follow the active theme's input background, border, and text colors
-- nuke-core: Nuke Tools tiles wrap labels at word boundaries instead of breaking them mid-word
-- nuke-essentials: decorative section icons are hidden from screen readers so section headings stay clean
-- nuke-cad: boolean preview failures show their reason, shortcut-bar disabled tools explain why, and the last native title
-  attributes use shared tooltips
-- nuke-cad: spreadsheet parameter edits are refused while a referencing sketch is open, and Export Python emits
-  MultiTransform compositions
-- nuke-essentials: tooltips flip and clamp by their measured box to stay fully inside the viewport instead of clipping at
-  screen edges
-- nuke-essentials: the notification center stacks flat rows with separators instead of applying toast shadows and rounding to every entry
-- nuke-visualizer: XDMF/VTKHDF/VTX field files open with the first array selected for colour-by and the Viewer Settings sidebar visible, with a loading state while the field is prepared
-- nuke-visualizer: DOLFINx/FESTIM XDMF and VTKHDF field exports convert on VTK 9.6+ and multi-grid XDMF is read instead of rejected
-- nuke-visualizer: the time-series Reload action re-extracts the series through the backend instead of reading the data file as JSON
-- nuke-visualizer: saved-field differences preserve solver precision and compare the same selected vector component
-- nuke-visualizer: sample placement waits for the selected frame and offsets along the stored plane normal
-- nuke-visualizer: clipped volumes over 100k cells keep a hollow cut with a status note instead of stalling, and playback reuses
-  the boundary shell across steps
-- nuke-visualizer: the slice position readout and slider follow in-3D plane drags live instead of updating only on release
-- openfoam-studio: benchmarks, reports, sweeps, and heat budgets follow the selected attempt inputs and exact write
-- openfoam-studio: the installer builds OpenFOAM and FFN under the managed root; the environment card links to toolchain selection
-- openfoam-studio: remote batches start before downloads and incomplete checkpoints stay scoped to the affected write
-- openfoam-studio: toolchain pins, removed records, and editable-copy includes fail closed instead of attaching elsewhere
-- openfoam-studio: Results, the monitor, and the outline keep exact field, patch, log, and write selections across reloads
-- openfoam-studio: mesh selection, derived-view cache eviction, OFFBEAT hour labels, and line exports stay consistent
-- openfoam-studio: Run readiness reports missing utilities, parallel templates partition correctly, and OFFBEAT shows fission gas release
-- openfoam-studio: streamed runs preserve pending progress and cancellation, and starter actions stay readable in both themes
-- openfoam-studio: the recent-project popover drops removed files, keeps its empty state inside the popover, and closes when another header
-  menu opens
-- openfoam-studio: workspace settings can no longer select the sourced OpenFOAM script, and failed remote submissions no longer leave
-  attempts running
-- openfoam-studio: guided forms cap meshes at 2M cells and 64 processes, and the managed installer pins its foamForNuclear commit and
-  verifies the OpenFOAM tarball checksum
-- openfoam-studio: remote downloads verify a SHA-256 manifest before publishing, stopped remote working directories can be cleaned
-  up, and stale-run detection is no longer fooled by reused PIDs
-- openfoam-studio: the toolchain dialog reflects the session environment check, and Repair is de-emphasized while the active
-  toolchain is ready
-- openfoam-studio: dashboard action outcomes now appear as IDE notifications instead of inline status boxes
-- openfoam-studio: Results summary accepts the case directory recorded by the active project, not only saved-run cases
-- openfoam-studio: AI project creation lists all six buildable starters (SmallESFR, MSFR, and HTGR included)
-- openfoam-studio: wedge templates run on a 10-degree sector so near-axis cells stay well conditioned for coupled solver
-  mapping
-- openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels
-- openmc-studio: the dashboard keeps its NukeAI menu available when project prompts are unavailable
-- openmc-studio: materials generation falls back to a natural element such as C0 when the cross-section library has no isotopes of that
-  element
-
-## [0.4.0] - 2026-11-07
-
-NukeIDE 0.4.0 introduces festim-studio, a no-code workbench for FESTIM finite-element hydrogen transport (heat, multi-material, drift, enclosures, interfaces, manifolds, checkpoints) with CAD mesh ingestion, a native results viewer, and NukeAI-assisted authoring, alongside a CAD XDMF export.
-
-### Added
-
-- festim-studio: drift editing, 2D/3D ingestion and responsive dashboard
-- festim-studio: AI-assisted case editing, templates and parallel runs ship
-- festim-studio: enclosures, interfaces and manifolds run in-IDE
-- nuke-cad: gmsh meshes export to XDMF with tagged volumes and facets for finite-element transport
-- festim-studio: CAD meshes, drift analysis and checkpoint restarts run in-IDE
-- nuke-visualizer: XDMF, VTKHDF and VTX results open in the native viewer
-- festim-studio: heat, multi-material transport and full physics vocabulary run in-IDE
-- festim-studio: 1D permeation runs in-IDE with 1D mesh, materials, BCs and CSV/profile results
+- festim-studio: generated/previewed templates and starters run as authored (material bindings, traps, export volumes, meshes, heat BCs),
+  steady heat-only cases validate, and surface-derived exports use FESTIM's `surface=` keyword
+- festim-studio: validation, readiness, and Results stay in sync (artifact-only current runs, failing error line, interpreter selection, new
+  project state reset, stable charts/tab heights), and the 1D TDS starter validates cleanly
+- festim-studio: MPI derived CSV rows merge canonically, discontinuous cases omit continuous-only arguments, CAD handoff adopts without focus
+  wait, CFD handoff refuses unverifiable fields, ARC wedge cut faces are no-flux symmetry planes, and template picker/details stay keyboard-usable
+- nuke-cad: multi-block and microstructure facet XDMF use DOLFINx/FESTIM-readable topology; Mesh for FESTIM handles unnamed surfaces with an
+  `exterior` facet group and stays hidden when FESTIM Studio is excluded
+- nuke-cad: boolean previews explain failures, disabled tools explain why, native titles use shared tooltips, spreadsheet edits are guarded
+  against open sketches, and per-volume refinement fields follow the active theme
+- nuke-core: Nuke Tools tiles wrap labels at word boundaries
+- nuke-essentials: decorative section icons are hidden from screen readers, tooltips clamp by their measured box, and notification rows stack flat
+- nuke-visualizer: field files open with the first array selected and Viewer Settings visible; DOLFINx/FESTIM XDMF/VTKHDF and multi-grid XDMF
+  read on VTK 9.6+; reload re-extracts series; field differences keep precision/component selection; sample placement follows the selected
+  frame; large clipped volumes stay responsive; slice readouts follow in-3D drags
+- openfoam-studio: benchmarks, reports, sweeps, heat budgets, Results, monitor, and outline follow selected attempt inputs and exact writes;
+  remote batches verify SHA-256 and clean up stopped directories; toolchain pins, removed records, and editable-copy includes fail closed
+- openfoam-studio: streamed runs preserve pending progress/cancellation; readiness reports missing utilities; parallel templates partition;
+  OFFBEAT hour labels and fission gas release stay consistent; guided forms cap meshes at 2M cells and 64 processes; the installer pins its FFN
+  commit and verifies tarball checksums; Results accepts the active project case directory; AI project creation lists all six buildable starters;
+  wedge templates use a 10° sector
+- openmc-studio: source summaries and Quick Position controls keep bottom spacing in narrow panels, the dashboard keeps its NukeAI menu when
+  project prompts are unavailable, and materials generation falls back to a natural element such as C0 when the library lacks isotopes
 
 ## [0.3.0] - 2026-11-05
 
