@@ -57,6 +57,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - `src/common/samples/*.json` are generated from the canonical `tests/e2e/assets/*.nuke-cad`
   fixtures by `scripts/copy-cad-samples.js` during `yarn build`; never edit the generated
   copies. The fixture remains the single source of truth.
+- New Document filters blank presets, illustrated components and examples locally in registry order.
+  Preserve search, category and focus across the external STEP choice. See `docs/dev/document-templates.md`.
 - Component templates: `src/common/component-templates/` (`index.ts` public API, family
   modules, `sketch-builders.ts`; `component-templates.ts` re-exports). Primitive, mechanical, and
   nuclear entries are fixture-backed from `tests/e2e/assets/gui_<id>.nuke-cad`. Pattern counts use

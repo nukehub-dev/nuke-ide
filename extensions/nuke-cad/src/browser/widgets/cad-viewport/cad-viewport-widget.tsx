@@ -92,7 +92,8 @@ import {
 import { createSnapConfig, snap } from '../../sketch/snap';
 import { ensureNukeCadExtension } from './cad-save-path';
 import { documentRelativeAssemblyPart, importedPartStorage, projectPartPath } from './cad-import-path';
-import { CadSketchOverlay, DocumentTemplatePicker, type DatumDraft } from './cad-sketch-overlay';
+import { CadSketchOverlay, type DatumDraft } from './cad-sketch-overlay';
+import { DocumentTemplatePicker } from './document-template-picker';
 import { CadDocumentStore, createSketchId, computeDependsOn, getAssemblySection, uniqueFeatureId } from '../../document/cad-document-store';
 import type { DocumentMutationResult } from '../../document/cad-document-store';
 import { CadDocumentSaveService } from '../../document/cad-document-save-service';
@@ -6243,7 +6244,7 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
                         message="Create a new document, open an existing model, or import CAD geometry."
                         hint="Supported formats: .py, .step, .stp, .brep, .nuke-cad"
                         primaryLabel="New Document"
-                        primaryDescription="Start blank or choose an example project"
+                        primaryDescription="Start blank, choose a component, or explore an example"
                         primaryIcon="new-file"
                         onPrimary={props.onNewDocument}
                         onOpenModel={props.onOpenModel}

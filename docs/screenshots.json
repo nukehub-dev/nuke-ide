@@ -75,6 +75,12 @@
       "description": "Empty CAD viewport with New Document, Open CAD Model, and import actions."
     },
     {
+      "id": "cad-templates",
+      "file": "extensions/nuke-cad/docs/user/images/cad-templates.png",
+      "title": "CAD document picker",
+      "description": "New Document with template search, filters, blank presets and illustrated components."
+    },
+    {
       "id": "cad-sketch",
       "file": "extensions/nuke-cad/docs/user/images/sketch-mode.png",
       "title": "CAD sketch mode",

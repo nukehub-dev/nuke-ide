@@ -371,7 +371,7 @@ describe('CadViewportWidget parametric component templates', () => {
     });
 
     it('lists every parametric component template with its description in the picker', async () => {
-        const { DocumentTemplatePicker } = await import('./cad-sketch-overlay.js');
+        const { DocumentTemplatePicker } = await import('./document-template-picker.js');
         const markup = renderToStaticMarkup(
             React.createElement(DocumentTemplatePicker, {
                 templates: DOCUMENT_TEMPLATES,

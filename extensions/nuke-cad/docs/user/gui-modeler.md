@@ -21,7 +21,18 @@ Studio the same way you would a script build.
 
 1. Run **New CAD Document** from the Command Palette or the Nuke Tools sidebar
    (`CAD → Geometry`).
-2. Pick a starting point in the dialog. The picker has three sections:
+2. In **New Document**, type a name or keyword, or use **Blank**, **Components**
+   or **Examples** to narrow the list. **All** searches across the three sections.
+   Try `nuclear guide` for the control-rod guide tube or `W7X` for the stellarator
+   projects. **Reset filters** restores the full list if nothing matches.
+
+   ![New Document with a search field, category counts, blank presets and component sketches](images/cad-templates.png)
+
+   From search, press **Down** to focus the first match. Use **Tab** to move
+   through choices and **Enter** to select one. **Esc** clears a search, then
+   closes the picker when the field is empty. **Cancel** closes it directly.
+
+   Choose a starting point based on what you want to build.
    - **Start blank** holds parameter presets that only pre-fill the document
      parameter table:
      - **Empty document** — the default, no preset parameters.
@@ -86,7 +97,8 @@ Studio the same way you would a script build.
    `.nuke-cad` project, then fetches the STEP through the NukeIDE backend (so
    browser CORS/proxy/content-blocker rules cannot block it) from
    `proximafusion/open_stellarator_models` (MIT); **Choose local STEP…** uses a
-   file you already have. Either route stores the STEP in a
+   file you already have. **Back** returns to the same card with your search
+   and filter intact. Either route stores the STEP in a
    `<document-stem>.parts/` folder beside the saved `.nuke-cad` and records a
    relative reference, so the project folder is self-contained and portable.
    The full W7-X card imports that STEP as one frozen assembly instance; the
@@ -140,11 +152,11 @@ the New Document picker installs the document and opens the Create Sketch plane
 picker immediately; cancelling that picker reveals the launcher. Both variants
 offer compact **Open CAD Model…**, **Import CAD…**, and **Import CAD as Body…**
 rows. The launcher stacks when the editor is narrow and drops its supporting
-copy on very narrow widths; the ribbon stays available above it.
+copy on very narrow widths.
 
 ![CAD viewport Start a model launcher with New Document, Open CAD Model, Import CAD, and Import CAD as Body](images/cad-start.png)
 
-_The Start a model launcher is the entry point for a new document, an existing CAD/script file, or a STEP/IGES/BREP import; the ribbon stays available above it._
+_Choose New Document to browse components and examples, or open an existing model or script. Use the import actions for STEP, IGES or BREP geometry._
 
 The document toolbar carries a **Units** dropdown (`Unitless`, `mm`, `cm`,
 `m`). Declared units tag future numeric inputs (curve expressions may then

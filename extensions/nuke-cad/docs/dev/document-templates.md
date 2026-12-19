@@ -16,6 +16,20 @@ templates are the geometry-bearing starters: the template body contains the
 bodies, sketches, and features, and creation installs a copy at a user-chosen
 path.
 
+## New Document picker
+
+`document-template-picker.tsx` shows the two registries plus example projects
+from `sample-projects.ts`. It matches every search term against names and
+descriptions, plus preset parameter names, component categories and keywords,
+or example badges. Matching ignores case, hyphens and underscores. Counts use
+the search matches before applying the selected category. Search and category
+stay local to the picker and survive the external STEP choice.
+
+`component-sketch.tsx` supplies a schematic by component ID. The drawings
+illustrate the shape only. Browsing never builds geometry. Keep new drawings
+in sync with the shipped components and exercise search, keyboard focus,
+narrow layout and **Back** in `tests/ui/cad-example-projects.spec.ts`.
+
 ## `ComponentTemplate` contract
 
 ```ts
@@ -137,9 +151,9 @@ Add a component template only when all of these hold:
 - A component template is not user-editable and accepts no model-authored
   geometry, JSON, or code. The model supplies a template id and number inputs
   only.
-- Registry order does not control the picker; `listComponentTemplates` ranks
-  exact id, keyword/id substring, name, then description matches and caps the
-  result at 50.
+- The picker preserves registry order. The separate `listComponentTemplates`
+  API ranks exact id, keyword/id substring, name, then description matches
+  and caps the result at 50.
 
 ## Shipped entries: primitives
 

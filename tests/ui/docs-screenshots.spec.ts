@@ -483,6 +483,7 @@ test.describe('docs screenshots', () => {
         await runCommand(page, 'New CAD Document');
         const picker = page.locator('.cad-template-picker').first();
         await expect(picker).toBeVisible({ timeout: 10_000 });
+        await capture(page, 'cad-templates', viewport.locator('.cad-template-dialog'));
         await picker.locator('button', { hasText: 'Empty document' }).first().click();
 
         const datumPicker = viewport.locator('.cad-sketch-datum-picker').first();

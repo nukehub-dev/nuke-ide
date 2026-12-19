@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
+
 ## [0.4.0] - 2026-12-19
 
 NukeIDE 0.4.0 introduces OpenFOAM Studio, a five-tab foamForNuclear/GeN-Foam/OFFBEAT workbench with templates, managed toolchains, live runs, sweeps, field results, verification, and OpenMC/FESTIM handoffs; completes FESTIM Studio with full physics, 3D CAD meshing, results/AI workflows, and eleven starters; and adds named CAD configurations, microstructure generation, drawing PDF/sheet sizes, native Visualizer playback/slices/probes, shared NukeAI plan review, expanded read-only MCP, and the Theia 1.78/Electron 45.4.1 refresh.
