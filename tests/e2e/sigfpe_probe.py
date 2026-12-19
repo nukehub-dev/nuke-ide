@@ -28,8 +28,10 @@
 """Build the reduced SmallESFR case for the SIGFPE gdb capture.
 
 Builds the ``3d-small-esfr`` template through the same
-``ffn_service.build_case`` call as ``test_ffn_small_esfr_e2e.py`` and
-prints the built case directory as the final stdout line. The
+``ffn_service.build_case`` call as ``test_ffn_small_esfr_e2e.py``,
+generates both region meshes with ``blockMesh`` (mirroring the
+``Allrun.prerun`` sequence the run path executes), and prints the
+built case directory as the final stdout line. The
 ``openfoam-solver`` workflow diagnostics step runs
 ``GeN-Foam -initializeMappedFields`` in that directory under gdb to
 capture the tet-overlap SIGFPE fault facts on the runner.
@@ -40,6 +42,8 @@ Usage:
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -71,6 +75,27 @@ def main() -> int:
         print(f"sigfpe_probe: build failed: {built.get('error')}", file=sys.stderr)
         print(f"sigfpe_probe: findings: {built.get('findings')}", file=sys.stderr)
         return 1
+
+    case_directory = Path(built["caseDirectory"])
+    # GeN-Foam -initializeMappedFields needs generated polyMeshes; the run
+    # path creates them via blockMesh per region (Allrun.prerun sequence).
+    if shutil.which("blockMesh") is None:
+        print("sigfpe_probe: blockMesh not on PATH; skipping mesh generation", file=sys.stderr)
+    else:
+        for region in ("neutroRegion", "fluidRegion"):
+            result = subprocess.run(
+                ["blockMesh", "-region", region, "-merge-points"],
+                cwd=case_directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                print(
+                    f"sigfpe_probe: blockMesh for {region} failed:\n{result.stdout}\n{result.stderr}",
+                    file=sys.stderr,
+                )
+                return 1
 
     print(built["caseDirectory"])
     return 0

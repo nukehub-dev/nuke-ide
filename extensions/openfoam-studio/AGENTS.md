@@ -63,7 +63,7 @@ All files under `extensions/openfoam-studio/` except generated artifacts (`lib/`
   `powerDensityStructure` seed field because v2512 pebble C++ reads `powerDensity` while Python exports
   `powerDensityNeutronics`) are buildable through the FFN API and qualified by gated real build+runs. The shared
   wedge sector is 10° (2° near-axis slivers SIGFPE'd coupled tet-overlap mapping in source-built OpenFOAM). CI gated
-  RUNs are xfail(strict=False) pending the upstream SIGFPE report (local runs pass; builds stay strict). Wedge model
+  RUNs xfail at runtime on the SIGFPE signature pending the upstream report (local runs pass; builds stay strict). Wedge model
   metrics (sector power, inlet/outlet temperatures) cover FFTF, SmallESFR, MSFR, and HTGR; HTGR adds peak pebble
   fuel temperature. `sfr`, `offbeat-fuel-pin`, and `triso-benchmark` stay reference-only. Builds write
   `<project>.nuke-openfoam` and `<project>/` and never start the solver.
