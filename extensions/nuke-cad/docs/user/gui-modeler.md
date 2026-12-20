@@ -722,7 +722,8 @@ commands in the Feature Tree:
 
 - **Pad** — extrude a sketch additively into a body. Besides a blind
   length, the end can terminate at the first/last face hit, at a picked
-  face, at another body, or through the whole body, optionally two-sided.
+  face, at another body, or through the whole body. A blind pad can extend
+  on both sides of the sketch.
   An optional **Draft angle** tapers the extrusion: positive angles shrink
   the profile along the extrusion direction, negative angles expand it
   (blank or `0` = straight walls).
@@ -785,9 +786,27 @@ commands in the Feature Tree:
   thread flag, and additional centers on the same face cut with the same
   profile.
 
-Each solid feature dialog asks for the target body, extrude direction/revolve
-axis, length or angle, and an optional **Label**. Every dialog also offers a
-**Preview** checkbox that ghosts the tentative result in the viewport while
+### Creating and editing a Pad
+
+1. Select a closed sketch and choose **Pad** in the Additive ribbon section.
+   Choose **New body** or an existing **Body** and check its **Body label**.
+   When editing a Pad the target is fixed. Use the Feature Tree to rename a body.
+2. Choose **Direction**. **Sketch normal** follows the sketch plane. An explicit
+   X, Y or Z axis must align with the plane normal.
+3. For **Blind**, enter a positive **Length** in the units shown. The diagram
+   shows the extent from the sketch. Open **Extent and draft** for **Symmetric**
+   or **Two-sided** (half the length on each side) and **Draft angle (°)**.
+   Enter an angle strictly between −90° and 90°, or leave it blank for straight walls.
+4. For a different **End**, the geometry sets the length. **Up to first** and
+   **Up to last** offer an **Up-to body**. For **Up to face**, click **Pick face**
+   and select the limiting face in the viewport.
+5. For a valid blind pad, enable **Preview**. The status changes from **Building…**
+   to **Ready** or explains why the build failed. Correct highlighted fields, then
+   choose **Create** or **Save**. **Cancel** discards the draft and preview.
+
+### Feature previews
+
+Where available, the **Preview** checkbox ghosts the tentative result in the viewport while
 you edit (blind ends and valid inputs only; cuts and dress-ups preview
 against the body's current geometry). When a preview cannot build, its ghost
 clears and the dialog says why: an invalid draft names its problem on the
@@ -1136,7 +1155,26 @@ to activate it exactly like a click (in the Model Outline, Ctrl/Cmd+Enter or
 Space adds to the selection), and section headers collapse/expand the same
 way.
 
-The **Feature Tree** panel shows five sections:
+### Finding items in the Feature Tree
+
+Use **Search tree…** to find a name, ID, feature type, target body or material
+tag. For example, searching for `fuel` in the pincell finds its sketch, body
+and Pad. Matching sections expand automatically. The count includes every
+matching row. Filtering keeps your current selection and model unchanged.
+
+Choose **Failed**, **Stale** or **Suppressed** to limit results to features.
+The Built checkmark also covers geometry restored from the cache.
+**Stale** includes features with no build result. Suppression is independent
+of build status. Choose **All** to search every section. Press `Esc` in the
+search field to clear the text or **Reset filters** to restore the full tree
+and its previous section layout.
+
+Right-click a solid and choose **Find in Feature Tree** to focus its feature.
+If filters hide it, the tree pauses filtering. **Return to results** restores
+the search. Use `↑` and `↓` to move focus between rows and headers, `←` and
+`→` to close and open a section, and `Enter` or `Space` to activate a control.
+
+The tree has five main sections. Assemblies also show **Instances** and **Mates**.
 
 - **Datums** — XY, YZ, XZ, and any offset, midplane, three-point, or face datum planes.
 - **Sketches** — one row per sketch; click to select, click the edit button to
@@ -1149,9 +1187,11 @@ The **Feature Tree** panel shows five sections:
   (for booleans) the target/tool bodies. Clicking a feature highlights its
   body's solids in the viewport. Status markers from the last rebuild
   (`built`, `stale`, or `failed`) and reference-resolution badges when
-  topological references are ambiguous or unmatched. Each row has actions for
-  suppress, move up/down, edit parameters (not imported features, which show
-  their source file instead), and delete — including boolean features.
+  topological references are ambiguous or unmatched. Use the pencil to edit
+  parameters. Imported features show their source file instead. Open **More
+  actions** (`…`) for **Rename**, **Suppress** or **Unsuppress**, **Move up**,
+  **Move down** and **Delete**. Clear all filters before reordering. Press
+  `Esc` to close the menu and return focus to its button.
 
 ### Editing a feature
 
@@ -1426,15 +1466,18 @@ frozen instance, use **Import CAD as Body…** (see [Bodies](#bodies)).
 4. **Ground** exactly one instance; mates solve outward from ground in
    closed form. Ungrounded, unmated instances keep their stored placement.
 
-The **Assembly** card floats over the viewport under the document toolbar. Drag
-its header to move it; double-click or right-click the header to return it to
-the default spot. The chevron collapses the card to its header (the instance
-count stays visible) and expands it again without losing the dragged position.
-Type a part source in the **Part** field — `body:<id>` for a body in this
-document, `./bracket.nuke-cad` for another parametric document, or a
-`.step`/`.stp`/`.iges`/`.brep` file path — then press Enter or **Instance**. The
-button stays disabled while the field is empty; **Mate…** appears beside it once
-the assembly has an instance.
+The **Assembly** card sits under the document toolbar. For a model with no
+instances, choose **Add Instance** to open the card and focus **Part**. A
+document with instances opens with the card expanded.
+
+Enter a source such as `body:<id>` for a body in this document,
+`./bracket.nuke-cad` for another document, or a STEP, IGES or BREP file path.
+Press Enter or choose **Add Instance**. This button stays disabled until you
+enter a source. **Mate…** appears after you add the first instance.
+
+Use the chevron to collapse the card. Reopen it with the chevron or, when
+empty, **Add Instance**. Collapsing preserves your typed source. Drag the
+header to move the card. Double-click or right-click it to reset its position.
 
 The **BOM** panel (`CAD → BOM` in the Nuke Tools sidebar) lists instance, part source, mate
 type, and DOF contribution; clicking a row selects the instance in the

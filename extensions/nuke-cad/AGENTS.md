@@ -102,8 +102,10 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Sweep/pipe (curve path, `frenet`/`fixedBinormal`, optional `subtractive`, closed-spine
   station lofts), loft (ordered `sectionSketchIds`, `ruled`, optional `subtractive`), helicalSweep (analytic
   helix, optional `subtractive`); pad/pocket take a draft (`angle`) taper and revolve/groove accept up-to ends
-  like pad; every dialog offers debounced ghost preview (producers standalone, modifiers pull full chains).
+  like pad. Debounced previews build producers standalone and pull full chains for modifiers.
   See `docs/dev/features-patterns.md`.
+- Pad uses the same validated draft for preview and save. Discard obsolete preview results
+  after parsing and clear feature drafts on document replacement. See `docs/dev/features-patterns.md`.
 - Overlap policy: same-body additive checks plus disjoint-skip → parallel-fuse →
   sequential-fallback for pattern instances (touching = intersecting; the W7X wall is
   accuracy-tuned, not an optimization surface); cross-body overlap is a warning with
@@ -200,7 +202,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
 - Ribbon captions open section menus. Fit the action row to the available pane width,
   keeping captions readable at every density. See `docs/dev/viewport-outline.md`.
 - Explode groups solids by instance/body and separates centered shells vertically.
-- Assembly-panel hover help uses the shared `Tooltip`/`useTooltip`; no native `title`.
+- Empty assemblies start compact. Keep Add Instance visible and respect manual expansion within a document.
+  See `docs/dev/viewport-outline.md`.
 - Per-body appearance overrides (`BodyDef.appearance`: `color` `#rrggbb` + `opacity` 0–1,
   display-only, no rebuild) use one cloned material per overridden body; selection keeps
   the shared highlight and xray wins opacity. `nukeCad.appearancePresets` is a user-level
@@ -216,6 +219,8 @@ All files under `extensions/nuke-cad/` except generated artifacts (`lib/`,
   and `nuke-cad-preferences.ts` (faceting/display/background/navigation/rebuild/cache/
   precision/origin axes/ribbon labels+pins/appearance/material color).
   See `docs/dev/viewport-outline.md`.
+- Feature Tree filters are document-local view state. Explicit viewport reveals may pause
+  filters. Keep reordering disabled until filters clear. See `docs/dev/viewport-outline.md`.
 - Curves (`points`/`parametric`/`fourier` via `expression.ts` + units, closed-repeat
   convention, `curve_builder.py` wires), drawings (additive block, HLR
   `drawing_service.py`, SVG + optional DXF, fingerprint dimensions,
@@ -298,6 +303,7 @@ volumeFile?, facetFile?, warnings?, error? }`, and never opens a dialog or invok
   minimal pytest profile.
 - Compact icon buttons must reset Theia's `.theia-button` defaults via the
   grouped reset in `cad-viewport.css`.
+- Vertically center icons with their labels on CAD action buttons. Use the shared alignment rules in `cad-viewport.css`.
 
 ## Verification
 

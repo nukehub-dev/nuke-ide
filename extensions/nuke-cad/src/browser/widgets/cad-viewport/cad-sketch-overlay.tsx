@@ -101,6 +101,7 @@ import {
 import { type DocumentTemplate } from '../../../common/document-templates';
 import { type DressUpPickMode } from './dress-up-pick';
 import { toggleBooleanToolBody } from './boolean-pick';
+import { PadDialog } from './pad-dialog';
 import { sketchToolHint } from './sketch-tool-hint';
 import { CadCommandSearchLauncher } from './cad-command-search';
 import { type CadCommandSearchAction } from './cad-command-search-model';
@@ -712,6 +713,7 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
         }
     };
 
+    const FeatureEditor = featureCreationType === 'pad' ? PadDialog : FeatureCreationDialog;
     return (
         <div className="cad-sketch-overlay">
             {setupVisible && !active && (
@@ -783,7 +785,8 @@ export function CadSketchOverlay(props: CadSketchOverlayProps): React.ReactEleme
             )}
 
             {featureCreationType !== undefined && !active && (
-                <FeatureCreationDialog
+                <FeatureEditor
+                    key={featureCreationType === 'pad' ? (editFeature?.id ?? 'new-pad') : undefined}
                     type={featureCreationType}
                     editFeature={editFeature}
                     initialBodyId={featureCreationBodyId}
@@ -2868,7 +2871,7 @@ function SketchShortcutsPopover(props: SketchShortcutsPopoverProps): React.React
     );
 }
 
-interface FeatureCreationDialogProps {
+export interface FeatureCreationDialogProps {
     readonly type: FeatureType;
     readonly editFeature?: FeatureDef;
     /** Body preselected as the dialog target (resolved from the viewport selection on open). */
@@ -2904,7 +2907,7 @@ type ChamferMode = 'symmetric' | 'twoDistance' | 'distanceAngle';
 
 function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactElement {
     const type = props.type;
-    const isExtrude = type === 'pad' || type === 'pocket';
+    const isPocket = type === 'pocket';
     const isRevolve = type === 'revolve' || type === 'groove';
     const isBoolean = type === 'booleanFuse' || type === 'booleanCut' || type === 'booleanCommon';
     const isDressUp = type === 'fillet' || type === 'chamfer' || type === 'draft' || type === 'shell';
@@ -3056,9 +3059,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
     // or a failed/timed-out preview build published by the viewport.
     const [previewFailure, setPreviewFailure] = React.useState<string | undefined>(undefined);
 
-    // Extrude end-conditions (pad/pocket take the full set; revolve/groove
-    // take blind/throughAll). `upToBody` names another body as the extrusion
-    // limit (blank = none).
+    // End conditions for pockets and revolutions. An empty upToBody means no body limit.
     const [extrudeEnd, setExtrudeEnd] = React.useState<'blind' | 'upToFirst' | 'upToLast' | 'upToFace' | 'throughAll'>('blind');
     const [twoSided, setTwoSided] = React.useState(false);
     const [upToFaceRef, setUpToFaceRef] = React.useState<TopologyRef | undefined>();
@@ -3119,7 +3120,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
         setBodyId(feature.body);
         setDressUpBodyId(feature.body);
         setHoleBodyId(feature.body);
-        if (isExtrude) {
+        if (isPocket) {
             setLength(p.length !== undefined ? String(p.length) : '1');
             setAxis((p.axis as 'x' | 'y' | 'z') ?? 'z');
             setSymmetric(Boolean(p.symmetric));
@@ -3439,13 +3440,13 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     invalidReason = validation.error;
                 }
             }
-        } else if (isExtrude) {
+        } else if (isPocket) {
             // Non-blind ends and up-to-body drafts are intentionally
             // un-previewable: they need the live body state no mini-document
             // can resolve, so the dialog surfaces hint text instead.
             if (extrudeEnd === 'blind' && upToBody === '') {
                 const validation = validateExtrudeDraft({
-                    type: type === 'pocket' ? 'pocket' : 'pad',
+                    type: 'pocket',
                     length,
                     axis,
                     symmetric,
@@ -3463,9 +3464,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     } else {
                         // Subtractive drafts preview against their target body (the
                         // builder retargets onto it); additive pads preview standalone.
-                        const previewBodyId = type === 'pocket' && bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
+                        const previewBodyId = bodyId !== NEW_BODY_SENTINEL ? bodyId : undefined;
                         request = {
-                            type: type === 'pocket' ? 'pocket' : 'pad',
+                            type: 'pocket',
                             sketchId: props.sketchId,
                             params: draftValue !== 0 ? { ...validation.params, angle: draftValue } : validation.params,
                             ...(previewBodyId !== undefined ? { bodyId: previewBodyId } : {})
@@ -4132,7 +4133,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
             finish({ vector: result.params.vector, bodyId: dressUpBodyId, label });
             return;
         }
-        if (isExtrude) {
+        if (isPocket) {
             // Length is required iff blind; symmetric/twoSided split
             // it equally both ways and are blind-only.
             if (extrudeEnd !== 'blind' && symmetric) {
@@ -4232,8 +4233,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                 ariaLabel="Body"
                 value={bodyId}
                 options={[
-                    ...(type === 'pad' ||
-                    type === 'revolve' ||
+                    ...(type === 'revolve' ||
                     type === 'sweep' ||
                     type === 'pipe' ||
                     type === 'loft' ||
@@ -4372,9 +4372,9 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
 
     // Extrude preview hint: the validator's reason when no preview builds
     // (non-blind ends, or blind ends with invalid numerics).
-    const extrudePreviewValidation = isExtrude
+    const extrudePreviewValidation = isPocket
         ? validateExtrudeDraft({
-              type: type === 'pocket' ? 'pocket' : 'pad',
+              type: 'pocket',
               length,
               axis,
               symmetric,
@@ -4608,7 +4608,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                     )}
                 </>
             )}
-            {isExtrude && (
+            {isPocket && (
                 <>
                     <NukeSection title="Dimensions">
                         <NukeFormRow
@@ -4675,7 +4675,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                 </span>
                                 <div className="cad-feature-dialog-actions">
                                     <button
-                                        className={`theia-button secondary ${isPicking && isExtrude ? 'active' : ''}`}
+                                        className={`theia-button secondary ${isPicking && isPocket ? 'active' : ''}`}
                                         onClick={() => {
                                             if (isPicking) {
                                                 props.onDressUpPickCancel();
@@ -4684,7 +4684,7 @@ function FeatureCreationDialog(props: FeatureCreationDialogProps): React.ReactEl
                                             }
                                         }}
                                     >
-                                        <span className="codicon codicon-target" /> {isPicking && isExtrude ? 'Cancel pick' : 'Pick face'}
+                                        <span className="codicon codicon-target" /> {isPicking && isPocket ? 'Cancel pick' : 'Pick face'}
                                     </button>
                                     {upToFaceRef !== undefined && (
                                         <button className="theia-button secondary" onClick={() => setUpToFaceRef(undefined)}>

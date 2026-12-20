@@ -760,7 +760,7 @@ export class CadViewportWidget extends ReactWidget {
     /** Context-menu Find in Feature Tree: select the feature, then reveal its panel. */
     protected readonly handleRevealFeature = (featureId: string): void => {
         this.documentStore.selectFeature(featureId);
-        void this.commandService.executeCommand(NukeCadCommands.OPEN_FEATURE_TREE.id);
+        void this.commandService.executeCommand(NukeCadCommands.OPEN_FEATURE_TREE.id, featureId);
     };
 
     /** Ribbon/search shortcut for the Feature Tree panel. */
@@ -3039,6 +3039,9 @@ export class CadViewportWidget extends ReactWidget {
         const doc = this.documentStore.document;
         const previewDoc = doc !== undefined ? buildFeaturePreviewDocument(doc, request) : undefined;
         if (previewDoc === undefined) {
+            if (request.type === 'pad' && token === this.featurePreviewToken) {
+                publishFeaturePreviewResult({ ok: false, kind: 'missing-reference', message: 'The Pad sketch is unavailable.' });
+            }
             if (token === this.featurePreviewToken && this.previewTessData !== undefined) {
                 this.previewTessData = undefined;
                 this.update();
@@ -3061,10 +3064,11 @@ export class CadViewportWidget extends ReactWidget {
             if (token !== this.featurePreviewToken) {
                 return;
             }
-            this.previewTessData = await parseTessellationAsync(content.value.toString());
+            const tessellation = await parseTessellationAsync(content.value.toString());
             if (token !== this.featurePreviewToken) {
                 return;
             }
+            this.previewTessData = tessellation;
             this.update();
             publishFeaturePreviewResult({ ok: true });
         } catch (error) {
@@ -3128,6 +3132,7 @@ export class CadViewportWidget extends ReactWidget {
         this.toDispose.push(this.stateManager.onModelChange((model) => this.handleModelChange(model)));
         this.toDispose.push(this.monacoWorkspace.onDidSaveTextDocument((document) => this.onModelScriptSaved(document)));
         this.toDispose.push(Disposable.create(() => this.clearSaveRebuildTimer()));
+        this.activeDocumentEpoch = this.documentStore.documentEpoch;
         this.toDispose.push(Disposable.create(this.documentStore.onChange(() => this.onDocumentChange())));
         this.toDispose.push(
             this.ghostPreviewService.onDidChange((state) => {
@@ -4173,7 +4178,15 @@ export class CadViewportWidget extends ReactWidget {
         }, 500);
     }
 
+    private activeDocumentEpoch?: number;
+
     private onDocumentChange(): void {
+        if (this.activeDocumentEpoch !== this.documentStore.documentEpoch || !this.documentStore.hasDocument) {
+            this.activeDocumentEpoch = this.documentStore.documentEpoch;
+            if (this.featureCreationType !== undefined || this.previewTessData !== undefined) {
+                this.handleCancelFeatureCreation();
+            }
+        }
         if (!this.documentStore.hasDocument) {
             // A closed document must not leave the save prompt mounted.
             this.resetSketchSavePromptState();
@@ -5128,6 +5141,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
     const [measureVertex, setMeasureVertex] = React.useState<MeasurePoint3D | undefined>();
     const [measureListOpen, setMeasureListOpen] = React.useState(false);
     const [explodeFactor, setExplodeFactor] = React.useState(0);
+    // The sketch view temporarily unmounts the assembly panel. Keep the user's choice for this document.
+    const [assemblyPanel, setAssemblyPanel] = React.useState<{ epoch: number; collapsed: boolean }>();
+    const documentEpoch = props.documentStore.documentEpoch;
     const [shortcutBar, setShortcutBar] = React.useState<
         { readonly mode: 'document' | 'sketch'; readonly anchor: { readonly x: number; readonly y: number } } | undefined
     >(undefined);
@@ -6341,6 +6357,9 @@ function CadViewportComponent(props: CadViewportComponentProps): React.ReactElem
             )}
             {props.documentStore.hasDocument && !sketchActive && (
                 <AssemblyInstanceList
+                    key={documentEpoch}
+                    collapsed={assemblyPanel?.epoch === documentEpoch ? assemblyPanel.collapsed : undefined}
+                    onCollapseChange={(collapsed) => setAssemblyPanel({ epoch: documentEpoch, collapsed })}
                     assembly={props.documentStore.document !== undefined ? getAssemblySection(props.documentStore.document) : undefined}
                     onGround={props.onGroundInstance}
                     onSelect={props.onSelectInstance}

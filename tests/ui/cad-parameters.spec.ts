@@ -127,12 +127,18 @@ test('assembly panel drags, collapses, and gates the instance action', async ({ 
     await expect(panel).toBeVisible({ timeout: 30_000 });
     const header = panel.locator('.cad-assembly-header');
     await expect(header).toContainText('Assembly');
+    const launcher = header.getByRole('button', { name: 'Add Instance' });
+    await expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel.locator('.cad-assembly-body')).toBeHidden();
+    expect((await panel.boundingBox())!.height).toBeLessThanOrEqual(32);
+    await launcher.press('Enter');
     await expect(panel.locator('.cad-assembly-count')).toHaveText('0 instances');
     await expect(panel.locator('.cad-assembly-empty-title')).toHaveText('No instances yet.');
 
     // The Instance action is inert until a non-empty part source exists.
     const partInput = panel.getByLabel('Assembly part');
-    const addButton = panel.getByRole('button', { name: 'Instance' });
+    await expect(partInput).toBeFocused();
+    const addButton = panel.getByRole('button', { name: 'Add Instance' });
     await expect(addButton).toBeDisabled();
     await partInput.fill('./bracket.nuke-cad');
     await expect(addButton).toBeEnabled();
@@ -158,19 +164,29 @@ test('assembly panel drags, collapses, and gates the instance action', async ({ 
     // Collapse keeps the header (and its dragged position) while the body,
     // including the part input, is hidden; expand restores the typed value.
     await panel.getByRole('button', { name: 'Collapse assembly panel' }).click();
-    const expandButton = panel.getByRole('button', { name: 'Expand assembly panel' });
-    await expect(expandButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(launcher).toHaveAttribute('aria-expanded', 'false');
     await expect(partInput).toBeHidden();
     const collapsedBox = await panel.boundingBox();
     if (!collapsedBox) {
         throw new Error('assembly panel needs a box while collapsed');
     }
     expect(collapsedBox.y).toBeCloseTo(after.y, 0);
-    await expandButton.click();
-    await expect(partInput).toBeVisible();
+    await launcher.click();
+    await expect(partInput).toBeFocused();
     await expect(partInput).toHaveValue('./bracket.nuke-cad');
 
     await panel.screenshot({ path: 'test-results/cad-assembly-panel.png' });
+
+    // A manually collapsed panel and its draft belong to the old document only.
+    await panel.getByRole('button', { name: 'Collapse assembly panel' }).click();
+    await openFileByQuickOpen(page, 'assembly_two_instances.nuke-cad');
+    await expect(panel.locator('.cad-assembly-count')).toHaveText('2 instances');
+    await expect(panel.locator('.cad-assembly-row')).toHaveCount(2);
+    await expect(partInput).toHaveValue('');
+    await panel.getByRole('button', { name: 'Collapse assembly panel' }).click();
+    await expect(partInput).toBeHidden();
+    await panel.getByRole('button', { name: 'Expand assembly panel' }).click();
+    await expect(partInput).toBeVisible();
 
     const bad = severe(errors);
     expect(bad, `unexpected severe errors:\n${bad.join('\n')}`).toEqual([]);

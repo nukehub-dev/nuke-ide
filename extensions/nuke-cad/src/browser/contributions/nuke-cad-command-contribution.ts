@@ -323,10 +323,14 @@ export class NukeCadCommandContribution implements CommandContribution {
         });
 
         commands.registerCommand(NukeCadCommands.OPEN_FEATURE_TREE, {
-            execute: async () => {
-                const widget = await this.widgetManager.getOrCreateWidget(CadFeatureTreeWidget.ID);
+            execute: async (featureId?: string) => {
+                const epoch = this.documentStore.documentEpoch;
+                const widget = await this.widgetManager.getOrCreateWidget<CadFeatureTreeWidget>(CadFeatureTreeWidget.ID);
                 await this.shell.addWidget(widget, { area: 'right' });
                 await this.shell.activateWidget(widget.id);
+                if (typeof featureId === 'string' && epoch === this.documentStore.documentEpoch) {
+                    widget.revealFeature(featureId);
+                }
             }
         });
 

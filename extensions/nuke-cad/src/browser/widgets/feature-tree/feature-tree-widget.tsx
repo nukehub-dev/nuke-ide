@@ -61,10 +61,12 @@ import {
 import { type FeatureResult } from '../../../common/nuke-cad-protocol';
 import { type DocumentSelection } from '../../document/cad-document-store';
 import { type TopologyRef } from '../../../common/topology-refs';
-import { NukeEmptyState } from 'nuke-essentials/lib/theme/browser/components';
+import { NukeEmptyState, NukeSearchInput, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
 import { Tooltip, useTooltip } from 'nuke-essentials/lib/theme/browser/components/tooltip';
 import { CurveDialog } from './curve-dialog';
 import { featureTreeCommand, featureTreeIcon } from './feature-tree-model';
+import { FeatureActionsMenu } from './feature-actions-menu';
+import { filterFeatureTree, type FeatureTreeRows, type FeatureTreeStatusFilter } from './feature-tree-filter';
 import './feature-tree.css';
 
 /**
@@ -147,9 +149,21 @@ export class CadFeatureTreeWidget extends ReactWidget {
         this.stateManager.setSelection({ solidId: solidIds[0], solidIds });
     }
 
+    private revealRequest?: { id: string; epoch: number };
+
+    /** An explicit viewport reveal may target the already selected feature. */
+    revealFeature(id: string): void {
+        if (this.documentStore.document?.features.some((feature) => feature.id === id)) {
+            this.revealRequest = { id, epoch: this.documentStore.documentEpoch };
+            this.update();
+        }
+    }
+
     protected render(): React.ReactNode {
         return (
             <CadFeatureTreeComponent
+                key={this.documentStore.documentEpoch}
+                reveal={this.revealRequest?.epoch === this.documentStore.documentEpoch ? this.revealRequest : undefined}
                 document={this.documentStore.document}
                 selection={this.documentStore.selection}
                 featureResults={this.documentStore.featureResults}
@@ -335,6 +349,7 @@ export class CadFeatureTreeWidget extends ReactWidget {
 }
 
 interface CadFeatureTreeComponentProps {
+    readonly reveal?: { readonly id: string };
     readonly document?: NukeCadDocument;
     readonly selection: DocumentSelection;
     readonly featureResults: ReadonlyMap<string, FeatureResult>;
@@ -374,15 +389,73 @@ interface CadFeatureTreeComponentProps {
 
 function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.ReactElement {
     const doc = props.document;
-    const assembly: AssemblySection | undefined = doc !== undefined ? getAssemblySection(doc) : undefined;
+    const assembly = doc && getAssemblySection(doc);
+    const [query, setQuery] = React.useState('');
+    const [status, setStatus] = React.useState<FeatureTreeStatusFilter>('all');
+    const [paused, setPaused] = React.useState(false);
+    // Filtering expands matching sections without overwriting the normal section layout.
+    const [collapsed, setCollapsed] = React.useState<string[]>([]);
+    const [filteredCollapsed, setFilteredCollapsed] = React.useState<string[]>([]);
+    const [pendingReveal, setPendingReveal] = React.useState<string>();
+    const panel = React.useRef<HTMLDivElement>(null);
+    const filtered = !!query.trim() || status !== 'all';
+    const rows = React.useMemo(
+        () => doc && filterFeatureTree(doc, props.featureResults, query, status),
+        [doc, props.featureResults, query, status]
+    );
+    const visible = paused && doc ? filterFeatureTree(doc, props.featureResults, '', 'all') : rows;
     const hasContent =
-        doc !== undefined &&
-        (doc.datums.length > 0 ||
-            doc.sketches.length > 0 ||
-            doc.curves.length > 0 ||
-            doc.bodies.length > 0 ||
-            doc.features.length > 0 ||
-            (assembly !== undefined && assembly.instances.length > 0));
+        doc &&
+        !!(
+            doc.datums.length ||
+            doc.sketches.length ||
+            doc.curves.length ||
+            doc.bodies.length ||
+            doc.features.length ||
+            assembly?.instances.length ||
+            assembly?.mates.length
+        );
+    const section = (title: string, count: number) => {
+        const collapsedSections = filtered ? filteredCollapsed : collapsed;
+        const update = filtered ? setFilteredCollapsed : setCollapsed;
+        return {
+            title,
+            count,
+            hidden: filtered && !paused && !count,
+            collapsed: collapsedSections.includes(title),
+            onCollapse: (close: boolean) =>
+                update((current) => (close ? [...new Set([...current, title])] : current.filter((name) => name !== title)))
+        };
+    };
+    const changeFilters = (text: string, filter: FeatureTreeStatusFilter): void => {
+        setQuery(text);
+        setStatus(filter);
+        setPaused(false);
+        setFilteredCollapsed([]);
+    };
+
+    // Selection alone never changes the results. Only a new explicit reveal may bypass a filter.
+    React.useLayoutEffect(() => {
+        if (!props.reveal) {
+            return;
+        }
+        const { id } = props.reveal;
+        setPaused(filtered && !rows?.features.some((feature) => feature.id === id));
+        const expand = filtered ? setFilteredCollapsed : setCollapsed;
+        expand((current) => current.filter((name) => name !== 'Features'));
+        setPendingReveal(id);
+    }, [props.reveal]);
+
+    React.useLayoutEffect(() => {
+        if (pendingReveal !== undefined) {
+            const elements = panel.current?.querySelectorAll<HTMLElement>('.feature-tree-row[data-feature-id]');
+            const target = Array.from(elements ?? []).find((element) => element.dataset.featureId === pendingReveal);
+            target?.scrollIntoView({ block: 'nearest' });
+            target?.focus({ preventScroll: true });
+            setPendingReveal(undefined);
+        }
+    }, [pendingReveal]);
+
     const [renamingId, setRenamingId] = React.useState<string | undefined>();
     const [curveDialog, setCurveDialog] = React.useState<
         { readonly mode: 'create' } | { readonly mode: 'edit'; readonly curve: CurveDef } | undefined
@@ -400,7 +473,7 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
         const map = new Map<string, string>();
         if (doc !== undefined) {
             for (const body of doc.bodies) {
-                map.set(body.id, bodyLabelText(body));
+                map.set(body.id, body.name);
             }
         }
         return map;
@@ -411,7 +484,7 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
     const moveFeature = (id: string, direction: -1 | 1): void => {
         const idx = featureIds.indexOf(id);
         const newIdx = idx + direction;
-        if (idx < 0 || newIdx < 0 || newIdx >= featureIds.length) {
+        if (filtered || idx < 0 || newIdx < 0 || newIdx >= featureIds.length) {
             return;
         }
         const newIds = [...featureIds];
@@ -436,7 +509,7 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
     };
 
     return (
-        <div className="cad-feature-tree-panel">
+        <div className="cad-feature-tree-panel" ref={panel}>
             {doc && (
                 <div className="cad-feature-tree-header">
                     <div className="header-info">
@@ -448,7 +521,7 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
                     </div>
                     {doc !== undefined && props.onExportPython !== undefined && (
                         <Tooltip content="Export as Python" position="left">
-                            <button className="theia-button secondary" onClick={props.onExportPython}>
+                            <button className="theia-button secondary" aria-label="Export as Python" onClick={props.onExportPython}>
                                 <span className="codicon codicon-code" />
                             </button>
                         </Tooltip>
@@ -485,106 +558,152 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
                 </NukeEmptyState>
             )}
 
-            {doc && hasContent && (
-                <div className="cad-feature-tree-content">
-                    <TreeSection title="Datums" count={doc.datums.length}>
-                        {doc.datums.map((datum) => (
-                            <DatumRow key={datum.id} datum={datum} />
-                        ))}
-                    </TreeSection>
-
-                    <TreeSection title="Sketches" count={doc.sketches.length}>
-                        {doc.sketches.map((sketch) => (
-                            <SketchRow
-                                key={sketch.id}
-                                sketch={sketch}
-                                selected={props.selection.selectedSketchId === sketch.id}
-                                onSelect={() => props.onSelectSketch(sketch.id)}
-                                onEdit={() => props.onEditSketch(sketch.id)}
-                            />
-                        ))}
-                    </TreeSection>
-
-                    <TreeSection
-                        title="Curves"
-                        count={doc.curves.length}
-                        action={
-                            <Tooltip content="New Curve" position="left">
-                                <button
-                                    className="theia-button secondary feature-tree-section-action"
-                                    onClick={() => setCurveDialog({ mode: 'create' })}
-                                >
-                                    <span className="codicon codicon-add" />
-                                </button>
-                            </Tooltip>
-                        }
-                    >
-                        {doc.curves.map((curve) => (
-                            <CurveRow
-                                key={curve.id}
-                                curve={curve}
-                                selected={props.selection.selectedCurveId === curve.id}
-                                onSelect={() => props.onSelectCurve(curve.id)}
-                                onEdit={() => setCurveDialog({ mode: 'edit', curve })}
-                                onRename={(name) => props.onRenameCurve(curve.id, name)}
-                                onDelete={() => props.onDeleteCurve(curve.id)}
-                            />
-                        ))}
-                    </TreeSection>
-
-                    <TreeSection title="Bodies" count={doc.bodies.length}>
-                        {doc.bodies.map((body) => (
-                            <BodyRow
-                                key={body.id}
-                                body={body}
-                                selected={props.selection.selectedBodyId === body.id}
-                                renaming={renamingId === body.id}
-                                renameValue={renameValue}
-                                onSelect={() => props.onSelectBody(body.id)}
-                                onRenameValueChange={setRenameValue}
-                                onRenameCommit={commitRenameBody}
-                                onRenameCancel={cancelRenameBody}
-                                onStartRename={() => startRenameBody(body)}
-                                onSetBodyMaterial={props.onSetBodyMaterial}
-                            />
-                        ))}
-                    </TreeSection>
-
-                    <TreeSection title="Features" count={doc.features.length}>
-                        {doc.features.map((feature, index) => (
-                            <FeatureRow
-                                key={feature.id}
-                                feature={feature}
-                                index={index}
-                                isFirst={index === 0}
-                                isLast={index === doc.features.length - 1}
-                                result={props.featureResults.get(feature.id)}
-                                referenceResults={props.referenceResults.filter((r) => r.featureId === feature.id)}
-                                bodyNameMap={bodyNameMap}
-                                selected={props.selection.selectedFeatureId === feature.id}
-                                onSelect={() => props.onSelectFeature(feature.id)}
-                                onToggleSuppressed={props.onToggleSuppressed}
-                                onDelete={props.onDeleteFeature}
-                                onEditFeature={props.onEditFeature}
-                                onRenameFeature={props.onRenameFeature}
-                                onMoveUp={(id) => moveFeature(id, -1)}
-                                onMoveDown={(id) => moveFeature(id, 1)}
-                                onOpenRepairPopover={(featureId, results, anchor) => setRepairPopover({ featureId, results, anchor })}
-                            />
-                        ))}
-                    </TreeSection>
-
-                    {assembly !== undefined && assembly.instances.length > 0 && (
-                        <AssemblySections
-                            assembly={assembly}
-                            documentName={doc.name}
-                            onRenameInstance={props.onRenameInstance}
-                            onDeleteInstance={props.onDeleteInstance}
-                            onGroundInstance={props.onGroundInstance}
-                            onDeleteMate={props.onDeleteMate}
+            {doc && visible && hasContent && (
+                <>
+                    <div className="feature-tree-filters">
+                        <NukeSearchInput
+                            value={query}
+                            ariaLabel="Search Feature Tree"
+                            placeholder="Search tree…"
+                            onChange={(text) => changeFilters(text, status)}
                         />
-                    )}
-                </div>
+                        <div className="feature-tree-filter-options">
+                            <NukeSelect
+                                ariaLabel="Feature status"
+                                value={status}
+                                options={[
+                                    { value: 'all', label: 'All' },
+                                    { value: 'failed', label: 'Failed' },
+                                    { value: 'stale', label: 'Stale' },
+                                    { value: 'suppressed', label: 'Suppressed' }
+                                ]}
+                                onChange={(value) => changeFilters(query, value as FeatureTreeStatusFilter)}
+                            />
+                            <span role="status">
+                                {paused
+                                    ? 'Filters paused'
+                                    : filtered
+                                      ? `${visible.count} match${visible.count === 1 ? '' : 'es'}`
+                                      : `${visible.count} item${visible.count === 1 ? '' : 's'}`}
+                            </span>
+                        </div>
+                        {filtered && (
+                            <button
+                                type="button"
+                                className="feature-tree-reset"
+                                onClick={() => {
+                                    if (paused) setPaused(false);
+                                    else changeFilters('', 'all');
+                                    panel.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+                                }}
+                            >
+                                {paused ? 'Return to results' : 'Reset filters'}
+                            </button>
+                        )}
+                    </div>
+                    <div className="cad-feature-tree-content" onKeyDown={navigateTree}>
+                        {visible.count === 0 && <div className="feature-tree-empty">No matching items</div>}
+                        <TreeSection {...section('Datums', visible.datums.length)}>
+                            {visible.datums.map((datum) => (
+                                <DatumRow key={datum.id} datum={datum} />
+                            ))}
+                        </TreeSection>
+
+                        <TreeSection {...section('Sketches', visible.sketches.length)}>
+                            {visible.sketches.map((sketch) => (
+                                <SketchRow
+                                    key={sketch.id}
+                                    sketch={sketch}
+                                    selected={props.selection.selectedSketchId === sketch.id}
+                                    onSelect={() => props.onSelectSketch(sketch.id)}
+                                    onEdit={() => props.onEditSketch(sketch.id)}
+                                />
+                            ))}
+                        </TreeSection>
+
+                        <TreeSection
+                            {...section('Curves', visible.curves.length)}
+                            action={
+                                <Tooltip content="New Curve" position="left">
+                                    <button
+                                        aria-label="New Curve"
+                                        className="theia-button secondary feature-tree-section-action"
+                                        onClick={() => setCurveDialog({ mode: 'create' })}
+                                    >
+                                        <span className="codicon codicon-add" />
+                                    </button>
+                                </Tooltip>
+                            }
+                        >
+                            {visible.curves.map((curve) => (
+                                <CurveRow
+                                    key={curve.id}
+                                    curve={curve}
+                                    selected={props.selection.selectedCurveId === curve.id}
+                                    onSelect={() => props.onSelectCurve(curve.id)}
+                                    onEdit={() => setCurveDialog({ mode: 'edit', curve })}
+                                    onRename={(name) => props.onRenameCurve(curve.id, name)}
+                                    onDelete={() => props.onDeleteCurve(curve.id)}
+                                />
+                            ))}
+                        </TreeSection>
+
+                        <TreeSection {...section('Bodies', visible.bodies.length)}>
+                            {visible.bodies.map((body) => (
+                                <BodyRow
+                                    key={body.id}
+                                    body={body}
+                                    selected={props.selection.selectedBodyId === body.id}
+                                    renaming={renamingId === body.id}
+                                    renameValue={renameValue}
+                                    onSelect={() => props.onSelectBody(body.id)}
+                                    onRenameValueChange={setRenameValue}
+                                    onRenameCommit={commitRenameBody}
+                                    onRenameCancel={cancelRenameBody}
+                                    onStartRename={() => startRenameBody(body)}
+                                    onSetBodyMaterial={props.onSetBodyMaterial}
+                                />
+                            ))}
+                        </TreeSection>
+
+                        <TreeSection {...section('Features', visible.features.length)}>
+                            {visible.features.map((feature, index) => (
+                                <FeatureRow
+                                    key={feature.id}
+                                    feature={feature}
+                                    filtered={filtered}
+                                    isFirst={index === 0}
+                                    isLast={index === doc.features.length - 1}
+                                    result={props.featureResults.get(feature.id)}
+                                    referenceResults={props.referenceResults.filter((r) => r.featureId === feature.id)}
+                                    bodyNameMap={bodyNameMap}
+                                    selected={props.selection.selectedFeatureId === feature.id}
+                                    onSelect={() => props.onSelectFeature(feature.id)}
+                                    onToggleSuppressed={props.onToggleSuppressed}
+                                    onDelete={props.onDeleteFeature}
+                                    onEditFeature={props.onEditFeature}
+                                    onRenameFeature={props.onRenameFeature}
+                                    onMoveUp={(id) => moveFeature(id, -1)}
+                                    onMoveDown={(id) => moveFeature(id, 1)}
+                                    onOpenRepairPopover={(featureId, results, anchor) => setRepairPopover({ featureId, results, anchor })}
+                                />
+                            ))}
+                        </TreeSection>
+
+                        {assembly !== undefined && assembly.instances.length > 0 && (
+                            <AssemblySections
+                                assembly={assembly}
+                                visible={visible}
+                                section={section}
+                                documentName={doc.name}
+                                onRenameInstance={props.onRenameInstance}
+                                onDeleteInstance={props.onDeleteInstance}
+                                onGroundInstance={props.onGroundInstance}
+                                onDeleteMate={props.onDeleteMate}
+                            />
+                        )}
+                    </div>
+                </>
             )}
             {repairPopover !== undefined && doc !== undefined && (
                 <RepairPopover
@@ -617,7 +736,23 @@ function CadFeatureTreeComponent(props: CadFeatureTreeComponentProps): React.Rea
     );
 }
 
+function navigateTree(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const target = event.target as HTMLElement;
+    if (!target.matches('.category-header-main, .feature-tree-row')) return;
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.category-header-main, .feature-tree-row[tabindex]'));
+    const index = items.indexOf(target);
+    if (index >= 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        items[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    }
+}
+
 interface TreeSectionProps {
+    readonly hidden: boolean;
+    readonly collapsed: boolean;
+    readonly onCollapse: (collapsed: boolean) => void;
     readonly title: string;
     readonly count: number;
     readonly children: React.ReactNode;
@@ -640,8 +775,9 @@ function activateOnRowKey(event: React.KeyboardEvent, activate: () => void): voi
     activate();
 }
 
-function TreeSection(props: TreeSectionProps): React.ReactElement {
-    const [collapsed, setCollapsed] = React.useState(false);
+function TreeSection(props: TreeSectionProps): React.ReactElement | null {
+    if (props.hidden) return null;
+    const { collapsed, onCollapse } = props;
     return (
         <div className="feature-tree-section">
             <div className="category-header">
@@ -649,8 +785,14 @@ function TreeSection(props: TreeSectionProps): React.ReactElement {
                     className="category-header-main"
                     role="button"
                     tabIndex={0}
-                    onClick={() => setCollapsed(!collapsed)}
-                    onKeyDown={(event) => activateOnRowKey(event, () => setCollapsed(!collapsed))}
+                    aria-expanded={!collapsed}
+                    onClick={() => onCollapse(!collapsed)}
+                    onKeyDown={(event) => {
+                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                            event.preventDefault();
+                            onCollapse(event.key === 'ArrowLeft');
+                        } else activateOnRowKey(event, () => onCollapse(!collapsed));
+                    }}
                 >
                     <i className={`codicon codicon-chevron-${collapsed ? 'right' : 'down'}`} />
                     <span>{props.title}</span>
@@ -674,13 +816,20 @@ function InlineRename(props: InlineRenameProps): React.ReactElement {
     return (
         <input
             className="feature-tree-rename-input"
+            aria-label="New name"
+            onClick={(event) => event.stopPropagation()}
             value={props.value}
             onChange={(e) => props.onChange(e.target.value)}
             onKeyDown={(e) => {
                 if (e.key === 'Enter') {
-                    props.onCommit();
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    e.currentTarget.closest<HTMLElement>('.feature-tree-row')?.focus();
                 } else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    const row = e.currentTarget.closest<HTMLElement>('.feature-tree-row');
                     props.onCancel();
+                    requestAnimationFrame(() => row?.focus());
                 }
             }}
             onBlur={props.onCommit}
@@ -697,7 +846,7 @@ function DatumRow(props: DatumRowProps): React.ReactElement {
     const tooltip = useTooltip(`${props.datum.kind}${props.datum.offset !== undefined ? ` offset ${props.datum.offset}` : ''}`, 'top');
     return (
         <>
-            <div className="feature-tree-row datum">
+            <div className="feature-tree-row datum" tabIndex={0}>
                 <span className="codicon codicon-nuke-cad-datum feature-tree-icon" />
                 <span className="feature-tree-label" onMouseEnter={tooltip.onMouseEnter} onMouseLeave={tooltip.onMouseLeave}>
                     {props.datum.name}
@@ -732,6 +881,7 @@ function SketchRow(props: SketchRowProps): React.ReactElement {
                 </span>
                 <Tooltip content="Edit Sketch" position="left">
                     <button
+                        aria-label="Edit Sketch"
                         className="theia-button secondary feature-tree-action"
                         onClick={(e) => {
                             e.stopPropagation();
@@ -844,6 +994,7 @@ function BodyRow(props: BodyRowProps): React.ReactElement {
                 {!props.renaming && !editingMaterial && (
                     <Tooltip content={props.body.material !== undefined ? 'Edit material tag' : 'Set material tag'} position="left">
                         <button
+                            aria-label={props.body.material !== undefined ? 'Edit material tag' : 'Set material tag'}
                             className="theia-button secondary feature-tree-action"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -857,6 +1008,7 @@ function BodyRow(props: BodyRowProps): React.ReactElement {
                 {!props.renaming && !editingMaterial && (
                     <Tooltip content="Rename" position="left">
                         <button
+                            aria-label="Rename"
                             className="theia-button secondary feature-tree-action"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -935,6 +1087,7 @@ function CurveRow(props: CurveRowProps): React.ReactElement {
                 {!renaming && (
                     <Tooltip content="Edit Curve" position="left">
                         <button
+                            aria-label="Edit Curve"
                             className="theia-button secondary feature-tree-action"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -948,6 +1101,7 @@ function CurveRow(props: CurveRowProps): React.ReactElement {
                 {!renaming && (
                     <Tooltip content="Delete" position="left">
                         <button
+                            aria-label="Delete"
                             className="theia-button secondary feature-tree-action"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -966,7 +1120,7 @@ function CurveRow(props: CurveRowProps): React.ReactElement {
 
 interface FeatureRowProps {
     readonly feature: FeatureDef;
-    readonly index: number;
+    readonly filtered: boolean;
     readonly isFirst: boolean;
     readonly isLast: boolean;
     readonly result?: FeatureResult;
@@ -989,9 +1143,12 @@ interface FeatureRowProps {
 
 function FeatureRow(props: FeatureRowProps): React.ReactElement {
     const { feature, result, referenceResults, bodyNameMap } = props;
-    const status = result?.status ?? 'stale';
+    const status = result?.status === 'cached' ? 'built' : (result?.status ?? 'stale');
     const statusClass = `status-${status}`;
-    const statusTooltip = result?.error ?? `${status}`;
+    const statusLabel = status === 'failed' ? 'Failed' : status === 'stale' ? 'Stale' : 'Built';
+    const statusTooltip = [feature.name, feature.type.replace(/([a-z])([A-Z])/g, '$1 $2'), statusLabel, result?.error]
+        .filter(Boolean)
+        .join(' — ');
     const tooltip = useTooltip(statusTooltip, 'top');
     const ambiguous = referenceResults.filter((r) => r.status === 'ambiguous').length;
     const unmatched = referenceResults.filter((r) => r.status === 'unmatched').length;
@@ -1004,6 +1161,29 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
     const importSourceName = importSourcePath !== undefined ? (importSourcePath.split(/[\\/]/).pop() ?? importSourcePath) : undefined;
     const [renaming, setRenaming] = React.useState(false);
     const [editName, setEditName] = React.useState(feature.name);
+    const body = bodyNameMap.get(feature.body) ?? feature.body;
+    const row = React.useRef<HTMLDivElement>(null);
+    const startRename = (): void => {
+        setEditName(feature.name);
+        setRenaming(true);
+    };
+
+    React.useLayoutEffect(() => {
+        const current = row.current;
+        return () => {
+            if (current?.contains(document.activeElement)) {
+                const siblings = Array.from(current.parentElement?.querySelectorAll<HTMLElement>('.feature-tree-row') ?? []);
+                const index = siblings.indexOf(current);
+                const neighbor = siblings[index + 1] ?? siblings[index - 1];
+                const fallback = current.closest('.feature-tree-section')?.querySelector('.category-header-main');
+                if (neighbor) {
+                    neighbor.focus();
+                } else if (fallback instanceof HTMLElement) {
+                    fallback.focus();
+                }
+            }
+        };
+    }, []);
 
     const commitRename = (): void => {
         const name = editName.trim();
@@ -1021,115 +1201,97 @@ function FeatureRow(props: FeatureRowProps): React.ReactElement {
     return (
         <>
             <div
+                ref={row}
+                data-feature-id={feature.id}
                 className={`feature-tree-row feature${props.selected ? ' selected' : ''} ${statusClass}`}
                 role="button"
+                aria-label={`${feature.name}, ${statusLabel}${feature.suppressed ? ', suppressed' : ''}`}
+                aria-pressed={props.selected}
                 tabIndex={0}
                 onClick={props.onSelect}
                 onKeyDown={(event) => activateOnRowKey(event, props.onSelect)}
             >
-                <span className={`codicon ${featureTreeIcon(feature.type)} feature-tree-icon`} />
+                <span className={`codicon ${featureTreeIcon(feature.type)} feature-tree-icon`} aria-hidden="true" />
                 {renaming ? (
                     <InlineRename value={editName} onChange={setEditName} onCommit={commitRename} onCancel={cancelRename} />
                 ) : (
-                    <span
-                        className="feature-tree-label"
-                        onDoubleClick={() => setRenaming(true)}
-                        onMouseEnter={tooltip.onMouseEnter}
-                        onMouseLeave={tooltip.onMouseLeave}
-                    >
-                        {feature.name}
-                    </span>
+                    <>
+                        <span
+                            className="feature-tree-label"
+                            onDoubleClick={startRename}
+                            onMouseEnter={tooltip.onMouseEnter}
+                            onMouseLeave={tooltip.onMouseLeave}
+                        >
+                            {feature.name}
+                        </span>
+                        <Tooltip content={statusTooltip} position="left">
+                            <span
+                                className={`feature-tree-status codicon codicon-${status === 'built' ? 'check' : status === 'failed' ? 'error' : 'history'}`}
+                                role="img"
+                                aria-label={statusLabel}
+                            />
+                        </Tooltip>
+                        {feature.type !== 'import' && (
+                            <Tooltip content="Edit Parameters" position="left">
+                                <button
+                                    aria-label={`Edit parameters for ${feature.name}`}
+                                    className="theia-button secondary feature-tree-action"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        props.onEditFeature(feature.id);
+                                    }}
+                                >
+                                    <span className="codicon codicon-edit" />
+                                </button>
+                            </Tooltip>
+                        )}
+                        <FeatureActionsMenu
+                            name={feature.name}
+                            suppressed={feature.suppressed}
+                            isFirst={props.isFirst}
+                            isLast={props.isLast}
+                            filtered={props.filtered}
+                            onRename={startRename}
+                            onToggleSuppressed={() => props.onToggleSuppressed(feature.id, !feature.suppressed)}
+                            onMoveUp={() => props.onMoveUp(feature.id)}
+                            onMoveDown={() => props.onMoveDown(feature.id)}
+                            onDelete={() => props.onDelete(feature.id)}
+                        />
+                    </>
                 )}
-                <Tooltip content="Target body" position="top">
-                    <span className="feature-tree-body-chip">{bodyNameMap.get(feature.body) ?? feature.body}</span>
-                </Tooltip>
-                {importSourceName !== undefined && (
-                    <Tooltip content={`Source: ${importSourcePath}`} position="top">
-                        <span className="feature-tree-import-source">{importSourceName}</span>
-                    </Tooltip>
-                )}
-                {isBoolean && (
-                    <span className="feature-tree-boolean-hint">
-                        {targetBody !== undefined && `→ ${bodyNameMap.get(targetBody) ?? targetBody}`}
-                        {toolBodies.length > 0 && ` · tools: ${toolBodies.map((id) => bodyNameMap.get(id) ?? id).join(', ')}`}
-                    </span>
-                )}
-                {(ambiguous > 0 || unmatched > 0) && (
-                    <span
-                        ref={(el) => {
-                            if (el !== null) {
-                                el.dataset.featureId = feature.id;
-                            }
-                        }}
-                        className={`feature-tree-ref-badge ${unmatched > 0 ? 'unmatched' : 'ambiguous'}`}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            props.onOpenRepairPopover(feature.id, referenceResults, e.currentTarget);
-                        }}
-                    >
-                        {unmatched > 0 ? `${unmatched} unmatched` : `${ambiguous} ambiguous`}
-                    </span>
-                )}
-                <span className="feature-tree-status" />
-                <Tooltip content={feature.suppressed ? 'Unsuppress' : 'Suppress'} position="left">
-                    <button
-                        className={`theia-button secondary feature-tree-action ${feature.suppressed ? 'suppressed' : ''}`}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            props.onToggleSuppressed(feature.id, !feature.suppressed);
-                        }}
-                    >
-                        <span className={`codicon codicon-${feature.suppressed ? 'eye-closed' : 'eye'}`} />
-                    </button>
-                </Tooltip>
-                <Tooltip content="Move up" position="left">
-                    <button
-                        className="theia-button secondary feature-tree-action"
-                        disabled={props.isFirst}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            props.onMoveUp(feature.id);
-                        }}
-                    >
-                        <span className="codicon codicon-arrow-up" />
-                    </button>
-                </Tooltip>
-                <Tooltip content="Move down" position="left">
-                    <button
-                        className="theia-button secondary feature-tree-action"
-                        disabled={props.isLast}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            props.onMoveDown(feature.id);
-                        }}
-                    >
-                        <span className="codicon codicon-arrow-down" />
-                    </button>
-                </Tooltip>
-                {!renaming && feature.type !== 'import' && (
-                    <Tooltip content="Edit Parameters" position="left">
+                <div className="feature-tree-details">
+                    {feature.suppressed && <span className="feature-tree-kind-chip">Suppressed</span>}
+                    {status === 'failed' && <span className="feature-tree-failure">{result?.error || 'Build failed'}</span>}
+                    {(ambiguous > 0 || unmatched > 0) && (
                         <button
-                            className="theia-button secondary feature-tree-action"
+                            type="button"
+                            data-feature-id={feature.id}
+                            className={`feature-tree-ref-badge ${unmatched > 0 ? 'unmatched' : 'ambiguous'}`}
                             onClick={(e) => {
                                 e.stopPropagation();
-                                props.onEditFeature(feature.id);
+                                props.onOpenRepairPopover(feature.id, referenceResults, e.currentTarget);
                             }}
                         >
-                            <span className="codicon codicon-edit" />
+                            {unmatched > 0 ? `${unmatched} unmatched` : `${ambiguous} ambiguous`}
                         </button>
-                    </Tooltip>
-                )}
-                <Tooltip content="Delete" position="left">
-                    <button
-                        className="theia-button secondary feature-tree-action"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            props.onDelete(feature.id);
-                        }}
-                    >
-                        <span className="codicon codicon-trash" />
-                    </button>
-                </Tooltip>
+                    )}
+                    {body !== feature.name && !targetBody && (
+                        <Tooltip content={`Target body: ${body}`} position="top">
+                            <span className="feature-tree-body-chip">{body}</span>
+                        </Tooltip>
+                    )}
+                    {importSourceName !== undefined && (
+                        <Tooltip content={`Source: ${importSourcePath}`} position="top">
+                            <span className="feature-tree-import-source">{importSourceName}</span>
+                        </Tooltip>
+                    )}
+                    {isBoolean && (
+                        <span className="feature-tree-boolean-hint">
+                            {targetBody !== undefined && `→ ${bodyNameMap.get(targetBody) ?? targetBody}`}
+                            {toolBodies.length > 0 && ` · tools: ${toolBodies.map((id) => bodyNameMap.get(id) ?? id).join(', ')}`}
+                        </span>
+                    )}
+                </div>
             </div>
             {tooltip.tooltipElement}
         </>
@@ -1253,10 +1415,12 @@ function RepairPopover(props: RepairPopoverProps): React.ReactElement {
 }
 
 function bodyLabelText(body: BodyDef): string {
-    return body.label !== undefined ? `${body.name} · ${body.label}` : body.name;
+    return body.label !== undefined && body.label !== body.name ? `${body.name} · ${body.label}` : body.name;
 }
 
 interface AssemblySectionsProps {
+    readonly visible: FeatureTreeRows;
+    readonly section: (title: string, count: number) => Omit<TreeSectionProps, 'children' | 'action'>;
     readonly assembly: AssemblySection;
     readonly documentName: string;
     readonly onRenameInstance: (id: string, newId: string) => void;
@@ -1274,7 +1438,7 @@ interface AssemblySectionsProps {
 function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
     const [renamingId, setRenamingId] = React.useState<string | undefined>(undefined);
     const [renameValue, setRenameValue] = React.useState('');
-    const brokenMateIndexes = React.useMemo(() => {
+    const brokenMateIds = React.useMemo(() => {
         const result = validateAssemblyDocument({
             version: 1,
             name: props.documentName,
@@ -1283,7 +1447,7 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
             mates: props.assembly.mates,
             groundedInstanceId: props.assembly.groundedInstanceId
         });
-        const broken = new Set<number>();
+        const broken = new Set<string>();
         if (result.valid) {
             return broken;
         }
@@ -1294,13 +1458,12 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                     (issue) => issue.path === prefix || issue.path.startsWith(`${prefix}.`) || issue.path.startsWith(`${prefix}[`)
                 )
             ) {
-                broken.add(index);
+                broken.add(mate.id);
             }
             // A dangling grounded id or connector also breaks every mate.
             if (result.issues.some((issue) => issue.path === 'groundedInstanceId' || issue.path.startsWith('connectors['))) {
-                broken.add(index);
+                broken.add(mate.id);
             }
-            void mate;
         });
         return broken;
     }, [props.assembly, props.documentName]);
@@ -1315,11 +1478,11 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
 
     return (
         <>
-            <TreeSection title="Instances" count={props.assembly.instances.length}>
-                {props.assembly.instances.map((instance) => {
+            <TreeSection {...props.section('Instances', props.visible.instances.length)}>
+                {props.visible.instances.map((instance) => {
                     const grounded = props.assembly.groundedInstanceId === instance.id;
                     return (
-                        <div key={instance.id} className={`feature-tree-row body${grounded ? ' selected' : ''}`}>
+                        <div key={instance.id} tabIndex={0} className={`feature-tree-row body${grounded ? ' selected' : ''}`}>
                             <span className="codicon codicon-nuke-cad-assembly feature-tree-icon" />
                             {renamingId === instance.id ? (
                                 <InlineRename
@@ -1348,6 +1511,7 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                             {!grounded && (
                                 <Tooltip content="Ground here" position="left">
                                     <button
+                                        aria-label="Ground here"
                                         className="theia-button secondary feature-tree-action"
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -1360,6 +1524,7 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                             )}
                             <Tooltip content="Delete instance" position="left">
                                 <button
+                                    aria-label="Delete instance"
                                     className="theia-button secondary feature-tree-action"
                                     onClick={(e) => {
                                         e.stopPropagation();
@@ -1373,17 +1538,18 @@ function AssemblySections(props: AssemblySectionsProps): React.ReactElement {
                     );
                 })}
             </TreeSection>
-            <TreeSection title="Mates" count={props.assembly.mates.length}>
-                {props.assembly.mates.map((mate, index) => (
-                    <div key={mate.id} className="feature-tree-row feature">
+            <TreeSection {...props.section('Mates', props.visible.mates.length)}>
+                {props.visible.mates.map((mate) => (
+                    <div key={mate.id} tabIndex={0} className="feature-tree-row feature">
                         <span className="codicon codicon-nuke-cad-mate feature-tree-icon" />
                         <Tooltip content={`${mate.instanceA}:${mate.connectorA} ↔ ${mate.instanceB}:${mate.connectorB}`}>
                             <span className="feature-tree-label">{mate.id}</span>
                         </Tooltip>
                         <span className="feature-tree-kind-chip">{mate.type}</span>
-                        {brokenMateIndexes.has(index) && <span className="feature-tree-ref-badge unmatched">broken ref</span>}
+                        {brokenMateIds.has(mate.id) && <span className="feature-tree-ref-badge unmatched">broken ref</span>}
                         <Tooltip content="Delete mate" position="left">
                             <button
+                                aria-label="Delete mate"
                                 className="theia-button secondary feature-tree-action"
                                 onClick={(e) => {
                                     e.stopPropagation();

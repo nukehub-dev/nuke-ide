@@ -545,6 +545,8 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
 
     const viewport = page.locator('.cad-viewport').first();
     await expect(viewport).toBeVisible({ timeout: 60_000 });
+    // The canvas can still show a placeholder before the first build starts.
+    await expect(viewport.locator('.cad-viewport-explode input[type=range]')).toBeVisible({ timeout: 120_000 });
     await expect(viewport.locator('.nuke-loading-overlay')).toBeHidden({ timeout: 180_000 });
     const errorBanner = viewport.locator('.cad-viewport-error-banner');
     await expect(errorBanner).toBeHidden({ timeout: 30_000 });
@@ -555,7 +557,7 @@ test('CAD Feature Tree with a built pincell', async ({ page }) => {
     }
     const tree = page.locator('.cad-feature-tree-panel').first();
     await expect(tree).toBeVisible({ timeout: 30_000 });
-    const firstFeature = tree.locator('.feature-tree-row.feature').first();
+    const firstFeature = tree.locator('.feature-tree-row.feature.status-built').first();
     await expect(firstFeature).toBeVisible({ timeout: 30_000 });
     await firstFeature.locator('button:has(.codicon-edit)').click();
 

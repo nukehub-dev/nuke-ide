@@ -7,11 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- nuke-cad: Search the Feature Tree by name, type or material and filter features by build status or suppression.
+
 ### Changed
 
 - nuke-cad: New Document adds search, category filters and shape drawings to help you find components and example projects.
 - nuke-cad: Sketch tools show names and step-by-step prompts as you draw, with a compact palette for narrow panes.
 - nuke-cad: Click a ribbon section name to see every command. Section names stay readable as you resize the viewport.
+- nuke-cad: Feature rows keep Edit visible and group other actions in a keyboard-accessible menu so names fit in narrow panels.
+- nuke-cad: Pad shows the extrusion extent, highlights invalid fields and reports preview progress beside the controls.
+- nuke-cad: Empty assemblies start with a compact Add Instance button, leaving more space for the model.
+
+### Fixed
+
+- nuke-cad: Find in Feature Tree reveals collapsed or filtered features and lets you return to your results.
+- nuke-cad: The Feature Tree shows the Built checkmark for geometry restored from the cache.
+- nuke-cad: Icons now line up with their labels on dialog and assembly buttons, including Save and Cancel.
+- nuke-cad: Changing a feature draft or switching documents prevents an outdated preview from replacing the current one.
 
 ## [0.4.0] - 2026-12-19
 

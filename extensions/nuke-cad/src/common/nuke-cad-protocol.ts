@@ -240,7 +240,7 @@ export interface FoamStlExportResult {
 }
 
 /** Status of a single feature in a document build result. */
-export type FeatureResultStatus = 'built' | 'failed' | 'stale';
+export type FeatureResultStatus = 'built' | 'cached' | 'failed' | 'stale';
 
 /** Per-feature result returned by a document build. */
 export interface FeatureResult {

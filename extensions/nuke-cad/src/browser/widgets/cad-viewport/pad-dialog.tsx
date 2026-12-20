@@ -1,0 +1,306 @@
+// *****************************************************************************
+// Copyright (C) 2024 NukeHub and others.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice,
+//    this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice,
+//    this list of conditions and the following disclaimer in the documentation
+//    and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+// SPDX-License-Identifier: BSD-2-Clause
+// *****************************************************************************
+
+import * as React from '@theia/core/shared/react';
+import { NukeCheckbox, NukeDialog, NukeFormRow, NukeSelect } from 'nuke-essentials/lib/theme/browser/components';
+import type { ExtrudeParams } from '../../../common/cad-document';
+import type { FeatureCreationDialogProps } from './cad-sketch-overlay';
+import { headerRegionTarget, useDraggablePanel } from './draggable-panel';
+import { padDraft, type PadDraft, validatePad } from './pad-draft';
+import { featurePreviewFailureText, subscribeFeaturePreviewResults } from './sweep-pipe';
+
+const header = headerRegionTarget('.nuke-dialog-header');
+
+export function PadDialog(props: FeatureCreationDialogProps): React.ReactElement {
+    const { editFeature, documentStore, sketchId, onPreviewChange } = props;
+    const doc = documentStore.document;
+    const bodies = doc?.bodies ?? [];
+    const bodyOptions = bodies.map(({ id, name }) => ({ value: id, label: name }));
+    const [bodyId, setBodyId] = React.useState(editFeature?.body ?? props.initialBodyId ?? bodies[0]?.id ?? '');
+    const body = bodies.find((candidate) => candidate.id === bodyId);
+    // Keep manual labels per target so switching bodies cannot silently rename another body.
+    const [labels, setLabels] = React.useState<ReadonlyMap<string, string>>(new Map());
+    const label = labels.get(bodyId) ?? (body ? (body.label ?? '') : 'pad_1');
+    const [draft, setDraft] = React.useState(() => padDraft(editFeature?.params as ExtrudeParams | undefined));
+    const change = (fields: Partial<PadDraft>): void => setDraft((previous) => ({ ...previous, ...fields }));
+    const blind = draft.end === 'blind';
+    const [showOptions, setShowOptions] = React.useState(draft.symmetric || draft.twoSided || Number(draft.angle) !== 0);
+    const [preview, setPreview] = React.useState(false);
+    const [previewState, setPreviewState] = React.useState('Building…');
+    const drag = useDraggablePanel({ canDrag: header, canResetFrom: header });
+    const picking = props.dressUpPickMode?.type === 'pad' && props.dressUpPickMode.selecting === 'face';
+    const fields = React.useRef<HTMLDivElement>(null);
+    const id = React.useId();
+    const result = React.useMemo(() => validatePad(draft), [draft]);
+    const invalid = result.ok ? undefined : result.field;
+    const messageId = id + '-error';
+    const error = !result.ok && (
+        <div id={messageId} role="alert" className="cad-feature-dialog-error">
+            {result.message}
+        </div>
+    );
+    const optionsOpen = showOptions || invalid === 'angle';
+    const canPreview = blind && result.ok && sketchId !== undefined;
+
+    React.useEffect(() => {
+        if (!preview || !canPreview || !result.ok || !onPreviewChange) {
+            return;
+        }
+        setPreviewState('Building…');
+        const timer = setTimeout(() => onPreviewChange({ type: 'pad', sketchId, params: result.params }), 300);
+        const unsubscribe = subscribeFeaturePreviewResults((outcome) => {
+            setPreviewState(
+                outcome.ok ? 'Ready' : featurePreviewFailureText(outcome.kind ?? 'build', outcome.message ?? 'Check the pad dimensions.')
+            );
+        });
+        return () => {
+            clearTimeout(timer);
+            unsubscribe();
+            // Invalidate the viewport token immediately, before the next debounce starts.
+            onPreviewChange(undefined);
+        };
+    }, [preview, canPreview, result, sketchId, onPreviewChange]);
+
+    const focusError = (): void => fields.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    const submit = (): void => {
+        if (!result.ok) {
+            focusError();
+            return;
+        }
+        if (editFeature) {
+            props.onEditFeature?.(editFeature.id, result.params);
+        } else {
+            const params = { ...result.params, bodyId: bodyId || undefined, label };
+            props.onConfirm('pad', params);
+        }
+    };
+    const split = draft.symmetric || draft.twoSided;
+    const units = doc?.units ?? 'model units';
+    const extent = split ? Number(draft.length) / 2 : draft.length;
+    const extentUnits = doc?.units ?? (Number(extent) === 1 ? 'model unit' : 'model units');
+    return (
+        <NukeDialog
+            title={editFeature ? 'Edit Pad' : 'Pad'}
+            onClose={props.onCancel}
+            modal={!picking}
+            closeOnEscape={!picking}
+            className={drag.position !== undefined ? 'cad-pad-dialog nuke-dialog-dragged' : 'cad-pad-dialog'}
+            style={drag.style}
+            rootProps={{ ref: drag.panelRef, ...drag.handleProps }}
+            footer={
+                <>
+                    <button className="theia-button" disabled={sketchId === undefined || picking} onClick={submit}>
+                        <span aria-hidden="true" className="codicon codicon-check" /> {editFeature ? 'Save' : 'Create'}
+                    </button>
+                    <button className="theia-button secondary" onClick={props.onCancel}>
+                        <span aria-hidden="true" className="codicon codicon-close" /> Cancel
+                    </button>
+                </>
+            }
+        >
+            <div ref={fields} className="cad-pad-fields">
+                {sketchId === undefined && (
+                    <div role="alert" className="cad-feature-dialog-error">
+                        Select a sketch before creating a pad.
+                    </div>
+                )}
+                <NukeFormRow label="Body" className="cad-feature-dialog-row">
+                    {editFeature ? (
+                        <strong>{body?.name ?? bodyId}</strong>
+                    ) : (
+                        <NukeSelect
+                            ariaLabel="Body"
+                            value={bodyId}
+                            options={[{ value: '', label: 'New body' }, ...bodyOptions]}
+                            onChange={setBodyId}
+                        />
+                    )}
+                </NukeFormRow>
+                {!editFeature && (
+                    <NukeFormRow label="Body label" className="cad-feature-dialog-row">
+                        <input
+                            type="text"
+                            aria-label="Body label"
+                            value={label}
+                            onChange={(e) => setLabels(new Map(labels).set(bodyId, e.target.value))}
+                        />
+                    </NukeFormRow>
+                )}
+                <NukeFormRow label="Length" className="cad-feature-dialog-row">
+                    <input
+                        type="text"
+                        inputMode="decimal"
+                        data-nuke-dialog-initial-focus={blind ? true : undefined}
+                        aria-label="Length"
+                        aria-describedby={invalid === 'length' ? messageId : id + '-units'}
+                        aria-invalid={invalid === 'length'}
+                        value={blind ? draft.length : ''}
+                        disabled={!blind}
+                        placeholder="Set by end condition"
+                        onChange={(e) => change({ length: e.target.value })}
+                    />
+                    <span id={id + '-units'}>{units}</span>
+                </NukeFormRow>
+                {invalid === 'length' && error}
+                <NukeFormRow label="Direction" className="cad-feature-dialog-row">
+                    <NukeSelect
+                        ariaLabel="Direction"
+                        value={draft.axis}
+                        options={[
+                            { value: 'normal', label: 'Sketch normal' },
+                            ...['x', 'y', 'z'].map((value) => ({ value, label: value.toUpperCase() }))
+                        ]}
+                        onChange={(axis) => change({ axis: axis as PadDraft['axis'] })}
+                    />
+                </NukeFormRow>
+                <NukeFormRow label="End" className="cad-feature-dialog-row">
+                    <NukeSelect
+                        ariaLabel="End"
+                        value={draft.end}
+                        disabled={picking}
+                        options={[
+                            { value: 'blind', label: 'Blind' },
+                            { value: 'upToFirst', label: 'Up to first' },
+                            { value: 'upToLast', label: 'Up to last' },
+                            { value: 'upToFace', label: 'Up to face' },
+                            { value: 'throughAll', label: 'Through all' }
+                        ]}
+                        onChange={(end) => change({ end: end as PadDraft['end'] })}
+                    />
+                </NukeFormRow>
+                {blind && result.ok && (
+                    <div className="cad-pad-extent">
+                        <svg width="76" height="22" viewBox="0 0 76 22" aria-hidden="true">
+                            <rect x={split ? 6 : 38} y="5" width={split ? 64 : 32} height="12" fill="currentColor" opacity="0.18" />
+                            <path d="M38 1V21" stroke="currentColor" strokeDasharray="2 1" />
+                            <path
+                                d={split ? 'M6 11H70 M11 6L6 11L11 16 M65 6L70 11L65 16' : 'M38 11H70 M65 6L70 11L65 16'}
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                            />
+                        </svg>
+                        <span>
+                            {split
+                                ? `${extent} ${extentUnits} on each side of the sketch`
+                                : `${extent} ${extentUnits} along ${draft.axis === 'normal' ? 'the sketch normal' : '+' + draft.axis.toUpperCase()}`}
+                        </span>
+                    </div>
+                )}
+                {(draft.end === 'upToFirst' || draft.end === 'upToLast') && (
+                    <NukeFormRow label="Up-to body" className="cad-feature-dialog-row">
+                        <NukeSelect
+                            ariaLabel="Up-to body"
+                            value={draft.upToBody}
+                            options={[{ value: '', label: 'Target body' }, ...bodyOptions]}
+                            onChange={(upToBody) => change({ upToBody })}
+                        />
+                    </NukeFormRow>
+                )}
+                {draft.end === 'upToFace' && (
+                    <>
+                        <div className="cad-pad-line">
+                            <span>Limit face {draft.upToFace?.featureId}</span>
+                            <button
+                                className="theia-button secondary"
+                                aria-invalid={invalid === 'face'}
+                                aria-describedby={invalid === 'face' ? messageId : undefined}
+                                onClick={() =>
+                                    picking
+                                        ? props.onDressUpPickCancel()
+                                        : props.onStartDressUpPick('pad', 'face', (upToFace) => change({ upToFace }))
+                                }
+                            >
+                                {picking ? 'Cancel pick' : 'Pick face'}
+                            </button>
+                            {draft.upToFace && (
+                                <button className="theia-button secondary" onClick={() => change({ upToFace: undefined })}>
+                                    Clear
+                                </button>
+                            )}
+                        </div>
+                        {invalid === 'face' && error}
+                    </>
+                )}
+                <button
+                    type="button"
+                    className="cad-pad-disclosure"
+                    aria-expanded={optionsOpen}
+                    aria-controls={id + '-options'}
+                    onClick={() => (invalid === 'angle' ? focusError() : setShowOptions(!optionsOpen))}
+                >
+                    <span aria-hidden="true" className={`codicon codicon-chevron-${optionsOpen ? 'down' : 'right'}`} />
+                    {blind ? 'Extent and draft' : 'Draft angle'}
+                </button>
+                <div id={id + '-options'} hidden={!optionsOpen}>
+                    {blind && (
+                        <div className="cad-pad-line">
+                            <NukeCheckbox checked={draft.symmetric} onChange={(symmetric) => change({ symmetric })}>
+                                Symmetric
+                            </NukeCheckbox>
+                            <NukeCheckbox checked={draft.twoSided} onChange={(twoSided) => change({ twoSided })}>
+                                Two-sided
+                            </NukeCheckbox>
+                        </div>
+                    )}
+                    <NukeFormRow label="Draft angle (°)" className="cad-feature-dialog-row">
+                        <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label="Draft angle (°)"
+                            placeholder="0"
+                            value={draft.angle}
+                            onChange={(e) => change({ angle: e.target.value })}
+                            aria-invalid={invalid === 'angle'}
+                            aria-describedby={invalid === 'angle' ? messageId : id + '-taper'}
+                        />
+                    </NukeFormRow>
+                    {invalid === 'angle' && error}
+                    <span className="cad-pad-hint" id={id + '-taper'}>
+                        Positive angles narrow the pad. Negative angles widen it.
+                    </span>
+                </div>
+                {onPreviewChange && (
+                    <div className="cad-pad-preview">
+                        <NukeCheckbox checked={preview && canPreview} disabled={!canPreview} onChange={setPreview}>
+                            Preview
+                        </NukeCheckbox>
+                        <span role="status">
+                            {!blind
+                                ? 'Only blind ends support preview.'
+                                : !canPreview
+                                  ? 'Correct the highlighted fields to preview.'
+                                  : preview
+                                    ? previewState
+                                    : 'Show the pad in the viewport.'}
+                        </span>
+                    </div>
+                )}
+            </div>
+        </NukeDialog>
+    );
+}

@@ -13,9 +13,13 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 16px;
+    padding: 8px 10px;
     background: var(--theia-titleBar-activeBackground);
     border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.cad-feature-tree-header .header-info {
+    min-width: 0;
 }
 
 .cad-feature-tree-header .header-info h2 {
@@ -36,13 +40,89 @@
     margin: 2px 0 0;
     font-size: 12px;
     color: var(--theia-descriptionForeground);
-    word-break: break-all;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.feature-tree-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--theia-editorWidget-background);
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.feature-tree-filters .nuke-search-input {
+    position: relative;
+}
+
+.feature-tree-filters .nuke-search-input-field {
+    height: 26px;
+    box-sizing: border-box;
+    padding-inline: 26px;
+}
+
+.feature-tree-filters .nuke-search-input-icon {
+    position: absolute;
+    left: 6px;
+    pointer-events: none;
+}
+
+.feature-tree-filters .nuke-search-clear {
+    position: absolute;
+    right: 2px;
+}
+
+.feature-tree-filters input::-webkit-search-cancel-button {
+    display: none;
+}
+
+.feature-tree-filter-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--theia-descriptionForeground);
+}
+
+.feature-tree-filter-options .nuke-select {
+    width: 106px;
+}
+
+.feature-tree-filter-options .nuke-select-trigger {
+    height: 24px;
+    margin: 0;
+    padding-inline: 6px;
+}
+
+.feature-tree-reset {
+    align-self: flex-start;
+    color: var(--theia-textLink-foreground);
+    font-size: 12px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 2px 0;
+}
+
+.feature-tree-reset:hover {
+    text-decoration: underline;
+}
+
+.feature-tree-empty {
+    padding: 16px 4px;
+    color: var(--theia-descriptionForeground);
+    text-align: center;
 }
 
 .cad-feature-tree-content {
     flex: 1;
     overflow: auto;
-    padding: 12px;
+    padding: 8px;
 }
 
 .cad-feature-tree-panel .category-header {
@@ -81,7 +161,7 @@
 }
 
 .feature-tree-section {
-    margin-bottom: 16px;
+    margin-bottom: 10px;
 }
 
 .feature-tree-rows {
@@ -94,7 +174,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
+    padding: 2px 4px;
     border: 1px solid transparent;
     border-radius: 4px;
     font-size: 13px;
@@ -136,42 +216,94 @@
     white-space: nowrap;
 }
 
-.feature-tree-status {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--theia-descriptionForeground);
-    opacity: 0.5;
+.feature-tree-row[data-feature-id] {
+    flex-wrap: wrap;
+    column-gap: 3px;
+    row-gap: 0;
 }
 
-.feature-tree-row.status-built .feature-tree-status {
-    background: var(--theia-terminal-ansiGreen);
-    opacity: 1;
+.feature-tree-details {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    min-width: 0;
+    gap: 4px;
+    padding: 2px 0 2px 18px;
+    font-size: 11px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
 }
 
-.feature-tree-row.status-failed .feature-tree-status {
-    background: var(--theia-editorError-foreground);
-    opacity: 1;
+.feature-tree-details:empty {
+    display: none;
+}
+
+.feature-tree-details > span {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.feature-tree-body-chip,
+.feature-tree-row .feature-tree-kind-chip {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.feature-tree-row.body > span:has(.feature-tree-body-chip, .feature-tree-kind-chip) {
+    max-width: 35%;
+}
+
+.feature-tree-row .feature-tree-status {
+    font-size: 14px;
+    color: var(--theia-descriptionForeground);
+}
+
+.feature-tree-row.status-failed .feature-tree-status,
+.feature-tree-failure {
+    color: var(--theia-editorError-foreground);
 }
 
 .feature-tree-row.status-stale .feature-tree-status {
-    background: var(--theia-editorWarning-foreground);
-    opacity: 1;
+    color: var(--theia-editorWarning-foreground);
 }
 
-.feature-tree-action {
-    padding: 2px 4px;
+.feature-tree-row.status-built .feature-tree-status {
+    color: var(--theia-terminal-ansiGreen);
+}
+
+.feature-tree-row.selected .feature-tree-details,
+.feature-tree-row.selected .feature-tree-status,
+.feature-tree-row.selected .feature-tree-failure,
+.feature-tree-row.selected .feature-tree-icon {
+    color: inherit;
+}
+
+.cad-feature-tree-panel button.theia-button.feature-tree-action,
+.cad-feature-tree-panel button.theia-button.feature-tree-section-action,
+.cad-feature-tree-header button.theia-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    width: 24px;
+    height: 24px;
     min-width: 0;
-    margin-left: 0;
+    margin: 0;
+}
+
+.cad-feature-tree-panel .feature-tree-row .feature-tree-action {
     opacity: 0;
 }
 
-.feature-tree-row:hover .feature-tree-action {
+.cad-feature-tree-panel .feature-tree-row:is(:hover, :focus-within, .selected, [data-feature-id]) .feature-tree-action {
     opacity: 1;
 }
 
-.feature-tree-action.suppressed {
-    opacity: 1;
+.feature-tree-row .feature-tree-ref-badge {
+    border: none;
 }
 
 .feature-tree-ref-badge {

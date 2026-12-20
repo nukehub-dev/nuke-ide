@@ -2279,6 +2279,124 @@
     margin-top: 4px;
 }
 
+/* Center the icon and text as separate items. Codicons use a different font baseline. */
+.cad-viewport
+    :is(.nuke-dialog, .cad-sketch-dimension-popover-actions, .cad-sketch-datum-actions, .cad-assembly-add-actions)
+    .theia-button:has(> .codicon:only-child),
+.cad-viewport .cad-assembly-launcher {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.cad-viewport .nuke-dialog-footer .theia-button {
+    margin-left: 0;
+}
+
+/* Keep Pad essentials and optional extent controls inside the dialog's scrollable body. */
+.cad-pad-dialog {
+    width: min(100%, 428px);
+}
+
+.cad-pad-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    font-size: var(--theia-ui-font-size1);
+    overflow-wrap: anywhere;
+}
+
+.cad-pad-fields .nuke-form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+    margin: 0;
+}
+
+.cad-pad-fields .nuke-form-row-control {
+    min-width: 0;
+}
+
+.cad-pad-fields .nuke-form-row-label {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: inherit;
+    color: var(--theia-foreground);
+    margin: 0;
+}
+
+.cad-pad-fields input[aria-invalid='true'] {
+    outline: 1px solid var(--theia-inputValidation-errorBorder, var(--theia-editorError-foreground));
+}
+
+.cad-pad-line,
+.cad-pad-extent,
+.cad-pad-preview,
+.cad-pad-disclosure {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.cad-pad-line {
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.cad-pad-extent {
+    padding: 4px 8px;
+    background: var(--theia-textBlockQuote-background);
+    border-radius: var(--nuke-radius-sm);
+}
+
+.cad-pad-extent svg {
+    color: var(--theia-focusBorder);
+    flex-shrink: 0;
+}
+
+.cad-pad-disclosure {
+    padding: 10px 0 0;
+    border: none;
+    background: none;
+    color: var(--theia-foreground);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+
+.cad-pad-disclosure:hover {
+    color: var(--theia-textLink-activeForeground);
+}
+
+.cad-pad-disclosure,
+.cad-pad-preview {
+    border-top: 1px solid var(--theia-panel-border);
+}
+
+.cad-pad-preview {
+    padding-top: 10px;
+}
+
+.cad-pad-preview .nuke-checkbox {
+    flex-shrink: 0;
+}
+
+.cad-pad-fields .nuke-form-row-control > span,
+.cad-pad-hint,
+.cad-pad-preview [role='status'] {
+    font-size: var(--theia-ui-font-size0);
+    color: var(--theia-descriptionForeground);
+}
+
+.cad-pad-fields .nuke-form-row-control > span {
+    white-space: nowrap;
+}
+
+.cad-pad-hint {
+    display: block;
+    margin-top: 6px;
+}
+
 /* Per-body Appearance dialog (shell + rows from NukeDialog/NukeFormRow) */
 
 .cad-body-appearance-title {
@@ -3833,7 +3951,6 @@
     flex-direction: column;
     box-sizing: border-box;
     width: 320px;
-    min-width: 280px;
     max-width: min(360px, calc(100% - 16px));
     max-height: 40%;
     overflow: hidden;
@@ -3843,6 +3960,18 @@
     border-radius: 8px;
     box-shadow: var(--nuke-shadow-md);
     font-size: var(--theia-ui-font-size1);
+}
+
+.cad-assembly-panel.collapsed {
+    width: fit-content;
+}
+
+.cad-assembly-header .cad-assembly-launcher {
+    margin-left: 0;
+    padding: 2px 6px;
+    min-width: 0;
+    height: 22px;
+    white-space: nowrap;
 }
 
 .cad-assembly-header {
